@@ -7,17 +7,8 @@ import {
     isOriginAllowed,
 } from '@/lib/rate-limit';
 import { getPublicAppOrigin } from '@/lib/public-url';
-import {
-    createSupportMessage,
-    markSupportMessageFailed,
-    markSupportMessageSending,
-    markSupportMessageSent,
-} from '@/lib/db/support-messages';
+import { processSupportMessages, saveSupportMessage } from '@/lib/support-message-queue';
 import { logger } from '@/lib/logger';
-import { sendSupportMessageNotification } from '@/lib/support-email';
-import { env } from '@/lib/env';
-import { siteProfile } from '@/lib/site-profile';
-import { emailProvider } from '@/lib/config';
 import { publicSitePolicy } from '@/lib/public-site-policy';
 
 const supportMessageSchema = z.object({
@@ -89,38 +80,22 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        const now = new Date();
         const { companyWebsite, ...messageData } = parsed.data;
         void companyWebsite;
 
-        const supportEmail = siteProfile.supportEmail?.trim() || env.SUPPORT_EMAIL?.trim();
-        const shouldSendEmail = Boolean(supportEmail) && emailProvider() !== 'none';
-        const doc = await createSupportMessage({
+        const doc = await saveSupportMessage({
             authSubject: authSubject || null,
             ...messageData,
             userAgent: request.headers.get('user-agent') || undefined,
             ipAddress,
-            deliveryStatus: shouldSendEmail ? 'pending' : 'skipped',
-            deliveryAttempts: 0,
-            createdAt: now,
         });
 
-        if (shouldSendEmail && supportEmail) {
+        if (doc.delivery) {
             after(async () => {
                 try {
-                    await markSupportMessageSending(doc._id.toString(), 1);
-                    await sendSupportMessageNotification(doc, supportEmail);
-                    await markSupportMessageSent(doc._id.toString(), 1);
-                } catch (emailError) {
-                    const errorMessage = emailError instanceof Error
-                        ? emailError.message
-                        : 'Failed to send support email';
-
-                    logger.error('[Support API] Support email delivery failed:', emailError);
-                    await markSupportMessageFailed(doc._id.toString(), {
-                        deliveryAttempts: 1,
-                        errorMessage,
-                    });
+                    await processSupportMessages(1, {}, doc._id.toString());
+                } catch {
+                    logger.error('[Support API] Support delivery wake failed; request remains saved.');
                 }
             });
         }

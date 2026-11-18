@@ -1,11 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { activeTranscriptSegment, readPlaybackPosition, savePlaybackPosition, validPlaybackTime, type TimedTranscriptSegment, type TranscriptTarget } from '@/lib/transcript-navigation';
 
-export function useTranscriptPlayback({ recordingId, segments, playbackUrl, owner, autoPlay, target }: {
+export function useTranscriptPlayback({ recordingId, segments, playbackUrl, owner, autoPlay, target, sourceChanging: sourceChangingRef, noteSeek }: {
     recordingId: string; segments: TimedTranscriptSegment[]; playbackUrl: string | null;
     owner?: string; autoPlay: boolean; target?: TranscriptTarget;
+    sourceChanging?: RefObject<boolean>; noteSeek?: (time: number) => boolean;
 }) {
     const audioRef = useRef<HTMLAudioElement>(null);
     const [activeIndex, setActiveIndex] = useState(-1);
@@ -19,16 +20,16 @@ export function useTranscriptPlayback({ recordingId, segments, playbackUrl, owne
 
     const updateTime = useCallback(() => {
         const audio = audioRef.current;
-        if (!audio) return;
+        if (!audio || sourceChangingRef?.current) return;
         setActiveIndex(activeTranscriptSegment(segments, audio.currentTime, audio.duration));
         if (Math.abs(audio.currentTime - lastSaved.current) >= 5) {
             savePlaybackPosition(owner, recordingId, audio.currentTime);
             lastSaved.current = audio.currentTime;
         }
-    }, [owner, recordingId, segments]);
+    }, [owner, recordingId, segments, sourceChangingRef]);
     const restore = useCallback(() => {
         const audio = audioRef.current;
-        if (!audio) return;
+        if (!audio || sourceChangingRef?.current) return;
         const previous = restored.current;
         const newMedia = previous?.audio !== audio || previous.mediaKey !== mediaKey;
         if (!newMedia && previous.targetKey === targetKey) return;
@@ -42,18 +43,18 @@ export function useTranscriptPlayback({ recordingId, segments, playbackUrl, owne
         }
         updateTime();
         if (newMedia && autoPlay) void audio.play().catch(() => setNeedsGesture(true));
-    }, [autoPlay, mediaKey, owner, recordingId, targetKey, targetStart, updateTime]);
+    }, [autoPlay, mediaKey, owner, recordingId, targetKey, targetStart, updateTime, sourceChangingRef]);
     useEffect(() => {
         const audio = audioRef.current;
         if (!audio) return;
-        const remember = () => savePlaybackPosition(owner, recordingId, audio.ended ? 0 : audio.currentTime);
+        const remember = () => { if (!sourceChangingRef?.current) savePlaybackPosition(owner, recordingId, audio.ended ? 0 : audio.currentTime); };
         window.addEventListener('pagehide', remember);
         return () => {
             remember();
             audio.pause();
             window.removeEventListener('pagehide', remember);
         };
-    }, [owner, recordingId, hasPlaybackUrl]);
+    }, [owner, recordingId, hasPlaybackUrl, sourceChangingRef]);
     useEffect(() => {
         if (audioRef.current && audioRef.current.readyState >= 1) restore();
     }, [hasPlaybackUrl, restore]);
@@ -61,10 +62,11 @@ export function useTranscriptPlayback({ recordingId, segments, playbackUrl, owne
     return {
         audioRef, activeIndex, needsGesture, restore, updateTime,
         onPlay: () => setNeedsGesture(false),
-        remember: () => { const audio = audioRef.current; if (audio) savePlaybackPosition(owner, recordingId, audio.ended ? 0 : audio.currentTime); },
+        remember: () => { const audio = audioRef.current; if (audio && !sourceChangingRef?.current) savePlaybackPosition(owner, recordingId, audio.ended ? 0 : audio.currentTime); },
         seek: (time: number) => {
             const audio = audioRef.current;
             if (!audio || validPlaybackTime(time) === undefined) return;
+            if (noteSeek?.(time)) return;
             audio.currentTime = Number.isFinite(audio.duration) ? Math.min(time, audio.duration) : time;
             updateTime();
         },

@@ -17,6 +17,8 @@ import { boundedExportStream } from './bounded-stream';
 import { getExportStorageClient } from './storage-client';
 import { ExportProcessingError, toExportFailure, wrapExportError } from './errors';
 import { logger } from '@/lib/logger';
+import { currentSummary, readerTranscript } from '@/lib/transcript-content';
+import { transcriptPlainText } from '@/lib/transcript-export';
 
 function sanitizeForPath(value: string): string {
     return value.replace(/[^a-zA-Z0-9.\-_]/g, '_');
@@ -37,11 +39,19 @@ Your recordings are organized by Contact > Year > Month.
     `.trim();
 }
 
-function toSerializableRecording(recording: Recording): Record<string, unknown> {
+export function toSerializableRecording(recording: Recording): Record<string, unknown> {
     return {
-        ...recording,
         _id: recording._id.toString(),
         contactId: recording.contactId ? recording.contactId.toString() : null,
+        contactName: recording.contactName, phoneNumber: recording.phoneNumber, fileName: recording.fileName,
+        standardizedDisplayName: recording.standardizedDisplayName, fileSize: recording.fileSize, mimeType: recording.mimeType,
+        duration: recording.duration, transcriptionStatus: recording.transcriptionStatus,
+        fullTranscript: readerTranscript(recording.fullTranscript), summary: currentSummary(recording),
+        speakerNames: recording.speakerNames, derivedContentStale: recording.derivedContentStale,
+        languageCode: recording.languageCode, transcriptionProvider: recording.transcriptionProvider, transcriptionModel: recording.transcriptionModel,
+        tags: recording.tags, isStarred: recording.isStarred, isArchived: recording.isArchived,
+        ...(recording.integration ? { integration: { source: recording.integration.source, externalId: recording.integration.externalId,
+            metadata: recording.integration.metadata } } : {}),
         recordedAt: recording.recordedAt.toISOString(),
         createdAt: recording.createdAt.toISOString(),
         updatedAt: recording.updatedAt.toISOString(),
@@ -180,9 +190,7 @@ async function uploadArchivePart(authSubject: string, jobId: string, key: string
                     const serialized = JSON.stringify(toSerializableRecording(recording), null, 2);
                     archive.append(serialized, { name: jsonPath });
 
-                    const transcriptText =
-                        recording.fullTranscript?.map((segment) => `[${segment.speakerId}]: ${segment.text}`).join('\n') ||
-                        '(No Transcript)';
+                    const transcriptText = transcriptPlainText(readerTranscript(recording.fullTranscript) || [], false, recording.speakerNames) || '(No Transcript)';
                     const textSummary = `Call with: ${displayName}
 Date: ${date.toISOString()}
 Duration: ${recording.duration}s

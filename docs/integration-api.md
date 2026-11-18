@@ -271,7 +271,11 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/jso
 ```
 
 List results support `page` (default 1), `limit` (default 20, max 100), `search`,
-`source`, `externalId`, `startDate`, `endDate`, and `includeArchived=true`. Recording
+`source`, `externalId`, `startDate`, `endDate`, `archiveState=active|archived|all`,
+`isStarred=true|false`, and repeated `tags` parameters. Every requested tag must
+match, ignoring case and surrounding whitespace; use at most 20 tags of 64
+characters. Legacy `includeArchived=true` remains supported when `archiveState`
+is absent. Recording
 lists are newest first, use literal case-insensitive keyword matching rather than
 Atlas semantic search, and exclude archived recordings by default. `page` is capped
 at 100000 and `search` at 200 characters. Date-only end bounds include the whole UTC
@@ -287,7 +291,7 @@ Download URLs expire after five minutes. Outbound webhooks are deferred.
 
 Semantic search is an additive endpoint; the existing list `search` parameter
 keeps its literal matching behavior. Search requires personal `recordings:read`
-permission and excludes archived recordings. Company-wide semantic search is not
+permission and excludes archived recordings by default. Company-wide semantic search is not
 part of this release.
 
 ```sh
@@ -298,7 +302,9 @@ curl -X POST "$BASE_URL/api/v1/recordings/search" \
 
 The JSON body accepts `query` (1–2000 characters), `page` (1–100000, default 1),
 `pageSize` (1–50, default 10), optional owned `contactId`, and optional date-only
-`startDate`/`endDate` (`YYYY-MM-DD`). The start cannot be after the end. It returns
+`startDate`/`endDate` (`YYYY-MM-DD`). It also accepts `archiveState`, boolean
+`isStarred`, and a `tags` array with the same all-tag matching rules as listing.
+The start cannot be after the end. It returns
 `recordings`, `page`, `pageSize`, `totalCount`, `hasMore`, `mode`, `coverage`, and
 where applicable `resultLimit` and `fallbackReason`. Each recording has an app
 `url`, summary, and `matches` with text, segment index, transcript revision,
@@ -321,7 +327,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 The response contains `recordingId`, app `url`, `revision`, `transcriptionStatus`,
 `totalSegments`, `segments`, and `nextCursor`. Each segment entry includes
 `segmentIndex`, source text offsets `from`/`to` (UTF-16, end exclusive), `text`,
-`speakerId`, available `start`/`end`, and an app link. `limit` is 1–100 entries
+`speakerId`, user-assigned `speakerLabel` when available, available `start`/`end`, and an app link. `limit` is 1–100 entries
 (default 50); a page also caps text at 16,000 UTF-16 characters. Long segments can
 be split across pages, so concatenate by the offsets rather than assuming an
 entry is a complete segment.
@@ -330,6 +336,13 @@ Pass the returned `nextCursor` as `cursor`, URL-encoded, to continue. Stop when 
 is `null`. A client may provide `revision` to require a particular transcript;
 stale cursors or revisions return `409 transcript_changed`. Restart paging from
 the first page rather than joining text from different transcript versions.
+
+Recording and transcript responses include `speakerNames` keyed by speaker ID
+and `derivedContentStale` flags. Readers receive corrected transcript text;
+original correction sources and editor identities remain private to the editor.
+A summary awaiting refresh after a correction is returned as `null`. Assigned
+speaker names are labels supplied by a user, not verified participant identity.
+The same reader content is used by MCP and newly generated export archives.
 
 ### App links and private audio
 

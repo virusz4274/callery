@@ -66,7 +66,7 @@ export async function updateRecording(
         },
         { returnDocument: 'after' }
     );
-    if (updated && ['contactId', 'recordedAt', 'isArchived'].some(key => Object.hasOwn(data, key))) await syncRecordingPassageMetadata(updated, db);
+    if (updated && ['contactId', 'recordedAt', 'isArchived', 'isStarred', 'tags'].some(key => Object.hasOwn(data, key))) await syncRecordingPassageMetadata(updated, db);
     return updated;
 }
 

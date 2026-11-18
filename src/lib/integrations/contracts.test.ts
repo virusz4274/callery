@@ -56,6 +56,10 @@ test('OpenAPI documents every implemented public operation and valid schema refe
     for (const path of ['/capabilities', '/me', '/uploads', '/uploads/{id}', '/uploads/{id}/parts', '/uploads/{id}/complete', '/recordings', '/recordings/search', '/recordings/{id}', '/recordings/{id}/transcript', '/recordings/{id}/download', '/recordings/{id}/transcribe', '/openapi.json']) assert.ok(path in document.paths, path);
     const serialized = JSON.stringify(document);
     for (const match of serialized.matchAll(/#\/components\/schemas\/([^"\s]+)/g)) assert.ok(match[1] in document.components.schemas, match[1]);
+    assert.equal(document.components.schemas.TranscriptSegment.additionalProperties, false);
+    assert.equal('source' in document.components.schemas.TranscriptSegment.properties, false);
+    assert.ok(document.paths['/recordings'].get.parameters.some(parameter => parameter.name === 'tags' && 'explode' in parameter && parameter.explode));
+    assert.ok('archiveState' in document.components.schemas.RecordingSearchInput.properties);
 });
 
 test('audio validation distinguishes an interrupted storage read from invalid content', async t => {

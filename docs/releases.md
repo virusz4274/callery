@@ -47,7 +47,15 @@ Before upgrading a self-host deployment, record its version and back up MongoDB,
 
 ## Verification status
 
-The 2026-11-03 review passed typechecking, lint, unit/tooling checks, eight export retry browser checks, peer validation and isolated builds for both Next.js profiles and vinext. Optional service-dependent tests were skipped. The full dependency audit reports 19 unresolved findings and the production audit reports eleven, so `pnpm check` and the release gates remain failing. See [current verification results](dependency-review.md#verification--2026-11-03) for counts and boundaries.
+The 2026-11-17 reliability update passes `pnpm check` in an isolated source copy,
+both dependency audits, peer validation, website checks, and isolated builds for
+both Next.js profiles and vinext. Browser fixtures cover corrected transcripts,
+speaker names, organization, support recovery, playback renewal and mobile
+workspaces. Optional service-dependent checks remain skipped. These source and
+fixture results do not complete the infrastructure, restore or real-provider
+acceptance described below, and no production deployment was performed.
+
+The 2026-11-03 review passed typechecking, lint, unit/tooling checks, eight export retry browser checks, peer validation and isolated builds for both Next.js profiles and vinext. At that time the full dependency audit reported 19 unresolved findings and production reported eleven. Those audit failures are superseded by the remediation above; the [historical verification results](dependency-review.md#verification--2026-11-03) retain their original counts and boundaries.
 
 Historical repository verification on 2026-10-20 used host Node 24.22.0 and pnpm 12.14.0 in an isolated source copy with its own frozen-lockfile dependency installation and no deployment environment files:
 

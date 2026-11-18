@@ -16,7 +16,7 @@ export interface RecordingShareDependencies {
     now(): Date;
     publicOrigin(): string;
     teamEnabled(): Promise<boolean>;
-    ownerActive(owner: string): Promise<boolean>;
+    ownerActive(owner: string, issuedAt?: Date): Promise<boolean>;
     recording(owner: string, recordingId: string): Promise<Recording | null>;
     grant(id: string): Promise<RecordingShare | null>;
     insert(grant: RecordingShare): Promise<void>;
@@ -53,7 +53,7 @@ export function createRecordingShareService(deps: RecordingShareDependencies) {
             if (!Number.isFinite(parsed) || expiry <= now) throw new Error('Choose an expiration date and time in the future.');
             // Validate the public origin and signing configuration before saving a grant.
             const grant: RecordingShare = { _id: new ObjectId(), owner, recordingId: new ObjectId(recordingId),
-                createdAt: new Date(Math.floor(now.getTime() / 1000) * 1000), expiresAt: expiry };
+                createdAt: now, expiresAt: expiry };
             const result = await response(grant);
             await deps.insert(grant);
             return result;
@@ -76,7 +76,7 @@ export function createRecordingShareService(deps: RecordingShareDependencies) {
             const grant = await deps.grant(claims.shareId);
             if (!grant || grant.revokedAt || grant.expiresAt <= now ||
                 Math.floor(grant.createdAt.getTime() / 1000) !== claims.issuedAt ||
-                Math.floor(grant.expiresAt.getTime() / 1000) !== claims.expiresAt || !await deps.ownerActive(grant.owner)) return null;
+                Math.floor(grant.expiresAt.getTime() / 1000) !== claims.expiresAt || !await deps.ownerActive(grant.owner, grant.createdAt)) return null;
             const recording = await deps.recording(grant.owner, grant.recordingId.toString());
             if (!recording || recording.authSubject !== grant.owner) return null;
             return { grant, recording };

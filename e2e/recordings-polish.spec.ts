@@ -165,7 +165,7 @@ test('AI pages use submitted queries and restore the filtered library', async ({
         semanticSearch: (query, pageNumber) => { requests.push({ query, page: pageNumber }); return { success: true, results: [samples[pageNumber - 1]], totalCount: 200, hasMore: pageNumber === 1, mode: 'fallback', fallbackReason: 'embedding_unavailable' }; },
     });
     await page.getByRole('button', { name: 'AI search', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Filters', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Filters', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /Sort order/ })).toHaveCount(0);
     const search = page.getByRole('searchbox', { name: 'Search recordings with AI search', exact: true });
     await search.fill('delivery');

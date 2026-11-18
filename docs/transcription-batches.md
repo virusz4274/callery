@@ -31,9 +31,16 @@ Audio duration is a planning aid, not a provider credit balance or monetary cap.
 Transcription may also generate a summary, transliteration, and search embedding.
 Ordinary automatic work elsewhere in the instance can still use provider credits.
 
-The shared MongoDB dispatcher allows one recording pipeline at a time across the
-instance, including automatic transcription from ordinary uploads, manual
-requests and cloud jobs awaiting callbacks. Errors stop the affected batch. Uncertain outcomes need
+The shared MongoDB dispatcher defaults to two concurrent recording pipelines,
+configurable from one to four in **Admin → Settings → Processing capacity**.
+Only one operation owns a recording at a time. Accounts rotate through eligible
+work, and an asynchronous provider wait releases its execution slot. Separate
+limits default to four outstanding asynchronous requests globally and two per
+provider/account. Accepted results queue their remaining AI work without
+submitting the audio again. Pausing a batch holds new audio submissions while
+already accepted results can finish enrichment.
+
+Errors stop the affected batch. Uncertain outcomes need
 explicit review before retrying because the provider may already have charged.
 Ordinary single-recording requests also ask for acknowledgment before an uncertain
 retry. Provider callbacks carry an attempt identity to reject stale completions.
@@ -59,15 +66,24 @@ summary remains limited to 512 tokens. Accepted v1 plans and checkpoints retain
 their original prompts, models, request identities and chunk layout.
 
 An accepted asynchronous request with no completion after 24 hours is marked for
-review; it is never resubmitted automatically.
+review; it is never resubmitted automatically. Unknown provider waits retain
+their capacity reservation. An interrupted synchronous call with an unknown
+outcome holds an execution slot for review. Administrators can release that
+capacity after confirming the provider request stopped; this does not retry the
+recording or acknowledge a financial outcome.
 
 ## Operations
 
 Keep `/api/cron/process-ingestion` scheduled every five minutes with the existing
 cron bearer secret. Starts, resumes, and callbacks also wake the dispatcher, while
 cron repairs interrupted reservations and job creation and continues approved work.
-MongoDB stores imports, batches, execution attempts, and the shared dispatch slot;
+MongoDB stores imports, batches, execution attempts, and an atomic capacity coordinator;
 no Redis, extra worker service, or additional dependency is required.
+
+Deploy one worker version at a time. Existing live singleton leases drain before
+pool admission; already submitted asynchronous work is adopted without another
+provider request. Legacy outcomes are never silently acknowledged. Lowering
+processing limits lets existing work finish before more work is admitted.
 
 Bulk imports are initiated through the web manager in this version. Scheduled batch
 starts, provider balance synchronization, and monetary limits are not implemented.

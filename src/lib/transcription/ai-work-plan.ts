@@ -8,6 +8,7 @@ import type { AiStep, AiUsage, IAIService, PlannedAiRequest } from '@/services/a
 import { ProcessingError } from './processing-errors';
 import { embeddingProfile } from '@/lib/search/profile';
 import { chunkTranscript } from '@/lib/search/chunking';
+import { withoutCorrectionSources } from '@/lib/transcript-content';
 import type { EmbeddingProfile, TranscriptPassage } from '@/lib/search/types';
 
 const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
@@ -164,6 +165,7 @@ async function planTransliterationV2(input: AiWorkPlanInput): Promise<Pick<AiWor
 }
 
 export async function buildAiWorkPlan(input: AiWorkPlanInput): Promise<AiWorkPlan> {
+    input = { ...input, segments: withoutCorrectionSources(input.segments) };
     assertTranscriptEnvelope(input.segments, input.envelope, 'summary');
     const version = input.plannerVersion ?? CURRENT_AI_PLANNER_VERSION;
     if (version !== 1 && version !== 2) throw configurationError('The accepted AI planner version is unsupported.');

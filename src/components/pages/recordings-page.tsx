@@ -18,6 +18,7 @@ import { PageHeader } from '@/components/page-header';
 import { buildLoginRedirectHref } from '@/lib/auth-redirect';
 import { useLocalStorage } from '@/hooks/use-local-storage';
 import { useRecordingsFilters } from '@/hooks/use-recordings-filters';
+import { OrganizationFilters } from '@/components/recordings/organization-filters';
 import { useSemanticSearch } from '@/hooks/use-semantic-search';
 import { SemanticResults } from '@/components/recordings/semantic-results';
 import { SearchIndexingControls } from '@/components/recordings/search-indexing-controls';
@@ -41,7 +42,7 @@ export function RecordingsPage() {
 
     const {
         page, limit, search, sortBy, sortOrder,
-        startDate, endDate, contactId,
+        startDate, endDate, contactId, archiveState, isStarred, tags,
         activeViewId, activeSmartCollectionId,
         redirectPath, updateUrl,
         handlePageChange, handleSearchChange, handleSortChange,
@@ -57,6 +58,7 @@ export function RecordingsPage() {
         matches: semanticMatches,
         coverage: semanticCoverage,
         resultLimit: semanticResultLimit,
+        invalidated: semanticInvalidated,
         submittedQuery: semanticSubmittedQuery,
         page: semanticPage,
         hasMore: semanticHasMore,
@@ -69,7 +71,7 @@ export function RecordingsPage() {
         hasRun: hasRunSemanticSearch,
         search: runSemanticSearch,
         clear: clearSemanticSearch,
-    } = useSemanticSearch(limit, { contactId, startDate, endDate });
+    } = useSemanticSearch(limit, { contactId, startDate, endDate, archiveState, isStarred, tags });
 
     const [savedViews, setSavedViews] = useLocalStorage<SavedRecordingsView[]>(SAVED_VIEWS_STORAGE_KEY, EMPTY_SAVED_VIEWS);
     const [isChecklistDismissed, setIsChecklistDismissed] = useLocalStorage<boolean>(CHECKLIST_DISMISSED_STORAGE_KEY, false);
@@ -79,8 +81,8 @@ export function RecordingsPage() {
 
     // -- Data fetching --
     const queryOptions = useMemo(
-        () => ({ page, limit, search, sortBy, sortOrder, startDate, endDate, contactId, includeArchived: false, needsTranscription: activeSmartCollectionId === 'needs-transcription' }),
-        [page, limit, search, sortBy, sortOrder, startDate, endDate, contactId, activeSmartCollectionId]
+        () => ({ page, limit, search, sortBy, sortOrder, startDate, endDate, contactId, archiveState, isStarred, tags, needsTranscription: activeSmartCollectionId === 'needs-transcription' }),
+        [page, limit, search, sortBy, sortOrder, startDate, endDate, contactId, archiveState, isStarred, tags, activeSmartCollectionId]
     );
     const { data: recordings, totalCount, isLoading: isLoadingRecordings, error: recordingsError, refetch } = useRecordings(queryOptions);
     const { data: contacts, isLoading: isLoadingContacts } = useContacts();
@@ -97,6 +99,9 @@ export function RecordingsPage() {
             start: view.startDate || undefined,
             end: view.endDate || undefined,
             contact: view.contactId || undefined,
+            archive: view.archiveState === 'active' ? undefined : view.archiveState,
+            starred: view.isStarred ? 'true' : undefined,
+            tags: view.tags?.join(',') || undefined,
             view: view.id,
             collection: view.needsTranscription ? 'needs-transcription' : undefined,
             page: '1',
@@ -118,11 +123,14 @@ export function RecordingsPage() {
             startDate,
             endDate,
             contactId,
+            archiveState,
+            isStarred,
+            tags,
             needsTranscription: activeSmartCollectionId === 'needs-transcription' || undefined,
         };
         setSavedViews([view, ...savedViews].slice(0, 10));
         updateUrl({ view: view.id });
-    }, [activeSmartCollectionId, contactId, endDate, savedViews, setSavedViews, search, sortBy, sortOrder, startDate, updateUrl]);
+    }, [activeSmartCollectionId, contactId, endDate, savedViews, setSavedViews, search, sortBy, sortOrder, startDate, archiveState, isStarred, tags, updateUrl]);
 
     // -- Misc callbacks --
     const dismissChecklist = useCallback(() => setIsChecklistDismissed(true), [setIsChecklistDismissed]);
@@ -144,6 +152,9 @@ export function RecordingsPage() {
             start: undefined,
             end: undefined,
             contact: undefined,
+            archive: undefined,
+            starred: undefined,
+            tags: undefined,
             view: undefined,
             collection: undefined,
             page: '1',
@@ -220,13 +231,16 @@ export function RecordingsPage() {
             )}
 
             <div className="flex flex-col gap-6">
+                <OrganizationFilters key={tags.join(',')} archiveState={archiveState} isStarred={isStarred} tags={tags} onChange={updates => updateUrl({ ...updates, page: '1', view: undefined, collection: undefined })} />
                 <RecordingsToolbar
+                    archiveState={archiveState} isStarred={isStarred} tags={tags}
                     onApplyMobileFilters={(filters) => {
                         setDensity(filters.density);
                         if (filters.search !== search) clearSemanticSearch();
                         updateUrl({ q: filters.search || undefined, contact: filters.contactId,
                             start: filters.startDate, end: filters.endDate, sortBy: filters.sortBy,
-                            order: filters.sortOrder, view: filters.viewId, collection: filters.collectionId, page: '1' });
+                            order: filters.sortOrder, view: filters.viewId, collection: filters.collectionId,
+                            archive: filters.archiveState === 'active' ? undefined : filters.archiveState, starred: filters.isStarred ? 'true' : undefined, tags: filters.tags?.join(',') || undefined, page: '1' });
                     }}
                     search={search}
                     onSearchChange={handleSearchChange}
@@ -268,6 +282,7 @@ export function RecordingsPage() {
                 />
 
                 {isShowingSemanticResults && <SearchIndexingControls key={user.id} scope={{ contactId, startDate, endDate }} onUpdated={retrySemanticSearch} />}
+                {isShowingSemanticResults && semanticInvalidated && <p role="status" className="text-sm text-muted">Recordings changed. Run AI search again to refresh matches.</p>}
 
                 <section>
                     <div className="min-h-[400px]">

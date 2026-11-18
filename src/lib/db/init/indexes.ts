@@ -5,6 +5,8 @@ import { initializeBillingIndexes, BILLING_INDEX_GROUPS } from '@/lib/stripe/dat
 import { initializationIndexName, type InitializationIndexGroup } from '@/lib/db/index-definitions';
 import { SHARING_INDEX_GROUPS } from '@/lib/recording-share-indexes';
 import { SEARCH_INDEX_GROUPS } from '@/lib/search/passages';
+import { SUPPORT_MESSAGE_INDEX_GROUPS } from '@/lib/support-message-indexes';
+import { PROCESSING_INDEX_GROUPS } from '@/lib/processing-coordinator';
 
 export type CollectionsMap = {
     TEAM_INVITATIONS: string;
@@ -200,7 +202,7 @@ export interface InitializationIndexInspection {
 }
 
 export function initializationIndexGroups(collections: CollectionsMap): InitializationIndexGroup[] {
-    return [...coreIndexTasks(collections), ...INTEGRATION_INDEX_GROUPS, ...BILLING_INDEX_GROUPS, ...SHARING_INDEX_GROUPS, ...SEARCH_INDEX_GROUPS];
+    return [...coreIndexTasks(collections), ...INTEGRATION_INDEX_GROUPS, ...BILLING_INDEX_GROUPS, ...SHARING_INDEX_GROUPS, ...SEARCH_INDEX_GROUPS, ...SUPPORT_MESSAGE_INDEX_GROUPS, ...PROCESSING_INDEX_GROUPS];
 }
 
 function canonical(value: unknown): unknown {
@@ -306,5 +308,5 @@ export async function createCoreIndexes(db: Db, collections: CollectionsMap): Pr
     }
     await initializeIntegrationIndexes(db);
     await initializeBillingIndexes(db);
-    for (const group of [...SHARING_INDEX_GROUPS, ...SEARCH_INDEX_GROUPS]) await db.collection(group.collection).createIndexes(group.indexes);
+    for (const group of [...SHARING_INDEX_GROUPS, ...SEARCH_INDEX_GROUPS, ...SUPPORT_MESSAGE_INDEX_GROUPS, ...PROCESSING_INDEX_GROUPS]) await db.collection(group.collection).createIndexes(group.indexes);
 }

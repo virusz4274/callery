@@ -15,6 +15,7 @@ import { hasBlockingBillingReview } from '@/lib/stripe/financial-review';
 import { effectiveBillingEntitlementSource } from '@/lib/stripe/entitlement-source';
 import { getTranscriptionAllowanceUsed, hasUnlimitedTranscription } from '@/lib/transcription/quota-policy';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
+import { readerTranscript } from '@/lib/transcript-content';
 
 // ============================================================================
 // Recording Converters
@@ -64,14 +65,18 @@ export function toRecordingResponse(recording: Recording, playbackUrl?: string):
         transcriptionStatus: recording.transcriptionStatus,
         processingStatus,
         processingProgress: processingProgress({ ...recording, processingStatus }),
-        fullTranscript: recording.fullTranscript,
+        fullTranscript: readerTranscript(recording.fullTranscript),
+        speakerNames: recording.speakerNames,
+        transcriptEditVersion: recording.transcriptEdit?.version ?? 0,
+        transcriptEditedAt: recording.transcriptEdit?.updatedAt.toISOString(),
+        derivedContentStale: recording.derivedContentStale,
         languageCode: recording.languageCode,
         transcriptionProvider: recording.transcriptionProvider,
         transcriptionModel: recording.transcriptionModel,
         transcriptionCostMultiplier: recording.transcriptionCostMultiplier,
         summary: recording.summary,
         searchIndex: recording.searchIndex,
-        transcriptRevision: recording.searchIndex?.transcriptRevision || (recording.fullTranscript ? transcriptRevision(recording.fullTranscript) : undefined),
+        transcriptRevision: recording.fullTranscript ? transcriptRevision(recording.fullTranscript) : recording.searchIndex?.transcriptRevision,
         tags: recording.tags,
         isStarred: recording.isStarred,
         isArchived: recording.isArchived,

@@ -52,7 +52,7 @@ export function SupportFormCard() {
 
       setSubmitStatus({
         type: 'success',
-        message: 'Message sent. We’ll reply by email.',
+        message: 'Request saved. We’ll reply by email.',
       });
       setSubject('');
       setMessage('');

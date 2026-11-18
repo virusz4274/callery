@@ -1,5 +1,6 @@
 ---
 title: Set up Xiaomi and HyperOS call recording from existing firmware apps
+seoTitle: Xiaomi & HyperOS Call Recording Setup
 description: Check existing Xiaomi dialer packages, restore them only on compatible firmware, and verify original recording files before importing into Callery. Includes AI assistant instructions and rollback.
 manufacturer: Xiaomi / Redmi / POCO
 category: setup

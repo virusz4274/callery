@@ -80,6 +80,8 @@ export async function acceptTranscriptionResult(owner: string, recordingId: stri
         if (envelope) assertTranscriptEnvelope(result.segments, envelope);
         const patch: UpdateRecordingInput = {
             fullTranscript: result.segments, languageCode: result.languageCode,
+            transcriptRefresh: undefined, transcriptEdit: undefined, speakerNames: undefined,
+            derivedContentStale: { summary: false, transliteration: false, embedding: false },
             transcriptionStatus: deferEnrichment ? 'pending' : 'processing', aiWorkPlan: null, aiWorkCheckpoints: {}, summary: '',
             searchIndex: { generation: resultAttempt, transcriptRevision: transcriptRevision(result.segments), profileId: '', state: 'pending', totalPassages: 0, completedPassages: 0 },
             transcriptionEnrichmentPending: true, transcriptionEnrichmentSteps: {}, transcriptionResultAttemptId: resultAttempt,
@@ -124,7 +126,7 @@ export async function completeTranscriptionResult(owner: string, recordingId: st
 export async function continueSavedTranscription(owner: string, recordingId: string, execution?: TranscriptionExecution): Promise<TranscriptionCompletion> {
     const saved = await getRecordingById(recordingId, owner);
     if (!saved?.fullTranscript) throw new Error('The saved transcript is unavailable.');
-    await settleSavedAudioUsage(owner, recordingId, saved.transcriptionProvider || 'gemini', saved.duration,
+    if (!saved.transcriptRefresh) await settleSavedAudioUsage(owner, recordingId, saved.transcriptionProvider || 'gemini', saved.duration,
         saved.transcriptionCostMultiplier || 1, saved.externalTranscriptionId, saved);
     return finishSavedResult(owner, recordingId, saved, execution);
 }

@@ -1,6 +1,7 @@
 import { z } from 'zod';
+import { OrganizationFilterSchema, TagsSchema } from './recording-metadata';
 
-export const GetRecordingsOptionsSchema = z.object({
+export const GetRecordingsOptionsSchema = OrganizationFilterSchema.extend({
     limit: z.number().min(1).max(100).optional().default(100),
     page: z.number().min(1).optional().default(1),
     includeArchived: z.boolean().optional(),
@@ -17,7 +18,7 @@ export const GetRecordingsOptionsSchema = z.object({
 export const UpdateRecordingSchema = z.object({
     isStarred: z.boolean().optional(),
     isArchived: z.boolean().optional(),
-    tags: z.array(z.string()).optional(),
+    tags: TagsSchema.optional(),
     contactName: z.string().optional(),
     contactId: z.string().optional(),
 });

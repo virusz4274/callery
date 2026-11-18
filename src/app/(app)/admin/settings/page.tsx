@@ -7,6 +7,7 @@ import { AdminPageRetry } from '@/components/admin/admin-feedback';
 import { AdminPageShell } from '@/components/admin/admin-page-shell';
 import { TeamSettingsForm } from '@/components/admin/team-settings-form';
 import { TranscriptionFactory } from '@/services/transcription/factory';
+import { ProcessingQueueSettings } from '@/components/admin/processing-queue-settings';
 
 export default async function SettingsPage() {
     const admin = await getCurrentAdmin();
@@ -62,6 +63,7 @@ export default async function SettingsPage() {
             ]}
         >
             <div className="space-y-6">
+                <ProcessingQueueSettings />
                 <TeamSettingsForm initial={settings.team} providers={TranscriptionFactory.getAvailableProviders().map(p => ({ id: p.id, name: p.name }))} />
                 <SettingsForm settings={settings} plans={plans} />
             </div>

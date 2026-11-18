@@ -12,7 +12,8 @@
     "build": "astro build && node scripts/verify-build.mjs",
     "build:production": "node scripts/build-production.mjs",
     "preview": "astro preview",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "test:browser": "playwright test --config playwright.config.ts"
   },
   "dependencies": {
     "@astrojs/markdown-satteri": "0.4.9",

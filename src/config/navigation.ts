@@ -9,7 +9,8 @@ import {
     Sparkles,
     CreditCard,
     Settings,
-    Megaphone
+    Megaphone,
+    Inbox
 } from 'lucide-react';
 import { publicSitePolicy } from '@/lib/public-site-policy';
 
@@ -24,6 +25,7 @@ export const navigationConfig = {
     admin: [
         { href: '/admin', name: 'Dashboard', icon: LayoutDashboard },
         { href: '/admin/users', name: 'Users', icon: Users },
+        ...(publicSitePolicy().managedEnabled ? [{ href: '/admin/support', name: 'Support', icon: Inbox }] : []),
         { href: '/admin/plans', name: 'Plans', icon: CreditCard },
         { href: '/admin/announcements', name: 'Announcements', icon: Megaphone },
         { href: '/admin/settings', name: 'Settings', icon: Settings },

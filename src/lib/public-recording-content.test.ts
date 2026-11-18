@@ -38,3 +38,13 @@ test('projection preserves untimed transcripts and does not copy additional embe
     assert.equal(result.fullTranscript?.[0].start, undefined);
     assert.equal(JSON.stringify(result).includes('PRIVATE_NOTE'), false);
 });
+
+test('public recipients see corrected text without original source text or an obsolete summary', () => {
+    const result = toPublicRecordingContent({ _id: new ObjectId(), mimeType: 'audio/wav', transcriptionStatus: 'completed',
+        summary: 'PRIVATE_OLD_SUMMARY', derivedContentStale: { summary: true, embedding: true }, speakerNames: { A: 'Fictional speaker' },
+        fullTranscript: [{ speakerId: 'A', text: 'Corrected public text.', words: [], source: { text: 'PRIVATE_ORIGINAL', words: [] } }] });
+    assert.equal(result.summary, undefined);
+    assert.equal(result.fullTranscript![0].text, 'Corrected public text.');
+    assert.equal(result.speakerNames!.A, 'Fictional speaker');
+    assert.equal(JSON.stringify(result).includes('PRIVATE_'), false);
+});

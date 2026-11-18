@@ -437,6 +437,8 @@ for the default profile, replacing 3072 with your configured dimension:
     { "type": "filter", "path": "contactId" },
     { "type": "filter", "path": "recordedAt" },
     { "type": "filter", "path": "isArchived" },
+    { "type": "filter", "path": "isStarred" },
+    { "type": "filter", "path": "normalizedTags" },
     { "type": "filter", "path": "published" }
   ]
 }
@@ -470,6 +472,38 @@ Keyword fallback paginates all matching recordings, including matches beyond 200
 Search by meaning ranks a bounded 200-conversation candidate window and labels
 that limit; narrow contact/date filters for a larger library. Readiness checks
 validate dimensions, cosine similarity and every required scope filter.
+
+### Upgrade existing organization filters
+
+For an archive with existing passage vectors, update the vector index definition
+above to include `isStarred` and `normalizedTags`, and wait for it to become
+queryable. Existing passage rows also need their current organization metadata.
+Review a read-only preview against the intended deployment first:
+
+```bash
+pnpm recording:backfill-metadata --limit=1000
+pnpm recording:backfill-metadata
+```
+
+Apply only after reviewing the aggregate counts:
+
+```bash
+pnpm recording:backfill-metadata --apply --batch-size=100
+```
+
+The command is a dry run unless `--apply` is present. It reads the saved
+deployment configuration without overriding environment values and never edits
+environment files. It updates only existing passage metadata for each recording's
+live owner and generation, rechecks concurrent organization changes, and never
+changes original tag spelling, transcript content, vectors, receipts or publication
+state. It makes no AI requests and does not consume processing usage. Repeating
+the command is safe; `failed` or `skippedChanged` counts call for another dry run
+after resolving connectivity or concurrent changes. Output contains counts only.
+Use `--help` for bounded batches, a recording limit or explicit ID-based resume.
+
+Without the updated index, semantic search reports keyword fallback. Without the
+metadata backfill, preexisting vectors can be absent from star/tag filtered
+semantic results. Keyword retrieval and newly indexed recordings remain available.
 
 ### Optional full-text index
 

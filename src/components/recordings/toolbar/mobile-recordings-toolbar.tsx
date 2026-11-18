@@ -67,5 +67,5 @@ export function MobileRecordingsToolbar(props: RecordingsToolbarProps) {
 }
 
 function snapshot(props: RecordingsToolbarProps): MobileRecordingFilters {
-  return { search: props.search, contactId: props.contactId, startDate: props.startDate, endDate: props.endDate, sortBy: props.sortBy, sortOrder: props.sortOrder, density: props.density, viewId: props.activeViewId, collectionId: props.activeSmartCollectionId };
+  return { search: props.search, contactId: props.contactId, startDate: props.startDate, endDate: props.endDate, sortBy: props.sortBy, sortOrder: props.sortOrder, density: props.density, viewId: props.activeViewId, collectionId: props.activeSmartCollectionId, archiveState: props.archiveState, isStarred: props.isStarred, tags: props.tags };
 }

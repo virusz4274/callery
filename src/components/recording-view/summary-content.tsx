@@ -10,8 +10,9 @@ function inline(text: string) {
 }
 
 /** A small safe Markdown subset rendered as React text, never arbitrary HTML. */
-export function SummaryContent({ text }: { text: string }) {
+export function SummaryContent({ text, stale = false }: { text: string; stale?: boolean }) {
     return <div className="space-y-3 break-words leading-relaxed">
+        {stale && <p role="status" className="text-sm text-warning">This summary predates the latest transcript corrections.</p>}
         {text.trim().split(/\n\s*\n/).map((block, index) => {
             const lines = block.split('\n');
             if (lines.every(line => /^\s*[-*+]\s+/.test(line))) {

@@ -1,11 +1,11 @@
 export const VIEWER_HTML_SCRIPT = `
-        let db = { recordings: [], contacts: {} };
+        let db = { recordings: [], contacts: Object.create(null) };
 
         async function handleFolderSelect(event) {
             const files = Array.from(event.target.files);
             console.log('Loaded files:', files.length);
 
-            db = { recordings: [], contacts: {} };
+            db = { recordings: [], contacts: Object.create(null) };
 
             // Process files
             // Logic: Parse path "Contacts/Name/Year/Month/file"
@@ -95,13 +95,18 @@ export const VIEWER_HTML_SCRIPT = `
                 const date = new Date(rec.recordedAt).toLocaleString();
                 const dur = formatDuration(rec.duration);
 
-                el.innerHTML = \`
-                    <div>
-                        <div class="font-medium text-blue-400">\${rec.contactName || rec.phoneNumber}</div>
-                        <div class="text-xs text-gray-500">\${date}</div>
-                    </div>
-                    <div class="text-sm font-mono text-gray-400">\${dur}</div>
-                \`;
+                const info = document.createElement('div');
+                const name = document.createElement('div');
+                name.className = 'font-medium text-blue-400';
+                name.textContent = rec.contactName || rec.phoneNumber || 'Unknown';
+                const recorded = document.createElement('div');
+                recorded.className = 'text-xs text-gray-500';
+                recorded.textContent = date;
+                const duration = document.createElement('div');
+                duration.className = 'text-sm font-mono text-gray-400';
+                duration.textContent = dur;
+                info.append(name, recorded);
+                el.append(info, duration);
                 el.onclick = () => openDetail(rec);
                 list.appendChild(el);
             });
@@ -120,21 +125,39 @@ export const VIEWER_HTML_SCRIPT = `
             const tContainer = document.getElementById('transcriptContainer');
             tContainer.innerHTML = '';
 
-            if (rec.fullTranscript) {
+            if (rec.derivedContentStale?.summary || rec.summary) {
+                const summary = document.createElement('p');
+                summary.className = 'mb-4 text-gray-400';
+                summary.textContent = rec.derivedContentStale?.summary ? 'Summary awaiting refresh after transcript corrections.' : rec.summary;
+                tContainer.appendChild(summary);
+            }
+            if (Array.isArray(rec.fullTranscript) && rec.fullTranscript.length) {
+                const speakers = Array.from(new Set(rec.fullTranscript.map(seg => seg.speakerId).filter(Boolean)));
                 rec.fullTranscript.forEach(seg => {
                     const div = document.createElement('div');
                     div.className = 'mb-2 hover:bg-white/5 p-1 rounded cursor-pointer';
-                    div.innerHTML = \`<span class="text-blue-500 font-bold text-xs select-none">[\${seg.speakerId}]</span> <span class="text-gray-300">\${seg.text}</span>\`;
+                    const label = document.createElement('span');
+                    label.className = 'text-blue-500 font-bold text-xs select-none';
+                    const assigned = rec.speakerNames && Object.prototype.hasOwnProperty.call(rec.speakerNames, seg.speakerId) ? rec.speakerNames[seg.speakerId] : null;
+                    label.textContent = '[' + (typeof assigned === 'string' && assigned ? assigned : seg.speakerId ? 'Speaker ' + (speakers.indexOf(seg.speakerId) + 1) : 'Unknown speaker') + '] ';
+                    const text = document.createElement('span');
+                    text.className = 'text-gray-300';
+                    text.textContent = seg.text;
+                    div.append(label, text);
                     div.onclick = () => {
-                         if (seg.words && seg.words[0]) {
-                             player.currentTime = seg.words[0].start;
-                             player.play();
+                         const start = seg.start ?? seg.words?.[0]?.start;
+                         if (typeof start === 'number' && Number.isFinite(start) && start >= 0) {
+                             player.currentTime = start;
+                             player.play().catch(() => {});
                          }
                     };
                     tContainer.appendChild(div);
                 });
             } else {
-                tContainer.innerHTML = '<div class="text-gray-500 italic">No transcript available</div>';
+                const empty = document.createElement('div');
+                empty.className = 'text-gray-500 italic';
+                empty.textContent = 'No transcript available';
+                tContainer.appendChild(empty);
             }
         }
 

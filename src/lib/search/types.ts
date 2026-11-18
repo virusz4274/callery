@@ -1,5 +1,8 @@
 /** Browser-safe search contracts. Times are present only when supplied by transcription. */
 export interface SemanticSearchInput {
+    archiveState?: import('@/lib/recording-metadata').ArchiveState;
+    isStarred?: boolean;
+    tags?: string[];
     query: string;
     page?: number;
     pageSize?: number;

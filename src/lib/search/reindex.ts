@@ -17,9 +17,11 @@ import type { TranscriptionExecution } from '@/lib/transcription/manual';
 import { ProcessingError, processingFailure } from '@/lib/transcription/processing-errors';
 import { classifyExternalServiceError } from '@/lib/external-service-incident-classification';
 import { chunkTranscript } from './chunking';
+import { readerTranscript } from '@/lib/transcript-content';
 import { embeddingProfile, validateEmbedding } from './profile';
 import { claimPassageAttempt, passageId, preparePassageRows, publishPassageGeneration, removePassageGeneration, savedPassageResponse, savePassageResponse } from './passages';
 import type { EmbeddingProfile, TranscriptPassage } from './types';
+import { assertProcessingLease } from '@/lib/processing-coordinator';
 
 /** Saved with the recording so erasure and retention also erase request content. */
 export interface SearchIndexWork {
@@ -65,7 +67,7 @@ export async function assertSearchIndexingAccess(owner: string, db: Db): Promise
     return funding;
 }
 
-/** Runs only inside the same durable, single-pipeline dispatcher as transcription. */
+/** Runs inside the same durable bounded processing pool as transcription. */
 export async function runSearchIndexJob(owner: string, recordingId: string, execution: TranscriptionExecution,
     profileId: string, expectedRevision?: string, dependencies: { db?: Db; service?: IAIService } = {}): Promise<void | 'continue'> {
     const deadline = Date.now() + 45_000;
@@ -85,12 +87,12 @@ export async function runSearchIndexJob(owner: string, recordingId: string, exec
     const assertOwned = async () => {
         const job = await db.collection<{ _id: string; owner: string; recordingId: string; kind: string; state: string; attemptId: string }>('integration_jobs').findOne({ _id: execution.jobId, owner, recordingId,
             kind: 'search_index', state: 'running', attemptId: execution.attemptId });
-        const slot = await db.collection<{ _id: string; jobId: string; attemptId: string }>('transcription_dispatch').findOne({ _id: 'transcription', jobId: execution.jobId, attemptId: execution.attemptId });
-        if (!job || !slot) throw blocked('This indexing attempt no longer owns the processing queue.');
+        if (!job) throw blocked('This indexing attempt no longer owns the processing queue.');
+        await assertProcessingLease(owner, recordingId, execution, db);
     };
     const save = async (patch: Partial<Recording>) => {
         await assertOwned();
-        const next = await updateEnrichmentCheckpoint(owner, recordingId, recording, patch);
+        const next = await updateEnrichmentCheckpoint(owner, recordingId, recording, patch, execution, false);
         Object.assign(recording, structuredClone(patch), { aiWorkRevision: next });
     };
     await assertOwned();
@@ -103,7 +105,7 @@ export async function runSearchIndexJob(owner: string, recordingId: string, exec
         work = undefined;
     }
     if (!work) {
-        assertTranscriptEnvelope(recording.fullTranscript, defaultTranscriptEnvelope(recording.duration || 60), 'summary');
+        assertTranscriptEnvelope(readerTranscript(recording.fullTranscript)!, defaultTranscriptEnvelope(recording.duration || 60), 'summary');
         const passages = await chunkTranscript(recording.fullTranscript, service.countInputTokens
             ? text => service.countInputTokens!(currentProfile.model, text) : undefined);
         // A profile can be replaced and later selected again. A fresh rebuild
@@ -212,7 +214,7 @@ export async function runSearchIndexJob(owner: string, recordingId: string, exec
         await assertOwned();
         await publishPassageGeneration(owner, recordingId, accepted.id, index.totalPassages);
         if (managed) await closeExecutionPolicy(owner, accepted.id, db);
-        await save({ searchIndex: { ...index, state: 'ready' } });
+        await save({ searchIndex: { ...index, state: 'ready' }, ...(recording.derivedContentStale ? { derivedContentStale: { ...recording.derivedContentStale, embedding: false } } : {}) });
         if (previousGeneration && previousGeneration !== accepted.id) await removePassageGeneration(owner, recordingId, previousGeneration, db);
     } catch (error) {
         await save({ searchIndex: { ...index, state: 'failed' } }).catch(() => undefined);

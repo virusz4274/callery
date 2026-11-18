@@ -48,9 +48,14 @@ test('offline publication preserves content and enforces launch, pricing, and pr
             ASTRO_TELEMETRY_DISABLED: '1', NODE_ENV: 'production', SITE_INDEXABLE: 'true', SITE_LAUNCH_STAGE: 'open',
             SITE_URL: 'https://www.fixture-callery.com', PUBLIC_APP_URL: fixture.sourceAppOrigin,
         };
-        const build = (overrides: Record<string, string> = {}) => execFileSync(process.execPath, [astroCli, 'build'], {
-            cwd: destination, env: { ...environment, ...overrides }, encoding: 'utf8', stdio: 'pipe',
-        });
+        const build = (overrides: Record<string, string> = {}) => {
+            execFileSync(process.execPath, [astroCli, 'build'], {
+                cwd: destination, env: { ...environment, ...overrides }, encoding: 'utf8', stdio: 'pipe',
+            });
+            return execFileSync(process.execPath, [path.join(destination, 'scripts/verify-build.mjs')], {
+                cwd: destination, env: { ...environment, ...overrides }, encoding: 'utf8', stdio: 'pipe',
+            });
+        };
         build();
         const html = await readFile(path.join(destination, 'dist/index.html'), 'utf8');
         assert.match(html, /name="robots" content="index, follow/);
@@ -91,6 +96,8 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         }
         const integrationDocs = await readFile(path.join(destination, 'dist/docs/integration-api.html'), 'utf8');
         assert.ok(integrationDocs.includes('href="/docs/mcp-platforms"'));
+        assert.match(integrationDocs, /<!--email_off-->[\s\S]*file=@call\.wav[\s\S]*<!--\/email_off-->/,
+            'Literal upload examples must be protected from Cloudflare email obfuscation');
         const mcpDocs = await readFile(path.join(destination, 'dist/docs/mcp-platforms.html'), 'utf8');
         assert.ok(mcpDocs.includes('href="https://github.com/virusz4274/callery/blob/main/integrations/README.md"'));
         assert.match(integrationDocs, /<table\b/);
@@ -190,6 +197,22 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         const googleTitle = /^title: (.+)$/m.exec(googleSource)![1];
         assert.equal(googleArticle.headline, googleTitle, 'Structured data must use the corrected limitation title');
         assert.match(googleArticle.headline, /not supported|limitation/i);
+        assert.match(google, /<title>Google Phone Recordings: Archive Limitations \| Callery<\/title>/);
+        for (const property of ['og:title', 'twitter:title']) {
+            assert.ok(google.includes(`${property}" content="Google Phone Recordings: Archive Limitations | Callery"`));
+        }
+        const googleHeading = /<h1\b[^>]*>([\s\S]*?)<\/h1>/.exec(google)![1]
+            .replace(/<[^>]*>/g, '')
+            .replace(/&#(?:x([\da-f]+)|(\d+));/gi, (_, hexadecimal: string | undefined, decimal: string | undefined) =>
+                String.fromCodePoint(parseInt(hexadecimal ?? decimal!, hexadecimal ? 16 : 10)))
+            .replaceAll('&apos;', "'").replaceAll('&quot;', '"').replaceAll('&amp;', '&');
+        assert.equal(googleHeading, googleTitle, 'The visible guide title keeps its full explanation');
+        const contents = /<details\b[^>]*class="guide-toc"[^>]*>[\s\S]*?<\/details>/.exec(xiaomi)?.[0];
+        assert.ok(contents, 'The long Xiaomi guide needs a contents navigation');
+        assert.match(contents, /aria-label="On this page"/);
+        for (const [, fragment] of contents.matchAll(/href="#([^"]+)"/g)) {
+            assert.ok(xiaomi.includes(`id="${fragment}"`), `Contents target must exist: ${fragment}`);
+        }
         await assert.rejects(readFile(path.join(destination, 'dist/guides/unpublished-vivo-guide.html')));
         const pricing = await readFile(path.join(destination, 'dist/pricing.html'), 'utf8');
         assert.ok(pricing.includes('rel="canonical" href="https://www.fixture-callery.com/pricing"'));

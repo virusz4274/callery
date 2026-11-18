@@ -99,3 +99,38 @@ When adding device instructions, use primary manufacturer/dialer documentation a
 Review the selected screenshot assets on desktop and mobile, preserve their fictional-data captions, and do not publish private captures. Validate both launch stages: coming-soon has no active managed app links or saved price offers; open requires matching published pricing for indexing. Verify the live sitemap, robots headers/meta tags, canonical URLs, and structured data after Pages publication. No language, provider-training, storage-encryption, or mobile auto-sync promise should be added without evidence.
 
 The legal pages retain their existing wording and October 26, 2023 update date. Review that content deliberately before a managed commercial launch; a framework migration must not fabricate a new legal revision date or release history.
+
+## Search Console and search monitoring
+
+Create a **Domain** property for `getcallery.com` in [Google Search Console](https://search.google.com/search-console/welcome). Use the Google account that should own the property. Copy the exact Google-issued verification TXT record into Cloudflare DNS at the domain apex, preserve existing TXT records, then complete verification in Search Console. Keep the record after verification. Do not put account credentials or access tokens in this repository.
+
+Submit `https://getcallery.com/sitemap-index.xml` in **Sitemaps**. Use **URL inspection** on the homepage, `/search-call-recordings`, and a published device guide. Confirm that the live URL is accessible, indexing is allowed, and Google's selected canonical agrees with the apex URL when that data is available. Request indexing for those representative pages after publication. A sitemap submission or successful live inspection is not confirmation that every page has been indexed.
+
+Review the indexing report after Google processes the site. Investigate failed fetches, unexpected exclusions, and canonical mismatches. Review search performance by query, page, country, and device after data appears; use those results to refine existing personal Android recording, backup/import, and search content. Cloudflare Web Analytics is already enabled on the public production site, but it does not replace Search Console's indexing/query reports. See [Google's Search Console setup guidance](https://developers.google.com/search/docs/monitor-debug/search-console-start).
+
+Pages deployment access does not grant DNS or redirect-list permissions. These account tasks require an owner session with the appropriate existing access, plus access to the intended Google account for verification; code deployment alone does not complete them.
+
+## Canonical hostname redirects
+
+Keep `https://getcallery.com` canonical. Configure permanent redirects for `www.getcallery.com` and the exact production hostname `callery-website.pages.dev`, retaining the incoming path and query string. Keep branch/deployment preview hostnames separate so their non-indexable builds remain available for review.
+
+For `www`, first create a proxied DNS record in the existing zone, following [Cloudflare's www-to-apex procedure](https://developers.cloudflare.com/pages/how-to/www-redirect/). Verify certificate coverage before considering HTTPS complete. Use a Bulk Redirect entry from `www.getcallery.com/` to `https://getcallery.com/` with status **301**, **Preserve query string**, **Subpath matching**, and **Preserve path suffix** enabled. Do not enable inclusion of subdomains.
+
+Add an equivalent account-level Bulk Redirect entry for `callery-website.pages.dev/`, again without including subdomains, and enable the associated redirect list/rule. Preserve unrelated existing lists and rules. See [Cloudflare's Pages hostname redirect documentation](https://developers.cloudflare.com/pages/how-to/redirect-to-custom-domain/). Pages `_redirects` does not support domain-level source matching; do not add a catch-all path redirect that would loop on the canonical hostname.
+
+Verify a nested URL with a query string, for example `/guides/find-and-export-samsung-call-recordings?source=redirect-check`, through both aliases. Expect a permanent redirect to the same path/query on the apex and a successful destination response. Check the apex homepage for loops and an unknown path for a real 404. DNS and redirect configuration requires permissions beyond the currently available Pages deployment access.
+
+## Editorial publication and managed-launch review
+
+The website renders the curated root `docs/` files at build time. Before deploying from a shared working tree, review changes to those published sources as well as `website/`. In-progress application documentation is not automatically part of a website release. Use a clean source snapshot with reviewed website changes and the intended documentation revision for publication; do not reset or overwrite another chat's files to produce it.
+
+Keep device guidance grounded in the actual model, region, dialer, accessible files, and supported filename formats. Strengthen the existing organizer, Samsung import/backup, and recording-search pages before adding further landing pages. Add new device articles only when their evidence is ready. Do not publish inferred compatibility, fabricated testimonials, or unsupported feature promises.
+
+Before opening managed signup, obtain and review these facts with the owner:
+
+- Public operator identity and a working private contact route for support and privacy inquiries. Verify mailbox ownership/delivery before linking it.
+- The distinct scope of the marketing website, managed application, and independently operated self-hosted instances.
+- The actual data collected, configured processing providers, purposes, storage/retention periods, and deletion/export process.
+- The applicable user-request process and accurate commercial terms for the deployed service.
+
+Use those facts for a deliberate policy revision and visible attribution. Preserve the existing legal date until the wording is actually reviewed and changed. This checklist does not assert that the current policies have completed legal review, and the SEO changes do not open the managed launch stage.

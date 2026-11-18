@@ -1,6 +1,12 @@
 import { getRecordingCallerLabel } from '@/lib/recording-label';
 import { recordingPreview } from '@/lib/recording-summary';
-import { memo } from 'react';
+import { memo, useState } from 'react';
+import { useSWRConfig } from 'swr';
+import { useUser } from '@/lib/auth/client';
+import { useUserProfile } from '@/hooks/use-user-profile';
+import { updateRecordingAction } from '@/app/actions/recordings';
+import { useToast } from '@/components/toast-provider';
+import { invalidateSemanticResult } from '@/lib/search/cache';
 import { Recording, Contact } from '@/lib/types';
 import { Button, Dropdown, Checkbox } from '@heroui/react';
 import { MoreHorizontal, Play } from 'lucide-react';
@@ -46,6 +52,23 @@ export const RecordingsTableMobile = memo(function RecordingsTableMobile({
 }: RecordingsTableMobileProps) {
     const canDelete = useCanDeleteRecording();
     const team = useTeamPolicy();
+    const { user } = useUser();
+    const { userProfile } = useUserProfile(user);
+    const { mutate } = useSWRConfig();
+    const { toast } = useToast();
+    const [pending, setPending] = useState<string | null>(null);
+    const canOrganize = (rec: Recording) => Boolean(user && (rec.authSubject === user.id || (team?.enabled && userProfile?.role === 'admin')));
+    const organize = async (rec: Recording, patch: { isStarred?: boolean; isArchived?: boolean }) => {
+        if (!user || pending || !canOrganize(rec)) return;
+        setPending(rec.id);
+        try {
+            const result = await updateRecordingAction(rec.id, patch, user.id);
+            if (!result.success) throw new Error(result.error);
+            await mutate(key => Array.isArray(key) && key[1] === user.id && key[0] === 'semantic-search', invalidateSemanticResult, { revalidate: false });
+            try { await mutate(key => Array.isArray(key) && key[1] === user.id && ['recordings', 'recording-details'].includes(String(key[0]))); } catch { /* The accepted update remains valid if a list refresh fails. */ }
+        } catch { toast({ title: 'Recording not updated', description: 'Try again or reopen the recording.', status: 'danger' }); }
+        finally { setPending(null); }
+    };
     const { isSelected, toggleSelect } = selection;
 
 
@@ -87,6 +110,9 @@ export const RecordingsTableMobile = memo(function RecordingsTableMobile({
                         <Button isIconOnly variant="ghost" className="size-11 shrink-0" aria-label={`Actions for ${title}`}><MoreHorizontal className="size-5" /></Button>
                         <Dropdown.Popover isNonModal><Dropdown.Menu aria-label="Recording actions">
                             <Dropdown.Item id="open" onPress={() => onOpenDialog(rec)}>Open recording</Dropdown.Item>
+                            {canOrganize(rec) && <Dropdown.Item id="star" isDisabled={Boolean(pending)} onPress={() => void organize(rec, { isStarred: !rec.isStarred })}>{rec.isStarred ? 'Unstar' : 'Star'}</Dropdown.Item>}
+                            {canOrganize(rec) && <Dropdown.Item id="archive" isDisabled={Boolean(pending)} onPress={() => void organize(rec, { isArchived: !rec.isArchived })}>{rec.isArchived ? 'Unarchive' : 'Archive'}</Dropdown.Item>}
+                            {canOrganize(rec) && <Dropdown.Item id="tags" onPress={() => onOpenDialog(rec)}>Tags and organization</Dropdown.Item>}
                             <Dropdown.Item id="select" onPress={() => { toggleSelectionMode(); toggleSelect(rec.id); }}>Select</Dropdown.Item>
                             {(rec.transcriptionStatus === 'failed' || rec.transcriptionStatus === 'pending') && onRetryTranscription && (!team || team.transcriptionMode !== 'off') && <Dropdown.Item id="retry" onPress={() => onRetryTranscription(rec)}>{enrichmentNeedsResume(rec.processingStatus) ? 'Resume enrichment' : 'Retry transcription'}</Dropdown.Item>}
                             {canDelete && <Dropdown.Item id="delete" className="text-danger" onPress={() => onDeleteRequest([rec])}>Delete</Dropdown.Item>}

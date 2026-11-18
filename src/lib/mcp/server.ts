@@ -7,9 +7,11 @@ import { readAccessibleTranscript, RecordingSearchSchema, searchAccessibleRecord
 import { uploadAppUrl } from '@/lib/integrations/recording-links';
 import { recordingJobStatus, requestTranscription } from '@/lib/integrations/jobs';
 import { integrationOAuthChallenge } from '@/lib/integrations/oauth';
+import { OrganizationFilterSchema } from '@/lib/recording-metadata';
+import { currentSummary } from '@/lib/transcript-content';
 
 const id = z.string().regex(/^[a-f\d]{24}$/i);
-const ListSchema = z.object({ page: z.number().int().min(1).max(100_000).default(1), limit: z.number().int().min(1).max(100).default(20),
+const ListSchema = OrganizationFilterSchema.extend({ page: z.number().int().min(1).max(100_000).default(1), limit: z.number().int().min(1).max(100).default(20),
     search: z.string().max(200).optional(), source: z.string().max(100).optional(), externalId: z.string().max(255).optional(),
     startDate: z.iso.date().optional(), endDate: z.iso.date().optional(), includeArchived: z.boolean().default(false) }).strict();
 const TranscriptionSchema = z.object({ recordingId: id, provider: TranscribeSchema.shape.provider, model: TranscribeSchema.shape.model }).strict();
@@ -41,12 +43,16 @@ export async function invokeCalleryTool(actor: ApiActor, name: string, raw: unkn
     switch (name) {
         case 'search_recordings': return searchAccessibleRecordings(personal, input.data);
         case 'list_recordings': {
-            const params = new URLSearchParams(Object.entries(args).map(([key, value]) => [key, String(value)]));
+            const params = new URLSearchParams();
+            for (const [key, value] of Object.entries(args)) {
+                if (Array.isArray(value)) for (const item of value) params.append(key, String(item));
+                else if (value !== undefined) params.set(key, String(value));
+            }
             return listRecordings(personal, params);
         }
         case 'get_recording': {
             const recording = await apiRecording(personal, String(args.recordingId), 'read');
-            return { ...recordingResponse(recording), summary: recording.summary ?? null,
+            return { ...recordingResponse(recording), summary: currentSummary(recording) ?? null,
                 processing: await recordingJobStatus(personal.token.owner, recording._id.toString()) };
         }
         case 'get_transcript': {

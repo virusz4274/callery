@@ -18,6 +18,24 @@ access product APIs through existing cookies, bearer sessions or limited sync to
 - `/admin/settings`: shared platform settings
 - `/admin/audit`: admin action log
 - `/admin/recordings`: company-wide recording retrieval and employee exports when company mode is enabled
+- `/admin/support`: saved managed support requests, delivery status and explicit delivery retries
+
+## Support requests
+
+On the managed service, **Admin → Support** lists saved requests even when email
+is disabled or delivery fails. Open a request to read its message and review the
+recipient, attempts and delivery status. **Queue email delivery** creates a new
+delivery using the current support recipient, sender and provider. Active and
+already-sent deliveries cannot be queued again. Retries are recorded in the
+administration log without copying the support message into it.
+
+Older pending, sending, failed and skipped requests are never emailed
+automatically by an upgrade. Queue them explicitly after reviewing the request.
+For unconfirmed delivery, acknowledge that retrying can send a duplicate. SMTP
+cannot determine whether an email was accepted when the connection fails after
+submission; these cases remain **Needs review** instead of blindly resending.
+Newly queued delivery uses bounded automatic retries as described in
+[scheduled jobs](cron-jobs.md).
 
 ## Dashboard
 
@@ -50,6 +68,13 @@ Outside company mode, admins can use `/admin/users` to:
 
 Soft deletion preserves restore state in the user document and defers final cleanup to the retention flow.
 The restore window defaults to `30 days` and is controlled by `SOFT_DELETE_RESTORE_DAYS`.
+Disabling or soft-deleting an account permanently revokes its existing sessions,
+API tokens, connected applications, mobile upload credentials, and public share
+links. Restoration keeps the archive and login identity, but requires a fresh
+sign-in and newly created integration credentials or share links. If credential
+cleanup fails, the account stays disabled until a retry succeeds.
+In every deployment, the last active administrator cannot be disabled,
+soft-deleted, or demoted. Configured bootstrap emails do not bypass this guard.
 
 In company mode, the page provides invitations, role changes, **Remove access**,
 and **Restore access**. Removal preserves company recordings and usage instead

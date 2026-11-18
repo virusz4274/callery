@@ -1,5 +1,6 @@
 ---
 title: OnePlus, OPPO, and realme call recording — choose the right dialer
+seoTitle: OnePlus, OPPO & realme Call Recording Setup
 description: Check your exact model, region, and software build before choosing a built-in OEM dialer, official ODialer, or a reported activation method. Then verify the original recording files.
 manufacturer: OnePlus / OPPO / realme
 category: setup

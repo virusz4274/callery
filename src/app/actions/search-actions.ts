@@ -7,8 +7,11 @@ import { getAuthSubjectFromSession } from '@/lib/auth-utils';
 import type { RecordingResponse } from '@/lib/db/types';
 import { toRecordingResponse } from '@/lib/db/converters';
 import type { SearchCoverage, SemanticSearchInput, SemanticSearchMatch } from '@/lib/search/types';
+import { OrganizationFilterSchema } from '@/lib/recording-metadata';
 
 export interface SearchResponse {
+    /** Local cache marker after source changes; rerunning search is an explicit action. */
+    invalidated?: boolean;
     success: boolean;
     results: RecordingResponse[];
     matches?: Record<string, SemanticSearchMatch[]>;
@@ -20,7 +23,7 @@ export interface SearchResponse {
     fallbackReason?: SemanticFallbackReason;
     error?: string;
 }
-const SearchInput = z.object({ query: z.string().trim().min(1).max(2000), page: z.number().int().min(1).max(100_000).default(1),
+const SearchInput = OrganizationFilterSchema.extend({ query: z.string().trim().min(1).max(2000), page: z.number().int().min(1).max(100_000).default(1),
     pageSize: z.number().int().min(1).max(50).default(10), contactId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
     startDate: z.iso.date().optional(), endDate: z.iso.date().optional() }).strict();
 

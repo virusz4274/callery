@@ -74,7 +74,7 @@ async function deleteUserDataUnlocked(subject: string, dependencies: CleanupDepe
     const now = new Date();
     const disabled = await db.collection<User>(Collections.USERS).updateOne({ authSubject: subject }, { $set: {
         disabled: true,
-        accessRevokedAt: now,
+        accessRevokedAt: new Date(Math.max(now.getTime(), user.accessRevokedAt?.getTime() ?? 0)),
         softDelete: { isDeleted: true, deletedAt: user.softDelete?.deletedAt || now, restoreUntil: now, previousDisabled: !!user.disabled },
         updatedAt: now,
     } });

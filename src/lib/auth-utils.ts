@@ -4,11 +4,13 @@ import { getSessionUser } from './auth/server';
 import { verifyMobileSyncSessionToken } from './mobile-sync-session-token';
 import { findUserByAuthSubject } from './db/users';
 import type { SessionUser } from './auth/types';
+import { credentialSurvivesRevocation } from './account-access';
 
 async function activeIdentity(identity: SessionUser | null): Promise<SessionUser | null> {
     if (!identity) return null;
     const profile = await findUserByAuthSubject(identity.subject);
-    return profile?.disabled || profile?.softDelete?.isDeleted || profile?.teamInvitationPending ? null : identity;
+    return profile?.disabled || profile?.softDelete?.isDeleted || profile?.teamInvitationPending
+        || !credentialSurvivesRevocation(identity.sessionCreatedAt, profile?.accessRevokedAt) ? null : identity;
 }
 
 export async function getRequestIdentity(request: NextRequest): Promise<SessionUser | null> {

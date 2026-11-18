@@ -75,3 +75,15 @@ test('late response preserves a durable handoff through audio-settlement interru
     assert.equal(accepted.recording.transcriptionReceipt?.id,'audio-1');assert.deepEqual(accepted.recording.transcriptionReceipt?.acceptedAt,acceptedAt);
     assert.equal(f.settlements.size,1);assert.equal(f.enrichmentCalls,0);assert.deepEqual(f.recording.transcriptionCompletionPending,execution);
 });
+
+test('a newly accepted ASR result clears previous corrections and aliases only when its source is durably saved', async () => {
+    const f = setup(), id = f.recording._id!.toHexString();
+    f.recording.fullTranscript = [{ speakerId: 'A', text: 'Corrected old source.', words: [], source: { text: 'Original old source.', words: [] } }];
+    f.recording.transcriptEdit = { version: 3, updatedAt: new Date(), updatedBy: 'owner' };
+    f.recording.speakerNames = { A: 'Old alias' };
+    f.recording.transcriptRefresh = { id: 'old-correction', transcriptRevision: 'old-revision', steps: { summary: true } };
+    await acceptTranscriptionResult('owner', id, result('soniox'), execution, true);
+    assert.equal(f.recording.transcriptEdit, undefined); assert.equal(f.recording.speakerNames, undefined); assert.equal(f.recording.transcriptRefresh, undefined);
+    assert.equal(f.recording.fullTranscript?.[0].text, 'Owned fictional source'); assert.equal(f.recording.fullTranscript?.[0].source, undefined);
+    assert.ok(f.events.indexOf('save') < f.events.indexOf('audio'));
+});

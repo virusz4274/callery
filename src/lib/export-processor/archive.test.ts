@@ -12,6 +12,9 @@ import { S3Client } from '@aws-sdk/client-s3';
 import { getExportStorageClient } from './storage-client';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { resolvePackageChain } from '../../../scripts/dependency-resolution.mjs';
 
 type State = {
     directories: string[]; uploads: ReadStream[]; uploaded: Buffer[]; abandoned: number; completed: number; deleted: number;
@@ -165,4 +168,29 @@ test('a complete archive reads fixture audio and streams its ZIP through the act
         state.client.destroy(); server.closeAllConnections();
         await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     }
+});
+
+test('ZIP JSON and transcript files expose corrected text and assigned speakers without provider originals or stale summaries', async () => {
+    const state = fixture();
+    const rec = recording();
+    rec.summary = 'Private obsolete summary'; rec.derivedContentStale = { summary: true, embedding: true };
+    rec.speakerNames = { s: 'Synthetic manager' };
+    rec.fullTranscript = [{ speakerId: 's', text: 'Corrected delivery date', start: 12, words: [], source: { text: 'Private original provider text', words: [] } }];
+    rec.transcriptEdit = { version: 1, updatedAt: new Date(), updatedBy: 'private-editor-id' };
+    rec.processingLease = { token: 'private-lease-token', kind: 'edit', until: new Date() };
+    await ensurePartUploaded('synthetic-subject', new ObjectId().toString(), 1, [rec]);
+    const directory = resolvePackageChain(['vinext', '@vercel/og', 'satori', 'fflate']);
+    const { unzipSync } = createRequire(path.join(directory, 'package.json'))('fflate') as { unzipSync(input: Buffer): Record<string, Uint8Array> };
+    const files = unzipSync(state.uploaded[0]);
+    const json = Buffer.from(Object.entries(files).find(([name]) => name.endsWith('.json'))![1]).toString();
+    const metadata = JSON.parse(json);
+    const text = Buffer.from(Object.entries(files).find(([name]) => name.startsWith('Contacts/') && name.endsWith('.txt'))![1]).toString();
+    assert.equal(metadata.fullTranscript[0].text, 'Corrected delivery date');
+    assert.deepEqual(metadata.speakerNames, { s: 'Synthetic manager' });
+    assert.equal(metadata.derivedContentStale.summary, true);
+    assert.match(text, /Synthetic manager\nCorrected delivery date/);
+    for (const secret of ['Private original provider text', 'Private obsolete summary', 'private-editor-id', 'private-lease-token', 'private-storage-key']) {
+        assert.equal(json.includes(secret), false, secret); assert.equal(text.includes(secret), false, secret);
+    }
+    await assertCleaned(state);
 });

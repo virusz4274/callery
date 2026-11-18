@@ -11,6 +11,7 @@ import { PlansList } from '../../src/components/admin/plans-list';
 import { AnnouncementsList } from '../../src/components/admin/announcements-list';
 import { SettingsForm } from '../../src/components/admin/settings-form';
 import { AuditLogsTable } from '../../src/components/admin/audit-logs-table';
+import { SupportInbox } from '../../src/components/admin/support-inbox';
 import { AdminPageRetry } from '../../src/components/admin/admin-feedback';
 import { usePathname, useSearchParams } from './admin-router';
 import { adminAnnouncements, adminPlans, adminProfile, adminUsers } from './admin-data';
@@ -60,6 +61,11 @@ function AdminFixture() {
     }
     else if (pathname === '/admin/plans') content = <AdminPageShell eyebrow="" title="Pricing plans"><PlansList initialPlans={empty ? [] : adminPlans} /></AdminPageShell>;
     else if (pathname === '/admin/announcements') content = <AdminPageShell eyebrow="" title="Announcements"><AnnouncementsList announcements={empty ? [] : adminAnnouncements} /></AdminPageShell>;
+    else if (pathname === '/admin/support') content = <AdminPageShell eyebrow="" title="Support requests"><SupportInbox status={params.get('status') || 'all'} data={params.has('fail') ? null : { messages: empty ? [] : [{
+        id: '000000000000000000000002', name: 'Synthetic Support User', email: 'user@example.test', subject: 'Synthetic delivery question',
+        createdAt: '2030-01-01T00:00:00Z', status: 'needs_review', label: 'Needs review', attempts: 1, nextAttemptAt: null,
+        generation: null, recipient: 'inbox@example.test', reason: 'The previous email may have been delivered.', canRetry: true, duplicateWarning: true,
+    }], total: empty ? 0 : 1, page, totalPages: empty ? 0 : 1 }} /></AdminPageShell>;
     else if (pathname === '/admin/settings') {
         const managed = params.has('managed');
         const plans = managed ? adminPlans.map((plan, index) => index === 0 ? { ...plan, key: 'free-trial', name: 'Free Trial', isActive: true } : plan) : adminPlans;

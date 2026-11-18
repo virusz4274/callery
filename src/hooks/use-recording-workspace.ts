@@ -9,6 +9,7 @@ import { useUser } from '@/lib/auth/client';
 import { closeRecordingWorkspace, initializeRecordingWorkspaceNavigation, openRecordingWorkspace, readTranscriptTarget } from '@/lib/recording-workspace-navigation';
 import type { TranscriptTarget } from '@/lib/transcript-navigation';
 import { recordingNeedsRefresh } from '@/lib/recording-refresh';
+import { scheduleWorkspaceReturnFocus } from '@/lib/workspace-return-focus';
 
 export function useRecordingWorkspace(recordings: Recording[] = [], enabled = true) {
   const params = useSearchParams();
@@ -41,23 +42,19 @@ export function useRecordingWorkspace(recordings: Recording[] = [], enabled = tr
       return;
     }
     if (!wasOpen) return;
-    // Wait for the dialog's focus scope and body scroll lock to be removed.
-    let nextFrame = 0;
-    const frame = requestAnimationFrame(() => {
-      nextFrame = requestAnimationFrame(() => {
-        setAutoPlayId(null);
-        const saved = origin.current;
-        if (saved) {
-          if (saved.element?.isConnected) saved.element.focus({ preventScroll: true });
-          window.scrollTo({ top: saved.top, left: saved.left, behavior: 'instant' });
-        }
-        if (scrollRestoration.current) {
-          window.history.scrollRestoration = scrollRestoration.current;
-          scrollRestoration.current = null;
-        }
-      });
+    const saved = origin.current;
+    const restoreScrollMode = () => {
+      if (scrollRestoration.current) {
+        window.history.scrollRestoration = scrollRestoration.current;
+        scrollRestoration.current = null;
+      }
+    };
+    const cancel = scheduleWorkspaceReturnFocus(saved?.element || null, () => {
+      setAutoPlayId(null);
+      if (saved) window.scrollTo({ top: saved.top, left: saved.left, behavior: 'instant' });
+      restoreScrollMode();
     });
-    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(nextFrame); };
+    return () => { cancel(); restoreScrollMode(); };
   }, [id, enabled]);
 
   useEffect(() => () => {

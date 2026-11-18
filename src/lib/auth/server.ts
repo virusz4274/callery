@@ -153,6 +153,7 @@ export async function getSessionUser(headers: Headers): Promise<SessionUser | nu
     if (!session?.user) return null;
     return {
         subject: session.user.id,
+        sessionCreatedAt: session.session.createdAt,
         email: session.user.email,
         name: session.user.name ?? null,
         image: session.user.image ?? null,

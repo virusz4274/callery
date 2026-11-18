@@ -7,6 +7,16 @@ import { ProcessingError } from './processing-errors';
 
 const service: IAIService = { countInputTokens: async (_model, text) => Math.ceil(Buffer.byteLength(text) / 4), generateSummary: async () => '', generateTransliteration: async s => s, generateEmbedding: async () => [] };
 
+test('correction sources stay private and do not consume the active transcript envelope or change accepted word hashes', async () => {
+    const segments = [{ speakerId: 'A', text: 'Corrected text.', words: [{ confidence: 0.9, speakerId: 'A', text: 'Corrected', end: 2, start: 1 }],
+        source: { text: 'PRIVATE_ORIGINAL_'.repeat(1000), words: [] } }];
+    const plan = await buildAiWorkPlan({ segments, language: 'en', parentReceiptId: 'corrected-operation', fundingSource: 'internal', aiModels: processingModels(), service, managed: false,
+        envelope: { ...defaultTranscriptEnvelope(60), maxResponseBytes: 500 } });
+    assert.equal(plan.transcriptRevision, transcriptRevision(segments));
+    assert.equal(JSON.stringify(plan).includes('PRIVATE_ORIGINAL_'), false);
+    assert.equal(segments[0].source.text.length, 17_000);
+});
+
 test('paid preflight requires execution limits and credentials without cost policy or attestations', () => {
     const result = buildPreflightExecutionLimits({ fundingSource: 'customer', provider: 'gemini', model: 'test', durationSeconds: 15, fileSize: 1234 });
     assert.deepEqual(result.transcriptEnvelope, defaultTranscriptEnvelope(15));

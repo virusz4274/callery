@@ -17,6 +17,7 @@ function values(row: unknown, path: string[]): unknown[] {
 }
 function matches(row: unknown, filter: Row): boolean {
     return Object.entries(filter).every(([path, expected]) => {
+        if (path === '$and') return (expected as Row[]).every(part => matches(row, part));
         if (path === '$or') return (expected as Row[]).some(part => matches(row, part));
         return values(row, path.split('.')).some(actual => {
             if (expected instanceof ObjectId) return String(actual) === expected.toString();
@@ -157,4 +158,38 @@ test('keyword fallback pages beyond 200 matching recordings with exact scoped co
 
 test('rank fusion deduplicates recordings and rewards agreement without treating cosine scores as percentages', () => {
     assert.deepEqual(fuseRecordingRanks(['exact', 'both'], ['semantic', 'both', 'both']).map(row => row.id), ['both', 'exact', 'semantic']);
+});
+
+test('archive, star and every literal tag constrain keyword and vector results using the live recording', async () => {
+    const state = setup();
+    const selected = recording('owner', { isArchived: true, isStarred: true, tags: ['Work', 'Friday'] });
+    state.recordings.push(selected, recording('owner', { isArchived: true, isStarred: true, tags: ['Work'] }),
+        recording('owner', { isArchived: true, isStarred: false, tags: ['Work', 'Friday'] }),
+        recording('owner', { isArchived: false, isStarred: true, tags: ['Work', 'Friday'] }),
+        recording('another-owner', { isArchived: true, isStarred: true, tags: ['Work', 'Friday'] }));
+    state.passages.push(...state.recordings.map(passage));
+    const scope = { query: 'shipment', archiveState: 'archived' as const, isStarred: true, tags: ['work', 'FRIDAY'] };
+    const ranked = await retrieveRecordings('owner', scope);
+    assert.equal(ranked.mode, 'vector');
+    assert.deepEqual(ranked.results.map(row => row._id.toString()), [selected._id.toString()]);
+    const stage = state.pipeline![0].$vectorSearch as { filter: Record<string, unknown> };
+    assert.equal(stage.filter.isArchived, true); assert.equal(stage.filter.isStarred, true);
+    assert.deepEqual(stage.filter.$and, [{ normalizedTags: 'work' }, { normalizedTags: 'friday' }]);
+    state.ready = false;
+    const keyword = await retrieveRecordings('owner', scope);
+    assert.deepEqual(keyword.results.map(row => row._id.toString()), [selected._id.toString()]);
+    assert.equal(keyword.totalCount, 1);
+});
+
+test('stale summaries and old vector generations cannot resurrect text removed by corrections', async () => {
+    const state = setup();
+    const corrected = recording('owner', { summary: 'obsoleteword', derivedContentStale: { summary: true },
+        fullTranscript: [{ speakerId: 'A', text: 'The corrected replacement.', start: 1, end: 5, words: [] }],
+        searchIndex: { generation: 'corrected', transcriptRevision: 'new', profileId: '', state: 'pending', totalPassages: 0, completedPassages: 0 } });
+    state.recordings.push(corrected);
+    state.passages.push({ ...passage(corrected), generation: 'old', transcriptRevision: 'old' });
+    const result = await retrieveRecordings('owner', { query: 'obsoleteword' });
+    assert.deepEqual(result.results, []);
+    state.ready = false;
+    assert.deepEqual((await retrieveRecordings('owner', { query: 'replacement' })).results.map(row => row._id.toString()), [corrected._id.toString()]);
 });

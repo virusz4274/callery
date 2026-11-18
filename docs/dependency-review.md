@@ -1,6 +1,6 @@
 # Dependency review
 
-The dependency baseline was updated on 2026-10-18. The 2026-11-01 cleanup removes obsolete local patches and unused overrides without upgrading the locked packages.
+The dependency baseline was updated on 2026-10-18. The 2026-11-17 security update resolves the current application and development-tool advisories without changing the host toolchain.
 
 Node 24.22.0 LTS is the Docker/development baseline and pnpm 12.14.0 is pinned. Direct dependencies were checked against the registry's stable releases during the October 18 update. The host already had both tools installed; project commands used the user's fnm Node 24 executable. The global fnm default was not changed. Run `fnm use` in this checkout to select `.nvmrc` in an existing terminal.
 
@@ -25,6 +25,27 @@ The October 18 update refreshed 33 direct packages and the Cloudflare Vite beta 
 
 ## Security fixes
 
+The 2026-11-17 update raises the declared Next.js/eslint-config-next floor to
+16.4.5 (locked at 16.4.6), Nodemailer to 10.1.4 (locked at 10.6.0), and the
+coordinated Serwist packages to 9.5.14. Serwist now selects patched Zod 4.6.7.
+Narrow vulnerable-version overrides select qs 6.16.1, glob 14.0.2, minimatch
+11.0.1, Zod 4.6.7 for the Cloudflare configuration package, and Undici 7.30.1
+for Miniflare. The glob/minimatch overrides cross their consumers' declared
+major ranges; dedicated tests exercise actual Serwist/Sentry glob resolution,
+Archiver filesystem traversal, Unicode ZIP paths and exclusions. Additional
+checks cover Google query serialization, SMTP message construction without
+sending mail, and the Miniflare-resolved Undici dispatcher with network access
+disabled. No advisory allowances or severity exceptions were added.
+
+The patched versions are documented in the
+[Next.js advisory](https://github.com/advisories/GHSA-mfr8-8qww-v76h),
+[Zod advisory](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5),
+[glob advisory](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4), and
+[minimatch advisory](https://github.com/advisories/GHSA-g3hv-75wg-m249).
+Both full and production registry audits pass after this update. Consumer and
+runtime lifecycle checks pass, including the local workerd fixture; this does
+not establish live SMTP, Google, deployed Workers, or payment-provider behavior.
+
 Auth unification removes both identity SDK packages and their transitive build
 allowances. The current audit also requires `source-map-js` 1.2.2, selected with
 a narrow override for older versions; see the
@@ -32,7 +53,7 @@ a narrow override for older versions; see the
 
 The old Cloudflare tooling selected sharp 0.35.4, affected by [GHSA-wq5f-xc86-pv6w](https://github.com/advisories/GHSA-wq5f-xc86-pv6w). The coordinated Cloudflare update selects Miniflare 5.20261012.1-beta and sharp 0.35.5, resolving this finding without another override.
 
-The current graph retains narrow overrides for fflate 0.7.5, source-map-js 1.2.2, and fast-uri 3.1.9. The fast-uri override removes the affected transitive version shared by existing app tooling and Astro's content checker. The former UUID/gaxios 6 and gRPC overrides no longer match any locked package and have been removed.
+The graph also retains narrow overrides for fflate 0.7.5, source-map-js 1.2.2, and fast-uri 3.1.9. The fast-uri override removes the affected transitive version shared by existing app tooling and Astro's content checker. The former UUID/gaxios 6 and gRPC overrides no longer match any locked package and have been removed.
 
 GitHub withdrew [GHSA-vfj7-8cjw-p6xm](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm) on 2026-10-23 because it is not a practically exploitable vulnerability. There is no newer upstream `braces` release containing our optional depth guards. The cleanup removes that local hardening patch and the audit's special source-hash exception; all registry findings now fail the audit normally.
 
@@ -53,7 +74,7 @@ pnpm build:vinext
 
 `pnpm run audit` and `pnpm run audit:prod` validate the registry response and fail on every reported advisory. They contain no patch exceptions or severity allowances. Bare `pnpm audit` exposes the raw registry scan.
 
-The 2026-11-12 website split resolves the four fast-uri findings with the narrow override above. A full registry audit still reports 15 pre-existing findings affecting zod, undici, nodemailer, qs, minimatch, and glob; none of the remaining advisory paths belong to the website workspace. The audit remains failing until those dependencies are remediated and verified; the historical green results below do not certify the current graph.
+At the 2026-11-12 website split, the full registry audit still reported 15 pre-existing findings affecting zod, undici, nodemailer, qs, minimatch, and glob; none belonged to the website workspace. Those historical failures are superseded by the 2026-11-17 remediation above.
 
 Runtime verification uses a source copy without deployment `.env` files, disposable MongoDB and a memory-only S3 fixture on separate loopback ports. Integration suites use process-only `VOSIFT_TEST_MONGODB_URI`, `VOSIFT_TEST_STORAGE_ENDPOINT`, `VOSIFT_TEST_API_BASE_URL` and `VOSIFT_TEST_API_MONGODB_URI` settings. Browser tests use `TEST_BASE_URL` and `TEST_ACTION_MANIFEST_PATH` for that production build. Live Google OAuth, Stripe, SMTP and a deployed Worker require separate verification; Docker container startup also requires Docker Engine.
 

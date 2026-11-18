@@ -6,12 +6,13 @@ import { Copy, Download } from 'lucide-react';
 import type { RecordingContentData } from '@/lib/recording-content-types';
 import { transcriptDownloadName, transcriptPlainText } from '@/lib/transcript-export';
 
-export function TranscriptExportActions({ recordingId, segments, transliterated }: {
+export function TranscriptExportActions({ recordingId, segments, transliterated, speakerNames }: {
     recordingId: string;
     segments: NonNullable<RecordingContentData['fullTranscript']>;
     transliterated: boolean;
+    speakerNames?: Record<string, string>;
 }) {
-    const text = useMemo(() => transcriptPlainText(segments, transliterated), [segments, transliterated]);
+    const text = useMemo(() => transcriptPlainText(segments, transliterated, speakerNames), [segments, transliterated, speakerNames]);
     const [copying, setCopying] = useState(false);
     const [feedback, setFeedback] = useState<{ message: string; error?: boolean } | null>(null);
     const busy = useRef(false);

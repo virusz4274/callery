@@ -82,8 +82,9 @@ for (const [width, height, theme] of [[320, 720, 'light'], [390, 844, 'dark'], [
       await page.screenshot({ path: testInfo.outputPath('mobile-transcript.png') });
       await dialog.getByRole('button', { name: 'Share recording', exact: true }).click();
       await expect(page.getByRole('dialog', { name: 'Share recording', exact: true })).toBeVisible();
-      await page.getByText('Share a clip', { exact: true }).click();
-      await expect(page.getByLabel('Clip start seconds')).toBeVisible();
+      await page.getByRole('button', { name: /Share link expiration/ }).click();
+      await page.getByRole('option', { name: 'Choose date and time', exact: true }).click();
+      await expect(page.getByLabel('Expiration date and time', { exact: true })).toBeVisible();
       await page.goBack();
       await expect(dialog).toBeVisible();
       expect(await scroll.evaluate(element => element.scrollTop)).toBe(position);
@@ -214,16 +215,18 @@ test('sharing fields remain usable in a keyboard-sized viewport', async ({ page 
   await page.getByRole('button', { name: completed.fileName, exact: true }).click();
   await page.getByRole('button', { name: 'Share recording', exact: true }).click();
   await page.setViewportSize({ width: 390, height: 420 });
-  await page.getByText('Share a clip', { exact: true }).click();
-  const start = page.getByLabel('Clip start seconds');
-  await start.fill('12');
-  await expect(start).toBeFocused();
-  await expect(start).toBeInViewport();
+  await page.getByRole('button', { name: /Share link expiration/ }).click();
+  await page.getByRole('option', { name: 'Choose date and time', exact: true }).click();
+  const expiration = page.getByLabel('Expiration date and time', { exact: true });
+  await expiration.fill('2090-06-15T14:30');
+  await expiration.focus();
+  await expect(expiration).toBeFocused();
+  await expect(expiration).toBeInViewport();
   await expect(page.getByTestId('recording-audio')).toBeInViewport();
   const dialog = page.getByRole('dialog', { name: 'Share recording', exact: true });
   expect(await dialog.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
   await page.keyboard.press('Tab');
-  await expect(page.getByLabel('Clip end seconds')).toBeFocused();
+  await expect(dialog.getByRole('button', { name: 'Generate link', exact: true })).toBeFocused();
   await page.getByRole('button', { name: 'Back to recording', exact: true }).click();
   await expect(page.getByRole('dialog', { name: completed.fileName, exact: true })).toBeVisible();
   expect(unexpected).toEqual([]);
@@ -233,7 +236,11 @@ test('enlarged text keeps content and mobile navigation within bounds', async ({
   await page.setViewportSize({ width: 320, height: 720 });
   const unexpected = await mockRecordings(page, { recording: completed, open: false });
   await page.addStyleTag({ content: 'html { font-size: 20px !important; }' });
+  const menu = page.getByRole('button', { name: 'Toggle navigation menu', exact: true });
+  const burgerMode = await menu.isVisible();
+  if (burgerMode) await menu.click();
   await expect(page.getByRole('navigation', { name: 'Mobile workspace' }).getByRole('link', { name: 'Files', exact: true })).toBeVisible();
+  if (burgerMode) await page.keyboard.press('Escape');
   const sizing = await page.evaluate(() => ({ fits: document.documentElement.scrollWidth <= window.innerWidth,
     overflow: [...document.querySelectorAll('*')].filter(element => element.getBoundingClientRect().right > window.innerWidth + 1).slice(0, 12).map(element => `${element.tagName}.${element.className}`) }));
   expect(sizing, JSON.stringify(sizing.overflow)).toMatchObject({ fits: true });
@@ -272,7 +279,8 @@ test('contact links beyond page one return to the search and reading position', 
 
 test('upload queue actions stay reachable and retain failures and duplicates', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const unexpected = await mockRecordings(page, { url: '/upload', open: false, failUploads: true });
+  let storageUnavailable = true;
+  const unexpected = await mockRecordings(page, { url: '/upload', open: false, failUploads: () => storageUnavailable });
   const file = testInfo.outputPath('A long audio recording filename for mobile queue checks.mp3');
   await writeFile(file, Buffer.from('fixture'));
   await page.getByLabel('Audio files', { exact: true }).setInputFiles(file);
@@ -282,12 +290,15 @@ test('upload queue actions stay reachable and retain failures and duplicates', a
   await expect(bar).toBeInViewport();
   const navigation = page.getByRole('navigation', { name: 'Mobile workspace' });
   const barBox = await bar.boundingBox();
-  const navBox = await navigation.boundingBox();
-  expect(barBox!.y + barBox!.height).toBeLessThanOrEqual(navBox!.y + 1);
+  const navBox = await navigation.count() ? await navigation.boundingBox() : null;
+  expect(barBox!.y + barBox!.height).toBeLessThanOrEqual((navBox?.y ?? page.viewportSize()!.height) + 1);
   await bar.getByRole('button', { name: 'Upload All', exact: true }).click();
   await expect(page.getByRole('list').getByText('Needs attention', { exact: true })).toBeVisible();
   await expect(page.getByRole('list').getByText(/Fixture storage unavailable/)).toBeVisible();
   await expect(bar.getByRole('button', { name: 'Upload All', exact: true })).toBeEnabled();
+  // Durable cancellation must recover the initialization key before clearing
+  // an uncertain upload; let the fixture storage recover for that operation.
+  storageUnavailable = false;
   await bar.getByRole('button', { name: 'Clear All', exact: true }).click();
   await expect(bar).toHaveCount(0);
   expect(unexpected).toEqual([]);

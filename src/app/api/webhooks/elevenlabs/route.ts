@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { NextResponse, after } from 'next/server';
 import { ObjectId } from 'mongodb';
+import { settleRemovedProcessing } from '@/lib/processing-coordinator';
 import { logger } from '@/lib/logger';
 import { env } from '@/lib/env';
 import { getMongoDb, Collections } from '@/lib/mongodb';
@@ -10,7 +11,7 @@ import { settleRemovedRecording, settleFailedTranscription } from '@/lib/stripe/
 import { updateDeferredTranscriptionResult, updateLegacyTranscriptionResult, updateTranscriptionAttempt } from '@/lib/transcription/execution';
 import { acceptTranscriptionResult, completeTranscriptionResult } from '@/lib/transcription/completion';
 import { ProcessingError, processingFailure } from '@/lib/transcription/processing-errors';
-import { settleQueuedTranscription, processTranscriptionJobs, beginQueuedWebhookExecution, queueDeferredTranscriptionCompletion } from '@/lib/integrations/jobs';
+import { settleQueuedTranscription, processTranscriptionJobs, beginQueuedWebhookExecution, queueDeferredTranscriptionCompletion, adoptLegacyTranscriptionExecution } from '@/lib/integrations/jobs';
 import { notifyProcessingOutcome } from '@/lib/transcription/notifications';
 import {
     claimTranscriptionWebhookEvent,
@@ -200,6 +201,7 @@ export async function POST(request: Request) {
 
         if (!recording) {
             if (['success', 'failed'].includes(payload.status || '') && await settleRemovedRecording(authSubject, recordingId, 'elevenlabs', [payload.transcription_id, payload.request_id].filter((id): id is string => Boolean(id)), attemptId, payload.status === 'success', db)) {
+                await settleRemovedProcessing(db, authSubject, recordingId, attemptId || undefined);
                 await drainLedgerOutbox(authSubject, db);
                 return NextResponse.json({ success: true, status: 'financial_receipt_retained' });
             }
@@ -214,7 +216,9 @@ export async function POST(request: Request) {
             (value): value is string => Boolean(value)
         );
 
-        if (recording.transcriptionAttemptId && (attemptId !== recording.transcriptionAttemptId || jobId !== recording.transcriptionJobId)) {
+        if (recording.transcriptionAttemptId && (attemptId !== recording.transcriptionAttemptId || jobId !== recording.transcriptionJobId)
+            && !(!jobId && !attemptId && recording.transcriptionJobId?.startsWith('legacy-result:')
+                && recording.transcriptionAttemptId === `provider:${recording.externalTranscriptionId}`)) {
             return NextResponse.json({ success: true, status: 'ignored_stale_attempt' });
         }
 
@@ -261,7 +265,7 @@ export async function POST(request: Request) {
         }
 
         claimedEventId = eventId;
-        const execution = jobId && attemptId ? { jobId, attemptId } : undefined;
+        const execution = jobId && attemptId ? { jobId, attemptId } : await adoptLegacyTranscriptionExecution(authSubject, recordingId, 'elevenlabs', recording.externalTranscriptionId, db);
         const resultAttempt = execution?.attemptId || `provider:${recording.externalTranscriptionId}`;
         const alreadyEnriched = recording.transcriptionResultAttemptId === resultAttempt && recording.transcriptionStatus === 'completed' && !recording.transcriptionEnrichmentPending;
         if (!alreadyEnriched) stopLease = await beginQueuedWebhookExecution(authSubject, recordingId, eventId, execution);

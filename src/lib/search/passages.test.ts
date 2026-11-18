@@ -61,7 +61,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
     };
     return next(specifier, context);
 } });
-const { claimPassageAttempt, preparePassageRows, savePassageResponse, savedPassageResponse, publishPassageGeneration, passageId, removeRecordingPassages } = await import('./passages');
+const { claimPassageAttempt, preparePassageRows, savePassageResponse, savedPassageResponse, publishPassageGeneration, passageId, removeRecordingPassages, syncRecordingPassageMetadata } = await import('./passages');
 hook.deregister();
 const id = new ObjectId(), owner = 'owner';
 const profile: EmbeddingProfile = { id: 'profile', provider: 'gemini', model: 'test', dimensions: 2, adapterVersion: 1, chunkerVersion: 1, countBasis: 'utf8_byte_bound' };
@@ -130,4 +130,44 @@ test('deletion during preparation cleans the late generation; provider completio
     await removeRecordingPassages([id.toString()], owner);
     await assert.rejects(savePassageResponse(passageId(owner, id.toString(), 'generation', 0), owner, request, checkpoint, [1, 0]), /deleted/);
     assert.equal(state.rows.get('recording_passages')!.size, 0);
+});
+
+test('a late metadata sync reads live values instead of overwriting a newer tag/star change with its stale caller snapshot', async () => {
+    const state = setup(); putRecording(state);
+    const live = state.rows.get('recordings')!.get(id.toString())!;
+    Object.assign(live, { isStarred: true, tags: ['First write'] });
+    await preparePassageRows(owner, id.toString(), 'generation', 'revision', profile, [passage]);
+    const staleSnapshot = { ...source, isStarred: true, tags: ['First write'] };
+    Object.assign(live, { isStarred: false, tags: ['Second write'] });
+    await syncRecordingPassageMetadata({ ...source, isStarred: false, tags: ['Second write'] }, state.db);
+    await syncRecordingPassageMetadata(staleSnapshot, state.db);
+    const row = state.rows.get('recording_passages')!.get(passageId(owner, id.toString(), 'generation', 0))!;
+    assert.equal(row.isStarred, false); assert.deepEqual(row.normalizedTags, ['second write']);
+    // Also repair an interleaving after the live read but before passage update.
+    state.beforeUpdateMany = () => {
+        state.beforeUpdateMany = undefined;
+        Object.assign(live, { isStarred: true, tags: ['Third live write'] });
+        Object.assign(row, { isStarred: true, normalizedTags: ['third live write'] });
+    };
+    await syncRecordingPassageMetadata(staleSnapshot, state.db);
+    assert.equal(row.isStarred, true); assert.deepEqual(row.normalizedTags, ['third live write']);
+    assert.deepEqual(live.tags, ['Third live write']);
+});
+
+test('metadata sync follows a replacement current generation and never writes another owner', async () => {
+    const state = setup(); putRecording(state);
+    const live = state.rows.get('recordings')!.get(id.toString())!;
+    Object.assign(live, { isStarred: true, tags: ['Live tag'] });
+    await preparePassageRows(owner, id.toString(), 'generation', 'revision', profile, [passage]);
+    const rows = state.rows.get('recording_passages')!;
+    rows.set('another-owner', { owner: 'other', recordingId: id.toString(), generation: 'replacement', normalizedTags: ['private-other-tag'] });
+    state.beforeUpdateMany = () => {
+        state.beforeUpdateMany = undefined;
+        live.searchIndex = { generation: 'replacement', transcriptRevision: 'new-revision' };
+        rows.set('replacement', { owner, recordingId: id.toString(), generation: 'replacement' });
+    };
+    await syncRecordingPassageMetadata(source, state.db);
+    assert.deepEqual(rows.get('replacement')!.normalizedTags, ['live tag']);
+    assert.equal(rows.get('replacement')!.isStarred, true);
+    assert.deepEqual(rows.get('another-owner')!.normalizedTags, ['private-other-tag']);
 });

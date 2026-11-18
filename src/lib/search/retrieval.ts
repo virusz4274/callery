@@ -8,6 +8,7 @@ import { embeddingProfile } from './profile';
 import { inspectSearchReadiness } from './readiness';
 import { PASSAGES_COLLECTION, PASSAGE_VECTOR_INDEX, type RecordingPassage } from './passages';
 import type { EmbeddingProfile, SearchCoverage, SemanticSearchInput, SemanticSearchMatch } from './types';
+import { organizationFilter, type OrganizationFilters } from '@/lib/recording-metadata';
 
 export type SemanticSearchMode = 'vector' | 'fallback';
 export type SemanticFallbackReason = SearchEmbeddingFallback | 'vector_unavailable';
@@ -21,14 +22,14 @@ export interface RetrievalResult {
 const RANKING_WINDOW = 200;
 const RECORDING_PROJECTION = { _id: 1, authSubject: 1, contactId: 1, contactName: 1, phoneNumber: 1, r2Key: 1,
     fileName: 1, standardizedDisplayName: 1, fileSize: 1, mimeType: 1, duration: 1, recordedAt: 1, createdAt: 1, updatedAt: 1,
-    transcriptionStatus: 1, summary: 1, tags: 1, isStarred: 1, isArchived: 1, searchIndex: 1,
+    transcriptionStatus: 1, summary: 1, tags: 1, isStarred: 1, isArchived: 1, searchIndex: 1, derivedContentStale: 1, speakerNames: 1, transcriptEdit: 1,
     'fullTranscript.text': 1, 'fullTranscript.start': 1, 'fullTranscript.end': 1, 'fullTranscript.speakerId': 1 };
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function patterns(query: string): string[] {
     return [...new Set([query.trim(), ...query.trim().split(/\s+/).filter(term => term.length >= 3)].filter(Boolean).map(escapeRegex))];
 }
-export function recordingSearchFilter(owner: string, input: Pick<SemanticSearchInput, 'contactId' | 'startDate' | 'endDate'>): Filter<Recording> {
-    const filter: Filter<Recording> = { authSubject: owner, isArchived: { $ne: true } };
+export function recordingSearchFilter(owner: string, input: Pick<SemanticSearchInput, 'contactId' | 'startDate' | 'endDate'> & OrganizationFilters): Filter<Recording> {
+    const filter: Filter<Recording> = { authSubject: owner, ...organizationFilter(input) };
     if (input.contactId) {
         if (!ObjectId.isValid(input.contactId)) throw new Error('Invalid contact filter.');
         filter.contactId = new ObjectId(input.contactId);
@@ -67,7 +68,7 @@ export async function retrieveRecordings(owner: string, input: SemanticSearchInp
     const db = await getMongoDb(), filter = recordingSearchFilter(owner, input);
     const page = Math.max(1, Math.min(100_000, Math.floor(input.page ?? 1))), pageSize = Math.max(1, Math.min(50, Math.floor(input.pageSize ?? 10)));
     const terms = patterns(input.query), fields = ['summary', 'contactName', 'phoneNumber', 'fileName', 'standardizedDisplayName', 'tags', 'fullTranscript.text'];
-    const lexicalFilter = { ...filter, $or: terms.flatMap(term => fields.map(field => ({ [field]: { $regex: term, $options: 'i' } }))) };
+    const lexicalFilter = { ...filter, $or: terms.flatMap(term => fields.map(field => ({ [field]: { $regex: term, $options: 'i' }, ...(field === 'summary' ? { 'derivedContentStale.summary': { $ne: true } } : {}) }))) };
     const recordings = db.collection<Recording>(Collections.RECORDINGS);
     let profile: EmbeddingProfile | undefined;
     try { profile = embeddingProfile(); } catch { /* Ordinary keyword retrieval remains available. */ }
@@ -86,7 +87,10 @@ export async function retrieveRecordings(owner: string, input: SemanticSearchInp
         const generated = await getSearchEmbedding(owner, input.query, profile);
         if (!generated.embedding.length) { mode = 'fallback'; fallbackReason = generated.fallbackReason ?? 'embedding_unavailable'; }
         else {
-            const vectorFilter: Record<string, unknown> = { owner, profileId: profile.id, isArchived: false, published: true };
+            const vectorFilter: Record<string, unknown> = { owner, profileId: profile.id, published: true };
+            if (input.archiveState !== 'all') vectorFilter.isArchived = input.archiveState === 'archived';
+            if (input.isStarred !== undefined) vectorFilter.isStarred = input.isStarred;
+            if (input.tags?.length) vectorFilter.$and = input.tags.map(tag => ({ normalizedTags: tag.trim().toLocaleLowerCase('en-US') }));
             if (input.contactId) vectorFilter.contactId = input.contactId;
             if (filter.recordedAt) vectorFilter.recordedAt = filter.recordedAt;
             [lexical, vectorPassages] = await Promise.all([
@@ -122,6 +126,7 @@ export async function retrieveRecordings(owner: string, input: SemanticSearchInp
     const vectorIds = vectorPassages.map(passage => passage.recordingId);
     // Added vector records are kept for hydration only, not given an artificial lexical rank.
     const lexicalIds = lexical.filter(recording => fields.some(field => {
+        if (field === 'summary' && recording.derivedContentStale?.summary) return false;
         if (field === 'fullTranscript.text') return recording.fullTranscript?.some(segment => terms.some(term => new RegExp(term, 'iu').test(segment.text)));
         const value = recording[field as keyof Recording]; return terms.some(term => new RegExp(term, 'iu').test(Array.isArray(value) ? value.join(' ') : String(value ?? '')));
     })).map(recording => recording._id.toString());

@@ -3,16 +3,19 @@ import assert from 'node:assert/strict';
 import { ObjectId } from 'mongodb';
 import type { Recording } from './db/types';
 import { createRecordingShareService, type RecordingShare, type RecordingShareDependencies } from './recording-share-service';
+import { credentialSurvivesRevocation } from './account-access';
 
 function fixture() {
     let now = new Date('2030-01-01T00:00:00Z');
     let team = false, active = true;
+    let cutoff: Date | undefined;
     let recording: Recording | null = { _id: new ObjectId(), authSubject: 'owner' } as Recording;
     const id = recording._id.toString();
     const grants = new Map<string, RecordingShare>();
     const deps: RecordingShareDependencies = {
         now: () => now, publicOrigin: () => 'https://app.example.test',
-        teamEnabled: async () => team, ownerActive: async () => active,
+        teamEnabled: async () => team, ownerActive: async (_owner, issuedAt) => active
+            && (issuedAt === undefined || credentialSurvivesRevocation(issuedAt, cutoff)),
         recording: async (owner, value) => recording?.authSubject === owner && value === id ? recording : null,
         grant: async value => grants.get(value) ?? null,
         insert: async grant => { grants.set(grant._id.toString(), grant); },
@@ -23,6 +26,7 @@ function fixture() {
         token: (url: string) => new URL(url).pathname.slice('/s/'.length),
         setNow: (value: string) => { now = new Date(value); },
         setTeam: (value: boolean) => { team = value; }, setActive: (value: boolean) => { active = value; },
+        revokeAccount: (value: string) => { cutoff = new Date(value); },
         removeRecording: () => { recording = null; }, changeOwner: () => { recording!.authSubject = 'another-owner'; } };
 }
 
@@ -36,6 +40,21 @@ test('owner creates, lists and reconstructs a full share; revocation immediately
     await f.service.revoke('owner', created.id);
     assert.equal(await f.service.resolve(f.token(created.url)), null);
     assert.equal((await f.service.list('owner', f.id))[0].status, 'revoked');
+});
+
+test('restoration never revives an old public share, including a failed bulk revocation', async () => {
+    const f = fixture();
+    const old = await f.service.create('owner', f.id, '2030-01-02T00:00:00Z');
+    f.revokeAccount('2030-01-01T00:00:00.500Z');
+    f.setActive(false);
+    assert.equal(await f.service.resolve(f.token(old.url)), null);
+    f.setActive(true);
+    assert.equal(f.grants.get(old.id)!.revokedAt, undefined);
+    assert.equal(await f.service.resolve(f.token(old.url)), null);
+    f.setNow('2030-01-01T00:00:00.501Z');
+    const fresh = await f.service.create('owner', f.id, '2030-01-02T00:00:00Z');
+    assert.equal((await f.service.resolve(f.token(fresh.url)))?.recording.authSubject, 'owner');
+    assert.equal((await f.service.list('owner', f.id))[1].url, fresh.url);
 });
 
 test('grant access is rechecked against expiration, company mode, account access and the current recording', async () => {

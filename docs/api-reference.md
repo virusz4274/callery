@@ -300,6 +300,7 @@ Security:
 | `GET` | `/api/cron/cleanup-recordings` | enforces cleanup and retention rules |
 | `GET` | `/api/cron/process-ingestion` | recovers uploads and persisted transcription work |
 | `GET` | `/api/cron/process-usage` | reconciles managed billing and retries persisted usage delivery |
+| `GET` | `/api/cron/process-support` | retries newly queued managed support email delivery; legacy requests require explicit queueing |
 | `GET` | `/api/cron/digest` | sends eligible weekly/monthly activity digests |
 
 All cron routes require:

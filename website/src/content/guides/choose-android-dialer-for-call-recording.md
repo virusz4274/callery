@@ -1,5 +1,6 @@
 ---
 title: Choose an Android dialer that saves accessible call recording files
+seoTitle: Choose an Android Call Recording Dialer
 description: Callery needs original recordings you can copy in bulk from shared phone storage, with useful filenames intact. Check OEM dialer support before starting an archive.
 manufacturer: Android
 category: setup

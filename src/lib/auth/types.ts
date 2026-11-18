@@ -12,6 +12,8 @@ export type SignUpStatus = 'signed-in' | 'verification-required';
 export interface SessionUser {
     /** Opaque stable subject; matches `User.authSubject` in MongoDB. */
     subject: string;
+    /** Original login time, never the session's sliding refresh timestamp. */
+    sessionCreatedAt?: Date;
     email: string;
     name?: string | null;
     image?: string | null;

@@ -4,6 +4,9 @@ export interface RecordingExportCursor {
 }
 
 export interface RecordingQueryOptions {
+    archiveState?: import('@/lib/recording-metadata').ArchiveState;
+    isStarred?: boolean;
+    tags?: string[];
     needsTranscription?: boolean;
     limit?: number;
     skip?: number;
@@ -18,6 +21,9 @@ export interface RecordingQueryOptions {
 }
 
 export interface RecordingCountOptions {
+    archiveState?: import('@/lib/recording-metadata').ArchiveState;
+    isStarred?: boolean;
+    tags?: string[];
     needsTranscription?: boolean;
     includeArchived?: boolean;
     search?: string;

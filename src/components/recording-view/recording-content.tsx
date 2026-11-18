@@ -12,6 +12,8 @@ import { enrichmentNeedsResume } from '@/lib/transcription/processing-errors';
 import { useTranscriptPlayback } from '@/hooks/use-transcript-playback';
 import { findTranscriptMatches, validPlaybackTime, type TranscriptMatch, type TranscriptTarget } from '@/lib/transcript-navigation';
 import { TranscriptExportActions } from './transcript-export-actions';
+import { speakerLabel } from '@/lib/transcript-content';
+import { usePlaybackSourceRenewal, useRecordingPlayback } from '@/hooks/use-recording-playback';
 
 type RecordingContentProps = {
   recording: RecordingContentData;
@@ -26,6 +28,7 @@ type RecordingContentProps = {
   workspace?: boolean;
   mobilePanel?: ReactNode;
   mobilePanelActive?: boolean;
+  transcriptTools?: ReactNode;
 };
 
 export function RecordingContent({
@@ -41,6 +44,7 @@ export function RecordingContent({
   workspace = false,
   mobilePanel,
   mobilePanelActive = false,
+  transcriptTools,
 }: RecordingContentProps) {
   const [showTransliteration, setShowTransliteration] = useState(false);
   const [findQuery, setFindQuery] = useState('');
@@ -62,8 +66,12 @@ export function RecordingContent({
 
   // Public shares arrive with their permitted transcript already projected on the server.
   const visibleTranscript = useMemo(() => recording.fullTranscript || [], [recording.fullTranscript]);
-  const { audioRef, activeIndex, needsGesture, restore, updateTime, remember, seek, onPlay } = useTranscriptPlayback({ recordingId: recording.id, segments: visibleTranscript, playbackUrl,
-    owner: playbackOwnerId, autoPlay, target: initialTarget });
+  const renewable = useRecordingPlayback({ recordingId: recording.id, ownerId: playbackOwnerId });
+  const effectiveUrl = playbackOwnerId ? renewable.playbackUrl : playbackUrl;
+  const loadingAudio = playbackOwnerId ? renewable.isLoadingUrl : isLoadingUrl;
+  const { audioRef, activeIndex, needsGesture, restore, updateTime, remember, seek, onPlay } = useTranscriptPlayback({ recordingId: recording.id, segments: visibleTranscript, playbackUrl: effectiveUrl,
+    owner: playbackOwnerId, autoPlay, target: initialTarget, sourceChanging: renewable.sourceChangingRef, noteSeek: renewable.noteSeek });
+  usePlaybackSourceRenewal({ audioRef, playback: renewable, onReady: restore });
   const matches = useMemo(() => findTranscriptMatches(visibleTranscript, findQuery, showTransliteration), [visibleTranscript, findQuery, showTransliteration]);
   const matchIndex = matches.length ? Math.min(selectedMatch, matches.length - 1) : -1;
   const matchesBySegment = useMemo(() => {
@@ -107,6 +115,8 @@ export function RecordingContent({
 
   const transcriptContent = (
           <div>
+            {transcriptTools}
+            {recording.derivedContentStale?.summary && <p role="status" className="mb-3 text-sm text-warning">{transcriptTools ? 'The summary was generated before the latest corrections. Refresh AI outputs to update it.' : 'AI outputs have not been refreshed since the latest corrections.'}</p>}
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className={`text-lg font-bold ${isMobile && recording.summary ? 'sr-only' : ''}`}>Transcript</h3>
@@ -142,7 +152,7 @@ export function RecordingContent({
                 <Button size="sm" className="min-h-11 flex-1 md:min-h-8" variant={showTransliteration ? 'secondary' : 'ghost'} aria-pressed={showTransliteration} onPress={() => { setShowTransliteration(true); setSelectedMatch(0); }}>Transliteration</Button>
               </div>
             )}
-            {hasTranscript && <TranscriptExportActions key={`${recording.id}:${showTransliteration}`} recordingId={recording.id} segments={visibleTranscript} transliterated={showTransliteration} />}
+            {hasTranscript && <TranscriptExportActions key={`${recording.id}:${showTransliteration}`} recordingId={recording.id} segments={visibleTranscript} speakerNames={recording.speakerNames} transliterated={showTransliteration} />}
             <div className={`${workspace ? '' : 'md:max-h-[50vh] md:overflow-y-auto'} md:rounded-xl md:border md:border-border md:bg-surface-secondary md:p-4`} data-testid="transcript-content">
               {hasTranscript ? <div className="space-y-5 md:space-y-4">
                 {visibleTranscript!.map((segment, index) => {
@@ -154,9 +164,9 @@ export function RecordingContent({
                     <Avatar aria-hidden="true" className="mt-0.5 size-7 shrink-0 md:size-9"><Avatar.Fallback className={`text-[10px] font-bold md:text-xs ${speaker ? speakerColors[(speaker - 1) % speakerColors.length] : 'bg-surface-secondary text-muted'}`}>{speaker ? `S${speaker}` : '?'}</Avatar.Fallback></Avatar>
                     <div className="min-w-0 flex-1">
                       <div className="mb-1 flex items-center gap-2 text-xs text-muted">
-                        <span className="font-semibold text-foreground">{speaker ? `Speaker ${speaker}` : 'Unknown speaker'}</span>
-                        {start !== undefined ? <button type="button" aria-label={`Seek to ${formatDuration(start)}, ${speaker ? `Speaker ${speaker}` : 'Unknown speaker'}`}
-                          disabled={!playbackUrl} onClick={() => seek(start)} className="min-h-11 rounded px-2 font-mono text-accent underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-accent disabled:text-muted md:min-h-8">{formatDuration(start)}</button>
+                        <span className="font-semibold text-foreground">{speakerLabel(segment.speakerId, speakers, recording.speakerNames)}</span>
+                        {start !== undefined ? <button type="button" aria-label={`Seek to ${formatDuration(start)}, ${speakerLabel(segment.speakerId, speakers, recording.speakerNames)}`}
+                          disabled={!effectiveUrl} onClick={() => seek(start)} className="min-h-11 rounded px-2 font-mono text-accent underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-accent disabled:text-muted md:min-h-8">{formatDuration(start)}</button>
                           : <span className="text-xs text-muted">Time unavailable</span>}
                       </div>
                       <p className="break-words text-base leading-7 text-foreground md:text-sm md:leading-relaxed"><HighlightedTranscriptText
@@ -175,19 +185,20 @@ export function RecordingContent({
   return (
     <div className={workspace ? 'flex h-full min-h-0 flex-col md:gap-4' : 'flex flex-col gap-4'}>
       <div data-testid="recording-audio" className={`order-last shrink-0 border-t border-border bg-background px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:order-first md:rounded-xl md:border md:bg-default-50 md:p-2 ${workspace ? '' : 'sticky bottom-0 z-10'}`}>
-        {isLoadingUrl ? (
+        {loadingAudio ? (
           <div className="flex min-h-11 items-center justify-center gap-2 text-muted" role="status">
             <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />Loading audio…
           </div>
-        ) : playbackUrl ? (
+        ) : effectiveUrl ? (
           <audio controls aria-label="Recording audio" className="h-11 w-full" key={recording.id} ref={audioRef}
             onLoadedMetadata={restore} onTimeUpdate={updateTime} onPause={remember} onEnded={remember} onPlay={onPlay}>
-            <source src={playbackUrl} type={recording.mimeType || 'audio/mpeg'} />Your browser does not support the audio element.
+            <source src={effectiveUrl} type={recording.mimeType || 'audio/mpeg'} />Your browser does not support the audio element.
           </audio>
         ) : (
           <p className="py-3 text-sm text-danger">Audio unavailable</p>
         )}
-        {needsGesture && <p className="px-2 text-xs text-muted" role="status">Press play in the audio controls to start playback.</p>}
+        {renewable.error && <div className="flex flex-wrap items-center gap-2 px-2 text-sm text-danger" role="alert"><span>{renewable.error}</span><Button variant="ghost" className="min-h-11" onPress={() => void renewable.renew(true)}>Renew audio access</Button></div>}
+        {(needsGesture || renewable.playBlocked) && <p className="px-2 text-xs text-muted" role="status">Press play in the audio controls to start playback.</p>}
       </div>
 
       {isMobile && mobilePanelActive && <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4" data-testid="recording-subview">{mobilePanel}</div>}
@@ -202,7 +213,7 @@ export function RecordingContent({
             </Tabs.ListContainer>
             <div ref={contentRef} data-testid="recording-scroll" className={`${workspace ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain' : ''} space-y-4 px-4 py-4`}>
               <Tabs.Panel id="transcript">{transcriptContent}</Tabs.Panel>
-              <Tabs.Panel id="summary"><SummaryContent text={recording.summary} /></Tabs.Panel>
+              <Tabs.Panel id="summary"><SummaryContent text={recording.summary} stale={Boolean(recording.derivedContentStale?.summary)} /></Tabs.Panel>
             </div>
           </Tabs>
         ) : (
@@ -212,7 +223,7 @@ export function RecordingContent({
                 <Accordion.Heading><Accordion.Trigger>
                   <span className="flex items-center gap-2 text-sm font-semibold"><Wand2 className="size-4" />AI Summary</span><Accordion.Indicator />
                 </Accordion.Trigger></Accordion.Heading>
-                <Accordion.Panel><Accordion.Body className="text-sm"><SummaryContent text={recording.summary} /></Accordion.Body></Accordion.Panel>
+                <Accordion.Panel><Accordion.Body className="text-sm"><SummaryContent text={recording.summary} stale={Boolean(recording.derivedContentStale?.summary)} /></Accordion.Body></Accordion.Panel>
               </Accordion.Item>
             </Accordion>}
             {transcriptContent}

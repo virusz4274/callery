@@ -33,6 +33,12 @@ test('MCP discovery exposes six typed operations with accurate write annotations
     assert.equal(transcribe.annotations.openWorldHint, true);
     assert.equal(list.result.tools.find((tool: { name: string }) => tool.name === 'open_upload').annotations.readOnlyHint, true);
     assert.ok(list.result.tools.every((tool: { inputSchema: unknown }) => tool.inputSchema));
+    for (const name of ['list_recordings', 'search_recordings']) {
+        const tool = list.result.tools.find((tool: { name: string }) => tool.name === name);
+        assert.deepEqual(tool.inputSchema.properties.archiveState.enum, ['active', 'archived', 'all']);
+        assert.equal(tool.inputSchema.properties.isStarred.type, 'boolean');
+        assert.equal(tool.inputSchema.properties.tags.type, 'array');
+    }
 });
 
 test('upload handoff returns only an app link without starting an upload', async () => {

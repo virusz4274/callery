@@ -13,10 +13,12 @@ import {
   Megaphone,
   ShieldCheck,
   ScrollText,
+  Inbox,
 } from 'lucide-react';
 import { Card, Label, ListBox, Select } from '@heroui/react';
 import { AdminLoadingState } from '@/components/loading-shells';
 import { useTeamPolicy } from '@/hooks/use-team-policy';
+import { publicSitePolicy } from '@/lib/public-site-policy';
 
 function AdminLayoutContent({ children }: { children: React.ReactNode }) {
   const { user, isUserLoading } = useUser();
@@ -50,6 +52,7 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
         { name: team ? 'Employees' : 'Users', href: '/admin/users', icon: Users },
         ...(team ? [{ name: 'Company recordings', href: '/admin/recordings', icon: ScrollText }] : [{ name: 'Plans', href: '/admin/plans', icon: CreditCard }]),
         { name: 'Audit', href: '/admin/audit', icon: ScrollText },
+        ...(publicSitePolicy().managedEnabled ? [{ name: 'Support', href: '/admin/support', icon: Inbox }] : []),
         { name: 'Announcements', href: '/admin/announcements', icon: Megaphone },
         { name: 'Settings', href: '/admin/settings', icon: Settings },
       ];

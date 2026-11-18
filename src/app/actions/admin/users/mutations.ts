@@ -40,11 +40,10 @@ async function updateUserRoleUnlocked(userId: string, role: 'user' | 'admin') {
 
     const db = await getMongoDb();
     const userObjectId = parseObjectId(userId, 'userId');
-    if ((await getTeamSettings()).enabled) {
-        const user = await db.collection<User>(Collections.USERS).findOne({ _id: userObjectId });
-        if (!user || user.teamInvitationPending) throw new Error('Employee must verify their invitation first.');
-        if (role !== 'admin') await assertNotLastAdmin(user);
-    }
+    const user = await db.collection<User>(Collections.USERS).findOne({ _id: userObjectId });
+    if (!user) throw new Error('User not found');
+    if ((await getTeamSettings()).enabled && user.teamInvitationPending) throw new Error('Employee must verify their invitation first.');
+    if (role !== 'admin') await assertNotLastAdmin(user, db);
 
     await db.collection<User>(Collections.USERS).updateOne(
         { _id: userObjectId },
@@ -67,14 +66,22 @@ async function toggleUserStatusUnlocked(userId: string, disabled: boolean) {
     const userObjectId = parseObjectId(userId, 'userId');
     const user = await db.collection<User>(Collections.USERS).findOne({ _id: userObjectId });
     if (!user) throw new Error('User not found');
-    if ((await getTeamSettings()).enabled && disabled) await assertNotLastAdmin(user);
+    if (disabled) await assertNotLastAdmin(user, db);
+    // A previous cleanup may have failed, or this may be a legacy disabled
+    // account. Never enable it until old credentials are permanently revoked.
+    if (!disabled && user.disabled) {
+        await db.collection<User>(Collections.USERS).updateOne({ _id: userObjectId }, {
+            $max: { accessRevokedAt: new Date() },
+        });
+        await revokeUserSessions(user.authSubject, db);
+    }
 
     await db.collection<User>(Collections.USERS).updateOne(
         { _id: userObjectId },
         {
             $set: {
                 disabled,
-                ...(disabled ? { accessRevokedAt: new Date() } : {}),
+                ...(disabled ? { accessRevokedAt: new Date(Math.max(Date.now(), user.accessRevokedAt?.getTime() ?? 0)) } : {}),
                 updatedAt: new Date(),
             },
         }
@@ -190,6 +197,8 @@ async function deleteUserUnlocked(userId: string) {
         throw new Error('User is already scheduled for deletion');
     }
 
+    await assertNotLastAdmin(user, db);
+
     const now = new Date();
     const restoreUntil = buildRestoreDeadline(now);
 
@@ -198,6 +207,7 @@ async function deleteUserUnlocked(userId: string) {
         {
             $set: {
                 disabled: true,
+                accessRevokedAt: new Date(Math.max(now.getTime(), user.accessRevokedAt?.getTime() ?? 0)),
                 softDelete: {
                     isDeleted: true,
                     deletedAt: now,
@@ -209,6 +219,8 @@ async function deleteUserUnlocked(userId: string) {
             },
         }
     );
+
+    await revokeUserSessions(user.authSubject, db);
 
     await logAdminAction(
         admin._id.toString(),
@@ -258,6 +270,13 @@ async function restoreUserUnlocked(userId: string) {
         revalidateAdminUsers();
         throw new Error('Restore window expired; user was permanently deleted');
     }
+
+    // Fence legacy deletions and any credentials left by a partial cleanup.
+    // Keeping the account deleted until this finishes makes retries fail closed.
+    await db.collection<User>(Collections.USERS).updateOne({ _id: userObjectId }, {
+        $max: { accessRevokedAt: now },
+    });
+    await revokeUserSessions(user.authSubject, db);
 
     await db.collection<User>(Collections.USERS).updateOne(
         { _id: userObjectId },

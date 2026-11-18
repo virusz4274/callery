@@ -9,9 +9,12 @@ pnpm install --frozen-lockfile
 pnpm website:dev
 pnpm website:check
 pnpm website:build
+pnpm website:test:browser
 ```
 
 The output is `website/dist`. The website does not read the app's root `.env` or need database, storage, Stripe, or email credentials. Existing `.env` files and running servers must be preserved.
+
+The browser suite reads the compiled output with isolated request fixtures; it does not start or reuse the app server, load deployment configuration, or contact external services. Install Chromium with `pnpm exec playwright install chromium` if it is not already available. Build before running the suite. It checks mobile and tablet layouts, short-screen navigation, keyboard behavior, guide contents and copy controls, and resource/script failures. These checks do not measure production Core Web Vitals.
 
 ## Origins and indexing
 
@@ -81,6 +84,10 @@ Review and commit the resulting snapshot before setting `SITE_LAUNCH_STAGE=open`
 
 Create a Markdown file in `src/content/guides/`; its filename becomes `/guides/<filename>`. Start with `draft: true` and copy the metadata structure from an existing guide.
 
+Use optional `seoTitle` for a concise, descriptive search/social title when the full article title is long. Keep `title` as the complete visible heading and structured-data headline. Titles should be unique and useful; no fixed character count guarantees how a search engine displays them. Long guides automatically expose an **On this page** contents menu from their headings.
+
+The sitemap uses a published guide's `updatedAt`, or `publishedAt` when no modification date is recorded. Change `updatedAt` only after a substantive content update; `verifiedAt` separately records source review. Other pages omit `lastmod` until a reliable editorial date is available. Build time is never used as a content modification date.
+
 Set `category: setup` for instructions about choosing a dialer or enabling call recording. These appear in the separate `/call-recording` hub. Set `category: import` for finding, copying, backing up, or uploading original recordings; these appear at `/guides`. Compatibility limitations use the same stable article routes but appear separately under unsupported workflows. Existing entries without a category default to `import`.
 
 Record the manufacturer, device/model scope, region, OS and dialer version, task, access method, Callery upload formats, automatic metadata coverage, evidence URLs, and source-review date. Distinguish these three questions:
@@ -115,8 +122,12 @@ These stills originated in the product-introduction demo. Its application screen
 
 Edit the original Markdown instead of copying it into the website. Published cross-links resolve to local documentation pages, while links to unpublished repository material resolve to GitHub. Code examples keep their literal contents. The website's build therefore needs the repository root as its source checkout, with `website/` as the package working directory.
 
+The documentation layout emits Cloudflare `email_off` markers around the article body so examples such as `file=@call.wav` remain literal instead of being rewritten as protected email addresses. Keep these markers in the rendered output when changing the layout.
+
 ## Deploy
 
 For Cloudflare Pages, keep the full repository checkout available and use the repository root as the build root. Set the build command to `pnpm website:build:production` and the output directory to `website/dist`. Use Node.js 24.22.0 or later and pnpm 12.14.0. The committed profile supplies both public origins, so Pages does not need duplicate `SITE_URL` or `PUBLIC_APP_URL` settings. Use `SITE_LAUNCH_STAGE=coming-soon` and `SITE_INDEXABLE=true` for the current public launch. Attach `getcallery.com` as the Pages custom domain. The app's `app.getcallery.com` deployment is separate.
 
 See [website deployment and domain cutover](../docs/website-deployment.md) for Cloudflare Pages settings, app link configuration, pricing publication, and origin migration.
+
+That guide also covers Search Console verification, sitemap submission, canonical hostname redirects, and the owner-supplied privacy/contact facts required before managed launch. A Pages deployment does not configure those account-level services.

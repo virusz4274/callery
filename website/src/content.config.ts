@@ -6,6 +6,7 @@ const guides = defineCollection({
   loader: glob({ pattern: '**/*.md', base: './src/content/guides' }),
   schema: z.object({
     title: z.string().min(1),
+    seoTitle: z.string().trim().min(1).optional(),
     description: z.string().min(1),
     manufacturer: z.string().min(1),
     category: z.enum(['setup', 'import']).default('import'),

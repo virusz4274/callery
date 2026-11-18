@@ -5,7 +5,7 @@ import { getRecordingById } from './db/recordings';
 import { hydrateRecordingContacts } from './db/recordings/hydrate-contacts';
 import type { Recording, User } from './db/types';
 import { DEFAULT_TEAM_SETTINGS, canAccessTeamRecording, canDeleteTeamRecording, type TeamSettings } from './team-config';
-import { revokeOwnerOAuth } from './integrations/oauth-state';
+import { revokeAccountCredentials } from './account-revocation';
 
 export async function getTeamSettings(db?: Db): Promise<TeamSettings> {
     const settings = db ? await db.collection(Collections.SYSTEM_SETTINGS).findOne({}) : await getSystemSettings();
@@ -83,8 +83,7 @@ export async function assertNotLastAdmin(user: User, database?: Db): Promise<voi
 
 export async function revokeUserSessions(subject: string, database?: Db): Promise<void> {
     const db = database || await getMongoDb();
-    const ids: (string | ObjectId)[] = [subject];
-    if (ObjectId.isValid(subject)) ids.push(new ObjectId(subject));
-    await db.collection('session').deleteMany({ userId: { $in: ids } });
-    await revokeOwnerOAuth(db, subject);
+    const user = await db.collection<User>(Collections.USERS).findOne({ authSubject: subject });
+    if (!user?.accessRevokedAt) throw new Error('Persist account revocation before removing credentials.');
+    await revokeAccountCredentials(db, subject, user.accessRevokedAt);
 }

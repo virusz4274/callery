@@ -2,7 +2,30 @@ import { ObjectId } from 'mongodb';
 
 import { Collections, getMongoDb } from '@/lib/mongodb';
 
-export type SupportMessageDeliveryStatus = 'pending' | 'sending' | 'sent' | 'failed' | 'skipped';
+export type SupportMessageDeliveryStatus = 'pending' | 'sending' | 'sent' | 'failed' | 'skipped' | 'needs_review';
+
+/** Non-secret, immutable email content for one explicitly queued delivery. */
+export interface SupportDelivery {
+    version: 1;
+    generation: string;
+    provider: 'resend' | 'smtp';
+    to: string;
+    from: string;
+    subject: string;
+    html: string;
+    key: string;
+    messageId: string;
+    queuedAt: Date;
+    firstSubmittedAt?: Date;
+}
+
+export interface SupportDeliveryHistory {
+    generation?: string;
+    status: SupportMessageDeliveryStatus;
+    attempts: number;
+    endedAt: Date;
+    error?: string;
+}
 
 export interface SupportMessageDocument {
     _id: ObjectId;
@@ -18,6 +41,12 @@ export interface SupportMessageDocument {
     lastDeliveryError?: string | null;
     emailedAt?: Date;
     createdAt: Date;
+    delivery?: SupportDelivery;
+    nextAttemptAt?: Date;
+    leaseOwner?: string;
+    leaseUntil?: Date;
+    providerMessageId?: string;
+    deliveryHistory?: SupportDeliveryHistory[];
 }
 
 function toObjectId(messageId: string): ObjectId {
@@ -37,55 +66,7 @@ export async function createSupportMessage(
     return supportMessage;
 }
 
-export async function markSupportMessageSending(messageId: string, deliveryAttempts: number) {
-    const db = await getMongoDb();
-    await db.collection<SupportMessageDocument>(Collections.SUPPORT_MESSAGES).updateOne(
-        { _id: toObjectId(messageId) },
-        {
-            $set: {
-                deliveryStatus: 'sending',
-                deliveryAttempts,
-            },
-            $unset: {
-                lastDeliveryError: '',
-            },
-        }
-    );
-}
-
-export async function markSupportMessageSent(messageId: string, deliveryAttempts: number) {
-    const db = await getMongoDb();
-    await db.collection<SupportMessageDocument>(Collections.SUPPORT_MESSAGES).updateOne(
-        { _id: toObjectId(messageId) },
-        {
-            $set: {
-                deliveryStatus: 'sent',
-                deliveryAttempts,
-                emailedAt: new Date(),
-            },
-            $unset: {
-                lastDeliveryError: '',
-            },
-        }
-    );
-}
-
-export async function markSupportMessageFailed(
-    messageId: string,
-    input: {
-        deliveryAttempts: number;
-        errorMessage: string;
-    }
-) {
-    const db = await getMongoDb();
-    await db.collection<SupportMessageDocument>(Collections.SUPPORT_MESSAGES).updateOne(
-        { _id: toObjectId(messageId) },
-        {
-            $set: {
-                deliveryStatus: 'failed',
-                deliveryAttempts: input.deliveryAttempts,
-                lastDeliveryError: input.errorMessage,
-            },
-        }
-    );
+export async function getSupportMessage(messageId: string, database?: import('mongodb').Db) {
+    return (database || await getMongoDb()).collection<SupportMessageDocument>(Collections.SUPPORT_MESSAGES)
+        .findOne({ _id: toObjectId(messageId) });
 }

@@ -1,5 +1,6 @@
 ---
 title: Check vivo and iQOO OEM call recording and file access
+seoTitle: vivo & iQOO Call Recording File Access
 description: Check for the manufacturer's Phone app and an accessible folder of original call recordings. Confirm filename recognition before using a vivo or iQOO archive with Callery.
 manufacturer: Vivo / iQOO
 category: setup

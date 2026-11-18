@@ -93,11 +93,13 @@ Important design points:
 
 - upload and transcription are separate steps
 - manual, automatic, and approved batch requests enter a persisted MongoDB queue
-- one recording pipeline runs at a time across the instance, including work awaiting cloud callbacks
+- a MongoDB coordinator defaults to two concurrent recording pipelines (configurable from one to four), with one operation per recording and fair admission across accounts
+- asynchronous ASR releases its execution slot while awaiting a callback; separate limits default to four outstanding requests globally and two per provider/account
 - Soniox and ElevenLabs recordings longer than `300 seconds` use provider callbacks; shorter jobs and the other providers run within the claimed dispatcher attempt
 - webhook processing is idempotent through `transcription_webhook_events`, and attempt identities fence stale responses
 - weighted transcription usage is reported only once per processing run
 - ingestion cron recovers interrupted work; uncertain provider outcomes require explicit review before retry
+- callbacks save accepted transcripts before queueing enrichment; uncertain calls retain reviewable capacity until their provider outcome is reconciled
 
 See [transcription batches](transcription-batches.md) for pause, retry, and enrichment recovery behavior.
 
@@ -153,7 +155,7 @@ temporary disk space and request/runtime limits.
 Not all background work is cron-managed:
 
 - transcription is persisted before Next.js `after(...)` wakes the dispatcher; ingestion cron provides recovery
-- support email delivery also uses `after(...)` after the support request is accepted
+- support notifications are persisted with an immutable delivery payload before `after(...)` wakes a leased worker; support cron provides bounded recovery
 - production export generation waits for scheduled cron pickup; failed jobs require an explicit eligible retry
 - billing delivery and reconciliation also retain persisted state and scheduled recovery
 

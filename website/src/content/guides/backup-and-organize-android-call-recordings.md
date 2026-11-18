@@ -1,5 +1,6 @@
 ---
 title: Back up and organize call recordings after changing phones
+seoTitle: Back Up and Organize Android Call Recordings
 description: Keep call recordings organized after changing phones or copying them to a computer. Preserve original filenames, check caller and dates, and import a small sample into Callery.
 manufacturer: Android
 task: Bulk backup and organization

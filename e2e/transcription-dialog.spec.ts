@@ -42,12 +42,22 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
         await expect(page.getByRole('dialog')).toHaveCount(0);
         if (viewport.width < 768) {
             const more = page.getByRole('button', { name: 'More', exact: true });
-            await more.click();
-            const tools = page.getByRole('dialog', { name: 'More tools', exact: true });
-            await expect(tools.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
-            await page.keyboard.press('Escape');
-            await expect(tools).toHaveCount(0);
-            await expect(more).toBeFocused();
+            if (await more.count()) {
+                await more.click();
+                const tools = page.getByRole('dialog', { name: 'More tools', exact: true });
+                await expect(tools.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
+                await page.keyboard.press('Escape');
+                await expect(tools).toHaveCount(0);
+                await expect(more).toBeFocused();
+            } else {
+                const menu = page.getByRole('button', { name: 'Toggle navigation menu', exact: true });
+                await menu.click();
+                const navigation = page.getByRole('navigation', { name: 'Mobile workspace', exact: true });
+                await expect(navigation.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
+                await page.keyboard.press('Escape');
+                await expect(navigation).toHaveCount(0);
+                await expect(menu).toBeFocused();
+            }
         }
         expect(pressWarnings).toEqual([]);
         expect(transcriptionRequests).toEqual([]);

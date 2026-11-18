@@ -31,7 +31,7 @@ reuse browser session tokens as integration credentials.
 | Tool | Purpose |
 | --- | --- |
 | `search_recordings` | Find conversations with optional contact/date filters and return evidence and Callery links. |
-| `list_recordings` | Browse the personal recording archive. |
+| `list_recordings` | Browse the personal recording archive with archive, star, tag, keyword and date filters. |
 | `get_recording` | Read metadata, summary, and processing state. |
 | `get_transcript` | Read bounded transcript pages. |
 | `open_upload` | Return the Callery upload page; it does not transfer a file or start transcription. |
@@ -51,6 +51,11 @@ Start with questions such as:
 Names mentioned in a transcript are not verified speaker identities. Search
 reports missing indexing coverage and keyword fallback; searching does not
 automatically start indexing or retranscription.
+
+Both list and search tools accept `archiveState` (`active`, `archived`, or `all`),
+boolean `isStarred`, and up to 20 `tags`. All requested tags must match, ignoring
+case and surrounding whitespace. Transcript results use saved corrections and
+assigned speaker labels; stale summaries are suppressed until refreshed.
 
 ## ChatGPT web and Android
 

@@ -10,7 +10,7 @@ import { NotificationsSettings } from '@/components/settings/notifications-setti
 import { ToastProvider } from '@/components/toast-provider';
 import { AuthProvider } from '@/lib/auth/client';
 
-const renderAuthenticated = (element: ReturnType<typeof createElement>) => renderToStaticMarkup(createElement(AuthProvider, null, element));
+const renderAuthenticated = (element: ReturnType<typeof createElement>) => renderToStaticMarkup(createElement(AuthProvider, null, createElement(ToastProvider, null, element)));
 
 const recording: Recording = {
     id: 'recording-selection-fixture', authSubject: 'fixture', contactId: null, contactName: 'Fixture recording',

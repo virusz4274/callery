@@ -26,6 +26,8 @@ export interface RecordingPassage extends TranscriptPassage {
     contactId: string | null;
     recordedAt: Date;
     isArchived: boolean;
+    isStarred?: boolean;
+    normalizedTags?: string[];
     published: boolean;
     vector?: number[];
     attempt?: { requestHash: string; reservationId: string; attempts: number };
@@ -46,7 +48,7 @@ export async function preparePassageRows(owner: string, recordingId: string,
     if (passages.length) await db.collection<RecordingPassage>(PASSAGES_COLLECTION).bulkWrite(passages.map(passage => ({ updateOne: {
         filter: { _id: passageId(owner, recordingId, generation, passage.ordinal) },
         update: { $setOnInsert: { ...passage, owner, recordingId, generation, transcriptRevision: revision, profileId: profile.id,
-            profile, published: false, contactId: current.contactId?.toString() ?? null, recordedAt: current.recordedAt, isArchived: Boolean(current.isArchived) } }, upsert: true,
+            profile, published: false, ...passageMetadata(current) } }, upsert: true,
     } })), { ordered: true });
     if (!await db.collection<Recording>(Collections.RECORDINGS).findOne({ _id: new ObjectId(recordingId), authSubject: owner,
         'searchIndex.generation': generation, 'searchIndex.transcriptRevision': revision })) {
@@ -56,12 +58,13 @@ export async function preparePassageRows(owner: string, recordingId: string,
     await syncGenerationMetadata(owner, recordingId, generation, db);
 }
 
-function passageMetadata(recording: Pick<Recording, 'contactId' | 'recordedAt' | 'isArchived'>) {
-    return { contactId: recording.contactId?.toString() ?? null, recordedAt: recording.recordedAt, isArchived: Boolean(recording.isArchived) };
+export function passageMetadata(recording: Pick<Recording, 'contactId' | 'recordedAt' | 'isArchived'> & Partial<Pick<Recording, 'isStarred' | 'tags'>>) {
+    return { contactId: recording.contactId?.toString() ?? null, recordedAt: recording.recordedAt, isArchived: Boolean(recording.isArchived),
+        isStarred: Boolean(recording.isStarred), normalizedTags: (recording.tags ?? []).map(tag => tag.trim().toLocaleLowerCase('en-US')) };
 }
 /** A recording write can occur between the metadata read and passage write.
  * Recheck and repair that interleaving before making the generation searchable. */
-async function syncGenerationMetadata(owner: string, recordingId: string, generation: string, db: Db): Promise<void> {
+export async function syncGenerationMetadata(owner: string, recordingId: string, generation: string, db: Db): Promise<void> {
     const filter = { _id: new ObjectId(recordingId), authSubject: owner, 'searchIndex.generation': generation };
     for (let attempt = 0; attempt < 3; attempt++) {
         const before = await db.collection<Recording>(Collections.RECORDINGS).findOne(filter);
@@ -121,8 +124,23 @@ export async function removeAccountPassages(owner: string, database?: Db): Promi
     await (database ?? await getMongoDb()).collection(PASSAGES_COLLECTION).deleteMany({ owner });
 }
 /** Called from centralized metadata/contact reconciliation writes. Authorization still rechecks recordings on retrieval. */
-export async function syncRecordingPassageMetadata(recording: Pick<Recording, '_id' | 'authSubject' | 'contactId' | 'recordedAt' | 'isArchived'>, database?: Db): Promise<void> {
-    await (database ?? await getMongoDb()).collection(PASSAGES_COLLECTION).updateMany({ owner: recording.authSubject, recordingId: recording._id.toString() }, {
-        $set: passageMetadata(recording),
-    });
+export async function syncRecordingPassageMetadata(recording: Pick<Recording, '_id' | 'authSubject' | 'contactId' | 'recordedAt' | 'isArchived'> & Partial<Pick<Recording, 'isStarred' | 'tags'>>, database?: Db): Promise<void> {
+    const db = database ?? await getMongoDb();
+    const identity = { _id: recording._id, authSubject: recording.authSubject };
+    // The supplied snapshot may predate another committed metadata write. Only
+    // use it for identity; copying its tags/star state can overwrite a newer sync.
+    for (let attempt = 0; attempt < 3; attempt++) {
+        const current = await db.collection<Recording>(Collections.RECORDINGS).findOne(identity);
+        const generation = current?.searchIndex?.generation;
+        if (!current || !generation) return;
+        try { await syncGenerationMetadata(recording.authSubject, recording._id.toString(), generation, db); return; }
+        catch (error) {
+            const latest = await db.collection<Recording>(Collections.RECORDINGS).findOne(identity);
+            if (!latest) return;
+            // Follow a replacement generation without touching unrelated owners
+            // or reviving old passages. Other failures remain visible to callers.
+            if (latest.searchIndex?.generation === generation) throw error;
+        }
+    }
+    throw new Error('The recording search generation changed repeatedly. Retry the metadata update.');
 }

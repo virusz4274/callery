@@ -1,6 +1,5 @@
 "use client";
 
-import useSWR from 'swr';
 import { getRecordingCallerLabel } from '@/lib/recording-label';
 import { useSearchParams } from 'next/navigation';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -13,7 +12,7 @@ import { ArrowLeft, Share2, X } from 'lucide-react';
 import { ClientFormattedDate } from './client-formatted-date';
 import { RecordingContent } from './recording-view/recording-content';
 import { SharePopover, ShareRecordingForm } from './sharing/share-popover';
-import { getPlaybackUrlAction, getRecordingDetailsAction } from '@/app/actions/recordings';
+import { getRecordingDetailsAction } from '@/app/actions/recordings';
 import { transcribeRecordingAction } from '@/app/actions/transcription';
 import { useToast } from './toast-provider';
 import { getAvailableProviders } from '@/app/actions/transcription-providers';
@@ -23,6 +22,9 @@ import { useUserProfile } from '@/hooks/use-user-profile';
 import { useTeamPolicy } from '@/hooks/use-team-policy';
 import type { TranscriptTarget } from '@/lib/transcript-navigation';
 import { recordingNeedsRefresh } from '@/lib/recording-refresh';
+import { enrichmentNeedsResume } from '@/lib/transcription/processing-errors';
+import { TranscriptEditor } from './recording-view/transcript-editor';
+import { RecordingOrganization } from './recording-view/recording-organization';
 
 type RecordingDetailsDialogProps = {
   recording: Recording;
@@ -101,20 +103,12 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
   const [updatedRecording, setCurrentRecording] = useState<Recording | null>(null);
   const currentRecording = updatedRecording?.id === recording.id && updatedRecording.updatedAt > recording.updatedAt
     ? updatedRecording : recording;
+  const canEdit = Boolean(user && (currentRecording.authSubject === user.id || (team?.enabled && userProfile?.role === 'admin')));
+  const applyUpdated = async (next: Recording) => { setCurrentRecording(next); await onRecordingUpdated?.(next); };
   const staleTarget = Boolean(initialTarget?.transcriptRevision && currentRecording.transcriptRevision && initialTarget.transcriptRevision !== currentRecording.transcriptRevision);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [pendingProvider, setActiveTranscriptionProvider] = useState<TranscriptionProviderId | null>(null);
   const activeTranscriptionProvider = currentRecording.transcriptionStatus === 'processing' ? pendingProvider : null;
-  const { data: fetchedPlaybackUrl, isLoading: isFetchingUrl } = useSWR(
-    currentRecording.playbackUrl ? null : ['playback', user?.id, currentRecording.id],
-    async () => {
-      const result = await getPlaybackUrlAction(currentRecording.id);
-      if (!result.playbackUrl) throw new Error(result.error || 'Playback unavailable');
-      return result.playbackUrl;
-    },
-  );
-  const playbackUrl = currentRecording.playbackUrl || fetchedPlaybackUrl || null;
-  const isLoadingUrl = !currentRecording.playbackUrl && isFetchingUrl;
   const [availableProviders, setAvailableProviders] = useState<TranscriptionProviderId[]>([]);
   const [isProviderPickerOpen, setIsProviderPickerOpen] = useState(false);
   const [retryReview, setRetryReview] = useState<{ recordingId: string; provider: TranscriptionProviderId; message: string } | null>(null);
@@ -181,6 +175,8 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
     if (isTranscribing) {
       return;
     }
+    const replacesEdits = Boolean((currentRecording.transcriptEditVersion || Object.keys(currentRecording.speakerNames ?? {}).length) && !enrichmentNeedsResume(currentRecording.processingStatus));
+    if (replacesEdits && !window.confirm('Transcribing again will replace your corrected text and speaker names after the new transcript is accepted. Continue?')) return;
     if (acknowledgeProviderOutcome && (!hasReviewedProviderOutcome || retryReview?.recordingId !== currentRecording.id || retryReview.provider !== provider)) {
       return;
     }
@@ -206,6 +202,7 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
 
       const result = await transcribeRecordingAction(currentRecording.id, {
         provider, ...(acknowledgeProviderOutcome ? { acknowledgeProviderOutcome: true } : {}),
+        ...(replacesEdits ? { replaceTranscriptEdits: { expectedRevision: currentRecording.transcriptRevision!, expectedVersion: currentRecording.transcriptEditVersion ?? 0 } } : {}),
       });
       if (signal.aborted) {
         return;
@@ -371,7 +368,8 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
           <div className="min-h-0 flex-1 md:p-6">
             {staleTarget && <p role="status" className="px-4 py-2 text-sm text-warning">This transcript has changed. Search again to find the updated passage.</p>}
             <RecordingContent
-              recording={currentRecording} playbackUrl={playbackUrl} isLoadingUrl={isLoadingUrl} autoPlay={autoPlay}
+              recording={currentRecording} playbackUrl={null} autoPlay={autoPlay}
+              transcriptTools={canEdit && user ? <div className="space-y-3"><RecordingOrganization key={`${user.id}:${currentRecording.id}`} recording={currentRecording} onUpdated={applyUpdated} /><TranscriptEditor key={`editor:${user.id}:${currentRecording.id}`} recording={currentRecording} actor={user.id} onUpdated={applyUpdated} /></div> : undefined}
               playbackOwnerId={user?.id} initialTarget={staleTarget ? undefined : initialTarget}
               onTranscribe={availableProviders.length && (!team || (team.transcriptionMode !== 'off' && recording.authSubject === user?.id)) ? handleRequestTranscribe : undefined}
               isProcessing={isProcessing} activeTranscriptionProvider={activeTranscriptionProvider}

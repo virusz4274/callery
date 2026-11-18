@@ -26,6 +26,7 @@ async function fixtureAssets() {
         const modules: Record<string, string> = {
             auth: `import{createContext,useContext}from'react';export const Identity=createContext(null);export function useUser(){return{user:useContext(Identity)}}`,
             action: `export async function searchRecordingsAction(input){const response=await fetch('/__transcript-search',{method:'POST',headers:{'Content-Type':'application/json','X-Fixture-Owner':window.transcriptOwner||'guest'},body:JSON.stringify(input)});return response.json()}`,
+            api: `export function authFetch(url,options={}){return fetch(url,{...options,headers:{...options.headers,'X-Fixture-Owner':window.transcriptOwner||'guest','X-Fixture-Now':String(Date.now())}})}`,
         };
         const bundle = await esbuild.build({
             stdin: { resolveDir: process.cwd(), sourcefile: 'transcript-fixture.tsx', loader: 'tsx', contents: `
@@ -78,8 +79,8 @@ async function fixtureAssets() {
             bundle: true, write: false, format: 'esm', jsx: 'automatic', logLevel: 'silent', alias: { '@': path.resolve('src') },
             define: { 'process.env.NODE_ENV': '"development"', 'process.env': '{}' },
             plugins: [{ name: 'transcript-fixture', setup(plugin: Plugin) {
-                plugin.onResolve({ filter: /^(fixture-identity|@\/lib\/auth\/client|@\/app\/actions\/search-actions)$/ }, ({ path: module }) => ({
-                    path: module.includes('/actions/') ? 'action' : 'auth', namespace: 'transcript',
+                plugin.onResolve({ filter: /^(fixture-identity|@\/lib\/auth\/client|@\/lib\/api-client|@\/app\/actions\/search-actions)$/ }, ({ path: module }) => ({
+                    path: module.includes('/actions/') ? 'action' : module.endsWith('/api-client') ? 'api' : 'auth', namespace: 'transcript',
                 }));
                 plugin.onLoad({ filter: /.*/, namespace: 'transcript' }, ({ path: module }) => ({ contents: modules[module], loader: 'js', resolveDir: process.cwd() }));
             } }],
@@ -93,10 +94,13 @@ async function fixtureAssets() {
 async function mockTranscript(page: Page, options: {
     query?: string;
     respond?: (input: SemanticSearchInput, owner: string) => Promise<Record<string, unknown>> | Record<string, unknown>;
+    playbackLifetimeMs?: number;
+    playbackRespond?: (owner: string, index: number) => Promise<{ status?: number }> | { status?: number };
 } = {}) {
     const files = await fixtureAssets();
     const unexpected: string[] = [];
     const searches: (SemanticSearchInput & { owner: string })[] = [];
+    const playbacks: { owner: string; index: number }[] = [];
     await page.route('**/*', async route => {
         const request = route.request(), url = new URL(request.url());
         if (url.pathname.startsWith('/__transcript-assets/')) {
@@ -112,6 +116,13 @@ async function mockTranscript(page: Page, options: {
             }
             return route.fulfill({ contentType: 'audio/wav', headers: { 'Accept-Ranges': 'bytes' }, body: audio });
         }
+        if (/^\/api\/recordings\/[^/]+\/play$/.test(url.pathname)) {
+            const owner = request.headers()['x-fixture-owner'], index = playbacks.length;
+            playbacks.push({ owner, index });
+            const response = await options.playbackRespond?.(owner, index);
+            return route.fulfill({ status: response?.status ?? 200, json: response?.status ? { error: 'Synthetic playback denial' }
+                : { playbackUrl: `/__transcript-audio.wav?signature=${index}`, expiresAt: Number(request.headers()['x-fixture-now']) + (options.playbackLifetimeMs ?? 3600_000) } });
+        }
         if (url.pathname === '/__transcript-search') {
             const input = request.postDataJSON() as SemanticSearchInput, owner = request.headers()['x-fixture-owner'];
             searches.push({ ...input, owner });
@@ -122,7 +133,7 @@ async function mockTranscript(page: Page, options: {
         return route.abort();
     });
     await page.goto(`/__transcript-fixture${options.query || ''}`);
-    return { unexpected, searches };
+    return { unexpected, searches, playbacks };
 }
 
 async function audioTime(page: Page) {
@@ -304,7 +315,8 @@ test('playback resumes per account while explicit search targets take precedence
 });
 
 for (const autoPlay of [false, true]) test(`polled signed URLs preserve playing and paused media without reapplying passage targets (autoplay ${autoPlay})`, async ({ page }) => {
-    const fixture = await mockTranscript(page, { query: `?explicit=1${autoPlay ? '&autoplay=1' : ''}` });
+    await page.clock.install();
+    const fixture = await mockTranscript(page, { query: `?explicit=1${autoPlay ? '&autoplay=1' : ''}`, playbackLifetimeMs: 35_000 });
     await readyAudio(page);
     const audio = page.getByLabel('Recording audio', { exact: true });
     await expect.poll(() => audioTime(page)).toBeGreaterThanOrEqual(10);
@@ -312,24 +324,26 @@ for (const autoPlay of [false, true]) test(`polled signed URLs preserve playing 
     await audio.evaluate(element => {
         const media = element as HTMLAudioElement;
         media.currentTime = 16;
+        media.playbackRate = 1.5;
         (window as unknown as { heldTranscriptAudio: HTMLAudioElement }).heldTranscriptAudio = media;
         return media.play();
     });
     await expect.poll(() => audioTime(page)).toBeGreaterThan(16.1);
     for (let revision = 1; revision <= 3; revision++) {
         const before = await audioTime(page);
-        await page.evaluate(() => (window as unknown as { rotateTranscriptUrl: () => void }).rotateTranscriptUrl());
+        await page.clock.fastForward(5_001);
         await expect(audio.locator('source')).toHaveAttribute('src', `/__transcript-audio.wav?signature=${revision}`);
         await expect.poll(() => audio.evaluate(element => (element as HTMLAudioElement).paused)).toBe(false);
         await expect.poll(() => audioTime(page)).toBeGreaterThan(before + 0.05);
         expect(await audio.evaluate(element => element === (window as unknown as { heldTranscriptAudio: HTMLAudioElement }).heldTranscriptAudio)).toBe(true);
+        expect(await audio.evaluate(element => (element as HTMLAudioElement).playbackRate)).toBe(1.5);
     }
     await audio.evaluate(element => (element as HTMLAudioElement).pause());
     const pausedAt = await audioTime(page);
-    await page.evaluate(() => (window as unknown as { rotateTranscriptUrl: () => void }).rotateTranscriptUrl());
+    await page.clock.fastForward(5_001);
     await expect(audio.locator('source')).toHaveAttribute('src', '/__transcript-audio.wav?signature=4');
     await expect.poll(() => audio.evaluate(element => (element as HTMLAudioElement).paused)).toBe(true);
-    expect(await audioTime(page)).toBeCloseTo(pausedAt, 1);
+    await expect.poll(async () => Math.abs(await audioTime(page) - pausedAt)).toBeLessThan(0.1);
 
     // A different passage still applies once; removing it leaves the current
     // position alone instead of rereading an older saved history checkpoint.
@@ -338,9 +352,9 @@ for (const autoPlay of [false, true]) test(`polled signed URLs preserve playing 
     await audio.evaluate(element => { (element as HTMLAudioElement).currentTime = 22; });
     await page.evaluate(() => (window as unknown as { clearTranscriptTarget: () => void }).clearTranscriptTarget());
     await expect.poll(() => audioTime(page)).toBe(22);
-    await page.evaluate(() => (window as unknown as { rotateTranscriptUrl: () => void }).rotateTranscriptUrl());
+    await page.clock.fastForward(5_001);
     await expect(audio.locator('source')).toHaveAttribute('src', '/__transcript-audio.wav?signature=5');
-    expect(await audioTime(page)).toBe(22);
+    await expect.poll(() => audioTime(page)).toBe(22);
     expect(fixture.unexpected).toEqual([]);
 });
 
@@ -367,12 +381,84 @@ test('account changes and viewer unmount still pause the previous audio element'
 });
 
 test('public playback never writes account playback history', async ({ page }) => {
-    await mockTranscript(page, { query: '?guest=1' });
+    const fixture = await mockTranscript(page, { query: '?guest=1' });
     await readyAudio(page);
     await page.getByRole('button', { name: 'Seek to 0:20, Speaker 6', exact: true }).click();
     await expect.poll(() => audioTime(page)).toBe(20);
     await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
     expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('callery:playback:')))).toEqual([]);
+    expect(fixture.playbacks).toEqual([]);
+});
+
+test('terminal playback authorization loss stops the previous media and removes its signed source', async ({ page }) => {
+    await page.clock.install();
+    const fixture = await mockTranscript(page, { playbackLifetimeMs: 35_000, playbackRespond: (_owner, index) => index ? { status: 401 } : {} });
+    await readyAudio(page);
+    await page.getByLabel('Recording audio', { exact: true }).evaluate(element => {
+        const media = element as HTMLAudioElement;
+        media.currentTime = 12;
+        (window as unknown as { heldTranscriptAudio: HTMLAudioElement }).heldTranscriptAudio = media;
+        return media.play();
+    });
+    await page.clock.fastForward(5_001);
+    await expect(page.getByText('Sign in again to play this recording.', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Recording audio', { exact: true })).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { heldTranscriptAudio: HTMLAudioElement }).heldTranscriptAudio.paused)).toBe(true);
+    await page.clock.fastForward(60_000);
+    expect(fixture.playbacks).toHaveLength(2);
+    expect(fixture.unexpected).toEqual([]);
+});
+
+test('media errors perform one automatic renewal and leave an explicit retry after repeated failure', async ({ page }) => {
+    const fixture = await mockTranscript(page);
+    await readyAudio(page);
+    const media = page.getByLabel('Recording audio', { exact: true });
+    await media.evaluate(element => element.dispatchEvent(new Event('error')));
+    await expect.poll(() => fixture.playbacks.length).toBe(2);
+    await expect(media.locator('source')).toHaveAttribute('src', '/__transcript-audio.wav?signature=1');
+    await readyAudio(page);
+    await media.evaluate(element => element.dispatchEvent(new Event('error')));
+    await expect(page.getByText('Audio could not be loaded. Try renewing audio access.', { exact: true })).toBeVisible();
+    expect(fixture.playbacks).toHaveLength(2);
+    await page.getByRole('button', { name: 'Renew audio access', exact: true }).click();
+    await expect.poll(() => fixture.playbacks.length).toBe(3);
+    await expect(media.locator('source')).toHaveAttribute('src', '/__transcript-audio.wav?signature=2');
+    expect(fixture.unexpected).toEqual([]);
+});
+
+test('focus, visibility, play and seek checks share one near-expiry descriptor request', async ({ page }) => {
+    await page.clock.install();
+    const fixture = await mockTranscript(page, { playbackLifetimeMs: 35_000 });
+    await readyAudio(page);
+    await page.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }));
+    await page.clock.fastForward(5_001);
+    expect(fixture.playbacks).toHaveLength(1);
+    await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+        window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange'));
+        document.querySelector('audio')!.dispatchEvent(new Event('play'));
+        document.querySelector('audio')!.dispatchEvent(new Event('seeking'));
+    });
+    await expect.poll(() => fixture.playbacks.length).toBe(2);
+    await expect(page.getByLabel('Recording audio', { exact: true }).locator('source')).toHaveAttribute('src', '/__transcript-audio.wav?signature=1');
+    await readyAudio(page);
+    expect(fixture.playbacks).toHaveLength(2);
+    expect(fixture.unexpected).toEqual([]);
+});
+
+test('a delayed previous-account descriptor cannot replace the newly signed-in account source', async ({ page }) => {
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const fixture = await mockTranscript(page, { playbackRespond: async owner => { if (owner === 'owner-a') await held; return {}; } });
+    await expect.poll(() => fixture.playbacks.length).toBe(1);
+    await page.evaluate(() => (window as unknown as { switchTranscriptOwner: () => void }).switchTranscriptOwner());
+    await readyAudio(page);
+    await expect(page.getByLabel('Recording audio', { exact: true }).locator('source')).toHaveAttribute('src', '/__transcript-audio.wav?signature=1');
+    release();
+    await expect.poll(() => fixture.playbacks.length).toBe(2);
+    expect(fixture.playbacks.map(request => request.owner)).toEqual(['owner-a', 'owner-b']);
+    await expect(page.getByLabel('Recording audio', { exact: true }).locator('source')).toHaveAttribute('src', '/__transcript-audio.wav?signature=1');
+    expect(fixture.unexpected).toEqual([]);
 });
 
 test('semantic excerpts pass real timing and revision to the viewer; untimed matches remain untimed', async ({ page }) => {

@@ -290,3 +290,29 @@ test('saved external embedding repairs a lost parent reference without another p
     assert.equal(typeof f.recording!.aiWorkCheckpoints!['passage-0'].resultRef, 'string');
     assert.equal(f.recording!.searchIndex?.state, 'ready');
 });
+
+test('corrected source gets a fresh selected-step policy without mutating the original audio receipt', async () => {
+    const f = setup('A corrected fictional promise.');
+    const revision = (await import('./ai-work-plan')).transcriptRevision(f.recording!.fullTranscript!);
+    const oldPolicy = { version: 1, id: 'original-policy', parentReceiptId: 'original-policy', maximumAttempts: 2,
+        acceptedAt: '2026-01-01T00:00:00.000Z', transcriptRevision: 'old-source' };
+    f.recording!.transcriptionReceipt = { id: 'original-audio', executionPolicy: oldPolicy } as unknown as Recording['transcriptionReceipt'];
+    f.recording!.transcriptRefresh = { id: 'explicit-correction', transcriptRevision: revision, steps: { summary: true } };
+    f.recording!.derivedContentStale = { summary: true, transliteration: true, embedding: true };
+    const receipt = structuredClone(f.recording!.transcriptionReceipt);
+    await finishTranscriptionEnrichment('owner', 'recording');
+    assert.deepEqual(f.calls, ['summary']);
+    assert.deepEqual(f.recording!.transcriptionReceipt, receipt);
+    assert.ok(f.recording!.aiWorkPlan!.parentReceiptId.startsWith('transcript-refresh-v1:'));
+    assert.notEqual(f.recording!.aiWorkPlan!.parentReceiptId, oldPolicy.id);
+    assert.deepEqual(f.recording!.derivedContentStale, { summary: false, transliteration: true, embedding: true });
+    assert.equal(f.recording!.transcriptionStatus, 'completed');
+    assert.equal(f.passages.size, 0);
+});
+
+test('a corrected-source refresh rejects a changed revision before a provider call', async () => {
+    const f = setup();
+    f.recording!.transcriptRefresh = { id: 'old-correction', transcriptRevision: 'stale', steps: { summary: true } };
+    await assert.rejects(finishTranscriptionEnrichment('owner', 'recording'), /corrected transcript changed/);
+    assert.equal(f.calls.length, 0);
+});

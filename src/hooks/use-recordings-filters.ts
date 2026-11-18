@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
+import type { ArchiveState } from '@/lib/recording-metadata';
 import { useSearchParams, usePathname } from 'next/navigation';
 import { buildCurrentPath } from '@/lib/auth-redirect';
 
@@ -44,6 +45,10 @@ export function useRecordingsFilters() {
     const startDate = searchParams.get('start') || undefined;
     const endDate = searchParams.get('end') || undefined;
     const contactId = searchParams.get('contact') || undefined;
+    const archiveState: ArchiveState = searchParams.get('archive') === 'archived' ? 'archived' : searchParams.get('archive') === 'all' ? 'all' : 'active';
+    const isStarred = searchParams.get('starred') === 'true' ? true : undefined;
+    const tagQuery = searchParams.get('tags') || '';
+    const tags = useMemo(() => tagQuery.split(',').map(tag => tag.trim()).filter(Boolean).slice(0, 20), [tagQuery]);
     const activeViewId = searchParams.get('view') || undefined;
     const activeSmartCollectionId = searchParams.get('collection') || undefined;
     const linkedRecordingId = searchParams.get('id') || undefined;
@@ -121,6 +126,9 @@ export function useRecordingsFilters() {
         startDate,
         endDate,
         contactId,
+        archiveState,
+        isStarred,
+        tags,
         activeViewId,
         activeSmartCollectionId,
         linkedRecordingId,

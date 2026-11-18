@@ -3,6 +3,7 @@ import { getUserFromRequest } from '@/lib/auth-utils';
 import { getRecordingsForApi, countRecordingsByUser } from '@/lib/db/recordings';
 import { searchRecordingsByAtlas, isAtlasUnavailableError } from '@/lib/db/search';
 import { toRecordingResponse } from '@/lib/db/converters';
+import { OrganizationFilterSchema } from '@/lib/recording-metadata';
 
 function clampInt(value: string | null, fallback: number, min: number, max: number): number {
     const parsed = parseInt(value || '', 10);
@@ -48,6 +49,10 @@ export function createGetRecordingsHandler(dependencies = {
             const { searchParams } = new URL(request.url);
             const limit = clampInt(searchParams.get('limit'), 20, 1, 100);
             const includeArchived = searchParams.get('includeArchived') === 'true';
+            const organization = OrganizationFilterSchema.safeParse({ archiveState: searchParams.get('archiveState') || undefined,
+                isStarred: searchParams.has('isStarred') ? searchParams.get('isStarred') === 'true' ? true : searchParams.get('isStarred') === 'false' ? false : searchParams.get('isStarred') : undefined,
+                tags: searchParams.has('tags') ? searchParams.getAll('tags') : undefined });
+            if (!organization.success) return NextResponse.json({ error: 'Invalid organization filters' }, { status: 400 });
             const needsTranscription = searchParams.get('needsTranscription') === 'true';
             const contactId = searchParams.get('contactId') || undefined;
             const contactName = searchParams.get('contactName') || undefined;
@@ -63,6 +68,7 @@ export function createGetRecordingsHandler(dependencies = {
             const skip = (page - 1) * limit;
 
             const options = {
+                ...organization.data,
                 limit,
                 skip,
                 includeArchived,
@@ -106,6 +112,7 @@ export function createGetRecordingsHandler(dependencies = {
             const [recordings, totalCount] = await Promise.all([
                 dependencies.getRecordingsForApi(authSubject, options),
                 dependencies.countRecordingsByUser(authSubject, {
+                    ...organization.data,
                     includeArchived,
                     needsTranscription,
                     contactId,

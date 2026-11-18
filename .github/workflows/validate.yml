@@ -57,7 +57,9 @@ jobs:
           corepack prepare pnpm@12.14.0 --activate
           pnpm install --frozen-lockfile
           pnpm website:check
-          pnpm website:build
+          pnpm website:build:production
+          pnpm exec playwright install --with-deps chromium
+          pnpm website:test:browser
 
   acceptance:
     needs: secrets

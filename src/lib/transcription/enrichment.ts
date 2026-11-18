@@ -28,6 +28,9 @@ export async function finishTranscriptionEnrichment(owner: string, recordingId: 
     }
     const managed = billingEnabled();
     const revision = transcriptRevision(recording.fullTranscript);
+    const refresh = recording.transcriptRefresh;
+    if (refresh && refresh.transcriptRevision !== revision) throw blocked('The corrected transcript changed before its AI refresh.', 'summary', 'stale_ai_plan');
+    const steps = refresh?.steps ?? { summary: true, transliteration: true, embedding: true };
     const save = async (patch: UpdateRecordingInput) => {
         const next = await updateEnrichmentCheckpoint(owner, recordingId, recording, patch, execution);
         Object.assign(recording, structuredClone(patch), { aiWorkRevision: next });
@@ -40,8 +43,8 @@ export async function finishTranscriptionEnrichment(owner: string, recordingId: 
         if (!user) throw blocked('The account is unavailable for processing.', 'summary');
         const fundingSource = resolveFundingSource(user, managed);
         if (!fundingSource) throw blocked('An active processing entitlement is required before enrichment.', 'summary');
-        policy = recording.transcriptionReceipt?.executionPolicy;
-        const historical = recording.transcriptionReceipt?.processingBudget;
+        policy = refresh ? undefined : recording.transcriptionReceipt?.executionPolicy;
+        const historical = refresh ? undefined : recording.transcriptionReceipt?.processingBudget;
         if (!policy && historical) {
             // Reuse accepted service limits without reviving its expense allocator
             // or changing the historical audio receipt's financial discriminator.
@@ -65,7 +68,8 @@ export async function finishTranscriptionEnrichment(owner: string, recordingId: 
         }
         if (policy && policy.promptVersion !== ((policy.plannerVersion ?? 1) === 1 ? AI_PROMPT_V1 : AI_PROMPT_VERSION)) throw blocked('The accepted prompt version requires its original processing adapter.', 'summary', 'processing_configuration');
         const models = policy?.aiModels || processingModels();
-        const parentReceiptId = policy?.id || `enrichment-v2:${fingerprint({ owner, recordingId, revision, models })}`;
+        const parentReceiptId = refresh ? `transcript-refresh-v1:${fingerprint({ owner, recordingId, revision, operation: refresh.id, steps })}`
+            : policy?.id || `enrichment-v2:${fingerprint({ owner, recordingId, revision, models })}`;
         const service = getAiService(models.summary.provider as 'gemini' | 'openai_compat');
         plan = await buildAiWorkPlan({ segments: recording.fullTranscript, language: recording.languageCode || 'unknown', parentReceiptId,
             fundingSource: policy?.fundingSource || fundingSource, aiModels: models, service, managed,
@@ -163,6 +167,7 @@ export async function finishTranscriptionEnrichment(owner: string, recordingId: 
                 retryAction: known ? 'resume_enrichment' : 'review_provider', providerOutcome: known ? 'responded' : 'unknown' });
         }
     }
+    if (steps.summary) {
     const summaries: { text: string; coverage: number[]; id: string }[] = [];
     for (const leaf of acceptedPlan.summaryLeaves) {
         const text = await run<string>(leaf.call, async context => {
@@ -202,6 +207,9 @@ export async function finishTranscriptionEnrichment(owner: string, recordingId: 
     const sourceIndexes = acceptedPlan.summaryLeaves.flatMap(leaf => leaf.sourceIndexes);
     if (recording.fullTranscript.some((segment, index) => segment.text.trim() && !sourceIndexes.includes(index))) throw blocked('Summary source coverage is incomplete.', 'summary');
     await save({ summary, transcriptionEnrichmentSteps: { ...recording.transcriptionEnrichmentSteps, summary: true } });
+    if (recording.derivedContentStale) await save({ derivedContentStale: { ...recording.derivedContentStale, summary: false } });
+    }
+    if (steps.transliteration) {
     const segments = structuredClone(recording.fullTranscript);
     for (const index of acceptedPlan.passthroughIndexes) segments[index].transliteratedText = segments[index].text;
     for (const chunk of acceptedPlan.transliterationChunks) {
@@ -216,6 +224,9 @@ export async function finishTranscriptionEnrichment(owner: string, recordingId: 
         }
     }
     await save({ fullTranscript: segments, transcriptionEnrichmentSteps: { ...recording.transcriptionEnrichmentSteps, transliteration: true } });
+    if (recording.derivedContentStale) await save({ derivedContentStale: { ...recording.derivedContentStale, transliteration: false } });
+    }
+    if (steps.embedding) {
     const searchIndex = { generation: acceptedPlan.id, transcriptRevision: revision, profileId: acceptedPlan.embeddingProfile.id,
         state: 'indexing' as const, totalPassages: acceptedPlan.embeddingPassages.length, completedPassages: 0 };
     await save({ searchIndex });
@@ -244,9 +255,11 @@ export async function finishTranscriptionEnrichment(owner: string, recordingId: 
         await save({ searchIndex: { ...searchIndex, state: 'failed' } }).catch(() => undefined);
         throw error;
     }
+    if (recording.derivedContentStale) await save({ derivedContentStale: { ...recording.derivedContentStale, embedding: false } });
+    }
     if (managed) {
         await closeExecutionPolicy(owner, acceptedPlan.parentReceiptId);
-        if (recording.transcriptionReceipt?.processingBudget) {
+        if (!refresh && recording.transcriptionReceipt?.processingBudget) {
             await retireLegacyProcessingBudget(owner, acceptedPlan.parentReceiptId, checkpoints);
             if (recording.transcriptionReceipt.id !== acceptedPlan.parentReceiptId) await retireLegacyProcessingBudget(owner, recording.transcriptionReceipt.id, checkpoints);
         }

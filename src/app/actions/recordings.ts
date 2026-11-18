@@ -83,11 +83,13 @@ export async function deleteRecordingAction(id: string) {
     }
 }
 
-export async function updateRecordingAction(id: string, data: { isStarred?: boolean; isArchived?: boolean; tags?: string[] }) {
+export async function updateRecordingAction(id: string, data: { isStarred?: boolean; isArchived?: boolean; tags?: string[] }, expectedActor?: string) {
     const authSubject = await getAuthSubjectFromSession();
     if (!authSubject) {
         return { success: false, error: 'Unauthorized' };
     }
+
+    if (expectedActor && expectedActor !== authSubject) return { success: false, error: 'The signed-in account changed. Reload before updating recordings.' };
 
     const idParse = RecordingIdSchema.safeParse(id);
     if (!idParse.success) {
@@ -106,7 +108,9 @@ export async function updateRecordingAction(id: string, data: { isStarred?: bool
             ...(contactId ? { contactId: new ObjectId(contactId) } : {}),
         };
 
-        const recording = await updateRecording(idParse.data, authSubject, updateData);
+        const accessible = await getRecordingForActor(idParse.data, authSubject);
+        if (!accessible) return { success: false, error: 'Recording not found' };
+        const recording = await updateRecording(idParse.data, accessible.authSubject, updateData);
 
         if (!recording) {
             return { success: false, error: 'Recording not found' };

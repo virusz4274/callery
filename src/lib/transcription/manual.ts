@@ -35,11 +35,12 @@ const ManualTranscriptionOptionsSchema = z.object({
     provider: z.enum(['soniox', 'elevenlabs', 'gemini', 'openai_compat']).optional(),
     model: z.string().trim().min(1).max(120).optional(),
     acknowledgeProviderOutcome: z.boolean().optional(),
+    replaceTranscriptEdits: z.object({ expectedRevision: z.string().regex(/^[a-f\d]{64}$/), expectedVersion: z.number().int().min(0) }).strict().optional(),
 });
 
 export type ManualTranscriptionOptions = z.infer<typeof ManualTranscriptionOptionsSchema>;
 
-export interface TranscriptionExecution { jobId: string; attemptId: string }
+export interface TranscriptionExecution { jobId: string; attemptId: string; slotId?: number }
 export interface TranscriptionRequestResult {
     success?: boolean; error?: string; jobId?: string; recordingId?: string; state?: 'queued';
     processingStatus?: import('./processing-errors').ProcessingStatus; providerOutcomeUncertain?: boolean; requiresReview?: boolean;
@@ -163,6 +164,15 @@ export async function validateTranscriptionRequest(uid: string, recordingId: str
 
     const recording = await getRecordingById(validatedRecordingId, uid);
     if (!recording) throw new Error('Recording not found');
+    const hasCorrections = Boolean(recording.transcriptEdit || Object.keys(recording.speakerNames || {}).length || recording.fullTranscript?.some(segment => segment.source));
+    if (!recording.transcriptionEnrichmentPending && hasCorrections) {
+        const confirmation = optionsResult.data.replaceTranscriptEdits;
+        const { transcriptRevision } = await import('./ai-work-plan');
+        if (!confirmation || confirmation.expectedVersion !== (recording.transcriptEdit?.version || 0)
+            || confirmation.expectedRevision !== transcriptRevision(recording.fullTranscript || [])) {
+            throw new Error('This transcript has saved corrections or speaker names. Open the recording in the app and confirm replacing the current edits before transcribing again.');
+        }
+    }
     const providerId = recording.transcriptionEnrichmentPending
         ? recording.transcriptionProvider || resolveTranscriptionProvider(user)
         : team.enabled ? team.transcriptionProvider : optionsResult.data.provider || resolveTranscriptionProvider(user);

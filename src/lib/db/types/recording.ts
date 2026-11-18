@@ -19,12 +19,19 @@ export interface TranscriptionSegment {
     end?: number;
     words: TranscriptionWord[];
     transliteratedText?: string;
+    /** Original provider content for the latest correction; never serialized to readers. */
+    source?: { text: string; words: TranscriptionWord[] };
 }
 
 /**
  * Recording document stored in MongoDB.
  */
 export interface Recording {
+    processingLease?: { token: string; kind: 'processing' | 'edit'; jobId?: string; attemptId?: string; until: Date; transcriptRevision?: string };
+    speakerNames?: Record<string, string>;
+    transcriptEdit?: { version: number; updatedAt: Date; updatedBy: string };
+    derivedContentStale?: { summary?: boolean; transliteration?: boolean; embedding?: boolean };
+    transcriptRefresh?: { id: string; transcriptRevision: string; steps: { summary?: boolean; transliteration?: boolean; embedding?: boolean } };
     /** Embedding-only rebuild checkpoints; personal content, never a billing receipt. */
     searchIndexWork?: import('@/lib/search/reindex').SearchIndexWork;
     _id: ObjectId;
@@ -115,6 +122,10 @@ export type CreateRecordingInput = Omit<Recording, '_id' | 'createdAt' | 'update
 export type UpdateRecordingInput = Partial<Omit<Recording, '_id' | 'authSubject' | 'createdAt'>>;
 
 export interface RecordingResponse {
+    speakerNames?: Record<string, string>;
+    transcriptEditVersion?: number;
+    transcriptEditedAt?: string;
+    derivedContentStale?: Recording['derivedContentStale'];
     transcriptRevision?: string;
     searchIndex?: import('@/lib/search/types').RecordingSearchIndex;
     processingProgress?: import('@/lib/transcription/progress').ProcessingProgress;

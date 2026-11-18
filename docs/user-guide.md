@@ -101,9 +101,16 @@ Files larger than the transcription limit still upload and remain playable.
 - request manual transcription
 - generate signed share links
 
-The main recording list excludes archived recordings. The data model and update
-action retain tags and star/archive fields, but the current web interface does not
-expose controls for editing or filtering them.
+The main recording list starts in **Active**. Choose **Archived** to recover
+archived entries or **All** to browse both. Use **Starred only** and **Match all
+tags** alongside contact/date filters in text and AI search. Saved views remember
+these filters. Desktop and mobile action menus provide Star and Archive; open a
+recording for tags and Unarchive. Archiving does not delete audio, change retention,
+or revoke an existing share link.
+
+Uploaders can organize their own recordings; company administrators can organize
+the company archive. Tags are trimmed and deduplicated without case distinctions,
+with up to 20 tags of 64 characters each.
 
 In **AI search**, **Index saved transcripts** makes older transcripts searchable
 by meaning without transcribing their audio again. Contact/date filters apply.
@@ -115,6 +122,13 @@ indexes after an embedding-profile change.
 
 Keyword fallback can paginate the full matching archive. Search by meaning ranks
 up to 200 conversations per query; narrow the contact/date filters when needed.
+
+After upgrading an existing indexed archive, an administrator may need to update
+the passage vector index and run the metadata-only
+[`recording:backfill-metadata` migration](setup-guide.md#upgrade-existing-organization-filters)
+before older recordings appear in semantic star/tag filters. The preview is read
+only; applying it updates saved filter metadata without renaming tags or making
+paid AI requests. Existing recordings do not need retranscription.
 
 Recording detail state can include:
 
@@ -138,9 +152,31 @@ Within a recording, click a timestamp to seek and follow the highlighted current
 segment. **Find in transcript** supports previous/next matches in the displayed
 original or transliterated script. Playback position is remembered per signed-in
 account and recording; an explicit search result takes precedence. Public-share
-recipient positions are not saved. Transcripts remain read-only and display every
-speaker returned by the model as Speaker 1, Speaker 2 and so on. Missing timing
-is shown as unavailable.
+recipient positions are not saved. Speakers initially appear as Speaker 1,
+Speaker 2 and so on. Missing timing is shown as unavailable. Authenticated playback
+renews expiring audio access while preserving position and playback rate; a
+persistent network problem shows a manual renewal action.
+
+### Correcting a transcript
+
+Open **Edit transcript** to correct segment text or name speakers. Uploaders may
+edit their own calls, and company admins may edit company recordings. Segment
+timing and provider speaker identifiers stay unchanged. Use **Original text** to
+inspect or reset a corrected segment. The original provider text and latest edit
+are retained; there is no full revision-history browser.
+
+Editing waits until processing finishes. If another edit or job wins a race, the
+save is rejected and your draft remains available to copy. Close and reopen the
+editor after loading the latest recording before applying the correction again.
+
+Saving corrections does not start paid work. Corrected text is immediately used
+by keyword search; summaries and derived search/transliteration output are marked
+stale. **Refresh AI outputs** asks for confirmation before queuing search indexing
+alone or all stale outputs through the configured providers and account limits.
+Refreshing saved text does not transcribe or charge for the audio again. Updated
+speaker names and corrected text appear in viewers, shares, copy/download,
+archive exports, and integration reads. Original source text and editor identities
+are available only through authorized editing, never public shares or exports.
 
 Use **Copy transcript** or **Download TXT** to take a single transcript out of the
 viewer. Both include all loaded segments with speaker labels and available

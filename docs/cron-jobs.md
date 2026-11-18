@@ -7,6 +7,7 @@ Each endpoint is a `GET` handler requiring `Authorization: Bearer <CRON_SECRET>`
 | `/api/cron/process-exports` | Every 5 minutes | Generate/recover cached exports; delete expired archives and orphaned write intents |
 | `/api/cron/process-usage` | Every 5 minutes | Repair receipts/outboxes, reconcile prepaid funds and plan changes, verify schedule boundaries and meters/invoices, recover historical financial operations, enforce recovery and financial settlement; no-op with billing off |
 | `/api/cron/process-ingestion` | Every 5 minutes | Recover uploads, process persisted transcription work, abort expired sessions, and retry object cleanup |
+| `/api/cron/process-support` | Every 5 minutes | Deliver queued managed support notifications and recover interrupted delivery |
 | `/api/cron/cleanup-recordings` | Daily at 03:00 | Apply recording retention and retry expired account cleanup |
 | `/api/cron/digest` | Daily at 08:00 | Send eligible weekly/monthly digests when email is configured |
 
@@ -31,7 +32,23 @@ archive. Its declared route duration is 300 seconds; the hosting platform still
 controls the actual request/runtime limit. A large archive may require later
 invocations to recover its saved checkpoints.
 
-Transcription uses a durable MongoDB queue and shared dispatch slot. Next.js `after(...)` wakes it after uploads, batch actions, and provider callbacks; ingestion cron recovers interrupted work and continues approved batches. Unapproved bulk imports and saved batches remain waiting. See [Transcription batches](transcription-batches.md). Support delivery remains process-bound. Exports and billing delivery keep persisted retry state. Failed storage cleanup retains object metadata for retry. Deletion frees capacity without lowering the period's storage peak.
+Transcription uses a durable MongoDB queue and shared dispatch slot. Next.js `after(...)` wakes it after uploads, batch actions, and provider callbacks; ingestion cron recovers interrupted work and continues approved batches. Unapproved bulk imports and saved batches remain waiting. See [Transcription batches](transcription-batches.md). Support, exports and billing delivery keep persisted retry state. Failed storage cleanup retains object metadata for retry. Deletion frees capacity without lowering the period's storage peak.
+
+Managed support requests are saved before delivery. The support worker shares an
+atomic lease with the immediate `after(...)` wake, processes a bounded batch, and
+permits five submissions per explicitly queued delivery within 24 hours. Retry
+delays are one minute, five minutes, 30 minutes and two hours; scheduled pickup
+can add up to five minutes. Resend retries use the same immutable body and
+idempotency key within its 24-hour window. An uncertain SMTP outcome requires
+administrator review because SMTP cannot guarantee exactly-once delivery.
+Recipients, senders and provider choices stay fixed for a delivery; changed
+configuration requires review. Credentials are read at send time and never
+stored in the queue. With email disabled, requests remain saved without sending.
+
+Only newly versioned queue entries are processed automatically. Older pending,
+sending, failed and skipped records are never replayed by deploying this change.
+Administrators can read them and explicitly queue delivery in **Admin → Support**.
+An uncertain delivery requires acknowledgement that another email may be sent.
 
 Confirmed saved-transcript indexing batches also use this dispatcher. Each worker
 slice checkpoints at most 20 new passage embedding calls or yields at its time

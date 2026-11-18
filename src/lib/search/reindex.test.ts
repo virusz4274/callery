@@ -324,3 +324,11 @@ test('recording deletion, newer transcripts and lost queue ownership fence late 
         else assert.equal(recording(state).fullTranscript?.[0].text, 'The newer provider result.');
     });
 });
+
+test('search-only rebuild clears corrected embedding staleness while preserving summary and transliteration staleness', async () => {
+    const state = await fixture();
+    recording(state).derivedContentStale = { summary: true, transliteration: true, embedding: true };
+    await run(state);
+    assert.deepEqual(recording(state).derivedContentStale, { summary: true, transliteration: true, embedding: false });
+    assert.equal(recording(state).searchIndex?.state, 'ready');
+});

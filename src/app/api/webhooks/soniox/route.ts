@@ -8,9 +8,10 @@ import { settleRemovedRecording, settleFailedTranscription } from '@/lib/stripe/
 import { updateDeferredTranscriptionResult, updateLegacyTranscriptionResult, updateTranscriptionAttempt } from '@/lib/transcription/execution';
 import { acceptTranscriptionResult, completeTranscriptionResult } from '@/lib/transcription/completion';
 import { ProcessingError, processingFailure } from '@/lib/transcription/processing-errors';
-import { settleQueuedTranscription, processTranscriptionJobs, beginQueuedWebhookExecution, queueDeferredTranscriptionCompletion } from '@/lib/integrations/jobs';
+import { settleQueuedTranscription, processTranscriptionJobs, beginQueuedWebhookExecution, queueDeferredTranscriptionCompletion, adoptLegacyTranscriptionExecution } from '@/lib/integrations/jobs';
 import { notifyProcessingOutcome } from '@/lib/transcription/notifications';
 import { ObjectId } from 'mongodb';
+import { settleRemovedProcessing } from '@/lib/processing-coordinator';
 import {
     claimTranscriptionWebhookEvent,
     markTranscriptionWebhookFailed,
@@ -107,6 +108,7 @@ export async function POST(request: Request) {
 
         if (!recording) {
             if (['completed', 'error'].includes(payload.status) && await settleRemovedRecording(authSubject, recordingId, 'soniox', [payload.id], attemptId || undefined, payload.status === 'completed', db)) {
+                await settleRemovedProcessing(db, authSubject, recordingId, attemptId || undefined);
                 await drainLedgerOutbox(authSubject, db);
                 return NextResponse.json({ success: true, status: 'financial_receipt_retained' });
             }
@@ -114,7 +116,9 @@ export async function POST(request: Request) {
             return NextResponse.json({ success: true, status: 'ignored_recording_not_found' });
         }
 
-        if (recording.transcriptionAttemptId && (attemptId !== recording.transcriptionAttemptId || jobId !== recording.transcriptionJobId)) {
+        if (recording.transcriptionAttemptId && (attemptId !== recording.transcriptionAttemptId || jobId !== recording.transcriptionJobId)
+            && !(!jobId && !attemptId && recording.transcriptionJobId?.startsWith('legacy-result:')
+                && recording.transcriptionAttemptId === `provider:${recording.externalTranscriptionId}`)) {
             return NextResponse.json({ success: true, status: 'ignored_stale_attempt' });
         }
 
@@ -164,7 +168,7 @@ export async function POST(request: Request) {
         }
 
         claimedEventId = eventId;
-        const execution = jobId && attemptId ? { jobId, attemptId } : undefined;
+        const execution = jobId && attemptId ? { jobId, attemptId } : await adoptLegacyTranscriptionExecution(authSubject, recordingId, 'soniox', recording.externalTranscriptionId, db);
         const resultAttempt = execution?.attemptId || `provider:${recording.externalTranscriptionId}`;
         const alreadyEnriched = recording.transcriptionResultAttemptId === resultAttempt && recording.transcriptionStatus === 'completed' && !recording.transcriptionEnrichmentPending;
         if (!alreadyEnriched) stopLease = await beginQueuedWebhookExecution(authSubject, recordingId, eventId, execution);

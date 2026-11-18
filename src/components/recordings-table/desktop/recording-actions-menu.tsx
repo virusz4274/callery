@@ -4,6 +4,7 @@ import { FileText, Play, MoreHorizontal, RefreshCcw, Trash2 } from 'lucide-react
 import type { Recording } from '@/lib/types';
 import { useCanDeleteRecording, useTeamPolicy } from '@/hooks/use-team-policy';
 import { enrichmentNeedsResume } from '@/lib/transcription/processing-errors';
+import { useRecordingOrganization } from '@/hooks/use-recording-organization';
 
 type RecordingActionsMenuProps = {
     recording: Recording;
@@ -22,6 +23,7 @@ export function RecordingActionsMenu({
 }: RecordingActionsMenuProps) {
     const canDelete = useCanDeleteRecording();
     const team = useTeamPolicy();
+    const organization = useRecordingOrganization(recording);
     const retryLabel = enrichmentNeedsResume(recording.processingStatus) ? 'Resume enrichment' : 'Retry transcription';
     const canRetry =
         (recording.transcriptionStatus === 'failed' ||
@@ -62,6 +64,9 @@ export function RecordingActionsMenu({
                                 <FileText className="h-4 w-4" /> Open recording
                             </div>
                         </Dropdown.Item>
+                        {organization.canEdit && <Dropdown.Item key="star" textValue={recording.isStarred ? 'Unstar' : 'Star'} isDisabled={organization.pending} onPress={() => void organization.update({ isStarred: !recording.isStarred })}>{recording.isStarred ? 'Unstar' : 'Star'}</Dropdown.Item>}
+                        {organization.canEdit && <Dropdown.Item key="archive" textValue={recording.isArchived ? 'Unarchive' : 'Archive'} isDisabled={organization.pending} onPress={() => void organization.update({ isArchived: !recording.isArchived })}>{recording.isArchived ? 'Unarchive' : 'Archive'}</Dropdown.Item>}
+                        {organization.canEdit && <Dropdown.Item key="tags" textValue="Tags and organization" onPress={() => onOpenDialog(recording)}>Tags and organization</Dropdown.Item>}
                         {canRetry && (!team || team.transcriptionMode !== 'off') && (
                             <Dropdown.Item key="retry" textValue={retryLabel} onPress={() => onRetryTranscription(recording)}>
                                 <div className="flex items-center gap-2">

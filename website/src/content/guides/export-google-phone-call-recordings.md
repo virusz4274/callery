@@ -1,5 +1,6 @@
 ---
 title: Why Google Phone recordings are not supported for Callery's bulk archive workflow
+seoTitle: 'Google Phone Recordings: Archive Limitations'
 description: Google Phone's in-app sharing is not a supported Callery folder-import workflow. Check accessible original files and filenames before choosing a recording setup.
 manufacturer: Google Phone
 task: Understand the storage limitation

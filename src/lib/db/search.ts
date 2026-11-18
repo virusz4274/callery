@@ -5,6 +5,8 @@ import { Recording } from '@/lib/db/types';
 import { hydrateRecordingContacts } from './recordings/hydrate-contacts';
 import { retrieveRecordings, fuseRecordingRanks, type RankedRecording } from '@/lib/search/retrieval';
 import type { SemanticSearchInput } from '@/lib/search/types';
+import type { OrganizationFilters } from '@/lib/recording-metadata';
+import { organizationFilter } from '@/lib/recording-metadata';
 export type { SemanticFallbackReason, SemanticSearchMode } from '@/lib/search/retrieval';
 
 const SEARCH_RESULT_PROJECTION = {
@@ -22,7 +24,7 @@ export function mergeSearchResults(keywordResults: SearchResult[], vectorResults
 }
 
 export async function searchRecordingsByVector(query: string, authSubject: string, page = 1, pageSize = 10,
-    filters: Pick<SemanticSearchInput, 'contactId' | 'startDate' | 'endDate'> = {}) {
+    filters: Pick<SemanticSearchInput, 'contactId' | 'startDate' | 'endDate'> & OrganizationFilters = {}) {
     return retrieveRecordings(authSubject, { query, page, pageSize, ...filters });
 }
 
@@ -31,7 +33,7 @@ export interface PaginatedSearchResult {
     totalCount: number;
 }
 
-export interface AtlasSearchOptions {
+export interface AtlasSearchOptions extends OrganizationFilters {
     needsTranscription?: boolean;
     contactId?: string;
     limit?: number;
@@ -96,17 +98,21 @@ export async function searchRecordingsByAtlas(
     };
 
     // Post-search match for filters not covered by the search index.
-    const match: Record<string, unknown> = { authSubject };
+    const match: Record<string, unknown> = { authSubject, ...organizationFilter(options) };
     if (options?.needsTranscription) match.transcriptionStatus = { $ne: 'completed' };
     if (options?.contactId) match.contactId = new ObjectId(options.contactId);
-    if (!options?.includeArchived) {
-        match.isArchived = { $ne: true };
-    }
     if (options?.contactName === 'Unknown') {
         match.contactName = null;
     } else if (options?.contactName) {
         match.contactName = options.contactName;
     }
+    // Atlas indexes are eventually consistent. A superseded summary cannot be
+    // the only evidence for a match after a correction, even before reindexing.
+    const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    match.$and = [...(match.$and as Record<string, unknown>[] ?? []), { $or: [
+        { 'derivedContentStale.summary': { $ne: true } },
+        { $or: textPaths.filter(field => field !== 'summary').map(field => ({ [field]: { $regex: literal, $options: 'i' } })) },
+    ] }];
     if (options?.startDate || options?.endDate) {
         const dateQuery: Record<string, unknown> = {};
         if (options.startDate) {

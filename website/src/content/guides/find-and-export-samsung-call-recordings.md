@@ -1,5 +1,6 @@
 ---
 title: Copy Samsung call recordings from Recordings/Call to your computer
+seoTitle: Copy Samsung Call Recordings to Your Computer
 description: Find Samsung Phone recordings in My Files under Internal storage/Recordings/Call, bulk copy the original files, and preserve caller and date information for Callery.
 manufacturer: Samsung
 task: Copy original recording files

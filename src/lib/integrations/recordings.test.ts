@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { ObjectId } from 'mongodb';
+import type { Recording } from '@/lib/db/types';
+import type { ApiActor } from './tokens';
+import { ApiError } from './contracts';
+
+const symbol = Symbol.for('callery.test.recording-reader');
+const state = { filter: {} as Record<string, unknown>, queries: 0 };
+(globalThis as Record<symbol, unknown>)[symbol] = state;
+const hook = registerHooks({ resolve(specifier, context, next) {
+    if (specifier === './database' && context.parentURL?.endsWith('/integrations/recordings.ts')) return {
+        url: 'data:text/javascript,' + encodeURIComponent(`export async function integrationDb(){const s=globalThis[Symbol.for('callery.test.recording-reader')];return {collection(){return {find(filter){s.filter=filter;s.queries++;const cursor={sort(){return cursor},skip(){return cursor},limit(){return cursor},async toArray(){return []}};return cursor},async countDocuments(){return 0}}}};}`), shortCircuit: true,
+    };
+    return next(specifier, context);
+} });
+const { recordingResponse, listRecordings } = await import('./recordings');
+hook.deregister();
+const actor = { token: { owner: 'synthetic-owner', scopes: ['recordings:read'] } } as ApiActor;
+
+test('recording detail is a reader projection with corrected content and explicit AI staleness', () => {
+    const date = new Date();
+    const recording = { _id: new ObjectId(), recordedAt: date, createdAt: date, updatedAt: date, summary: 'Old private summary',
+        speakerNames: { s: 'Synthetic caller' }, derivedContentStale: { summary: true },
+        fullTranscript: [{ speakerId: 's', text: 'Corrected text', words: [], source: { text: 'Private original', words: [] } }],
+        transcriptEdit: { updatedBy: 'private-editor-id' }, processingLease: { token: 'private-lease' } } as unknown as Recording;
+    const result = recordingResponse(recording, true);
+    assert.equal(result.summary, null); assert.equal(result.transcript![0].text, 'Corrected text');
+    assert.deepEqual(result.speakerNames, { s: 'Synthetic caller' });
+    const serialized = JSON.stringify(result);
+    for (const secret of ['Private original', 'Old private summary', 'private-editor-id', 'private-lease', '"source":{']) assert.equal(serialized.includes(secret), false);
+});
+
+test('API organization filters keep account ownership and legacy archive defaults', async () => {
+    await listRecordings(actor, new URLSearchParams());
+    assert.deepEqual(state.filter, { authSubject: 'synthetic-owner', isArchived: { $ne: true } });
+    await listRecordings(actor, new URLSearchParams('includeArchived=true&archiveState=archived&isStarred=false&tags=%20Sales.*%20&tags=Review&tags=sales.*'));
+    assert.deepEqual(state.filter, { authSubject: 'synthetic-owner', isArchived: true, isStarred: false, $and: [
+        { tags: { $regex: '^sales\\.\\*$', $options: 'i' } }, { tags: { $regex: '^Review$', $options: 'i' } },
+    ] });
+    await listRecordings(actor, new URLSearchParams('archiveState=all&search=delivery'));
+    assert.equal(state.filter.isArchived, undefined);
+    assert.ok(JSON.stringify(state.filter).includes('derivedContentStale.summary'));
+});
+
+test('invalid organization query parameters fail before accessing recordings', async () => {
+    state.queries = 0;
+    for (const query of ['isStarred=1', 'includeArchived=maybe', 'archiveState=trash', 'tags=', `tags=${'x'.repeat(65)}`]) {
+        await assert.rejects(listRecordings(actor, new URLSearchParams(query)), (error: unknown) => error instanceof ApiError && error.status === 400);
+    }
+    assert.equal(state.queries, 0);
+});

@@ -1,21 +1,24 @@
 ---
 import '../styles/global.css';
+import { Image } from 'astro:assets';
+import brandLogo from '../assets/brand/callery-logo.png';
 import { appUrl, siteConfig, siteUrl, serializeJsonLd } from '../lib/site';
 import LaunchStatus from '../components/LaunchStatus.astro';
 
 interface Props {
   title: string;
+  seoTitle?: string;
   description: string;
   type?: 'website' | 'article';
   schema?: Record<string, unknown> | Record<string, unknown>[];
   noIndex?: boolean;
   guideCategory?: 'setup' | 'import';
 }
-const { title, description, type = 'website', schema = [], noIndex = false, guideCategory } = Astro.props;
+const { title, seoTitle, description, type = 'website', schema = [], noIndex = false, guideCategory } = Astro.props;
 const pagePath = Astro.url.pathname.replace(/\/index\.html$/, '/').replace(/\.html$/, '').replace(/\/$/, '') || '/';
 const canonical = siteUrl(pagePath);
 const activeNavigation = guideCategory === 'setup' ? '/call-recording' : guideCategory === 'import' ? '/guides' : pagePath;
-const pageTitle = `${title} | Callery`;
+const pageTitle = `${seoTitle ?? title} | Callery`;
 const nodes = [
   { '@type': 'Organization', '@id': siteUrl('/#organization'), name: 'Callery', url: siteUrl('/'), logo: siteUrl('/brand/callery-logo.png'), sameAs: [siteConfig.repositoryUrl] },
   { '@type': 'WebSite', '@id': siteUrl('/#website'), name: 'Callery', url: siteUrl('/'), publisher: { '@id': siteUrl('/#organization') } },
@@ -57,7 +60,7 @@ const navigation = [
     <a href="#main-content" class="skip-link">Skip to content</a>
     <header class="site-header">
       <div class="container header-inner">
-        <a class="brand" href="/" aria-label="Callery home"><img src="/brand/callery-logo.png" width="36" height="36" alt="" />Callery</a>
+        <a class="brand" href="/" aria-label="Callery home"><Image src={brandLogo} width={36} height={36} widths={[36, 72, 108]} sizes="36px" format="webp" alt="" loading="eager" decoding="async" />Callery</a>
         <nav class="desktop-navigation" aria-label="Main navigation">
           {navigation.map(link => <a href={link.href} aria-current={activeNavigation === link.href ? 'page' : undefined}>{link.label}</a>)}
         </nav>
@@ -66,6 +69,7 @@ const navigation = [
           <summary aria-label="Open navigation"><span></span><span></span><span></span></summary>
           <nav aria-label="Mobile navigation">
             {navigation.map(link => <a href={link.href} aria-current={activeNavigation === link.href ? 'page' : undefined}>{link.label}</a>)}
+            <a href="/search-call-recordings" aria-current={pagePath === '/search-call-recordings' ? 'page' : undefined}>Search call recordings</a>
             <a href="/phone-compatibility">Phone compatibility</a>
             <a href="/docs">Documentation</a>
             <a href="/self-host">Self-hosting</a>
@@ -78,8 +82,8 @@ const navigation = [
     <footer class="site-footer">
       <div class="container">
         <div class="footer-top">
-          <div class="footer-about"><a class="brand" href="/"><img src="/brand/callery-logo.png" width="32" height="32" alt="" />Callery</a><p>Your calls hold a lot.<br />Keep the parts that matter close.</p></div>
-          <nav aria-label="Product"><h2>Callery</h2><a href="/pricing">Plans and pricing</a><a href="/phone-compatibility">Phone compatibility</a><a href="/self-host">Self-hosting</a><a href="/changelog">Updates</a></nav>
+          <div class="footer-about"><a class="brand" href="/"><Image src={brandLogo} width={36} height={36} widths={[36, 72, 108]} sizes="36px" format="webp" alt="" loading="lazy" decoding="async" />Callery</a><p>Your calls hold a lot.<br />Keep the parts that matter close.</p></div>
+          <nav aria-label="Product"><h2>Callery</h2><a href="/pricing">Plans and pricing</a><a href="/search-call-recordings">Search call recordings</a><a href="/phone-compatibility">Phone compatibility</a><a href="/self-host">Self-hosting</a><a href="/changelog">Updates</a></nav>
           <nav aria-label="Resources"><h2>Resources</h2><a href="/call-recording">Call recording setup</a><a href="/guides">Import guides</a><a href="/docs">Documentation</a><a href="/developers">Developers</a><a href="/support">Help and support</a><a href={siteConfig.repositoryUrl}>Source on GitHub</a></nav>
           <nav aria-label="Legal"><h2>Information</h2><a href="/privacy-policy">Privacy policy</a><a href="/terms-of-service">Terms of service</a><a href={`${siteConfig.repositoryUrl}/blob/main/LICENSE`}>AGPL-3.0 license</a></nav>
         </div>

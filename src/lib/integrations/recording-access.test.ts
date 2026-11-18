@@ -28,6 +28,27 @@ test('semantic search validates bounds and filters without accepting an owner ov
     for (const input of [{ query: '' }, { query: 'x'.repeat(2001) }, { query: 'x', pageSize: 51 }, { query: 'x', owner: 'other' },
         { query: 'x', startDate: '2026-11-12', endDate: '2026-11-11' }]) assert.equal(RecordingSearchSchema.safeParse(input).success, false);
     assert.equal(TranscriptPageSchema.safeParse({ limit: 101 }).success, false);
+    const organized = RecordingSearchSchema.parse({ query: 'delivery', archiveState: 'archived', isStarred: false, tags: [' Sales ', 'sales', 'Review'] });
+    assert.deepEqual(organized.tags, ['sales', 'Review']);
+    assert.equal(organized.archiveState, 'archived'); assert.equal(organized.isStarred, false);
+    assert.equal(RecordingSearchSchema.safeParse({ query: 'delivery', archiveState: 'invalid' }).success, false);
+});
+
+test('reader results preserve corrections and aliases while hiding correction sources and stale summaries', async () => {
+    const recording = row('Corrected delivery schedule');
+    recording.fullTranscript![0].source = { text: 'Private original provider error', words: [{ text: 'Private original word' }] };
+    recording.speakerNames = { 'speaker-1': 'Synthetic manager' };
+    recording.derivedContentStale = { summary: true, embedding: true };
+    state.results = [recording];
+    const result = await searchAccessibleRecordings(actor, { query: 'delivery', archiveState: 'all', isStarred: true, tags: [' Follow up '] });
+    assert.equal(result.recordings[0].summary, null);
+    assert.deepEqual(result.recordings[0].speakerNames, recording.speakerNames);
+    assert.deepEqual(state.input, { query: 'delivery', page: 1, pageSize: 10, archiveState: 'all', isStarred: true, tags: ['Follow up'] });
+    const page = transcriptPage(recording, {});
+    assert.equal(page.segments[0].text, 'Corrected delivery schedule');
+    assert.equal(page.segments[0].speakerLabel, 'Synthetic manager');
+    assert.deepEqual(page.derivedContentStale, recording.derivedContentStale);
+    assert.equal(JSON.stringify(page).includes('Private original'), false);
 });
 
 test('search uses the token owner, whitelists records, and returns authenticated evidence links', async () => {

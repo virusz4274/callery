@@ -324,3 +324,47 @@ for (const boundary of ['signed URL', 'Gemini download']) test(`${boundary} fail
     assert.equal(result.requiresReview, undefined); assert.deepEqual(state.releases, [state.receipt.id]);
     if (boundary === 'signed URL') assert.equal(state.providerCalls, 0);
 });
+
+for (const kind of ['transcript version', 'speaker aliases', 'original-source snapshot'] as const) test(`retranscribing ${kind} requires confirmation of the exact current correction revision`, async () => {
+    const state = setup();
+    state.recording.transcriptionStatus = 'completed';
+    state.recording.fullTranscript = [{ speakerId: 'A', text: 'Corrected fictional sentence.', words: [],
+        ...(kind === 'original-source snapshot' ? { source: { text: 'Original fictional sentence.', words: [] } } : {}) }];
+    if (kind === 'transcript version') state.recording.transcriptEdit = { version: 3, updatedAt: new Date(), updatedBy: 'owner' };
+    if (kind === 'speaker aliases') state.recording.speakerNames = { A: 'Fictional caller' };
+    const revision = (await import('./ai-work-plan')).transcriptRevision(state.recording.fullTranscript);
+    const version = state.recording.transcriptEdit?.version || 0, id = state.recording._id!.toHexString();
+    const snapshot = structuredClone(state.recording);
+    await assert.rejects(validateTranscriptionRequest('owner', id, { provider: 'gemini' }), /confirm replacing the current edits/);
+    await assert.rejects(validateTranscriptionRequest('owner', id, { provider: 'gemini', replaceTranscriptEdits: { expectedRevision: revision, expectedVersion: version + 1 } }), /confirm replacing/);
+    await assert.rejects(validateTranscriptionRequest('owner', id, { provider: 'gemini', replaceTranscriptEdits: { expectedRevision: 'a'.repeat(64), expectedVersion: version } }), /confirm replacing/);
+    const accepted = await validateTranscriptionRequest('owner', id, { provider: 'gemini', replaceTranscriptEdits: { expectedRevision: revision, expectedVersion: version } });
+    assert.equal(accepted.providerId, 'gemini');
+    assert.deepEqual(structuredClone(state.recording), snapshot);
+    assert.equal(state.claims + state.receiptCalls + state.providerCalls, 0);
+});
+
+test('saved corrected-source enrichment does not require permission to replace the transcript', async () => {
+    const state = setup();
+    state.recording.fullTranscript = [{ speakerId: 'A', text: 'Retained corrected source.', words: [] }];
+    state.recording.transcriptEdit = { version: 1, updatedAt: new Date(), updatedBy: 'owner' };
+    state.recording.speakerNames = { A: 'Fictional caller' };
+    state.recording.transcriptionEnrichmentPending = true;
+    await validateTranscriptionRequest('owner', state.recording._id!.toHexString(), { provider: 'gemini' });
+    assert.equal(state.providerCalls + state.claims + state.receiptCalls, 0);
+});
+
+test('a confirmed replacement preserves corrections if the provider fails before accepting a new result', async () => {
+    const state = setup();
+    state.recording.fullTranscript = [{ speakerId: 'A', text: 'Corrected source to retain.', words: [] }];
+    state.recording.transcriptEdit = { version: 4, updatedAt: new Date(), updatedBy: 'owner' };
+    state.recording.speakerNames = { A: 'Fictional caller' };
+    const source = structuredClone(state.recording.fullTranscript), edits = structuredClone(state.recording.transcriptEdit);
+    const revision = (await import('./ai-work-plan')).transcriptRevision(source);
+    state.providerError = new Error('Provider connection was interrupted.');
+    const result = await executeTranscription('owner', state.recording._id!.toHexString(), { provider: 'gemini',
+        replaceTranscriptEdits: { expectedRevision: revision, expectedVersion: 4 } }, { jobId: 'replacement', attemptId: 'new-audio' });
+    assert.ok(result.error); assert.equal(state.providerCalls, 1);
+    assert.deepEqual(state.recording.fullTranscript, source); assert.deepEqual(state.recording.transcriptEdit, edits);
+    assert.deepEqual(state.recording.speakerNames, { A: 'Fictional caller' });
+});

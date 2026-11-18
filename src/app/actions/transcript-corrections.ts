@@ -1,0 +1,81 @@
+'use server';
+
+import { randomUUID } from 'node:crypto';
+import { ObjectId } from 'mongodb';
+import { after } from 'next/server';
+import { revalidatePath } from 'next/cache';
+import { z } from 'zod';
+import { getAuthSubjectFromSession } from '@/lib/auth-utils';
+import { getRecordingForActor } from '@/lib/team-policy';
+import { Collections, getMongoDb } from '@/lib/mongodb';
+import type { Recording } from '@/lib/db/types';
+import { toRecordingResponse } from '@/lib/db/converters';
+import { TranscriptCorrectionSchema, prepareTranscriptCorrection, type TranscriptCorrectionInput } from '@/lib/transcript-corrections';
+import { acquireRecordingMutationLease, releaseRecordingMutationLease } from '@/lib/processing-coordinator';
+import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
+import { removePassageGeneration } from '@/lib/search/passages';
+import { enqueueSearchIndex, enqueueTranscriptRefresh, processTranscriptionJobs } from '@/lib/integrations/jobs';
+import { embeddingProfile } from '@/lib/search/profile';
+import { assertSearchIndexingAccess } from '@/lib/search/reindex';
+import { logger } from '@/lib/logger';
+
+async function editableRecording(id: string, expectedActor: string) {
+    if (!/^[a-f\d]{24}$/i.test(id)) throw new Error('Recording not found.');
+    const actor = await getAuthSubjectFromSession();
+    if (!actor || actor !== expectedActor) throw new Error('The signed-in account changed. Reload before editing.');
+    const recording = await getRecordingForActor(id, actor);
+    if (!recording) throw new Error('Recording not found or editing access was removed.');
+    return { actor, recording };
+}
+
+export async function getTranscriptEditorAction(id: string, expectedActor: string) {
+    try {
+        const { recording } = await editableRecording(id, expectedActor);
+        return { success: true as const, version: recording.transcriptEdit?.version ?? 0,
+            originalTexts: Object.fromEntries((recording.fullTranscript ?? []).flatMap((segment, index) => segment.source ? [[String(index), segment.source.text]] : [])) };
+    } catch (error) { return { success: false as const, error: error instanceof Error ? error.message : 'Transcript editing is unavailable.' }; }
+}
+
+export async function saveTranscriptCorrectionsAction(id: string, raw: TranscriptCorrectionInput) {
+    let lease: { owner: string; token: string } | undefined;
+    try {
+        const input = TranscriptCorrectionSchema.parse(raw);
+        const { actor, recording } = await editableRecording(id, input.expectedActor);
+        const patch = prepareTranscriptCorrection(recording, input, actor);
+        if (!patch) return { success: true as const, recording: toRecordingResponse(recording) };
+        lease = { owner: recording.authSubject, token: await acquireRecordingMutationLease(recording.authSubject, id, input.expectedRevision) };
+        const db = await getMongoDb();
+        const updated = await db.collection<Recording>(Collections.RECORDINGS).findOneAndUpdate({
+            _id: new ObjectId(id), authSubject: recording.authSubject, 'processingLease.token': lease.token,
+            fullTranscript: recording.fullTranscript, transcriptEdit: recording.transcriptEdit ?? { $exists: false },
+            transcriptionStatus: 'completed', transcriptionEnrichmentPending: { $ne: true }, transcriptionQueuedJobId: { $exists: false },
+        }, { $set: { ...patch, updatedAt: new Date() }, ...(patch.derivedContentStale ? { $unset: { searchIndexWork: '' as const } } : {}) }, { returnDocument: 'after' });
+        if (!updated) throw new Error('This transcript changed. Keep your draft and reload before saving.');
+        if (patch.derivedContentStale && recording.searchIndex?.generation) {
+            try { await removePassageGeneration(recording.authSubject, id, recording.searchIndex.generation, db); }
+            catch { logger.warn('Old transcript passages await cleanup; live revision checks prevent publication.'); }
+        }
+        revalidatePath('/recordings'); revalidatePath('/files');
+        return { success: true as const, recording: toRecordingResponse(updated) };
+    } catch (error) {
+        return { success: false as const, error: error instanceof z.ZodError ? 'Check the corrected text and speaker names.' : error instanceof Error ? error.message : 'Corrections could not be saved.' };
+    } finally { if (lease) { try { await releaseRecordingMutationLease(lease.owner, id, lease.token); } catch { logger.warn('Transcript edit lease release will be recovered after expiry.'); } } }
+}
+
+const RefreshSchema = z.object({ expectedActor: z.string().min(1), expectedRevision: z.string().regex(/^[a-f\d]{64}$/),
+    mode: z.enum(['search', 'all']) }).strict();
+
+export async function refreshCorrectedTranscriptAction(id: string, raw: z.input<typeof RefreshSchema>) {
+    try {
+        const input = RefreshSchema.parse(raw);
+        const { recording } = await editableRecording(id, input.expectedActor);
+        if (!recording.fullTranscript?.length || transcriptRevision(recording.fullTranscript) !== input.expectedRevision) throw new Error('The transcript changed. Reload before refreshing AI outputs.');
+        if (recording.transcriptionStatus !== 'completed' || recording.transcriptionEnrichmentPending) throw new Error('Finish or review the current processing job first.');
+        const db = await getMongoDb();
+        await assertSearchIndexingAccess(recording.authSubject, db);
+        if (input.mode === 'search') await enqueueSearchIndex(recording.authSubject, id, embeddingProfile().id, db);
+        else await enqueueTranscriptRefresh(recording.authSubject, id, input.expectedRevision, { summary: true, transliteration: true, embedding: true }, `correction:${randomUUID()}`);
+        after(async () => { await processTranscriptionJobs(); });
+        return { success: true as const };
+    } catch (error) { return { success: false as const, error: error instanceof z.ZodError ? 'Choose valid refresh options.' : error instanceof Error ? error.message : 'AI refresh could not be queued.' }; }
+}

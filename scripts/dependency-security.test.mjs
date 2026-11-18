@@ -51,6 +51,73 @@ test('Archiver 8 produces a readable ZIP with streamed audio, Unicode paths and 
     assert.deepEqual(JSON.parse(Buffer.from(files['recording.json']).toString()), { transcript: 'Call transcript' });
 });
 
+test('Archiver glob traversal preserves Unicode filenames and excludes ignored audio', async () => {
+    const temporary = mkdtempSync(path.join(tmpdir(), 'callery-archive-glob-'));
+    try {
+        mkdirSync(path.join(temporary, 'മലയാളം'), { recursive: true });
+        writeFileSync(path.join(temporary, 'മലയാളം', 'call.wav'), Buffer.from([1, 2, 3]));
+        writeFileSync(path.join(temporary, 'മലയാളം', 'skip.wav'), 'ignored');
+        writeFileSync(path.join(temporary, 'transcript.json'), '{"synthetic":true}');
+        const archive = new ZipArchive();
+        const chunks = [];
+        const complete = new Promise((resolve, reject) => {
+            archive.on('data', chunk => chunks.push(chunk));
+            archive.on('error', reject); archive.on('end', resolve);
+        });
+        archive.glob('**/*.{wav,json}', { cwd: temporary, ignore: ['**/skip.wav'] });
+        await archive.finalize(); await complete;
+        const directory = resolvePackageChain(['vinext', '@vercel/og', 'satori', 'fflate']);
+        const { unzipSync } = createRequire(path.join(directory, 'package.json'))('fflate');
+        const files = unzipSync(Buffer.concat(chunks));
+        assert.deepEqual(Object.keys(files).sort(), ['transcript.json', 'മലയാളം/call.wav']);
+        assert.deepEqual(Buffer.from(files['മലയാളം/call.wav']), Buffer.from([1, 2, 3]));
+    } finally { rmSync(temporary, { recursive: true, force: true }); }
+});
+
+test('Serwist and Sentry glob consumers retain discovery, ignore and cancellation behavior', async () => {
+    const temporary = mkdtempSync(path.join(tmpdir(), 'callery-build-glob-'));
+    try {
+        mkdirSync(path.join(temporary, 'nested'), { recursive: true });
+        writeFileSync(path.join(temporary, 'nested', 'route.js'), 'fixture');
+        writeFileSync(path.join(temporary, 'nested', 'route.js.map'), 'fixture');
+        for (const chain of [['@serwist/next', 'glob'], ['@sentry/nextjs', '@sentry/bundler-plugins', 'glob']]) {
+            const directory = resolvePackageChain(chain);
+            const { glob } = createRequire(path.join(directory, 'package.json'))('glob');
+            assert.deepEqual(await glob('**/*', { cwd: temporary, nodir: true, ignore: ['**/*.map'] }), ['nested/route.js']);
+            await assert.rejects(glob('**/*', { cwd: temporary, signal: AbortSignal.abort(new Error('Synthetic cancellation')) }), /Synthetic cancellation/);
+        }
+    } finally { rmSync(temporary, { recursive: true, force: true }); }
+});
+
+test('Google query serialization handles ordinary contacts filters and malformed own toString values', () => {
+    const directory = resolvePackageChain(['@googleapis/people', 'googleapis-common', 'qs']);
+    const qs = createRequire(path.join(directory, 'package.json'))('qs');
+    assert.equal(qs.stringify({ personFields: ['names', 'phoneNumbers'] }, { arrayFormat: 'comma' }), 'personFields=names%2CphoneNumbers');
+    assert.doesNotThrow(() => qs.stringify({ fields: [{ toString: 1 }] }, { arrayFormat: 'comma' }));
+});
+
+test('Miniflare Undici performs isolated fetches and enforces integrity with its patched dispatcher', async () => {
+    const directory = resolvePackageChain(['cf', 'miniflare', 'undici']);
+    const { MockAgent, fetch } = createRequire(path.join(directory, 'package.json'))('undici');
+    const dispatcher = new MockAgent(); dispatcher.disableNetConnect();
+    try {
+        const pool = dispatcher.get('https://dependency-fixture.invalid');
+        pool.intercept({ path: '/ok' }).reply(200, 'synthetic response');
+        assert.equal(await (await fetch('https://dependency-fixture.invalid/ok', { dispatcher })).text(), 'synthetic response');
+        pool.intercept({ path: '/integrity' }).reply(200, 'synthetic response');
+        await assert.rejects(fetch('https://dependency-fixture.invalid/integrity', { dispatcher, integrity: `SHA256-${Buffer.alloc(32).toString('base64')}` }), /fetch failed/);
+    } finally { await dispatcher.close(); }
+});
+
+test('SMTP message construction retains one quoted display-name recipient without sending mail', async () => {
+    const nodemailer = require('nodemailer');
+    const transport = nodemailer.createTransport({ streamTransport: true, buffer: true });
+    const message = await transport.sendMail({ from: 'Callery <sender@example.test>', to: '"Synthetic; recipient" <recipient@example.test>', subject: 'Synthetic verification', text: 'Fixture only' });
+    assert.deepEqual(message.envelope.to, ['recipient@example.test']);
+    assert.match(message.message.toString(), /Synthetic verification/);
+    transport.close();
+});
+
 test('Windows standalone repairs file-typed directory links and rejects external targets', { skip: process.platform !== 'win32' }, () => {
     const sandbox = mkdtempSync(path.join(tmpdir(), 'vosift-standalone-test-'));
     try {

@@ -87,7 +87,10 @@ const schema = [
             </nav>
           </details>
         )}
-        <div class="prose documentation-body"><slot /></div>
+        <div class="prose documentation-body">
+          {/* Preserve literal examples such as file=@call.wav through Cloudflare's email obfuscation. */}
+          <Fragment set:html="<!--email_off-->" /><slot /><Fragment set:html="<!--/email_off-->" />
+        </div>
         <footer class="documentation-help">
           <p>Need help applying this guide?</p>
           <a class="text-link" href="/support">Find support</a>

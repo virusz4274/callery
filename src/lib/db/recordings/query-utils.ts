@@ -1,5 +1,6 @@
 import { ObjectId } from 'mongodb';
 import type { RecordingCountOptions, RecordingQueryOptions } from './types';
+import { organizationFilter } from '@/lib/recording-metadata';
 
 type RecordingFilterOptions = RecordingQueryOptions | RecordingCountOptions;
 
@@ -42,11 +43,7 @@ export function buildRecordingsQuery(
     authSubject: string,
     options?: RecordingFilterOptions
 ): Record<string, unknown> {
-    const query: Record<string, unknown> = { authSubject };
-
-    if (!options?.includeArchived) {
-        query.isArchived = { $ne: true };
-    }
+    const query: Record<string, unknown> = { authSubject, ...organizationFilter(options) };
     if (options?.needsTranscription) {
         query.transcriptionStatus = { $ne: 'completed' };
     }
@@ -64,7 +61,7 @@ export function buildRecordingsQuery(
             { standardizedDisplayName: { $regex: safePattern, $options: 'i' } },
             { tags: { $regex: safePattern, $options: 'i' } },
             { 'fullTranscript.text': { $regex: safePattern, $options: 'i' } },
-            { summary: { $regex: safePattern, $options: 'i' } },
+            { summary: { $regex: safePattern, $options: 'i' }, 'derivedContentStale.summary': { $ne: true } },
         ];
     }
 

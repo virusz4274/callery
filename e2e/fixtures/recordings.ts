@@ -36,7 +36,7 @@ const providers = ['soniox', 'elevenlabs', 'gemini', 'openai_compat'].map(id => 
     id, name: id, description: 'Fixture provider', multiplier: 1,
 }));
 
-export async function mockRecordings(page: Page, options: { profile?: UserResponse; fileSystem?: () => FileSystemNode; recording?: RecordingResponse; recordings?: RecordingResponse[]; failRecordings?: () => boolean; semanticSearch?: (query: string, page: number, limit: number) => Promise<SearchResponse> | SearchResponse; url?: string; open?: boolean; unavailable?: boolean; contacts?: ContactResponse[]; failContacts?: () => boolean; failUploads?: boolean; transcription?: 'complete' | 'fail' } = {}) {
+export async function mockRecordings(page: Page, options: { profile?: UserResponse; fileSystem?: () => FileSystemNode; recording?: RecordingResponse; recordings?: RecordingResponse[]; failRecordings?: () => boolean; semanticSearch?: (query: string, page: number, limit: number) => Promise<SearchResponse> | SearchResponse; url?: string; open?: boolean; unavailable?: boolean; contacts?: ContactResponse[]; failContacts?: () => boolean; failUploads?: boolean | (() => boolean); transcription?: 'complete' | 'fail' } = {}) {
     const fixtureRecording = options.recording || recording;
     const actionNames = new Map<string, string>();
     // Isolated production builds expose action names in the server manifest,
@@ -81,7 +81,7 @@ export async function mockRecordings(page: Page, options: { profile?: UserRespon
             return route.fulfill({ response, body: source });
         }
         if (url.pathname === '/api/uploads' || url.pathname.startsWith('/api/uploads/')) {
-            if (options.failUploads) return route.fulfill({ status: 503, headers: { 'Retry-After': '0.01' }, json: { success: false, error: { code: 'storage_unavailable', message: 'Fixture storage unavailable. Please retry.' } } });
+            if (typeof options.failUploads === 'function' ? options.failUploads() : options.failUploads) return route.fulfill({ status: 503, headers: { 'Retry-After': '0.01' }, json: { success: false, error: { code: 'storage_unavailable', message: 'Fixture storage unavailable. Please retry.' } } });
             const segments = url.pathname.split('/').filter(Boolean).slice(2);
             if (!segments.length && request.method() === 'POST') {
                 const input = request.postDataJSON();
@@ -104,6 +104,7 @@ export async function mockRecordings(page: Page, options: { profile?: UserRespon
             return route.fulfill({ json: { success: true, data: session } });
         }
         if (url.pathname.startsWith('/api/')) {
+            if (/^\/api\/recordings\/[^/]+\/play$/.test(url.pathname)) return route.fulfill({ json: { playbackUrl: '/__recording-fixture.wav', expiresAt: Date.now() + 300_000 } });
             if ((url.pathname === '/api/contacts' || url.pathname.startsWith('/api/contacts/')) && options.failContacts?.()) {
                 return route.fulfill({ status: 500, json: { error: 'Fixture contact directory unavailable' } });
             }
@@ -124,6 +125,8 @@ export async function mockRecordings(page: Page, options: { profile?: UserRespon
                 '/api/auth/list-accounts': [],
                 '/api/user/profile': { profile: options.profile || profile },
                 '/api/system-settings/public': { maintenanceMode: false },
+                '/api/transcription/workspace': { waiting: [], batches: [], providers, waitingTotal: 0, batchesTotal: 0,
+                    waitingNextCursor: null, batchesNextCursor: null },
                 '/api/contacts': { contacts: matchingContacts.slice(skip, skip + limit), totalCount: matchingContacts.length, limit, skip },
                 '/api/filesystem': { fileSystem: options.fileSystem ? options.fileSystem() : { id: 'root', name: 'Home', type: 'folder', lastModified: profile.createdAt, children: [{ id: 'folder', name: 'Archive', type: 'folder', lastModified: profile.createdAt, children: [{ id: 'subfolder', name: '2026', type: 'folder', lastModified: profile.createdAt, children: [{ id: `file-${fixtureRecording.id}`, name: getRecordingCallerLabel(fixtureRecording), type: 'file', size: '10 MB', lastModified: profile.createdAt }] }] }] } },
             };
@@ -139,6 +142,9 @@ export async function mockRecordings(page: Page, options: { profile?: UserRespon
                 result = providers;
             } else if (action === 'getStatsAction') {
                 result = { stats: { totalRecordings: options.recordings?.length ?? 1 } };
+            } else if (action === 'getSearchIndexingStatusAction') {
+                result = { success: true, status: { eligible: 0, available: 0, queued: 0, running: 0, needsReview: 0,
+                    ready: true, message: 'Fixture ready', batchSize: 100 } };
             } else if (action === 'getExportStatus') {
                 result = null;
             } else if (action === 'listRecordingShares') {

@@ -1,5 +1,6 @@
 ---
 title: Research your phone's call recording options with an AI assistant
+seoTitle: Research Call Recording Setup with an AI Assistant
 description: Give ChatGPT, Gemini, Claude, or Codex your exact phone model, region, software build, and dialer. Compare sourced recording methods before following a setup guide.
 manufacturer: Android
 category: setup

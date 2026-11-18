@@ -1,8 +1,9 @@
 import type { Contact } from '@/lib/types';
 import type { SemanticFallbackReason, SemanticSearchMode } from '@/lib/db/search';
 import type { SearchCoverage } from '@/lib/search/types';
+import type { OrganizationFilters } from '@/lib/recording-metadata';
 
-export type SavedRecordingsView = {
+export type SavedRecordingsView = OrganizationFilters & {
     needsTranscription?: boolean;
     id: string;
     name: string;
@@ -20,7 +21,7 @@ export type SmartCollection = {
     description: string;
 };
 
-export type RecordingsToolbarProps = {
+export type RecordingsToolbarProps = OrganizationFilters & {
     onApplyMobileFilters: (filters: MobileRecordingFilters) => void;
     searchMode: 'text' | 'semantic';
     onSearchModeChange: (mode: 'text' | 'semantic') => void;
@@ -61,7 +62,7 @@ export type RecordingsToolbarProps = {
     onResetAll: () => void;
 };
 
-export type MobileRecordingFilters = {
+export type MobileRecordingFilters = OrganizationFilters & {
     search: string;
     contactId?: string;
     startDate?: string;

@@ -5,6 +5,8 @@ import { getUserFromRequest } from '@/lib/auth-utils';
 import { getRecordingForActor, playbackUrlLifetime } from '@/lib/team-policy';
 import { getSignedR2Url } from '@/lib/r2';
 
+const privatePlaybackHeaders = { 'Cache-Control': 'private, no-store' };
+
 export async function GET(
     request: NextRequest,
     { params }: { params: Promise<{ id: string }> }
@@ -12,18 +14,18 @@ export async function GET(
     const authSubject = await getUserFromRequest(request);
 
     if (!authSubject) {
-        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: privatePlaybackHeaders });
     }
 
     try {
         const { id } = await params;
         if (!ObjectId.isValid(id)) {
-            return NextResponse.json({ error: 'Invalid recording id' }, { status: 400 });
+            return NextResponse.json({ error: 'Invalid recording id' }, { status: 400, headers: privatePlaybackHeaders });
         }
         const recording = await getRecordingForActor(id, authSubject);
 
         if (!recording) {
-            return NextResponse.json({ error: 'Recording not found' }, { status: 404 });
+            return NextResponse.json({ error: 'Recording not found' }, { status: 404, headers: privatePlaybackHeaders });
         }
 
         // Generate signed URL valid for 1 hour
@@ -33,12 +35,12 @@ export async function GET(
         return NextResponse.json({
             playbackUrl,
             expiresAt: Date.now() + lifetime * 1000
-        });
+        }, { headers: privatePlaybackHeaders });
     } catch (error) {
         console.error('Error getting playback URL:', error);
         return NextResponse.json(
             { error: 'Failed to generate playback URL' },
-            { status: 500 }
+            { status: 500, headers: privatePlaybackHeaders }
         );
     }
 }

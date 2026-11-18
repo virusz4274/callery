@@ -12,11 +12,24 @@ minimumReleaseAgeExclude:
   - '@astrojs/runtime@0.1.1'
   - '@astrojs/vite-plugin-astro@0.1.2'
   - astro@7.4.11
+  - '@serwist/build@9.5.14'
+  - '@serwist/next@9.5.14'
+  - '@serwist/utils@9.5.14'
+  - '@serwist/webpack-plugin@9.5.14'
+  - '@serwist/window@9.5.14'
+  - serwist@9.5.14
 overrides:
   # Security backports for SDKs which still pin older transitive versions.
   'fflate@<0.7.5': ^0.7.5
   'source-map-js@<1.2.2': ^1.2.2
   'fast-uri@<3.1.9': ^3.1.9
+  # These consumers still pin vulnerable glob/minimatch majors. Consumer-level
+  # ZIP/PWA/build tests cover the security updates until upstreams adopt them.
+  'glob@>=9.0.0 <14.0.2': 14.0.2
+  'minimatch@>=7.0.0 <11.0.1': 11.0.1
+  'qs@>=6.7.0 <6.16.1': 6.16.1
+  'zod@<4.6.6': 4.6.7
+  'undici@>=7.0.0 <7.30.1': 7.30.1
 peerDependencyRules:
   allowedVersions:
     # @eslint/compat adapts these rules to ESLint 10; see eslint.config.mjs.

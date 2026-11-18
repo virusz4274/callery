@@ -2,7 +2,7 @@ import type { Db } from 'mongodb';
 import { embeddingProfile } from './profile';
 import { PASSAGES_COLLECTION, PASSAGE_VECTOR_INDEX } from './passages';
 
-const FILTER_PATHS = ['owner', 'profileId', 'contactId', 'recordedAt', 'isArchived', 'published'];
+const FILTER_PATHS = ['owner', 'profileId', 'contactId', 'recordedAt', 'isArchived', 'isStarred', 'normalizedTags', 'published'];
 
 export function passageVectorIndexDefinition(dimensions: number) {
     return { fields: [
