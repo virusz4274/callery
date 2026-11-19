@@ -1,11 +1,8 @@
 import type Stripe from 'stripe';
-import { hasBlockingBillingReview } from './financial-review';
+import type { BillingEntitlement } from '@/lib/billing/funding-source';
 
-export interface BillingEntitlement {
-    source: 'trial' | 'admin' | 'subscription' | 'lifetime';
-    reference?: string;
-    grantedAt: Date;
-}
+export { sourcePlanUsableWhileAwaitingPayment, type BillingEntitlement } from '@/lib/billing/funding-source';
+export { hasVerifiedMetering, type BillingReview, type StripeMetering } from '@/lib/billing/legacy-metering-status';
 export interface LifetimePurchase {
     checkoutSessionId: string;
     /** Legacy checkoutSessionId is retained as a stable ownership identity for migrations. */
@@ -57,9 +54,6 @@ export interface PaidBasePeriod {
     customerId: string; customerGeneration: number; subscriptionId: string; basePriceId: string;
     start: Date; end: Date; invoiceId: string;
 }
-export function sourcePlanUsableWhileAwaitingPayment(user: { billingOperation?: BillingOperationSummary }): boolean {
-    return user.billingOperation?.state === 'awaiting_payment' && user.billingOperation.sourcePlanUsable === true;
-}
 export interface AutomaticTopupSettings {
     enabled: boolean;
     thresholdMinor: number;
@@ -70,13 +64,6 @@ export interface AutomaticTopupSettings {
     updatedAt: Date;
 }
 export interface BillingLease { owner: string; until: Date }
-export interface StripeMetering {
-    subscriptionId: string;
-    storagePriceId: string;
-    transcriptionPriceId: string;
-    verifiedAt: Date;
-}
-export interface BillingReview { reason: string; createdAt: Date }
 export interface StripePaymentIssue {
     state: 'failed' | 'action_required';
     subscriptionId: string;
@@ -111,19 +98,4 @@ export interface PendingCheckout {
 export function checkoutMayReplaceAdminGrant(user: { billingEntitlement?: BillingEntitlement; pendingCheckout?: PendingCheckout }, attemptId?: string): boolean {
     return user.billingEntitlement?.source !== 'admin' || Boolean(attemptId && user.pendingCheckout?.attemptId === attemptId
         && user.pendingCheckout.createdAt >= user.billingEntitlement.grantedAt);
-}
-
-interface MeteringAccount {
-    billingEntitlement?: BillingEntitlement;
-    stripeSubscriptionId?: string;
-    stripeSubscriptionStatus?: string;
-    stripeMetering?: StripeMetering;
-    billingReview?: BillingReview;
-}
-/** Local proof is written only after verifying the subscription's exact meter items. */
-export function hasVerifiedMetering(user: MeteringAccount): boolean {
-    return !hasBlockingBillingReview(user.billingReview) && ['subscription', 'lifetime'].includes(user.billingEntitlement?.source || '')
-        && user.stripeSubscriptionStatus === 'active'
-        && Boolean(user.stripeSubscriptionId && user.stripeMetering?.subscriptionId === user.stripeSubscriptionId
-            && user.stripeMetering.storagePriceId && user.stripeMetering.transcriptionPriceId);
 }

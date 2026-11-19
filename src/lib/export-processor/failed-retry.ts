@@ -2,7 +2,7 @@ import { ObjectId, type Db } from 'mongodb';
 import type { ExportJob, User } from '@/lib/db/types';
 import { getLatestExportJob } from '@/lib/db/export-jobs';
 import { Collections, getMongoDb } from '@/lib/mongodb';
-import { ledgerKey, type CostReservation } from '@/lib/stripe/ledger';
+import { ledgerKey, type CostReservation } from '@/lib/billing-runtime/account-ledger';
 import { getOperatorCost } from '@/lib/stripe/legacy-operator-costs';
 import { ARCHIVE_TTL_MS } from './constants';
 import { isRetryableExportFailure } from './errors';

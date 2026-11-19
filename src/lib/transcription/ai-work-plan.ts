@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { aiProvider, geminiApiKey, compatTextConfig, geminiModel } from '@/lib/config';
 import type { TranscriptionSegment } from '@/lib/db/types';
-import type { FundingSource } from '@/lib/stripe/funding-source';
+import type { FundingSource } from '@/lib/billing/funding-source';
 import { CURRENT_AI_PLANNER_VERSION, type AiPlannerVersion, type ProcessingAiModel, type ProcessingTranscriptEnvelope } from './processing-policy';
 import { AI_LIMITS, AI_PROMPT_V1, AI_PROMPT_VERSION, buildSummaryPrompt, buildTransliterationPrompt, truncateUtf8 } from '@/services/ai/prompts';
 import type { AiStep, AiUsage, IAIService, PlannedAiRequest } from '@/services/ai/types';

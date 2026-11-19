@@ -1,5 +1,5 @@
 import { ProcessingPausedError } from '@/lib/processing-pause';
-import { BillingSyncPendingError, OperatingFundingUnavailableError, PrepaidFundingRequiredError } from '@/lib/stripe/billing-errors';
+import { BillingSyncPendingError, OperatingFundingUnavailableError, PrepaidFundingRequiredError } from '@/lib/billing/local-usage-errors';
 import { classifyExternalServiceError } from '@/lib/external-service-incident-classification';
 
 export type ProcessingStage = 'transcription' | 'summary' | 'transliteration' | 'embedding' | 'completed';
@@ -14,6 +14,7 @@ export interface ProcessingStatus {
     code?: string;
     retryAction?: ProcessingRetryAction;
     providerOutcome?: ProviderOutcome;
+    fundingOperationId?: string;
 }
 
 export class ProcessingError extends Error {
@@ -32,8 +33,11 @@ export function processingFailure(error: unknown, fallbackStage: ProcessingStage
         retryAction: fallbackStage === 'transcription' ? 'retry_transcription' : 'resume_enrichment', providerOutcome: 'not_started' };
     if (error instanceof OperatingFundingUnavailableError) return { stage: fallbackStage, state: 'blocked',
         code: error.code, retryAction: 'contact_admin', providerOutcome: 'not_started' };
-    if (error instanceof PrepaidFundingRequiredError) return { stage: fallbackStage, state: 'blocked', code: 'insufficient_prepaid_credit',
-        retryAction: fallbackStage === 'transcription' ? 'retry_transcription' : 'resume_enrichment', providerOutcome: 'not_started' };
+    if (error instanceof PrepaidFundingRequiredError) return {
+        stage: fallbackStage, state: 'blocked', code: error.automaticFundingOperationId ? 'automatic_funding_pending' : 'insufficient_prepaid_credit',
+        retryAction: fallbackStage === 'transcription' ? 'retry_transcription' : 'resume_enrichment', providerOutcome: 'not_started',
+        ...(error.automaticFundingOperationId ? { fundingOperationId: error.automaticFundingOperationId } : {}),
+    };
     if (error instanceof BillingSyncPendingError) return { stage: fallbackStage, state: 'blocked', code: error.code,
         retryAction: fallbackStage === 'transcription' ? 'retry_transcription' : 'resume_enrichment', providerOutcome: 'not_started' };
     const classification = classifyExternalServiceError(error);

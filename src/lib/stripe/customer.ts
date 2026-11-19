@@ -35,6 +35,7 @@ function sleep(ms: number) {
 }
 
 export async function ensureStripeCustomerId(user: User, dependencies?: BillingDependencies): Promise<string> {
+    if (user.billingProviderSelection || user.localBilling) throw new Error('This account uses a different payment provider.');
     if (user.stripeCustomerId) {
         return user.stripeCustomerId;
     }
@@ -45,6 +46,7 @@ export async function ensureStripeCustomerId(user: User, dependencies?: BillingD
 
     for (let attempt = 0; attempt < CUSTOMER_CREATE_MAX_ATTEMPTS; attempt++) {
         const latestUser = await users.findOne({ _id: user._id });
+        if (latestUser?.billingProviderSelection || latestUser?.localBilling) throw new Error('This account uses a different payment provider.');
         if (latestUser?.stripeCustomerId) {
             return latestUser.stripeCustomerId;
         }
@@ -56,6 +58,8 @@ export async function ensureStripeCustomerId(user: User, dependencies?: BillingD
         const claimedUser = await users.findOneAndUpdate(
             {
                 _id: user._id,
+                billingProviderSelection: { $exists: false },
+                localBilling: { $exists: false },
                 $and: [
                     {
                         $or: [

@@ -8,13 +8,15 @@ Before running, configure the authorized public app for managed sandbox billing,
 publish its reviewed sandbox catalog, and securely supply these process-only
 values:
 
-- `VOSIFT_TEST_APP_URL=https://vosift.coarde.com`
+- `VOSIFT_TEST_APP_URL=https://billing-test.getcallery.com`
 - `VOSIFT_TEST_MONGODB_URI`: the explicit app database connection, including its database name
 - `VOSIFT_TEST_STRIPE_SECRET_KEY`: the matching sandbox `sk_test_` key
 - `VOSIFT_TEST_STRIPE_ACCOUNT_ID`: the expected `acct_` account
 - `VOSIFT_TEST_BILLING_CATALOG_ID`: the exact published sandbox bundle
 - `VOSIFT_TEST_STRIPE_WEBHOOK_SECRET`: the payment endpoint's sandbox signing
   secret, needed for duplicate-event tests and optional scoped recovery
+
+Provision the dedicated sandbox hostname, TLS, application, and test webhook before running this diagnostic. The production app origin is outside the allowed scope. Start with a new private state file prepared on the sandbox origin.
 
 Use host Node 24.22.0 and the installed repository dependencies:
 

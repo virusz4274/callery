@@ -7,9 +7,8 @@ import { updateEnrichmentCheckpoint } from './execution';
 import { billingEnabled, geminiApiKey, compatTextConfig } from '@/lib/config';
 import { AI_LIMITS, AI_PROMPT_V1, AI_PROMPT_VERSION, buildSummaryPrompt } from '@/services/ai/prompts';
 import type { AiStep, AiStepContext, AiUsage } from '@/services/ai/types';
-import { resolveFundingSource } from '@/lib/stripe/funding-source';
-import { retireLegacyProcessingBudget } from '@/lib/stripe/legacy-processing-budget';
-import { prepareExecutionPolicy, getExecutionPolicy, acceptExecutionCall, recordExecutionOutcome, closeExecutionPolicy, type ExecutionPolicySnapshot } from '@/lib/stripe/execution-policy';
+import { resolveFundingSource } from '@/lib/billing/funding-source';
+import { prepareExecutionPolicy, getExecutionPolicy, acceptExecutionCall, recordExecutionOutcome, closeExecutionPolicy, type ExecutionPolicySnapshot } from './execution-policy';
 import { buildAiWorkPlan, defaultTranscriptEnvelope, fingerprint, planAiCall, processingModels, transcriptRevision,
     type AiCallCheckpoint, type AiPlannedCall, type AiWorkPlan } from './ai-work-plan';
 import { ProcessingError, processingFailure } from './processing-errors';
@@ -260,6 +259,7 @@ export async function finishTranscriptionEnrichment(owner: string, recordingId: 
     if (managed) {
         await closeExecutionPolicy(owner, acceptedPlan.parentReceiptId);
         if (!refresh && recording.transcriptionReceipt?.processingBudget) {
+            const { retireLegacyProcessingBudget } = await import('@/lib/stripe/legacy-processing-budget');
             await retireLegacyProcessingBudget(owner, acceptedPlan.parentReceiptId, checkpoints);
             if (recording.transcriptionReceipt.id !== acceptedPlan.parentReceiptId) await retireLegacyProcessingBudget(owner, recording.transcriptionReceipt.id, checkpoints);
         }

@@ -12,6 +12,7 @@ import { ensureUsageGrantScope } from './grant-transfer';
 export async function ensureRecurringUsageBilling(subject: string, subscriptionId: string, plan: Plan, dependencies?: BillingDependencies): Promise<void> {
     const { db, stripe } = await billingDependencies(dependencies);
     await withBillingLease(db, subject, async (user, owner) => {
+        if (user.billingMigrationActiveCutover) return;
         const users = db.collection<User>(Collections.USERS);
         let subscription = await stripe.subscriptions.retrieve(subscriptionId, { expand: ['latest_invoice'] });
         if (stripeObjectId(subscription.customer) !== user.stripeCustomerId || user.disabled || user.softDelete?.isDeleted) return;

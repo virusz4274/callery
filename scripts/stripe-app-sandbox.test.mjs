@@ -1,25 +1,62 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assertOwnedFixture, ensureOwnedDeclinePaymentMethod, readSandboxConfig } from './stripe-app-sandbox.mjs';
+import { scopedMeterDestination, verifyThinEventDestination } from './stripe-thin-sandbox.mjs';
+
+const sandboxOrigin = 'https://billing-test.getcallery.com';
 
 function environment() {
-  return { VOSIFT_TEST_STRIPE_SECRET_KEY: ['sk', 'test', 'fixture'].join('_'), VOSIFT_TEST_APP_URL: 'https://vosift.coarde.com',
+  return { VOSIFT_TEST_STRIPE_SECRET_KEY: ['sk', 'test', 'fixture'].join('_'), VOSIFT_TEST_APP_URL: sandboxOrigin,
     VOSIFT_TEST_MONGODB_URI: 'mongodb://127.0.0.1:27017/explicit-test-target', VOSIFT_TEST_STRIPE_ACCOUNT_ID: 'acct_fixture',
     VOSIFT_TEST_BILLING_CATALOG_ID: 'reviewed-sandbox-catalog' };
 }
 
 test('real app sandbox requires explicit sandbox credentials, account, catalog, origin and database', () => {
   const config = readSandboxConfig(environment());
-  assert.equal(config.app, 'https://vosift.coarde.com'); assert.equal(config.accountId, 'acct_fixture');
+  assert.equal(config.app, sandboxOrigin); assert.equal(config.accountId, 'acct_fixture');
   for (const [key, value] of [
     ['VOSIFT_TEST_STRIPE_SECRET_KEY', ['sk', 'live', 'forbidden'].join('_')],
-    ['VOSIFT_TEST_APP_URL', 'https://different.example'], ['VOSIFT_TEST_APP_URL', 'https://vosift.coarde.com/other'],
+    ['VOSIFT_TEST_APP_URL', 'https://different.example'], ['VOSIFT_TEST_APP_URL', 'https://getcallery.com'],
+    ['VOSIFT_TEST_APP_URL', 'https://app.getcallery.com'], ['VOSIFT_TEST_APP_URL', `${sandboxOrigin}/other`],
+    ['VOSIFT_TEST_APP_URL', `${sandboxOrigin}?scope=other`], ['VOSIFT_TEST_APP_URL', sandboxOrigin.replace('https:', 'http:')],
+    ['VOSIFT_TEST_APP_URL', sandboxOrigin.replace('https://', 'https://user:password@')],
     ['VOSIFT_TEST_MONGODB_URI', 'mongodb://127.0.0.1:27017'], ['VOSIFT_TEST_STRIPE_ACCOUNT_ID', ''],
     ['VOSIFT_TEST_BILLING_CATALOG_ID', ''],
   ]) assert.throws(() => readSandboxConfig({ ...environment(), [key]: value }), key);
   const fallback = environment(); delete fallback.VOSIFT_TEST_STRIPE_SECRET_KEY;
   fallback.STRIPE_SECRET_KEY = environment().VOSIFT_TEST_STRIPE_SECRET_KEY;
   assert.throws(() => readSandboxConfig(fallback), /explicit/);
+});
+
+test('both thin diagnostic stages bind the setup to the exact sandbox meter webhook', () => {
+  const meter = { id: 'ed_test_fixture', secret: ['whsec', 'fixture'].join('_'), url: `${sandboxOrigin}/api/stripe/meter-webhook` };
+  const setup = { origin: sandboxOrigin, webhookEndpoints: { meter } };
+  assert.equal(scopedMeterDestination(setup), meter);
+  for (const origin of ['https://getcallery.com', 'https://app.getcallery.com', 'https://different.example']) {
+    assert.throws(() => scopedMeterDestination({ ...setup, origin }), /authorized only/);
+  }
+  for (const invalid of [{ ...meter, id: 'ed_live_fixture' }, { ...meter, url: `${meter.url}/other` },
+    { ...meter, url: `${meter.url}?private=fixture` }, { ...meter, url: meter.url.replace('billing-test.', 'app.') },
+    { ...meter, url: meter.url.replace('/meter-webhook', '/webhook') }]) {
+    assert.throws(() => scopedMeterDestination({ ...setup, webhookEndpoints: { meter: invalid } }), /owned test meter destination|exact sandbox meter webhook URL/);
+  }
+});
+
+test('Stripe thin destination changes fail verification even with the original private setup', async () => {
+  const destination = { id: 'ed_test_fixture', url: `${sandboxOrigin}/api/stripe/meter-webhook` };
+  const remote = { id: destination.id, livemode: false, event_payload: 'thin', status: 'enabled', type: 'webhook_endpoint',
+    enabled_events: ['v1.billing.meter.error_report_triggered', 'v1.billing.meter.no_meter_found'],
+    webhook_endpoint: { url: destination.url } };
+  const stripe = current => ({ v2: { core: { eventDestinations: { retrieve: async (id, options) => {
+    assert.equal(id, destination.id);
+    assert.deepEqual(options, { include: ['webhook_endpoint.url'] });
+    return current;
+  } } } } });
+  await verifyThinEventDestination(stripe(remote), destination);
+  for (const invalid of [{ livemode: true }, { status: 'disabled' }, { event_payload: 'snapshot' }, { enabled_events: [] },
+    { webhook_endpoint: undefined }, { webhook_endpoint: { url: destination.url.replace('billing-test.', 'app.') } }]) {
+    await assert.rejects(verifyThinEventDestination(stripe({ ...remote, ...invalid }), destination), /current Stripe test destination/);
+  }
 });
 
 test('owned fixture mutations require matching run, profile, Stripe account identity and sandbox mode', () => {

@@ -152,7 +152,7 @@ for (const tier of ['subscription', 'lifetime'] as const) test(`a verified activ
         list: () => ({ async *[Symbol.asyncIterator]() { yield* [...intents.values()].map(clone); } }),
         create: async (params: Stripe.PaymentIntentCreateParams) => {
             charges++;
-            const intent = { id: 'pi_auto', status: 'succeeded', amount_received: params.amount, currency: params.currency, customer: params.customer, metadata: params.metadata,
+            const intent = { id: 'pi_auto', status: 'succeeded', amount: params.amount, amount_received: params.amount, currency: params.currency, customer: params.customer, metadata: params.metadata, livemode: false,
                 latest_charge: { id: 'ch_auto', customer: params.customer, payment_intent: 'pi_auto', currency: params.currency, paid: true, amount_refunded: 0, refunded: false, disputed: false, balance_transaction: { currency: 'usd', fee: 0 } } } as unknown as Stripe.PaymentIntent;
             intents.set(intent.id, intent); return clone(intent);
         },

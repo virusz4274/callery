@@ -3,32 +3,42 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import { MongoClient, ObjectId, type Db } from 'mongodb';
-import type { Recording } from '@/lib/db/types';
+import type { Recording, User } from '@/lib/db/types';
 import type { ManualTranscriptionOptions, TranscriptionExecution } from '@/lib/transcription/manual';
 import type { TranscriptionBatch } from '@/lib/transcription/batch-types';
 import type { IngestionJob } from './jobs';
 import { createTranscriptionBatch, updateTranscriptionBatch } from '@/lib/transcription/batches';
+import { advanceLocalAudioPhase, readProcessingCoordinator, updateProcessingLimits } from '@/lib/processing-coordinator';
+import { automaticTopupDefaults } from '@/lib/billing/automatic-topup';
+import { externalReference, type PaymentProviderAdapter, type PaymentSnapshot } from '@/lib/billing/providers/contract';
+import { sweepAutomaticTopups } from '@/lib/billing-runtime/automatic-topups';
+import { creditPrepaidFunds, getPrepaidState } from '@/lib/stripe/ledger';
+import { createTranscriptionReceipt, settleCanonicalTranscription } from '@/lib/stripe/transcription-receipt';
+import { fixtureUsageTariffs } from '@/lib/stripe/test-support';
+import { processingFailure, type ProcessingStatus } from '@/lib/transcription/processing-errors';
 
-type RunnerResult = { success: true } | { error: string };
+type RunnerResult = { success: true } | { error: string; processingStatus?: ProcessingStatus };
 interface RunnerState {
     db: Db;
     calls: { owner: string; recordingId: string; execution: TranscriptionExecution }[];
     handler: (owner: string, recordingId: string, execution: TranscriptionExecution) => Promise<RunnerResult>;
     run: (owner: string, recordingId: string, options: ManualTranscriptionOptions, execution: TranscriptionExecution) => Promise<RunnerResult>;
 }
+const serialLimits = { active: 1, asyncGlobal: 4, asyncPerProvider: 2, asyncPerOwner: 1 };
 const key = Symbol.for('vosift.test.transcription-dispatcher');
 const globalState = globalThis as typeof globalThis & { [key]: RunnerState };
 // Keep the real MongoDB dispatcher and replace only the paid provider runner.
 const hook = registerHooks({
     resolve(specifier, context, nextResolve) {
         if (context.parentURL?.endsWith('/integrations/jobs.ts') && specifier === '@/lib/transcription/manual') return {
-            url: `data:text/javascript,${encodeURIComponent(`export async function validateTranscriptionRequest(){return {success:true};} export async function executeTranscription(...args) { return globalThis[Symbol.for('vosift.test.transcription-dispatcher')].run(...args); }`)}`,
+            url: `data:text/javascript,${encodeURIComponent(`export async function validateTranscriptionRequest(_owner,_id,options){return {providerId:options?.provider||'gemini'};} export async function executeTranscription(...args) { return globalThis[Symbol.for('vosift.test.transcription-dispatcher')].run(...args); }`)}`,
             shortCircuit: true,
         };
         return nextResolve(specifier, context);
     },
 });
 const { batchJobId, enqueueTranscription, processTranscriptionJobs, queueDeferredTranscriptionCompletion, resetBatchJobsForRetry, settleQueuedTranscription } = await import('./jobs');
+const { processIngestion } = await import('./worker');
 hook.deregister();
 
 function deferred() {
@@ -80,6 +90,131 @@ test('the durable transcription dispatcher serializes approved work and reconcil
     await client.connect();
     const db = client.db(`vt_dispatch_${randomUUID().replaceAll('-', '').slice(0, 20)}`);
     try {
+        await t.test('ingestion after restart resumes the same batch job exactly once after two confirmed wallet charges', async subtest => {
+            const previousBilling = process.env.NEXT_PUBLIC_ENABLE_BILLING;
+            process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
+            subtest.after(() => {
+                if (previousBilling === undefined) delete process.env.NEXT_PUBLIC_ENABLE_BILLING;
+                else process.env.NEXT_PUBLIC_ENABLE_BILLING = previousBilling;
+            });
+            const fixture = await reset(db);
+            await updateProcessingLimits(serialLimits, db);
+            const owner = 'funding-fixture';
+            const [recording] = await recordingFixture(db, owner, 1, true);
+            const recordingId = recording._id.toHexString(), batchId = 'funding-batch', jobId = batchJobId(batchId, recordingId);
+            const scope = { provider: 'dodo', environment: 'test', merchantAccount: 'fixture' } as const;
+            const customer = externalReference(scope, 'customer', 'customer'), offer = externalReference(scope, 'offer', 'offer');
+            const authorization = externalReference(scope, 'authorization', 'mandate');
+            const users = db.collection<User>('users'), jobs = db.collection<IngestionJob>('integration_jobs');
+            const batches = db.collection<TranscriptionBatch>('transcription_batches');
+            const now = new Date(), tick = (minutes: number) => new Date(+now + minutes * 60_000);
+            await users.updateOne({ authSubject: owner }, { $set: {
+                billingProviderSelection: 'dodo', storageUsed: 0, billingSettings: { allowOverage: true },
+                localBilling: { version: 1, state: 'active', source: 'lifetime', contractId: 'contract', customer, offer,
+                    initialPayment: externalReference(scope, 'payment', 'initial'), activatedAt: new Date('2025-01-01'),
+                    allowance: { storageBytes: 0, transcriptionSeconds: 0 },
+                    terms: { planKey: 'lifetime', catalogVersion: 'fixture', interval: 'lifetime', price: { currency: 'USD', amountMinor: 10_000 } },
+                    tariffs: fixtureUsageTariffs('lifetime', undefined, 'fixture', { transcription: '75' }) },
+                localAutomaticTopup: { ...automaticTopupDefaults, enabled: true, coverRequestedUsage: true, authorization, revision: 1 },
+            } });
+            await creditPrepaidFunds(owner, { id: 'confirmed-opening', amountMicros: 2_000_000, source: 'fixture', reference: 'opening' }, db);
+            await batches.insertOne({ _id: batchId, owner, name: 'Funding fixture', status: 'running', recordingIds: [recordingId],
+                createdAt: now, updatedAt: now, provider: 'gemini', model: 'gemini-3.5-transcribe', dateKey: recording.recordingDateKey!, totalDuration: 60 });
+            const recordings = db.collection<Recording>('recordings');
+            await recordings.updateOne({ _id: recording._id }, { $set: { transcriptionBatchId: batchId } });
+            let audioSubmissions = 0;
+            fixture.run = async (subject, id, options, execution) => {
+                assert.equal(subject, owner);
+                assert.equal(id, recordingId);
+                assert.equal(execution.jobId, jobId);
+                assert.equal(options.provider, 'gemini');
+                assert.equal(options.model, 'gemini-3.5-transcribe');
+                fixture.calls.push({ owner: subject, recordingId: id, execution });
+                assert.equal(await advanceLocalAudioPhase(db, execution, 'reserving'), true);
+                let receipt;
+                try {
+                    receipt = await createTranscriptionReceipt((await users.findOne({ authSubject: owner }))!, id, execution.attemptId,
+                        options.provider, options.model, recording.duration, recording.fileSize, db, execution);
+                } catch (error) {
+                    return { error: (error as Error).message, processingStatus: processingFailure(error, 'transcription', 'not_started') };
+                }
+                assert.equal(execution.fundingResumption, true);
+                assert.equal(receipt.retailMicros, 9_000_000);
+                assert.equal(await advanceLocalAudioPhase(db, execution, 'submitting'), true);
+                audioSubmissions++;
+                await settleCanonicalTranscription(owner, receipt, db);
+                await recordings.updateOne({ _id: recording._id, authSubject: owner }, { $set: {
+                    transcriptionStatus: 'completed', transcriptionJobId: execution.jobId, transcriptionAttemptId: execution.attemptId,
+                } });
+                return { success: true };
+            };
+
+            let submissions = 0;
+            const evidence = new Map<string, PaymentSnapshot>();
+            const adapter: PaymentProviderAdapter = {
+                scope, startCheckout: async () => { throw new Error('Unexpected checkout'); },
+                retrieveCheckout: async () => { throw new Error('Unexpected checkout'); },
+                verifyWebhook: async () => { throw new Error('Unexpected webhook'); },
+                retrievePayment: async ref => evidence.get(ref.id)!,
+                automaticTopups: {
+                    retrieve: async () => ({ authorization, customer, offer, status: 'ready' }), revoke: async () => {},
+                    charge: async input => {
+                        const payment = externalReference(scope, 'payment', `block-${++submissions}`);
+                        evidence.set(payment.id, { payment, authorization, customer, kind: 'on_demand', status: 'pending',
+                            correlation: { purpose: 'wallet_topup', operationId: input.operationId }, total: input.amount, netMinor: input.amount.amountMinor,
+                            reversals: 'none', products: [], servicePeriods: [] });
+                        return payment;
+                    },
+                },
+            };
+            const fund = (number: number) => { evidence.get(`block-${number}`)!.status = 'succeeded'; };
+            const waitDue = () => jobs.updateOne({ _id: jobId, state: 'waiting_for_funding' }, { $set: { leaseUntil: new Date(0) } });
+            assert.equal((await processIngestion(20, db)).transcriptionJobs, 1);
+            const blocked = await jobs.findOne({ _id: jobId });
+            assert.equal(blocked?.state, 'waiting_for_funding');
+            assert.equal(blocked?.processingStatus?.code, 'automatic_funding_pending');
+            assert.equal((await readProcessingCoordinator(db)).slots.length, 0);
+            assert.equal((await recordings.findOne({ _id: recording._id }))?.processingLease, undefined);
+            assert.equal(audioSubmissions, 0);
+
+            await sweepAutomaticTopups(db, adapter, true, tick(1));
+            assert.equal(submissions, 1);
+            assert.equal((await processIngestion(20, db)).transcriptionJobs, 0);
+            assert.equal(audioSubmissions, 0);
+            fund(1);
+            await sweepAutomaticTopups(db, adapter, true, tick(2));
+            await batches.updateOne({ _id: batchId }, { $set: { status: 'paused' } });
+            await sweepAutomaticTopups(db, adapter, true, tick(3));
+            await waitDue();
+            assert.equal((await processIngestion(20, db)).transcriptionJobs, 0);
+            assert.equal(submissions, 1);
+            await batches.updateOne({ _id: batchId }, { $set: { status: 'running' } });
+            await sweepAutomaticTopups(db, adapter, true, tick(4));
+            assert.equal(submissions, 2);
+            await waitDue();
+            assert.equal((await processIngestion(20, db)).transcriptionJobs, 0);
+            assert.equal(audioSubmissions, 0);
+            fund(2);
+            await sweepAutomaticTopups(db, adapter, true, tick(5));
+            assert.equal(getPrepaidState((await users.findOne({ authSubject: owner }))!).availableMicros, 12_000_000);
+            await waitDue();
+            const restarted = new MongoClient(process.env.VOSIFT_TEST_MONGODB_URI!);
+            try {
+                await restarted.connect();
+                const fresh = restarted.db(db.databaseName);
+                const results = await Promise.all([processIngestion(20, db), processIngestion(20, fresh)]);
+                assert.equal(results.reduce((sum, result) => sum + result.transcriptionJobs, 0), 1);
+            } finally { await restarted.close(); }
+            assert.equal(audioSubmissions, 1);
+            assert.equal(fixture.calls.length, 2);
+            const completed = await jobs.findOne({ _id: jobId });
+            assert.equal(completed?.state, 'completed');
+            assert.equal(completed?.attemptHistory?.[0]?.attemptId, blocked?.attemptId);
+            assert.notEqual(completed?.attemptId, blocked?.attemptId);
+            assert.equal((await batches.findOne({ _id: batchId }))?.status, 'completed');
+            assert.equal(getPrepaidState((await users.findOne({ authSubject: owner }))!).spentMicros, 9_000_000);
+        });
+
         await t.test('a late result durably hands enrichment back to the queue without taking another account slot', async () => {
             const fixture = await reset(db);
             const [recording] = await recordingFixture(db, 'late-fixture', 1);
@@ -119,17 +254,25 @@ test('the durable transcription dispatcher serializes approved work and reconcil
         await t.test('simultaneous workers share one slot and never overlap pipelines', async () => {
             const state = await reset(db);
             const recordings = await recordingFixture(db, 'parallel', 2);
+            await updateProcessingLimits(serialLimits, db);
             for (const recording of recordings) await enqueueTranscription('parallel', recording._id.toHexString(), { provider: 'gemini' }, `manual:${recording._id}`, false, db);
             const entered = deferred();
             const finish = deferred();
             const complete = state.handler;
-            state.handler = async (...args) => { entered.resolve(); await finish.promise; return complete(...args); };
+            state.handler = async (...args) => {
+                assert.equal(state.calls.length, 1, 'Only the first runner may enter the held slot');
+                entered.resolve();
+                await finish.promise;
+                return complete(...args);
+            };
             const first = processTranscriptionJobs(1, db);
-            await entered.promise;
-            assert.equal(await processTranscriptionJobs(1, db), 0);
-            assert.equal(state.calls.length, 1);
-            finish.resolve();
+            try {
+                await Promise.race([entered.promise, first.then(() => assert.fail('The first worker finished before entering the fixture'))]);
+                assert.equal(await processTranscriptionJobs(1, db), 0);
+                assert.equal(state.calls.length, 1);
+            } finally { finish.resolve(); await first; }
             assert.equal(await first, 1);
+            state.handler = complete;
             assert.equal(await processTranscriptionJobs(1, db), 1);
             assert.equal(state.calls.length, 2);
             assert.equal(await db.collection('integration_jobs').countDocuments({ state: 'completed' }), 2);
@@ -138,6 +281,7 @@ test('the durable transcription dispatcher serializes approved work and reconcil
         await t.test('paused batches submit no further recordings and a finished selection leaves drafts waiting', async () => {
             const state = await reset(db);
             const recordings = await recordingFixture(db, 'batches', 4, true);
+            await updateProcessingLimits(serialLimits, db);
             const approved = await createTranscriptionBatch('batches', { recordingIds: recordings.slice(0, 2).map(recording => recording._id.toHexString()), provider: 'gemini' }, db);
             const later = await createTranscriptionBatch('batches', { recordingIds: [recordings[2]._id.toHexString()], provider: 'gemini' }, db);
             await updateTranscriptionBatch('batches', approved.id, { action: 'start' }, db);
@@ -160,10 +304,12 @@ test('the durable transcription dispatcher serializes approved work and reconcil
             assert.equal((await db.collection<Recording>('recordings').findOne({ _id: recordings[3]._id }))?.transcriptionStatus, 'pending');
         });
 
-        await t.test('async submission holds the slot through the callback; stale callbacks cannot release a newer attempt', async () => {
+        await t.test('async submission holds provider capacity through the callback and stale callbacks cannot release a newer wait', async () => {
             const state = await reset(db);
             const recordings = await recordingFixture(db, 'async', 2);
-            for (const recording of recordings) await enqueueTranscription('async', recording._id.toHexString(), { provider: 'gemini' }, `manual:${recording._id}`, false, db);
+            await updateProcessingLimits(serialLimits, db);
+            await db.collection<Recording>('recordings').updateMany({}, { $set: { duration: 360 } });
+            for (const recording of recordings) await enqueueTranscription('async', recording._id.toHexString(), { provider: 'soniox' }, `manual:${recording._id}`, false, db);
             state.handler = async (owner, recordingId) => {
                 await db.collection<Recording>('recordings').updateOne({ _id: new ObjectId(recordingId), authSubject: owner }, { $set: { externalTranscriptionId: `external-${recordingId}` } });
                 return { success: true };
@@ -171,7 +317,9 @@ test('the durable transcription dispatcher serializes approved work and reconcil
             assert.equal(await processTranscriptionJobs(10, db), 1);
             const first = state.calls[0];
             assert.equal((await db.collection<IngestionJob>('integration_jobs').findOne({ _id: first.execution.jobId }))?.state, 'submitted');
-            await db.collection('transcription_dispatch').updateOne({}, { $set: { until: new Date(0) } });
+            const submitted = await readProcessingCoordinator(db);
+            assert.equal(submitted.slots.length, 0);
+            assert.equal(submitted.waits[0].attemptId, first.execution.attemptId);
             assert.equal(await processTranscriptionJobs(10, db), 0);
             assert.equal(state.calls.length, 1);
             await db.collection<Recording>('recordings').updateOne({ _id: new ObjectId(first.recordingId) }, { $set: { transcriptionStatus: 'completed' } });
@@ -179,9 +327,10 @@ test('the durable transcription dispatcher serializes approved work and reconcil
             assert.equal(await processTranscriptionJobs(1, db), 1);
             const second = state.calls[1];
             await settleQueuedTranscription('async', first.recordingId, first.execution, db);
-            const slot = await db.collection('transcription_dispatch').findOne({});
-            assert.equal(slot?.jobId, second.execution.jobId);
-            assert.equal(slot?.attemptId, second.execution.attemptId);
+            const waiting = (await readProcessingCoordinator(db)).waits;
+            assert.equal(waiting.length, 1);
+            assert.equal(waiting[0].jobId, second.execution.jobId);
+            assert.equal(waiting[0].attemptId, second.execution.attemptId);
             await db.collection<Recording>('recordings').updateOne({ _id: new ObjectId(second.recordingId) }, { $set: { transcriptionStatus: 'completed' } });
             await settleQueuedTranscription('async', second.recordingId, second.execution, db);
         });

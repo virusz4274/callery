@@ -31,7 +31,7 @@ Verification used an isolated source/dependency installation without deployment 
 
 - Login, the web manifest, brand PNG, Open Graph image and Twitter image return 200.
 - With fixture bindings, database health returns 200, the anonymous profile API returns 401, session lookup returns `null`, and invalid email/password sign-in returns 401.
-- Signup and public system-settings requests are canceled by workerd as hung. The cause needs investigation before authenticated Workers use can be claimed.
+- The earlier build hung on a second database-backed request. MongoDB connections now belong to a Worker request, including the response and its deferred work. The initialized disposable database smoke passed login, repeated health and system-settings reads, signup, sign-in, and authenticated profile access. Local signup used the no-email fixture.
 - `vinext check` reports 86% compatibility. Three flagged Next internal imports belong only to the Node test harness. The remaining unsupported option is `experimental.proxyClientMaxBodySize`. The image optimizer is already configured; Sentry's webpack build features are not supported.
 
 The 2026-11-01 cleanup additionally verified a fresh, unpatched dependency installation and a full production build. Its local production preview returned 200 for login, all retained branding/icon assets, the manifest, both social images and auth capabilities. The intentionally unavailable loopback MongoDB returned health 503 after the driver loaded correctly; profile initialization requires that database and was not certified. The fixture used only generated test bindings, and its preview process was stopped afterward. These checks support retiring the tr46 workaround, while the authenticated-runtime limitations above remain open.
@@ -68,4 +68,4 @@ the existing MongoDB job state and recovery schedules remain necessary.
 
 vinext may write types under `.next`. `pnpm typecheck` regenerates Next's route types before TypeScript so the builds do not leave conflicting declarations.
 
-Workers deployment remains opt-in until authenticated requests, email, production-size exports, scheduled recovery and PWA parity pass their own acceptance tests. Preserve the remaining storage SDK and asset compatibility configuration until isolated checks show it is unnecessary. Use the [Node setup guide](setup-guide.md) for the currently supported launch and [reconciliation record](branch-reconciliation.md) for preserved inputs and verification boundaries.
+The Worker can be deployed for testing with billing disabled. Before commercial launch, verify hosted email delivery, production-size exports, scheduled recovery and PWA behavior. Preserve the remaining storage SDK and asset compatibility configuration until isolated checks show it is unnecessary. Use the [Node setup guide](setup-guide.md) for self-hosting and the [reconciliation record](branch-reconciliation.md) for preserved inputs and verification boundaries.

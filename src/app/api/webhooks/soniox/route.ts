@@ -3,8 +3,7 @@ import { NextResponse, after } from 'next/server';
 import { logger } from '@/lib/logger';
 import { getMongoDb, Collections } from '@/lib/mongodb';
 import { Recording } from '@/lib/db/types';
-import { drainLedgerOutbox } from '@/lib/stripe/usage';
-import { settleRemovedRecording, settleFailedTranscription } from '@/lib/stripe/transcription-receipt';
+import { settleRemovedRecording, settleFailedTranscription } from '@/lib/billing-runtime/transcription-receipt';
 import { updateDeferredTranscriptionResult, updateLegacyTranscriptionResult, updateTranscriptionAttempt } from '@/lib/transcription/execution';
 import { acceptTranscriptionResult, completeTranscriptionResult } from '@/lib/transcription/completion';
 import { ProcessingError, processingFailure } from '@/lib/transcription/processing-errors';
@@ -109,7 +108,6 @@ export async function POST(request: Request) {
         if (!recording) {
             if (['completed', 'error'].includes(payload.status) && await settleRemovedRecording(authSubject, recordingId, 'soniox', [payload.id], attemptId || undefined, payload.status === 'completed', db)) {
                 await settleRemovedProcessing(db, authSubject, recordingId, attemptId || undefined);
-                await drainLedgerOutbox(authSubject, db);
                 return NextResponse.json({ success: true, status: 'financial_receipt_retained' });
             }
             logger.error(`[Soniox Webhook] Recording not found: ${recordingId}`);

@@ -23,6 +23,7 @@ function matches(row: Row, filter: Row): boolean {
     return Object.entries(filter).every(([field, expected]) => {
         if (field === '$or') return (expected as Row[]).some(branch => matches(row, branch));
         if (field === '$and') return (expected as Row[]).every(branch => matches(row, branch));
+        if (field === '$expr') return expression(expected, row) === true;
         const actual = get(row, field);
         if (expected && typeof expected === 'object' && !(expected instanceof Date) && !(expected instanceof ObjectId)) {
             if (Object.keys(expected).every(key => !key.startsWith('$'))) return eq(actual, expected);
@@ -50,8 +51,13 @@ function write(row: Row, key: string, value: unknown, unset = false) {
     if (unset) delete target[parts.at(-1)!]; else target[parts.at(-1)!] = clone(value);
 }
 function expression(value: unknown, row: Row): unknown {
+    if (value === '$$NOW') return new Date();
     if (typeof value === 'string' && value.startsWith('$')) return get(row, value.slice(1));
     if (value && typeof value === 'object' && '$literal' in value) return (value as Row).$literal;
+    if (value && typeof value === 'object' && '$gt' in value) {
+        const [left, right] = (value as Row).$gt as unknown[];
+        return Number(expression(left, row)) > Number(expression(right, row));
+    }
     if (value && typeof value === 'object' && '$ifNull' in value) {
         const items = (value as Row).$ifNull as unknown[];
         return expression(items[0], row) ?? expression(items[1], row);
@@ -160,6 +166,7 @@ export function seedPublishedCatalogFixture(database: MemoryBillingDatabase, pla
     database.collection('billing_catalog_state').values.push({ _id: 'active', bundleId, revision: 1 });
 }
 export class FakeBillingStripe {
+    livemode = false;
     sessions = new Map<string, Stripe.Checkout.Session>();
     subscriptionValues: Stripe.Subscription[] = [];
     sessionCreates = 0;
@@ -199,7 +206,7 @@ export class FakeBillingStripe {
     prices = { retrieve: async (id: string) => { const price = this.priceValues.get(id); if (!price) throw new Error('Missing price'); return clone(price); } };
     billing = { meters: { retrieve: async (id: string) => ({ status: 'active', event_name: this.badMeter ? 'wrong_name' : getUsageMeterDefinitions(id.includes('lifetime') ? 'lifetime' : 'recurring')[id.endsWith('storage') ? 'storage' : 'transcription'].eventName,
         default_aggregation: { formula: id.endsWith('storage') ? 'last' : 'sum' }, customer_mapping: { event_payload_key: 'stripe_customer_id' }, value_settings: { event_payload_key: 'value' } }) } };
-    customers = { retrieve: async (_id: string) => ({ id: 'cus_owner', metadata: { authSubject: 'owner' }, invoice_settings: { default_payment_method: this.customerHasMethod ? 'pm_saved' : null } }) };
+    customers = { retrieve: async (_id: string) => ({ id: 'cus_owner', livemode: this.livemode, metadata: { authSubject: 'owner' }, invoice_settings: { default_payment_method: this.customerHasMethod ? 'pm_saved' : null } }) };
     paymentMethods = { retrieve: async (_id: string) => ({ id: 'pm_saved', customer: 'cus_owner' }) };
     paymentIntents = { retrieve: async (_id: string) => ({ id: 'pi_paid', status: 'succeeded', amount_received: 25000, currency: 'usd', customer: 'cus_owner',
         latest_charge: { id: 'ch_paid', paid: true, refunded: false, disputed: false, balance_transaction: { currency: 'usd', fee: 0 } },
@@ -214,7 +221,7 @@ export class FakeBillingStripe {
             this.sessionCreates++;
             const id = `cs_${this.sessionCreates}`;
             const session = { id, status: 'open', mode: params.mode, payment_status: 'unpaid', customer: params.customer,
-                metadata: params.metadata, client_reference_id: params.client_reference_id, created: Math.floor(Date.now() / 1000),
+                metadata: params.metadata, client_reference_id: params.client_reference_id, livemode: this.livemode, created: Math.floor(Date.now() / 1000),
                 expires_at: params.expires_at, url: `https://checkout.stripe.test/${id}` } as Stripe.Checkout.Session;
             this.sessions.set(id, session); this.keys.set(options.idempotencyKey, id);
             if (this.throwAfterSessionCreate) { this.throwAfterSessionCreate = false; throw new Error('Response lost after remote success'); }

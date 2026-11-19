@@ -25,8 +25,17 @@ export interface GoogleSyncDuplicatePhoneIssue {
  * Links to Better Auth via authSubject.
  */
 export interface User {
-    billingAccount?: import('@/lib/stripe/ledger').BillingAccount;
-    billingRecovery?: { startedAt: Date; purgeAt: Date; warnings: number[]; purgingAt?: Date; purgedAt?: Date; exportJobId?: string };
+    /** A claimed checkout provider fences overlapping purchases across adapters. */
+    billingProviderSelection?: import('@/lib/billing/providers/contract').ProviderScope['provider'];
+    billingMigration?: import('@/lib/billing-runtime/migration-types').BillingMigration;
+    billingMigrationWalletRetirement?: import('@/lib/billing-runtime/migration-types').BillingMigrationWalletRetirement;
+    billingMigrationActiveCutover?: import('@/lib/billing-runtime/migration-types').BillingMigrationActiveCutover;
+    billingAccount?: import('@/lib/billing-runtime/account-ledger').BillingAccount;
+    localBilling?: import('@/lib/billing/local-account').LocalBillingAccount;
+    billingImmediateUpgrade?: import('@/lib/billing/immediate-upgrade-state').ImmediateUpgradeRecord;
+    localRenewalCheckedAt?: Date;
+    localAutomaticTopup?: import('@/lib/billing/automatic-topup').LocalAutomaticTopup;
+    billingRecovery?: { startedAt: Date; purgeAt: Date; warnings: number[]; purgingAt?: Date; purgedAt?: Date; exportJobId?: string; localReason?: 'storage' | 'contract_ended'; localContractId?: string };
     billingRecoveryCheckedAt?: Date;
     _id: ObjectId;
     authSubject: string;
@@ -186,7 +195,6 @@ export interface UserResponse {
     billingSettings: {
         allowOverage: boolean;
     };
-    stripeSubscriptionStatus?: 'active' | 'canceled' | 'past_due' | 'unpaid' | 'incomplete' | 'incomplete_expired' | 'trialing' | 'paused';
     billingStatus?: {
         recoveryDeadline?: string;
         entitlement: BillingEntitlement['source'] | 'review';
@@ -194,6 +202,17 @@ export interface UserResponse {
         usageSetup?: LifetimeUsageSetup['state'];
         needsAttention: boolean;
         canManageBilling: boolean;
+        canChangePlan: boolean;
+        paymentPastDue: boolean;
+        checkoutStatusPending?: boolean;
+        migrationPending?: boolean;
+        scheduledPlanChange?: { id: string; targetPlanKey: string; effectiveAt: string; state: 'scheduled' | 'needs_review'; canCancel: boolean };
+        recoveryReason?: 'storage' | 'contract_ended';
+        canBuyUsageCredit?: boolean;
+        canResumeUsage?: boolean;
+        canCancelSubscription?: boolean;
+        cancelAtPeriodEnd?: boolean;
+        paidThrough?: string;
     };
     trialEndsAt?: string;
     totalRecordings: number;

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Resolver } from 'node:dns/promises';
 import { Db, MongoClient, type MongoClientOptions } from 'mongodb';
 import { logger } from '@/lib/logger';
@@ -22,13 +23,43 @@ interface MongoCache {
     databaseHandles?: WeakMap<MongoClient, Map<string, Db>>;
 }
 
+interface MongoRequest extends Pick<MongoCache, 'clientPromise'> {
+    closed: boolean;
+}
+
+const mongoRequestStorage = Symbol.for('callery.mongo-request-storage');
 const globalWithMongo = globalThis as typeof globalThis & {
     _mongoCache?: MongoCache;
+    [mongoRequestStorage]?: AsyncLocalStorage<MongoRequest>;
 };
 
 const cache: MongoCache = isDevelopment
     ? (globalWithMongo._mongoCache ??= {})
     : {};
+// The Worker entrypoint and Vinext route bundles share the same request context.
+const requestStorage = globalWithMongo[mongoRequestStorage] ??= new AsyncLocalStorage<MongoRequest>();
+
+export function isMongoRequestScoped(): boolean {
+    return requestStorage.getStore() !== undefined;
+}
+
+/** Keep Cloudflare sockets inside their originating event, including deferred work. */
+export function createMongoRequestScope() {
+    const request: MongoRequest = { closed: false };
+    let closing: Promise<void> | undefined;
+    return {
+        run<T>(callback: () => Promise<T>): Promise<T> {
+            return requestStorage.run(request, callback);
+        },
+        close(): Promise<void> {
+            request.closed = true;
+            return closing ??= (async () => {
+                const client = await request.clientPromise?.catch(() => undefined);
+                await client?.close();
+            })();
+        },
+    };
+}
 
 function getFallbackDnsServers(): string[] {
     const configured = env.MONGODB_DNS_SERVERS
@@ -199,9 +230,13 @@ async function createClient(): Promise<MongoClient> {
 }
 
 function getClientPromise(): Promise<MongoClient> {
-    if (!cache.clientPromise) {
-        cache.clientPromise = createClient().catch((error) => {
-            cache.clientPromise = undefined;
+    const request = requestStorage.getStore();
+    if (request?.closed) return Promise.reject(new Error('MongoDB request scope is closed.'));
+
+    const connection = request ?? cache;
+    if (!connection.clientPromise) {
+        connection.clientPromise = createClient().catch((error) => {
+            connection.clientPromise = undefined;
             if (isSrvDnsFailure(error)) {
                 cache.fallbackUri = undefined;
             }
@@ -210,12 +245,12 @@ function getClientPromise(): Promise<MongoClient> {
         });
     }
 
-    return cache.clientPromise;
+    return connection.clientPromise;
 }
 
 /**
  * Get the MongoDB client instance.
- * This is connection-pooled and reused across requests.
+ * Workers reuse it within the event. Node reuses its pool across requests.
  */
 export async function getMongoClient(): Promise<MongoClient> {
     return getClientPromise();
@@ -229,7 +264,7 @@ export async function getMongoDb(): Promise<Db> {
     return getCachedMongoDb(await getClientPromise());
 }
 
-/** Preserve Db identity so per-database initialization promises survive requests. */
+/** Preserve Db identity for the lifetime of the client that owns it. */
 export function getCachedMongoDb(client: MongoClient, databaseName?: string): Db {
     const handles = cache.databaseHandles ??= new WeakMap();
     let databases = handles.get(client);
@@ -247,6 +282,7 @@ export const Collections = {
     USERS: 'users',
     TEAM_INVITATIONS: 'team_invitations',
     USAGE_EVENTS: 'usage_events',
+    BILLING_DELETED_ACCOUNTS: 'billing_deleted_accounts',
     RECORDINGS: 'recordings',
     CONTACTS: 'contacts',
     PLANS: 'plans',

@@ -101,6 +101,7 @@ test('live top-ups use reviewed database catalog evidence without legacy environ
     seedPublishedCatalogFixture(memory, plans, 'topup-db-proof');
     const bundle = memory.collection('billing_catalog_bundles').values[0];
     bundle.livemode = true;
+    stripe.livemode = true;
     bundle.acceptanceEvidence = { schemaVersion: 2, tariffVersion: BILLING_CATALOG.version, stripeAccountId: 'acct_fixture', livemode: true, catalogVersion: bundle._id,
         costFingerprint: 'test-cost-fingerprint', verifiedAt: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 86400_000).toISOString(),
         priceIds: [...stripe.priceValues.keys()], checks: Object.fromEntries(REQUIRED_BILLING_CHECKS.map(check => [check, true])) };

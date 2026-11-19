@@ -1,4 +1,4 @@
-import type { UsagePricePresentation } from '@/lib/stripe/usage-presentation';
+import type { UsagePricePresentation } from '@/lib/billing/usage-presentation';
 
 const usd = (value: string) => `$${value.includes('.') ? value : `${value}.00`}`;
 

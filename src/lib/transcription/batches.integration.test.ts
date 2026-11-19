@@ -5,7 +5,7 @@ import { MongoClient, ObjectId, type Db } from 'mongodb';
 import type { Recording } from '@/lib/db/types';
 import { createTranscriptionBatch, createTranscriptionImport, listTranscriptionWorkspace, repairTranscriptionBatchReservations, updateTranscriptionBatch } from './batches';
 import type { TranscriptionBatch } from './batch-types';
-import { BILLING_CATALOG } from '@/lib/stripe/catalog';
+import { MANAGED_TRANSCRIPTION_PROVIDERS } from '@/lib/billing/catalog';
 
 async function fixture(db: Db, owner: string, count = 3, dateKey: string | null = '2026-10-18') {
     await db.collection('users').updateOne({ authSubject: owner }, { $setOnInsert: {
@@ -131,7 +131,7 @@ test('persistent transcription batches reserve, recover and pause safely on stan
             await db.collection('users').updateOne({ authSubject: 'policy' }, { $set: { disabled: true } });
             await assert.rejects(updateTranscriptionBatch('policy', batch.id, { action: 'start' }, db), /disabled/);
             await db.collection('users').updateOne({ authSubject: 'policy' }, { $set: { disabled: false, transcriptionAllocation: 0 } });
-            await db.collection<TranscriptionBatch>('transcription_batches').updateOne({ _id: batch.id }, { $set: { model: BILLING_CATALOG.providers.gemini.model } });
+            await db.collection<TranscriptionBatch>('transcription_batches').updateOne({ _id: batch.id }, { $set: { model: MANAGED_TRANSCRIPTION_PROVIDERS.gemini.model } });
             const billing = process.env.NEXT_PUBLIC_ENABLE_BILLING;
             process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
             try { await assert.rejects(updateTranscriptionBatch('policy', batch.id, { action: 'start' }, db), /transcription quota is exhausted|limit exceeded/i); }
@@ -167,7 +167,7 @@ test('persistent transcription batches reserve, recover and pause safely on stan
             process.env.TRANSCRIPTION_PRICING_JSON = JSON.stringify({ soniox: 0.01, gemini: 0.02, elevenlabs: 0.03, openai_compat: 0.04 });
             await db.collection('system_settings').insertOne({ transcriptionMultipliers: { soniox: 0.1, gemini: 0.2, elevenlabs: 0.3, openai_compat: 0.4 } });
             try {
-                for (const [provider, approved] of Object.entries(BILLING_CATALOG.providers)) {
+                for (const [provider, approved] of Object.entries(MANAGED_TRANSCRIPTION_PROVIDERS)) {
                     const owner = `managed-${provider}`;
                     const [recording] = await fixture(db, owner, 1);
                     await db.collection('recordings').updateOne({ _id: recording._id }, { $set: { duration: 61 } });

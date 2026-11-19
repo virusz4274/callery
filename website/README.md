@@ -46,10 +46,10 @@ In `coming-soon`, the site displays a non-clickable **Launching soon** status in
 
 The launch homepage and reviewed guides can be indexed before managed app services and prices are ready. `open` builds restore app links and require a valid matching pricing snapshot before an indexable publication. Any present snapshot must match the app origin for an indexable build, and malformed snapshots fail in either stage.
 
-For an isolated local website preview with links to the existing test app, pass its saved app origin without editing the app configuration:
+For an isolated local website preview, pass the configured test app origin. The example hostname below is proposed for the billing sandbox and requires provisioning before use.
 
 ```bash
-PUBLIC_APP_URL=https://vosift.coarde.com pnpm website:dev
+PUBLIC_APP_URL=https://billing-test.getcallery.com pnpm website:dev
 ```
 
 Do not change the shared app's `NEXT_PUBLIC_APP_URL` to a local preview address.
@@ -128,6 +128,6 @@ The documentation layout emits Cloudflare `email_off` markers around the article
 
 For Cloudflare Pages, keep the full repository checkout available and use the repository root as the build root. Set the build command to `pnpm website:build:production` and the output directory to `website/dist`. Use Node.js 24.22.0 or later and pnpm 12.14.0. The committed profile supplies both public origins, so Pages does not need duplicate `SITE_URL` or `PUBLIC_APP_URL` settings. Use `SITE_LAUNCH_STAGE=coming-soon` and `SITE_INDEXABLE=true` for the current public launch. Attach `getcallery.com` as the Pages custom domain. The app's `app.getcallery.com` deployment is separate.
 
-See [website deployment and domain cutover](../docs/website-deployment.md) for Cloudflare Pages settings, app link configuration, pricing publication, and origin migration.
+See [website deployment and production domains](../docs/website-deployment.md) for Cloudflare Pages settings, app link configuration, and pricing publication.
 
 That guide also covers Search Console verification, sitemap submission, canonical hostname redirects, and the owner-supplied privacy/contact facts required before managed launch. A Pages deployment does not configure those account-level services.

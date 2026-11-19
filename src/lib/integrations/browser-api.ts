@@ -43,13 +43,15 @@ export async function browserUploadApi(request: NextRequest, path: string[]) {
         if (!owner) throw new ApiError(401, 'unauthorized', 'Sign in to upload recordings.');
         const rate = await consumeRateLimit({ key: `browser-upload:${owner}`, limit: 600, windowMs: 60_000 });
         if (!rate.allowed) throw new ApiError(429, 'rate_limited', 'Too many upload requests. Please wait.', 60);
-        let data: unknown;
+        let data: unknown, status = 200;
         if (!path.length && request.method === 'POST') {
             const initRate = await consumeRateLimit({ key: `browser-upload:init:${owner}`, limit: 30, windowMs: 60_000 });
             if (!initRate.allowed) throw new ApiError(429, 'rate_limited', 'Too many new uploads. Please wait.', 60);
             const input = await jsonBody(request, inputSchema);
             const metadata = UploadSchema.parse({ fileName: input.fileName, fileSize: input.fileSize, ...(input.mimeType ? { mimeType: input.mimeType } : {}) });
-            data = await response(await createBrowserUpload(owner, metadata, idempotencyKey(request.headers), input.bulkImportId));
+            const session = await createBrowserUpload(owner, metadata, idempotencyKey(request.headers), input.bulkImportId);
+            if (session.state === 'waiting_for_funding') status = 202;
+            data = await response(session);
         } else {
             const session = await ownedBrowserUpload(owner, path[0] || '');
             if (path.length === 1 && request.method === 'GET') data = await response(session, true);
@@ -77,7 +79,7 @@ export async function browserUploadApi(request: NextRequest, path: string[]) {
                 } else throw new ApiError(405, 'method_not_allowed', 'Unsupported upload operation.');
             } else throw new ApiError(404, 'not_found', 'Upload endpoint not found.');
         }
-        return NextResponse.json({ success: true, data }, { headers });
+        return NextResponse.json({ success: true, data }, { headers, status });
     } catch (error) {
         const failure = error instanceof ApiError ? error : error instanceof z.ZodError
             ? new ApiError(400, 'invalid_request', 'Invalid upload metadata.') : new ApiError(503, 'upload_unavailable', 'The upload service is unavailable. Retry this upload.', 5);

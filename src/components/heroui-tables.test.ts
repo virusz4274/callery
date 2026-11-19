@@ -36,7 +36,7 @@ test('billing feedback uses the same card and never fabricates invoices', () => 
         [{ isLoading: false, invoices: [], error: 'Billing unavailable' }, /Billing unavailable/],
         [{ isLoading: true, invoices: [] }, /data-slot="spinner"/],
     ] as const) {
-        const markup = renderToStaticMarkup(createElement(BillingHistoryCard, { ...props, invoices: [...props.invoices] }));
+        const markup = renderToStaticMarkup(createElement(BillingHistoryCard, { current: { ...props, invoices: [...props.invoices] } }));
         assert.match(markup, /data-slot="card"/);
         assert.match(markup, expected);
         assert.doesNotMatch(markup, /data-slot="table-row"/);
@@ -45,11 +45,31 @@ test('billing feedback uses the same card and never fabricates invoices', () => 
 
 test('billing invoice layouts retain receipt links, values, and status', () => {
     const markup = renderToStaticMarkup(createElement(BillingHistoryCard, {
-        isLoading: false, invoices: [{ id: 'receipt', date: '2026-10-07', amount: 25, status: 'Paid', url: 'https://example.com/receipt' }],
+        current: { isLoading: false, invoices: [{ id: 'receipt', date: '2026-10-07', amount: 25, status: 'Paid', url: 'https://example.com/receipt' }] },
     }));
     assert.match(markup, /data-slot="table-content"/);
     assert.match(markup, /\$25\.00/);
     assert.match(markup, /Paid/);
     assert.match(markup, /href="https:\/\/example.com\/receipt"/);
     assert.doesNotMatch(markup, /<a[^>]*>\s*<button/);
+});
+
+
+test('migrated billing history displays the available source and separate recovery controls', () => {
+    const markup = renderToStaticMarkup(createElement(BillingHistoryCard, {
+        current: { isLoading: false, invoices: [{ id: 'receipt', reference: 'Subscription renewal', date: '2026-10-07', amount: 25, status: 'Paid' }],
+            payments: true, onOlder: () => {} },
+        archived: { isLoading: false, invoices: [], error: 'Previous Stripe invoices are temporarily unavailable.', onRetry: () => {} },
+        archivedTopups: { isLoading: false, invoices: [{ id: 'past-credit', reference: 'Automatic usage credit purchase',
+            date: '2026-09-07', amount: 5, status: 'Partially refunded', url: 'https://pay.stripe.com/receipts/payment/receipt-link' }], payments: true, onOlder: () => {} },
+    }));
+    assert.match(markup, /Current payments/);
+    assert.match(markup, /Subscription renewal/);
+    assert.match(markup, /Older payments/);
+    assert.match(markup, /Previous Stripe invoices are temporarily unavailable/);
+    assert.match(markup, /Previous Stripe usage credit receipts/);
+    assert.match(markup, /Automatic usage credit purchase/);
+    assert.match(markup, /Partially refunded/);
+    assert.match(markup, />Retry</);
+    assert.doesNotMatch(markup, /No invoices yet/);
 });

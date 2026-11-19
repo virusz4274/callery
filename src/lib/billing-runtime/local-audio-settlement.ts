@@ -1,0 +1,38 @@
+import type { Db } from 'mongodb';
+import { currentLocalUsagePeriod, settleLocalAudio } from '@/lib/billing/local-usage';
+import { ledgerKey, mutateBillingAccount } from './account-ledger';
+
+export interface LocalTranscriptionDelivery {
+    id: string;
+    reservationId?: string;
+    consumedSeconds: number;
+    includedSeconds?: number;
+    acceptedAt: Date;
+    localUsage: { authSubject: string; contractId: string; periodId: string };
+}
+
+export async function settleCanonicalLocalTranscription(subject: string, receipt: LocalTranscriptionDelivery, db?: Db) {
+    const context = receipt.localUsage;
+    if (context.authSubject !== subject || receipt.reservationId !== receipt.id) throw new Error('Transcription billing owner mismatch.');
+    return mutateBillingAccount(subject, async (account, user, database) => {
+        const key = ledgerKey(receipt.id), previous = account.receipts[key];
+        if (previous) return previous;
+        if (await database.collection<{ _id: string }>('billing_usage_receipts').findOne({ _id: key })) return;
+        const period = account.localUsage?.periods[context.periodId];
+        const reserved = account.localUsage?.audio[key];
+        if (period?.contractId !== context.contractId || reserved?.consumedSeconds !== receipt.consumedSeconds
+            || reserved.includedSeconds !== receipt.includedSeconds || reserved.acceptedAt.getTime() !== receipt.acceptedAt.getTime()) {
+            throw new Error('The accepted local transcription receipt does not match its reservation.');
+        }
+        const result = settleLocalAudio(account, receipt.id, context.periodId);
+        if (user.localBilling?.contractId === context.contractId) {
+            const current = currentLocalUsagePeriod(account, user.localBilling);
+            if (current?.id === context.periodId) user.transcriptionUsed = current.consumedSeconds;
+        }
+        return account.receipts[key] = {
+            id: receipt.id, consumedSeconds: result.consumedSeconds, includedSeconds: result.includedSeconds, meterBlocks: 0,
+            chargedMicros: result.chargedMicros, acceptedAt: result.acceptedAt, periodId: result.periodId,
+            exactChargeAtoms: result.exactChargeAtoms, localContractId: context.contractId,
+        };
+    }, db);
+}

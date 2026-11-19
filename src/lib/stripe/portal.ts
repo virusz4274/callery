@@ -3,6 +3,10 @@ import { BillingConfigurationError } from './metering';
 
 /** Do not inherit Dashboard defaults: they can expose uncapped plan changes. */
 export async function restrictedPortalConfiguration(stripe: Stripe, id = process.env.STRIPE_PORTAL_CONFIGURATION_ID): Promise<string> {
+    return (await readRestrictedPortalConfiguration(stripe, id)).id;
+}
+
+export async function readRestrictedPortalConfiguration(stripe: Pick<Stripe, 'billingPortal'>, id = process.env.STRIPE_PORTAL_CONFIGURATION_ID) {
     if (!id || !/^bpc_[A-Za-z0-9]+$/.test(id)) {
         throw new BillingConfigurationError('Configure STRIPE_PORTAL_CONFIGURATION_ID for the restricted payment and cancellation portal.');
     }
@@ -16,5 +20,5 @@ export async function restrictedPortalConfiguration(stripe: Stripe, id = process
         || Object.entries(features).some(([name, feature]) => !allowed.has(name) && feature.enabled)) {
         throw new BillingConfigurationError('The Stripe portal must allow only payment methods, invoices and cancellation at period end without prorations. Change plans inside the app.');
     }
-    return configuration.id;
+    return configuration;
 }

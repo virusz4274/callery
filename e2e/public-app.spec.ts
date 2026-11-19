@@ -19,7 +19,7 @@ test.beforeEach(async ({ page }) => {
   test.skip(process.env.NEXT_PUBLIC_ENABLE_BILLING !== 'true', 'Account services require the managed deployment policy.');
   // No test in this suite can submit a message or start a real checkout.
   await page.route('**/api/support', route => route.fulfill({ status: 500, json: { error: backendError } }));
-  await page.route('**/api/stripe/checkout', route => route.fulfill({ status: 500, json: { error: backendError } }));
+  await page.route('**/api/billing/checkout', route => route.fulfill({ status: 500, json: { error: backendError } }));
 });
 test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'wait' }); });
 
@@ -35,7 +35,6 @@ function expectCheckoutContract(request: Request, planKey: string) {
   expect(request.method()).toBe('POST');
   expect(request.postDataJSON()).toEqual({
     planKey,
-    priceId: expect.stringMatching(/^price_/),
     catalogVersion: expect.any(String),
     successUrl: '/settings?tab=billing&success=true',
     cancelUrl: '/pricing?canceled=true',
@@ -187,7 +186,7 @@ for (const outcome of ['unauthorized', 'error', 'success'] as const) {
     const planKey = await choose.locator('xpath=ancestor::article').getAttribute('data-plan-key');
     expect(['standard', 'pro', 'lifetime']).toContain(planKey);
     let checkoutRequest: Request | undefined;
-    await page.route('**/api/stripe/checkout', async route => {
+    await page.route('**/api/billing/checkout', async route => {
       checkoutRequest = route.request();
       return route.fulfill({
         status: outcome === 'unauthorized' ? 401 : outcome === 'error' ? 500 : 200,

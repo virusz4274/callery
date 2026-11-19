@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { ObjectId } from 'mongodb';
 import type { Recording, UpdateRecordingInput } from '@/lib/db/types';
-import type { TranscriptionReceipt } from '@/lib/stripe/transcription-receipt';
+import type { TranscriptionReceipt } from '@/lib/billing-runtime/transcription-receipt';
 import { ProcessingError } from './processing-errors';
 import { OperatingFundingUnavailableError } from '@/lib/stripe/billing-errors';
 import type { TranscriptionResult, TranscribeOptions } from '@/services/transcription/types';
@@ -25,6 +25,9 @@ type Fixture = {
     enrichmentCalls?: number;
     providerResult?: TranscriptionResult;
     providerOptions?: TranscribeOptions;
+    localBilling?: boolean;
+    providerFenceLost?: boolean;
+    phases?: string[];
 };
 const stateKey = Symbol.for('vosift.test.manual-transcription');
 const shared = globalThis as typeof globalThis & { [stateKey]: Fixture };
@@ -57,6 +60,7 @@ const sources: Record<string, string> = {
         isProviderAvailable() { return true; },
         getService() { return {
             async transcribe(url, options) {
+                if (state().localBilling) state().phases.push('provider');
                 state().providerCalls++;
                 state().providerOptions=options;
                 if (state().providerError) throw state().providerError;
@@ -70,14 +74,15 @@ const sources: Record<string, string> = {
     '@/services/transcription': `export function resolveTranscriptionProvider() { return 'gemini'; }`,
     '@/lib/config': `export function billingEnabled() { return true; }`,
     '@/lib/db/users': `export async function findUserByAuthSubject(authSubject) {
-        return { _id: 'user', authSubject, planId: 'internal', transcriptionAllocation: 3600 };
+        return { _id: 'user', authSubject, planId: 'internal', transcriptionAllocation: 3600, localBilling: state().localBilling ? {} : undefined };
     }
         export async function incrementTranscriptionUsed() {}`,
     '@/lib/logger': `export const logger = { info() {}, error() {} };`,
-    '@/lib/stripe/usage': `export async function reportUsage() {} export async function drainLedgerOutbox() {}
-        export function captureTranscriptionBilling() { return null; }`,
-    '@/lib/stripe/transcription-receipt': `
+    '@/lib/billing-runtime/historical-usage': `export async function reportHistoricalUsage() {} export async function drainHistoricalMeterOutbox() {}`,
+    '@/lib/billing-runtime/transcription-receipt': `
+        export function captureTranscriptionBilling() { return null; }
         export async function createTranscriptionReceipt() {
+            if (state().localBilling) state().phases.push('receipt');
             state().receiptCalls++;
             if (state().admissionError) throw state().admissionError;
             return state().receipt;
@@ -86,7 +91,7 @@ const sources: Record<string, string> = {
         export async function rememberProviderReference() {}
         export async function rememberProviderUsage() {}
         export async function settleCanonicalTranscription() { state().usageSettlements=(state().usageSettlements||0)+1; }`,
-    '@/lib/stripe/catalog': `
+    '@/lib/billing/catalog': `
         export function managedProvider() {
             if (state().configurationError) throw state().configurationError;
             return { model: 'approved-model', multiplier: 3 };
@@ -98,6 +103,9 @@ const sources: Record<string, string> = {
     '@/lib/db/system-log': `export async function logSystemEvent() {}`,
     '@/lib/processing-availability': `export async function assertProcessingAvailable() {}`,
     '@/lib/team-policy': `export async function getTeamSettings() { return { enabled: false, transcriptionProvider: 'gemini' }; }`,
+    '@/lib/processing-coordinator': `export async function advanceLocalAudioPhase(db, execution, phase) {
+        state().phases.push(phase); return !(state().providerFenceLost && phase === 'submitting');
+    }`,
     '@/lib/integrations/jobs': `export async function isTranscriptionExecutionAuthorized() { return true; }`,
 };
 const hook = registerHooks({
@@ -367,4 +375,19 @@ test('a confirmed replacement preserves corrections if the provider fails before
     assert.ok(result.error); assert.equal(state.providerCalls, 1);
     assert.deepEqual(state.recording.fullTranscript, source); assert.deepEqual(state.recording.transcriptEdit, edits);
     assert.deepEqual(state.recording.speakerNames, { A: 'Fictional caller' });
+});
+
+
+for (const providerFenceLost of [false, true]) test(`local transcription ${providerFenceLost ? 'does not send after losing its provider fence' : 'fences reservation and provider submission in order'}`, async () => {
+    const state = setup();
+    state.localBilling = true;
+    state.phases = [];
+    state.providerFenceLost = providerFenceLost;
+    state.providerError = new Error('Connection lost during submission');
+    state.receipt.localUsage = { authSubject: 'owner', contractId: 'fixture-contract', periodId: 'fixture-period' };
+    const result = await run(state);
+    assert.deepEqual(state.phases, ['reserving', 'receipt', 'submitting', ...(providerFenceLost ? [] : ['provider'])]);
+    assert.equal(result.providerOutcomeUncertain, !providerFenceLost);
+    assert.equal(state.providerCalls, providerFenceLost ? 0 : 1);
+    assert.equal(state.releases.length, providerFenceLost ? 1 : 0);
 });

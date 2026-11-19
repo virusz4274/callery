@@ -12,6 +12,7 @@ import { revokeExportObjects } from '@/lib/export-processor/object-lifecycle';
 import { AccountClosurePolicyError } from '@/lib/account-closure';
 import { logger } from '@/lib/logger';
 import { removeAccountDerivedData } from './recording-derived-data';
+import { retainLocalContractClosure } from '@/lib/billing-runtime/contract-closures';
 
 export interface DeleteUserDataResult {
     authSubject: string;
@@ -32,12 +33,16 @@ interface CleanupDependencies {
     cancelSubscription?: (id: string) => Promise<void>;
 }
 
+function storedIdentityIds(subject: string): (string | ObjectId)[] {
+    return ObjectId.isValid(subject) ? [subject, new ObjectId(subject)] : [subject];
+}
+
 async function removeIdentity(db: Db, user: User): Promise<void> {
-    const userId = new ObjectId(user.authSubject);
-    await db.collection('session').deleteMany({ userId });
-    await db.collection('account').deleteMany({ userId });
+    const ids = storedIdentityIds(user.authSubject);
+    await db.collection('session').deleteMany({ userId: { $in: ids } });
+    await db.collection('account').deleteMany({ userId: { $in: ids } });
     await db.collection('verification').deleteMany({ value: user.authSubject });
-    await db.collection('user').deleteOne({ _id: userId });
+    await db.collection<{ _id: string | ObjectId }>('user').deleteMany({ _id: { $in: ids } });
 }
 
 export async function deleteUserData(subject: string, dependencies?: CleanupDependencies): Promise<DeleteUserDataResult> {
@@ -84,7 +89,10 @@ async function deleteUserDataUnlocked(subject: string, dependencies: CleanupDepe
         revokeUserSessions(subject, db),
         db.collection(IntegrationCollections.tokens).updateMany({ owner: subject }, { $set: { revokedAt: now } }),
     ]);
-    if (billingEnabled()) await retainFinancialSettlement(user, db);
+    if (billingEnabled()) {
+        await retainFinancialSettlement(user, db);
+        if (user.localBilling?.subscription) await retainLocalContractClosure(db, user.localBilling.subscription, user.localBilling.customer);
+    }
     // Let an already claimed completion settle before deleting its archive;
     // subsequent cleanup attempts are retried by the existing account cron.
     if (await db.collection<UploadSession>(IntegrationCollections.uploads).findOne({ owner: subject, leaseUntil: { $gt: now } }) ||
@@ -112,14 +120,20 @@ async function deleteUserDataUnlocked(subject: string, dependencies: CleanupDepe
     // External failures leave every key in MongoDB for the cleanup cron to retry.
     await (dependencies?.removeIdentity ? dependencies.removeIdentity(user) : removeIdentity(db, user));
     await removeAccountDerivedData(subject, db);
-    const deleted = await db.collection(Collections.RECORDINGS).deleteMany({ authSubject: subject });
-    result.recordingsDeleted = deleted.deletedCount;
+    if (billingEnabled() && (user.localBilling || recordings.some(recording => recording.transcriptionReceipt?.localUsage))) {
+        const { eraseRecordingsWithBillingProof } = await import('@/lib/billing-runtime/erased-usage-delivery');
+        const removed = await eraseRecordingsWithBillingProof(db, subject);
+        result.recordingsDeleted = removed.deletedCount;
+        if (!removed.complete) return result;
+    } else {
+        result.recordingsDeleted = (await db.collection(Collections.RECORDINGS).deleteMany({ authSubject: subject })).deletedCount;
+    }
     for (const collection of [Collections.CONTACTS, Collections.EXPORT_JOBS, Collections.SUPPORT_MESSAGES]) {
         await db.collection(collection).deleteMany({ authSubject: subject });
     }
     await db.collection(IntegrationCollections.tokens).deleteMany({ owner: subject });
     await db.collection('integration_oauth_connections').deleteMany({ owner: subject });
-    for (const name of ['oauthAccessToken', 'oauthRefreshToken']) await db.collection(name).deleteMany({ userId: { $in: [subject, new ObjectId(subject)] } });
+    for (const name of ['oauthAccessToken', 'oauthRefreshToken']) await db.collection(name).deleteMany({ userId: { $in: storedIdentityIds(subject) } });
     await db.collection(IntegrationCollections.jobs).deleteMany({ owner: subject, state: { $ne: 'submitted' } });
     await db.collection('transcription_batches').deleteMany({ owner: subject });
     await db.collection('transcription_imports').deleteMany({ owner: subject });
@@ -129,15 +143,24 @@ async function deleteUserDataUnlocked(subject: string, dependencies: CleanupDepe
     await db.collection<{ _id: string }>('transcription_batch_locks').deleteMany({ _id: subject });
     // Upload cleanup records survive account deletion through legacy URL expiry.
     await db.collection(Collections.NOTIFICATIONS).deleteMany({ userId: user._id });
+    await db.collection('billing_customer_alerts').deleteMany({ authSubject: subject });
     await db.collection(Collections.TRANSCRIPTION_WEBHOOK_EVENTS).deleteMany({ recordingId: { $in: recordings.map(r => r._id.toString()) } });
     // Retry the snapshot/delete pair if a callback changed financial accounting
     // during erasure. The ledger resolves the tombstone after this CAS cutover.
     for (let attempt = 0; attempt < 10; attempt++) {
         const latest = await db.collection<User>(Collections.USERS).findOne({ authSubject: subject });
         if (!latest) break;
-        if (billingEnabled()) await retainFinancialSettlement(latest, db);
+        if (billingEnabled()) {
+            await retainFinancialSettlement(latest, db);
+            if (latest.localBilling?.subscription) await retainLocalContractClosure(db, latest.localBilling.subscription, latest.localBilling.customer);
+        }
         const account = (latest as User & { billingAccount?: unknown }).billingAccount;
-        const deleted = await db.collection(Collections.USERS).deleteOne({ authSubject: subject, billingAccount: account ?? { $exists: false } });
+        const deleted = await db.collection(Collections.USERS).deleteOne({ authSubject: subject, billingAccount: account ?? { $exists: false },
+            localBilling: latest.localBilling ?? { $exists: false }, localAutomaticTopup: latest.localAutomaticTopup ?? { $exists: false },
+            billingImmediateUpgrade: latest.billingImmediateUpgrade ?? { $exists: false },
+            billingReview: latest.billingReview ?? { $exists: false }, stripePaymentIssues: latest.stripePaymentIssues ?? { $exists: false },
+            billingMigration: latest.billingMigration ?? { $exists: false },
+            billingMigrationActiveCutover: latest.billingMigrationActiveCutover ?? { $exists: false } });
         if (deleted.deletedCount) break;
         if (attempt === 9) return result;
     }

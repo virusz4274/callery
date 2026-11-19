@@ -104,7 +104,7 @@ export async function reconcileLifetimeUsage(subject: string, dependencies?: Bil
     const { db, stripe } = await billingDependencies(dependencies);
     let ready = false;
     await withBillingLease(db, subject, async (user, owner) => {
-        if (!user.lifetimePurchase || !user.lifetimeUsageSetup || user.billingEntitlement?.source !== 'lifetime'
+        if (!user.lifetimePurchase || !user.lifetimeUsageSetup || user.billingEntitlement?.source !== 'lifetime' || user.billingMigrationWalletRetirement || user.localBilling
             || user.disabled || user.softDelete?.isDeleted || hasBlockingBillingReview(user.billingReview)) return;
         const users = db.collection<User>(Collections.USERS);
         const purchase = user.lifetimePurchase;

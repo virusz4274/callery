@@ -23,6 +23,7 @@ function renderPlan(user: ReturnType<typeof profile>) {
         planName: user.planName, isFree: false, isTrial: false,
         operatorFunded: user.billingStatus?.entitlement === 'admin',
         canManageSubscription: Boolean(user.billingStatus?.canManageBilling),
+        canChoosePlan: user.billingStatus?.entitlement !== 'admin',
         needsBillingAttention: user.billingStatus?.needsAttention,
         allowOverage: false, storageUsed: 1, storageAlloc: 100, storagePercent: 1,
         transcribeUsed: 1, transcribeAlloc: 100, transcribePercent: 1,

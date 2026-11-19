@@ -1,4 +1,4 @@
-# Website deployment and domain cutover
+# Website deployment and production domains
 
 Callery has two independently built applications in this repository:
 
@@ -7,7 +7,7 @@ Callery has two independently built applications in this repository:
 | Static marketing site, guides, public documentation, and legal pages | `website/` | `https://getcallery.com` |
 | Accounts, recording archive, checkout, support forms, APIs, and PWA | Repository-root Next.js app | `https://app.getcallery.com` |
 
-These public origins are recorded in `deployment/production.json`. This file contains no credentials. The shared self-host test deployment remains at `https://vosift.coarde.com`; its saved `.env`, providers, credentials, Contacts callback, and running process are separate from the production profile.
+The committed `deployment/production.json` records the public origins. The shared self-host test deployment uses its saved `NEXT_PUBLIC_APP_URL` and its own configuration and running service. Point payment sandbox diagnostics at an explicitly configured, isolated HTTPS app. `https://billing-test.getcallery.com` is a proposed sandbox origin and requires provisioning before use.
 
 ## Cloudflare Pages
 
@@ -67,28 +67,29 @@ Public `NEXT_PUBLIC_*` values are compiled into the app's browser bundle. Supply
 
 ## Production app on Workers
 
-`pnpm build:vinext:production` applies the public production profile to a Vinext build. It selects Worker `callery`, custom domain `app.getcallery.com`, `NEXT_PUBLIC_APP_URL=https://app.getcallery.com`, `NEXT_PUBLIC_MARKETING_URL=https://getcallery.com`, and managed billing. Generic Vinext and Node commands retain their existing deployment behavior.
+`pnpm build:vinext:production` applies the public profile to a Vinext build. It selects Worker `callery`, custom domain `app.getcallery.com`, `NEXT_PUBLIC_APP_URL=https://app.getcallery.com`, and `NEXT_PUBLIC_MARKETING_URL=https://getcallery.com`. Managed billing is enabled by default. Set `NEXT_PUBLIC_ENABLE_BILLING=false` for both the build and deployment when testing the app at its canonical hostname before payment acceptance. Generic Vinext and Node commands keep their existing behavior.
 
 The matching `pnpm deploy:vinext:production` command uses the same profile. Configure the intended Cloudflare account and the deployment's runtime settings in the provider before invoking it. This command publishes the application and domain; it is not a local preview. A successful bundle does not close the runtime acceptance gaps in [the Workers guide](cloudflare-workers.md).
 
 Run the production app commands from an isolated source checkout without `.env` or `.dev.vars` files and supply reviewed production settings explicitly. The wrapper refuses a checkout containing deployment files before starting the build or deployment; it does not read or change their contents. This prevents automatic loading of the shared self-host configuration into a production build.
 
-The production Worker declares secret slots for MongoDB, Better Auth, S3/R2 access, Resend, Stripe, and cron authorization. Supply values only through Cloudflare's secret store. Supply nonsecret settings such as the storage endpoint/bucket, verified sender, and provider/model choices through deployment configuration. Add feature-specific secret bindings when enabling Google Contacts, transcription, push, or other integrations. Do not copy the shared self-host test credentials into production or generate replacement encryption/signing keys for an existing archive.
+The Worker needs MongoDB, Better Auth, the S3/R2 endpoint, bucket and access keys, the Resend API key and verified sender, and cron authorization. Its default billing configuration also declares the Stripe secret slots. Supply values through Cloudflare's secret store. A test deployment can point at existing test MongoDB and R2 resources directly. Changing the app hostname does not require copying the database or bucket. Preserve the signing and encryption keys for any existing records you continue to use.
 
 Provider callback registrations use the app origin: Google sign-in `/api/auth/callback/google`, Google Contacts `/api/auth/google/callback`, and the configured webhook routes. Register exact URLs with the relevant provider before offering those integrations. Production database, storage, email, payment configuration, and authenticated Workers acceptance are required before routing real app traffic.
 
-## Domain cutover
+## Configure production domains
 
-After buying the domain and preparing the managed app:
+After preparing the managed app, configure the production domains in Cloudflare.
 
-1. Attach `getcallery.com` to the `callery-website` Pages project as a custom domain and configure its proxied apex CNAME to `callery-website.pages.dev`. The hostname must belong to the selected account's active zone. Resolve any existing conflicting hostname association before attaching it. The apex is canonical; a `www` alias can be added separately if desired.
+1. Keep `getcallery.com` attached to the `callery-website` Pages project. The proxied apex CNAME targets `callery-website.pages.dev`. The apex is canonical.
 2. Route the app subdomain to the managed app. Configure its public app origin and the website's app link origin consistently before building.
-3. Register the new app callback/webhook URLs with each configured provider. Check email links, Google Contacts, sign-in, API/MCP connections, playback storage access, sharing, and push.
-4. Keep compatibility for existing app links at the old host where appropriate. Do not redirect API or OAuth traffic indiscriminately to the marketing homepage.
-5. Expect users moving to a new app origin to sign in again. Reconnect origin-bound integrations and reinstall/re-enable the PWA or push when needed; browser cookies and permissions do not migrate to a different origin.
-6. Verify canonical metadata, social previews, robots rules, JSON-LD, guide links, and visible pricing on the final public website. Submit its sitemap in Search Console and review indexing there.
+3. Register the production app's callback and webhook URLs with each configured provider. Check email links, Google Contacts, sign-in, API/MCP connections, playback storage access, sharing, and push.
+4. Users who switch app origins need to sign in again. Reconnect origin-bound integrations and re-enable PWA and push permissions where applicable.
+5. Verify canonical metadata, social previews, robots rules, JSON-LD, guide links, and visible pricing on the public website. Submit its sitemap in Search Console and review indexing there.
 
-A code deployment does not buy a domain, create DNS records, migrate data, or authorize a restart of the shared test server. Schedule those operational actions separately using the final domain and provider configuration.
+The Worker production deploy attaches its custom domain, which Cloudflare provisions with DNS and TLS. The local build leaves public routing alone. [Cloudflare Worker custom domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
+
+When moving the shared test app, provision its HTTPS hostname separately. Set its `NEXT_PUBLIC_APP_URL` to that origin. If `NEXT_PUBLIC_GOOGLE_REDIRECT_URI` is configured, register and set the matching `/api/auth/google/callback` URL. Update any test webhook and scheduler destinations before restarting with the rebuilt app. [Cloudflare Tunnel routes](https://developers.cloudflare.com/tunnel/get-started/#publish-an-application)
 
 ## Content checks
 

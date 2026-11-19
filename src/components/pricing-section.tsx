@@ -47,12 +47,11 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
     setCheckoutError(null);
 
     try {
-      const response = await authFetch('/api/stripe/checkout', {
+      const response = await authFetch('/api/billing/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           planKey: plan.key,
-          priceId: plan.checkout.stripePriceId,
           catalogVersion: plan.checkout.catalogVersion,
           successUrl: '/settings?tab=billing&success=true',
           cancelUrl: '/pricing?canceled=true',
@@ -63,9 +62,11 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
         return;
       }
       if (!response.ok) throw new Error('checkout-unavailable');
-      const result: { url?: unknown } = await response.json();
-      if (typeof result.url !== 'string' || !result.url) throw new Error('checkout-unavailable');
-      window.location.assign(result.url);
+      const result: { url?: unknown; operationId?: unknown } = await response.json();
+      if (typeof result.url === 'string' && result.url) window.location.assign(result.url);
+      else if (typeof result.operationId === 'string' && result.operationId) {
+        router.push(`/settings?tab=billing&paymentOperation=${encodeURIComponent(result.operationId)}`);
+      } else throw new Error('checkout-unavailable');
     } catch {
       setCheckoutError({ key: plan.key, message: 'Checkout could not be opened. Please try again, or contact us for help.' });
       setLoadingPlan(null);

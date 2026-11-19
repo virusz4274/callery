@@ -27,10 +27,10 @@ export function checkStorageAccess(user: User, bytesToAdd: number): AccessResult
     }
 
     const currentUsage = user.storageUsed;
-    const allocation = user.storageAllocation;
+    const allocation = user.localBilling?.allowance.storageBytes ?? user.storageAllocation;
     const newUsage = currentUsage + bytesToAdd;
 
-    if (isFreeTrialPlanKey(user.planKey)) {
+    if (!user.localBilling && isFreeTrialPlanKey(user.planKey)) {
         if (newUsage > allocation) {
             return {
                 allowed: false,

@@ -1,8 +1,10 @@
-import { createHash } from 'node:crypto';
-import type { Db, AnyBulkWriteOperation } from 'mongodb';
+import type { Db } from 'mongodb';
 import type Stripe from 'stripe';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { User } from '@/lib/db/types';
+import { applyPrepaidPrincipal, settleWalletReservation } from '@/lib/billing/retail-wallet';
+import { localServiceCovers } from '@/lib/billing/local-account';
+import { releaseLocalAudio } from '@/lib/billing/local-usage';
 import { archiveManagedCostPolicy, managedCostPolicyFingerprint } from './cost-schedule';
 import { getManagedCostPolicy, type ManagedCostPolicy } from './economics';
 import { BILLING_CATALOG, storageMilliGiB, usagePricingTier, type UsagePricingTier } from './catalog';
@@ -14,57 +16,21 @@ import type { ExecutionPolicySnapshot } from './execution-policy';
 import { hasBlockingBillingReview, hasBlockingFinancialReview } from './financial-review';
 import { effectiveBillingEntitlementSource } from './entitlement-source';
 
-/** All monetary values are integer USD microdollars (1 USD = 1,000,000 micros). */
-export interface FundingLot { id: string; reference: string; source: string; kind: 'prepaid' | 'base' | 'lifetime'; amountMicros: number; creditedMicros: number; spentMicros?: number; revokedMicros?: number; reversalReceipts?: string[]; protectedOperatingCostMicros?: number; processorFeeMicros?: number; processorFeeRecognizedMicros?: number; costMicros: number; reservedCostMicros: number; createdAt: Date }
-interface ReservationUsageFields {
-    id: string; parentId?: string; kind: string; retailMicros: number; heldRetailMicros?: number;
-    consumedSeconds?: number; includedSeconds?: number; meterQuantity?: number; periodId?: string;
-    expiresAt: Date; createdAt: Date; state: 'reserved' | 'settled' | 'released';
-    actualCostMicros?: number; chargedMicros?: number; outcome?: 'completed' | 'unknown';
-    accountingRevision?: number; usageTier?: UsagePricingTier; tariff?: UsageTariffSnapshot;
-}
-interface LegacyExpenseFields {
-    costPolicyVersion?: string; costPolicyFingerprint?: string;
-    processorFeeBudgetMicros?: number; processorFeeCostMicros?: number;
-    costBasis?: 'committed_cap' | 'provider_verified' | 'verified'; costEvidenceId?: string;
-    costAllocations?: Record<string, number>; usageCostBudgetMicros?: number;
-    fundingBasis?: 'earned_revenue'; unfundedCostMicros?: number; minimumMarginBps?: number;
-    paymentFeeSchedule?: PaymentFeeSchedule; processingChildren?: Record<string, number>;
-    processingBudget?: ProcessingBudgetSnapshot;
-}
-/** New customer usage holds cannot carry provider-expense commitments. Zero-valued
- * compatibility fields keep persisted receipts readable by historical reducers. */
-export type RetailUsageReservation = ReservationUsageFields & {
-    accountingMode: 'retail_only'; executionPolicy?: ExecutionPolicySnapshot;
-    maximumCostMicros: 0; actualCostMicros?: 0; allocations: Record<string, never>;
-} & { [K in keyof LegacyExpenseFields]?: never };
-/** Accepted historical expense evidence; only legacy recovery may manipulate it. */
-export interface LegacyExpenseReservation extends ReservationUsageFields, LegacyExpenseFields {
-    accountingMode?: undefined; executionPolicy?: never;
-    maximumCostMicros: number; allocations: Record<string, number>;
-}
-export type CostReservation = RetailUsageReservation | LegacyExpenseReservation;
+import { getBillingAccount, getPrepaidState, ledgerKey, money, mutateBillingAccount, type BillingAccount, type CostReservation,
+    type FundingLot, type LedgerUser, type PaymentFeeSchedule, type RetailUsageReservation,
+    type StoragePricingSegment, type UsageFundingCohort, type UsagePeriod, type UsageSettlement } from '@/lib/billing-runtime/account-ledger';
+import { openLocalBillingPeriod } from '@/lib/billing-runtime/local-usage-ledger';
 
-export interface StoragePricingSegment { tier: UsagePricingTier; meterPriceId?: string; chargeablePeakBytes: number; meterValue: number; chargedMicros: number; overheadCostMicros?: number; billingFeeCostMicros?: number; tariff: UsageTariffSnapshot }
-export interface PaymentFeeSchedule { costPolicyVersion: string; costPolicyFingerprint: string; expiresAt: string; paymentFeeBasisPoints: number; paymentFixedMicros: number; minimumTopupMicros: number }
-export interface UsagePeriod { id: string; start: Date; end: Date; consumedSeconds: number; includedConsumedSeconds?: number; storagePeakBytes: number; chargeablePeakBytes: number; storageCostMicros: number; storageBilledMilliGiB: number; storageChargedMicros: number; transcriptionChargedMicros?: number; storageRoundingMicros?: number; transcriptionRoundingMicros?: number; tariffVersion?: string; storageMeterPriceId?: string; transcriptionMeterPriceId?: string; storageSegments?: Record<string, StoragePricingSegment>; usageAmounts?: Record<string, UsageAmountAccumulator>; archiveHydrated?: boolean }
-export interface LedgerOutbox { id: string; subject: string; customerId: string; subscriptionId: string; type: 'storage' | 'transcription'; value: number; timestamp: number; periodId: string; periodStart: Date; periodEnd: Date; revision: number; tariffVersion: string; meterPriceId?: string; usageTier?: UsagePricingTier; eventName?: string; unitAmountMicros?: number; tariff?: UsageTariffSnapshot }
-export interface UsageSettlement { id: string; consumedSeconds: number; includedSeconds?: number; meterBlocks: number; chargedMicros: number; acceptedAt: Date; periodId: string; committedCostMicros?: number; usageTier?: UsagePricingTier; meterQuantity?: number; exactChargeAtoms?: string; tariff?: UsageTariffSnapshot; paymentFeeSchedule?: PaymentFeeSchedule }
-export interface UsageFundingCohort { revenueMicros: number; costMicros: number; reservedCostMicros: number }
-export interface BillingAccount {
-    version: 2; revision: number; prepaidFundedMicros: number; prepaidSpentMicros: number; prepaidReservedMicros: number;
-    recognizedRevenueMicros: number; recognizedCostMicros: number; reservedCostMicros: number;
-    fundingLots: Record<string, FundingLot>; reservations: Record<string, CostReservation>; periods: Record<string, UsagePeriod>;
-    currentPeriodId?: string; usageAnchorDay?: number; outbox: Record<string, LedgerOutbox>; receipts: Record<string, UsageSettlement>;
-    planCreditReservations?: Record<string, { id: string; amountMicros: number; allocations: Record<string, number>; state: 'reserved' | 'applied' | 'released'; redeemedMicros?: number; redeemedAllocations?: Record<string, number>; redemptionReceipts?: Record<string, number> }>;
-    entitlementOperatingReservations?: Record<string, { id: string; kind: 'base' | 'lifetime'; targetMicros: number; additionalMicros: number; allocations: Record<string, number>; createdAt: Date }>;
-    costReview?: { reason: string; evidenceId: string; at: Date };
-    invoiceReconciliations?: Record<string, { invoiceId: string; lineId: string; deltaMicros: number; grantDebitsMinor: number; at: Date; exactAtoms?: string; attributedMicros?: number }>;
-    usageFunding?: Record<UsagePricingTier, UsageFundingCohort>;
-}
-export type LedgerUser = User & { billingAccount?: BillingAccount; billingOperation?: unknown };
-export const ledgerKey = (id: string) => createHash('sha256').update(id).digest('hex');
-export const money = (value: number) => { if (!Number.isSafeInteger(value) || value < 0) throw new Error('Amounts must be nonnegative integer USD microdollars.'); return value; };
+export {
+    getBillingAccount, getPrepaidState, ledgerKey, money, mutateBillingAccount, type BillingAccount, type CostReservation, type FundingLot,
+    type LedgerOutbox, type LedgerUser, type LegacyExpenseReservation, type PaymentFeeSchedule, type RetailUsageReservation,
+    type StoragePricingSegment, type UsageFundingCohort, type UsagePeriod, type UsageSettlement,
+} from '@/lib/billing-runtime/account-ledger';
+export {
+    assertLocalBillingAdmission, completeLocalUploadUsage, completeTrialUploadAfterLocalActivation, fundRetainedLocalStorageForRecovery,
+    hasAcceptedTrialUpload, openLocalBillingPeriod, quoteUnacceptedLocalUpload, releaseLocalUploadUsage, reserveLocalUploadUsage,
+} from '@/lib/billing-runtime/local-usage-ledger';
+
 export function paymentFeeSchedule(policy: ManagedCostPolicy = getManagedCostPolicy()): PaymentFeeSchedule {
     return { costPolicyVersion: policy.version, costPolicyFingerprint: managedCostPolicyFingerprint(policy), expiresAt: policy.expiresAt,
         paymentFeeBasisPoints: policy.paymentFeeBasisPoints, paymentFixedMicros: policy.paymentFixedMicros, minimumTopupMicros: Math.min(policy.minimumTopupMicros, 5_000_000) };
@@ -85,16 +51,6 @@ function usageAmountBucket(period: UsagePeriod, tariff: UsageTariffSnapshot): Us
         return previous;
     }
     return period.usageAmounts[key] = createUsageAmountAccumulator(tariff);
-}
-export function getBillingAccount(user: Pick<LedgerUser, 'billingAccount'>): BillingAccount {
-    return user.billingAccount ? structuredClone(user.billingAccount) : { version: 2, revision: 0,
-        prepaidFundedMicros: 0, prepaidSpentMicros: 0, prepaidReservedMicros: 0, recognizedRevenueMicros: 0, recognizedCostMicros: 0, reservedCostMicros: 0,
-        fundingLots: {}, reservations: {}, periods: {}, outbox: {}, receipts: {} };
-}
-export function getPrepaidState(user: Pick<LedgerUser, 'billingAccount'>) {
-    const account = getBillingAccount(user);
-    return { fundedMicros: account.prepaidFundedMicros, spentMicros: account.prepaidSpentMicros, reservedMicros: account.prepaidReservedMicros,
-        availableMicros: Math.max(0, account.prepaidFundedMicros - account.prepaidSpentMicros - account.prepaidReservedMicros) };
 }
 export function getUsageFunding(account: BillingAccount): Record<UsagePricingTier, UsageFundingCohort> {
     if (!account.usageFunding) {
@@ -118,7 +74,7 @@ export function earnedUsageFundingBalance(account: BillingAccount): number {
     return Object.values(getUsageFunding(account)).reduce((sum, cohort) => sum + cohort.revenueMicros - cohort.costMicros - cohort.reservedCostMicros, 0);
 }
 export const earnedUsageFundingCapacity = (account: BillingAccount) => Math.max(0, earnedUsageFundingBalance(account));
-export const retainedLotCapacity = (lot: FundingLot) => Math.max(0, lot.amountMicros - lot.creditedMicros - lot.costMicros - lot.reservedCostMicros);
+export const retainedLotCapacity = (lot: FundingLot) => Math.max(0, lot.amountMicros - lot.creditedMicros - (lot.costMicros ?? 0) - (lot.reservedCostMicros ?? 0));
 /** Stripe charges a deposit's whole processor fee before its retail is earned.
  * Keep the still-unallocated portion as an operating obligation, never wallet value. */
 export function unearnedPrepaidFeeMicros(account: { fundingLots: Record<string, { kind: string; processorFeeMicros?: number; processorFeeRecognizedMicros?: number; costMicros?: number }> }): number {
@@ -164,44 +120,6 @@ export function capacityWithoutPendingPlanCredit(account: BillingAccount, operat
     const copy = accountWithoutPendingPlanCredit(account, operationId);
     return copy ? retainedFundingCapacity(copy) : null;
 }
-/** One document CAS is compatible with standalone MongoDB; the callback must have no external side effects. */
-export async function mutateBillingAccount<T>(subject: string, change: (account: BillingAccount, user: LedgerUser, db: Db) => T | Promise<T>, database?: Db): Promise<T> {
-    const db = database || await getMongoDb();
-    for (let attempt = 0; attempt < 24; attempt++) {
-        const active = await db.collection<LedgerUser>(Collections.USERS).findOne({ authSubject: subject });
-        const collection = active ? Collections.USERS : 'billing_deleted_accounts';
-        const user = active || await db.collection<LedgerUser>(collection).findOne({ authSubject: subject });
-        if (!user) throw new Error('Billing account unavailable.');
-        const originalTranscriptionUsed = user.transcriptionUsed;
-        const account = getBillingAccount(user);
-        const originalPeriodId = account.currentPeriodId;
-        const originalPeriodConsumed = originalPeriodId ? account.periods[originalPeriodId]?.consumedSeconds : undefined;
-        // Admission and lifecycle updates share this document, but lifecycle
-        // writes do not necessarily increment the ledger revision. Recheck every
-        // authority used by admission so a new hold, revocation or tariff wins.
-        const authority = user as unknown as Record<string, unknown>;
-        const admissionFence = Object.fromEntries(['storageUsed', 'billingOperation', 'stripeCustomerId', 'stripeCustomerGeneration',
-            'stripeSubscriptionId', 'stripeSubscriptionStatus', 'stripeMetering', 'stripeCurrentPeriodStart', 'stripeCurrentPeriodEnd',
-            'billingCatalogVersion', 'billingUsageCatalogVersion', 'billingUsageTariffs', 'billingEntitlement', 'billingGrantTransfer',
-            'billingUsagePriceRollout', 'billingSchedule', 'billingPaidBasePeriod', 'billingReview', 'stripePaymentIssues', 'disabled', 'softDelete', 'billingSettings',
-            'storageAllocation', 'transcriptionAllocation', 'transcriptionUsed'].map(field => [field, authority[field] === undefined ? { $exists: false } : structuredClone(authority[field])]));
-        await compactAccount(account, subject, db);
-        const result = await change(account, user, db);
-        const revision = account.revision;
-        account.revision++;
-        const updated = await db.collection<LedgerUser>(collection).updateOne({ _id: user._id,
-            ...(user.billingAccount ? { 'billingAccount.revision': revision } : { billingAccount: { $exists: false } }),
-            ...admissionFence,
-        }, { $set: { billingAccount: account, updatedAt: new Date(),
-            ...(user.transcriptionUsed !== originalTranscriptionUsed ? { transcriptionUsed: user.transcriptionUsed }
-                : account.currentPeriodId && account.periods[account.currentPeriodId]
-                    && (account.currentPeriodId !== originalPeriodId || account.periods[account.currentPeriodId].consumedSeconds !== originalPeriodConsumed)
-                    ? { transcriptionUsed: account.periods[account.currentPeriodId].consumedSeconds } : {}),
-        } });
-        if (updated.matchedCount) return result;
-    }
-    throw new Error('Billing account is busy. Retry this operation.');
-}
 /** Retry one admission after safely retiring an unpaid voluntary upgrade.
  * The failed callback committed nothing; no Stripe call runs inside its CAS. */
 export async function mutateUsageBillingAccount<T>(subject: string, change: (account: BillingAccount, user: LedgerUser, db: Db) => T | Promise<T>, database?: Db,
@@ -219,14 +137,17 @@ export async function mutateUsageBillingAccount<T>(subject: string, change: (acc
 }
 export async function creditPrepaidFunds(subject: string, input: { id: string; amountMicros: number; source: string; reference: string; processorFeeMicros?: number }, db?: Db) {
     money(input.amountMicros); money(input.processorFeeMicros || 0);
-    return mutateBillingAccount(subject, account => {
+    return mutateBillingAccount(subject, (account, user) => {
+        if (user.billingMigration?.state === 'applied' && input.source === 'stripe') {
+            throw new BillingSyncPendingError('Stripe credit belongs to the retired source contract.');
+        }
         const key = ledgerKey(input.id), previous = account.fundingLots[key];
         if (previous) {
             if (previous.amountMicros !== input.amountMicros || previous.reference !== input.reference) throw new Error('Funding receipt conflict.');
             const verifiedFee = Math.max(previous.processorFeeMicros || 0, input.processorFeeMicros || 0);
             const recognizedFee = previous.kind === 'prepaid' ? (previous.amountMicros ? Math.floor(verifiedFee * (previous.spentMicros || 0) / previous.amountMicros) : 0) : verifiedFee;
             const delta = recognizedFee - (previous.processorFeeRecognizedMicros || 0);
-            previous.processorFeeMicros = verifiedFee; previous.processorFeeRecognizedMicros = recognizedFee; previous.costMicros += delta; account.recognizedCostMicros += delta;
+            previous.processorFeeMicros = verifiedFee; previous.processorFeeRecognizedMicros = recognizedFee; previous.costMicros = (previous.costMicros ?? 0) + delta; account.recognizedCostMicros += delta;
             return previous;
         }
         const lot: FundingLot = { ...input, kind: 'prepaid', creditedMicros: 0, costMicros: 0, reservedCostMicros: 0, createdAt: new Date() };
@@ -236,14 +157,17 @@ export async function creditPrepaidFunds(subject: string, input: { id: string; a
 }
 export async function creditBaseFunds(subject: string, input: { id: string; amountMicros: number; reference: string; kind: 'base' | 'lifetime'; source?: string; processorFeeMicros?: number }, db?: Db) {
     money(input.amountMicros); money(input.processorFeeMicros || 0);
-    return mutateBillingAccount(subject, account => {
+    return mutateBillingAccount(subject, (account, user) => {
+        if (user.billingMigration?.state === 'applied' && (input.source ?? 'stripe') === 'stripe') {
+            throw new BillingSyncPendingError('Stripe funding belongs to the retired source contract.');
+        }
         const key = ledgerKey(input.id), previous = account.fundingLots[key];
         if (previous) {
             if (previous.amountMicros !== input.amountMicros || previous.reference !== input.reference) throw new Error('Funding receipt conflict.');
             const verifiedFee = Math.max(previous.processorFeeMicros || 0, input.processorFeeMicros || 0);
             const recognizedFee = previous.kind === 'prepaid' ? (previous.amountMicros ? Math.floor(verifiedFee * (previous.spentMicros || 0) / previous.amountMicros) : 0) : verifiedFee;
             const delta = recognizedFee - (previous.processorFeeRecognizedMicros || 0);
-            previous.processorFeeMicros = verifiedFee; previous.processorFeeRecognizedMicros = recognizedFee; previous.costMicros += delta; account.recognizedCostMicros += delta;
+            previous.processorFeeMicros = verifiedFee; previous.processorFeeRecognizedMicros = recognizedFee; previous.costMicros = (previous.costMicros ?? 0) + delta; account.recognizedCostMicros += delta;
             return previous;
         }
         // Base payment receipts prove entitlement; they no longer fund per-job
@@ -297,7 +221,8 @@ export async function releaseProtectedOperatingCosts(subject: string, input: { i
         for (const lot of Object.values(account.fundingLots)) {
             if (input.lotIds && !input.lotIds.includes(lot.id)) continue;
             const protectedCost = lot.protectedOperatingCostMicros || 0;
-            lot.reservedCostMicros -= protectedCost; account.reservedCostMicros -= protectedCost; releasedMicros += protectedCost; lot.protectedOperatingCostMicros = 0;
+            if (!protectedCost) continue;
+            lot.reservedCostMicros = (lot.reservedCostMicros ?? 0) - protectedCost; account.reservedCostMicros -= protectedCost; releasedMicros += protectedCost; lot.protectedOperatingCostMicros = 0;
         }
         return { id: input.id, releasedMicros };
     }, db);
@@ -326,6 +251,7 @@ export function reserveRetailUsage(account: BillingAccount, user: LedgerUser, in
             || input.tariff && previous.tariff?.id !== input.tariff.id) throw new Error('Usage reservation conflict.');
         return previous;
     }
+    if (user.localBilling) throw new BillingSyncPendingError('The account now uses local prepaid billing.');
     const sourcePlanUsable = sourcePlanUsableWhileAwaitingPayment(user) && hasVerifiedMetering(user)
         && !user.billingRecovery && !Object.keys(user.stripePaymentIssues || {}).length;
     if ((user.billingOperation && !sourcePlanUsable && input.kind !== 'storage-period') || user.billingGrantTransfer
@@ -349,8 +275,8 @@ export function reserveRetailUsage(account: BillingAccount, user: LedgerUser, in
     if (getPrepaidState({ billingAccount: account }).availableMicros < heldRetailMicros) {
         throw new PrepaidFundingRequiredError('Add prepaid usage credit before starting this operation.');
     }
-    const reservation: RetailUsageReservation = { ...input, accountingMode: 'retail_only', maximumCostMicros: 0,
-        usageTier: input.usageTier || usagePricingTier(user), heldRetailMicros, createdAt: new Date(), allocations: {}, state: 'reserved' };
+    const reservation: RetailUsageReservation = { ...input, accountingMode: 'retail_only',
+        usageTier: input.usageTier || usagePricingTier(user), heldRetailMicros, createdAt: new Date(), state: 'reserved' };
     account.reservations[key] = reservation; account.prepaidReservedMicros += heldRetailMicros;
     return reservation;
 }
@@ -425,34 +351,18 @@ export function reserveCost(account: BillingAccount, user: LedgerUser, input: Re
         account.reservations[key] = reservation; account.prepaidReservedMicros += heldRetailMicros; account.reservedCostMicros += input.maximumCostMicros + processorFeeBudgetMicros;
         return reservation;
 }
-function consumePrepaid(account: BillingAccount, amount: number) {
-    let remaining = amount;
-    for (const lot of Object.values(account.fundingLots)) {
-        if (lot.kind !== 'prepaid') continue;
-        const used = Math.min(remaining, Math.max(0, lot.amountMicros - lot.creditedMicros - (lot.spentMicros || 0) - (lot.revokedMicros || 0)));
-        lot.spentMicros = (lot.spentMicros || 0) + used;
-        const allocatedFee = lot.amountMicros ? Math.floor((lot.processorFeeMicros || 0) * lot.spentMicros / lot.amountMicros) : 0;
+/** Preserve fee attribution on historical metered records separately from movement of customer principal. */
+function attributeLegacyPrepaidFees(account: BillingAccount, lots: FundingLot[]) {
+    for (const lot of lots) {
+        const allocatedFee = lot.amountMicros ? Math.floor((lot.processorFeeMicros || 0) * (lot.spentMicros || 0) / lot.amountMicros) : 0;
         const feeDelta = allocatedFee - (lot.processorFeeRecognizedMicros || 0);
-        lot.processorFeeRecognizedMicros = allocatedFee; lot.costMicros += feeDelta; account.recognizedCostMicros += feeDelta;
-        remaining -= used; if (!remaining) break;
+        lot.processorFeeRecognizedMicros = allocatedFee; lot.costMicros = (lot.costMicros ?? 0) + feeDelta; account.recognizedCostMicros += feeDelta;
     }
-    if (remaining) throw new Error('Prepaid funding provenance does not cover this settlement.');
 }
 export function adjustPrepaidRounding(account: BillingAccount, delta: number, tier: UsagePricingTier = 'recurring') {
     if (!Number.isSafeInteger(delta)) throw new Error('Invalid monetary rounding adjustment.');
     const cohort = getUsageFunding(account)[tier], beforeFee = account.recognizedCostMicros;
-    if (delta >= 0) consumePrepaid(account, delta);
-    else {
-        let remainder = -delta;
-        for (const lot of Object.values(account.fundingLots).reverse()) {
-            if (lot.kind !== 'prepaid') continue;
-            const restore = Math.min(remainder, lot.spentMicros || 0); lot.spentMicros = (lot.spentMicros || 0) - restore; remainder -= restore;
-            const fee = lot.amountMicros ? Math.floor((lot.processorFeeMicros || 0) * lot.spentMicros / lot.amountMicros) : 0;
-            const feeDelta = fee - (lot.processorFeeRecognizedMicros || 0); lot.processorFeeRecognizedMicros = fee; lot.costMicros += feeDelta; account.recognizedCostMicros += feeDelta;
-            if (!remainder) break;
-        }
-        if (remainder) throw new Error('Rounding adjustment has no matching prepaid source.');
-    }
+    attributeLegacyPrepaidFees(account, applyPrepaidPrincipal(account.fundingLots, delta));
     account.prepaidSpentMicros += delta; account.recognizedRevenueMicros += delta;
     cohort.revenueMicros += delta;
     // Rounding has a real processor-fee allocation; retain it in the same
@@ -465,7 +375,7 @@ export interface CostSettlementInput { actualCostMicros: number; chargedMicros: 
 export function settleReservation(account: BillingAccount, id: string, input: CostSettlementInput) {
     money(input.actualCostMicros); money(input.chargedMicros);
     const row = account.reservations[ledgerKey(id)];
-    if (!row) throw new Error('No cost reservation exists for this operation.');
+    if (!row) throw new Error('No reservation exists for this operation.');
     if (row.accountingMode === 'retail_only') {
         if (input.actualCostMicros !== 0) throw new Error('Retail usage cannot settle provider expenses.');
         if (row.state === 'settled') {
@@ -474,14 +384,14 @@ export function settleReservation(account: BillingAccount, id: string, input: Co
             return row;
         }
         if (row.state !== 'reserved' || input.chargedMicros > row.retailMicros) throw new Error('Settlement exceeds its immutable reservation.');
-        account.prepaidReservedMicros -= row.heldRetailMicros ?? row.retailMicros;
         const cohort = getUsageFunding(account)[row.usageTier || 'recurring'];
         const costBeforeFee = account.recognizedCostMicros;
-        consumePrepaid(account, input.chargedMicros);
-        account.prepaidSpentMicros += input.chargedMicros; account.recognizedRevenueMicros += input.chargedMicros;
+        const debitedLots = settleWalletReservation(account, account.fundingLots, row.heldRetailMicros ?? row.retailMicros, input.chargedMicros);
+        attributeLegacyPrepaidFees(account, debitedLots);
+        account.recognizedRevenueMicros += input.chargedMicros;
         cohort.revenueMicros += input.chargedMicros;
         cohort.costMicros += account.recognizedCostMicros - costBeforeFee;
-        row.state = 'settled'; row.actualCostMicros = 0; row.chargedMicros = input.chargedMicros;
+        row.state = 'settled'; row.chargedMicros = input.chargedMicros;
         if (input.outcome) row.outcome = input.outcome;
         return row;
     }
@@ -498,7 +408,7 @@ export function settleReservation(account: BillingAccount, id: string, input: Co
     const tier = row.usageTier || 'recurring', cohort = getUsageFunding(account)[tier];
     cohort.reservedCostMicros = Math.max(0, cohort.reservedCostMicros - (row.usageCostBudgetMicros || 0));
     const costBeforeFee = account.recognizedCostMicros;
-    consumePrepaid(account, input.chargedMicros);
+    attributeLegacyPrepaidFees(account, applyPrepaidPrincipal(account.fundingLots, input.chargedMicros));
     const incurredFee = account.recognizedCostMicros - costBeforeFee;
     account.prepaidSpentMicros += input.chargedMicros; account.recognizedRevenueMicros += input.chargedMicros; account.recognizedCostMicros += input.actualCostMicros;
     const totalIncurred = input.actualCostMicros + incurredFee;
@@ -509,7 +419,7 @@ export function settleReservation(account: BillingAccount, id: string, input: Co
     row.costAllocations = {};
     for (const [key, reserved] of Object.entries(row.allocations)) {
         const lot = account.fundingLots[key]; if (!lot) throw new Error('Funding allocation is missing.');
-        lot.reservedCostMicros -= reserved; const used = Math.min(cost, reserved); lot.costMicros += used; row.costAllocations[key] = used; cost -= used;
+        lot.reservedCostMicros = (lot.reservedCostMicros ?? 0) - reserved; const used = Math.min(cost, reserved); lot.costMicros = (lot.costMicros ?? 0) + used; row.costAllocations[key] = used; cost -= used;
     }
     // Repair a historical under-reservation rather than silently dropping cost.
     for (const [key, lot] of Object.entries(account.fundingLots)) {
@@ -533,7 +443,8 @@ export async function settlePrepaidReservation(subject: string, id: string, inpu
         if (!account.reservations[ledgerKey(id)]) {
             const archived = await database.collection<{ _id: string; data: CostReservation }>('billing_financial_archive').findOne({ _id: ledgerKey(`${subject}:reservation:${id}`) });
             if (archived?.data.state === 'settled' && archived.data.chargedMicros === input.chargedMicros
-                && (archived.data.actualCostMicros === input.actualCostMicros || (archived.data.costEvidenceId && input.actualCostMicros === archived.data.maximumCostMicros))) return archived.data;
+                && (archived.data.accountingMode === 'retail_only' ? input.actualCostMicros === 0
+                    : archived.data.actualCostMicros === input.actualCostMicros || (archived.data.costEvidenceId && input.actualCostMicros === archived.data.maximumCostMicros))) return archived.data;
         }
         const parentId = account.reservations[ledgerKey(id)]?.parentId;
         if (parentId && !account.receipts[ledgerKey(parentId)]) {
@@ -544,20 +455,31 @@ export async function settlePrepaidReservation(subject: string, id: string, inpu
     }, db);
 }
 export async function releasePrepaidReservation(subject: string, id: string, db?: Db) {
-    return mutateBillingAccount(subject, account => releaseReservation(account, id), db);
+    return mutateBillingAccount(subject, account => {
+        if (account.localUsage?.audio[ledgerKey(id)]) releaseLocalAudio(account, id);
+        else releaseReservation(account, id);
+    }, db);
 }
 export function releaseReservation(account: BillingAccount, id: string) {
-        const row = account.reservations[ledgerKey(id)]; if (!row || row.state !== 'reserved') return;
-        account.prepaidReservedMicros -= row.heldRetailMicros ?? row.retailMicros; account.reservedCostMicros -= row.maximumCostMicros + (row.processorFeeBudgetMicros || 0);
-        for (const [key, amount] of Object.entries(row.allocations)) account.fundingLots[key].reservedCostMicros -= amount;
+    const row = account.reservations[ledgerKey(id)];
+    if (!row || row.state !== 'reserved') return;
+    account.prepaidReservedMicros -= row.heldRetailMicros ?? row.retailMicros;
+    if (row.accountingMode !== 'retail_only') {
+        account.reservedCostMicros -= row.maximumCostMicros + (row.processorFeeBudgetMicros || 0);
+        for (const [key, amount] of Object.entries(row.allocations)) {
+            const lot = account.fundingLots[key];
+            lot.reservedCostMicros = (lot.reservedCostMicros ?? 0) - amount;
+        }
         const cohort = getUsageFunding(account)[row.usageTier || 'recurring'];
         cohort.reservedCostMicros = Math.max(0, cohort.reservedCostMicros - (row.usageCostBudgetMicros || 0));
-        row.state = 'released';
+    }
+    row.state = 'released';
 }
 function nextMonth(start: Date, anchorDay = start.getUTCDate()) { const date = new Date(start); const day = anchorDay; date.setUTCDate(1); date.setUTCMonth(date.getUTCMonth() + 1); const last = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate(); date.setUTCDate(Math.min(day, last)); return date; }
 /** An active subscription is not proof that its draft renewal was paid. This
  * checks only server-verified paid service, never provider expense capacity. */
 export function paidBasePeriodCovers(user: User, at: Date): boolean {
+    if (user.localBilling) return localServiceCovers(user.localBilling, at);
     if (effectiveBillingEntitlementSource(user) !== 'subscription') return true;
     const proof = user.billingPaidBasePeriod;
     return Boolean(proof && proof.customerId === user.stripeCustomerId
@@ -571,6 +493,7 @@ export function ensurePeriod(account: BillingAccount, user: User, at = new Date(
     let period = account.currentPeriodId ? account.periods[account.currentPeriodId] : undefined;
     if (period && at >= period.start && at < period.end) return period;
     for (const old of Object.values(account.periods)) if (at >= old.start && at < old.end) return old;
+    if (user.localBilling) throw new BillingSyncPendingError('The accepted legacy usage period is missing.');
     let start = period?.end || user.stripeCurrentPeriodStart || at;
     account.usageAnchorDay ||= start.getUTCDate();
     let end = nextMonth(start, account.usageAnchorDay);
@@ -632,6 +555,9 @@ export async function ensureBillingPeriod(subject: string, db?: Db, stripe?: Str
     const database = db || await getMongoDb();
     let user = await database.collection<User>(Collections.USERS).findOne({ authSubject: subject });
     if (!user) throw new Error('Account unavailable.');
+    if (user.localBilling) {
+        return mutateBillingAccount(subject, (account, latest) => openLocalBillingPeriod(account, latest, new Date()), database);
+    }
     const { shouldSyncScheduledBillingBoundary, syncScheduledBillingBoundary } = await import('./subscription-schedule');
     // Stripe verification and lifecycle leasing happen before the ledger CAS,
     // never inside a callback that may be retried.
@@ -640,12 +566,16 @@ export async function ensureBillingPeriod(subject: string, db?: Db, stripe?: Str
         const { refreshPaidBasePeriod } = await import('./paid-base-service');
         await refreshPaidBasePeriod(subject, { db: database, stripe });
     }
-    return mutateBillingAccount(subject, (account, latest) => putStoragePeak(account, latest, latest.storageUsed || 0), database);
+    return mutateBillingAccount(subject, (account, latest) => {
+        if (latest.localBilling) return openLocalBillingPeriod(account, latest, new Date());
+        return putStoragePeak(account, latest, latest.storageUsed || 0);
+    }, database);
 }
 /** Provider admission can refresh authoritative service proof without creating
  * a billing window or touching the customer's allowance or prepaid balance. */
 export async function ensurePaidBaseForNewWork(user: User, db?: Db, stripe?: Stripe): Promise<void> {
     if (paidBasePeriodCovers(user, new Date())) return;
+    if (user.localBilling) throw new BillingSyncPendingError('Paid service for this usage window is being confirmed.');
     const { refreshPaidBasePeriod } = await import('./paid-base-service');
     await refreshPaidBasePeriod(user.authSubject, { db: db || await getMongoDb(), stripe });
 }
@@ -676,8 +606,10 @@ export function settleIncludedTranscription(account: BillingAccount, user: User,
     if (!reservation || reservation.accountingMode !== 'retail_only' || reservation.retailMicros !== 0
         || reservation.consumedSeconds !== input.consumedSeconds) throw new Error('The included transcription reservation is unavailable.');
     settleReservation(account, input.reservationId, { actualCostMicros: 0, chargedMicros: 0, outcome: 'completed' });
-    user.transcriptionUsed = (user.transcriptionUsed || 0) + input.consumedSeconds;
-    money(user.transcriptionUsed);
+    if (!user.localBilling) {
+        user.transcriptionUsed = (user.transcriptionUsed || 0) + input.consumedSeconds;
+        money(user.transcriptionUsed);
+    }
     return account.receipts[key] = { id: input.id, consumedSeconds: input.consumedSeconds, meterBlocks: 0,
         meterQuantity: 0, chargedMicros: 0, acceptedAt: input.acceptedAt, periodId: `included:${user.authSubject}` };
 }
@@ -704,9 +636,12 @@ export function settleTranscription(account: BillingAccount, user: User, input: 
     period.consumedSeconds += input.consumedSeconds;
     period.transcriptionChargedMicros = (period.transcriptionChargedMicros || 0) + chargedMicros;
     updateRoundingReserve(account, period, bucket);
-    const receipt: UsageSettlement = { id: input.id, tariff, paymentFeeSchedule: reservation?.paymentFeeSchedule, usageTier: tariff.usageTier, meterQuantity: quantity,
+    const receipt: UsageSettlement = { id: input.id, tariff, usageTier: tariff.usageTier, meterQuantity: quantity,
         consumedSeconds: input.consumedSeconds, includedSeconds, meterBlocks: quantity, chargedMicros, exactChargeAtoms: exact.exactAtoms,
-        acceptedAt: input.acceptedAt, periodId: period.id, committedCostMicros: (input.actualCostMicros || 0) + (reservation?.processorFeeCostMicros || 0) };
+        acceptedAt: input.acceptedAt, periodId: period.id,
+        ...(reservation && reservation.accountingMode !== 'retail_only' ? {
+            paymentFeeSchedule: reservation.paymentFeeSchedule, committedCostMicros: (input.actualCostMicros || 0) + (reservation.processorFeeCostMicros || 0),
+        } : {}) };
     account.receipts[key] = receipt;
     if (quantity) account.outbox[key] = { id: key, subject: user.authSubject, customerId: input.customerId, subscriptionId: input.subscriptionId,
         type: 'transcription', tariff, usageTier: tariff.usageTier, eventName: tariff.eventName,
@@ -716,47 +651,16 @@ export function settleTranscription(account: BillingAccount, user: User, input: 
 }
 
 export async function completeStorageUsage(subject: string, input: { id: string; storedBytes: number }, db?: Db) {
-    return mutateBillingAccount(subject, (account, user) => { releaseReservation(account, `storage-upload:${input.id}`); return putStoragePeak(account, user, input.storedBytes); }, db);
+    return mutateBillingAccount(subject, (account, user) => {
+        if (user.localBilling) return;
+        releaseReservation(account, `storage-upload:${input.id}`);
+        return putStoragePeak(account, user, input.storedBytes);
+    }, db);
 }
-export function isBillingAccountDrained(user: LedgerUser): boolean { const account = getBillingAccount(user); return !Object.keys(account.outbox).length && !Object.values(account.reservations).some(row => row.state === 'reserved'); }
-
-/** Archive before removing hot-document receipts; permanent archive keys preserve replay safety. */
-async function compactAccount(account: BillingAccount, subject: string, db: Db) {
-    const cutoff = Date.now() - 40 * 86400_000, costCutoff = Date.now() - 3600_000;
-    if (Object.keys(account.receipts).length + Object.keys(account.reservations).length >= 1000) {
-        type Archive = { _id: string; [key: string]: unknown };
-        const quota: AnyBulkWriteOperation<Archive>[] = [], financial: AnyBulkWriteOperation<Archive>[] = [];
-        for (const [key, receipt] of Object.entries(account.receipts)) {
-            if (quota.length >= 250) break;
-            if (receipt.acceptedAt.getTime() >= costCutoff || account.outbox[key]) continue;
-            quota.push({ updateOne: { filter: { _id: key }, update: {
-                $setOnInsert: { ...Object.fromEntries(Object.entries(receipt).filter(([field]) => field !== 'committedCostMicros')), authSubject: subject, archivedAt: new Date() },
-                $max: { committedCostMicros: receipt.committedCostMicros || 0 },
-            }, upsert: true } });
-            delete account.receipts[key];
-        }
-        for (const [key, reservation] of Object.entries(account.reservations)) {
-            if (financial.length >= 250) break;
-            if (reservation.state === 'reserved' || reservation.createdAt.getTime() >= costCutoff) continue;
-            const data = { authSubject: subject, kind: 'reservation', data: reservation, archivedAt: new Date() };
-            financial.push({ updateOne: { filter: { _id: ledgerKey(`${subject}:reservation:${reservation.id}`) },
-                update: reservation.accountingRevision || reservation.costBasis && reservation.costBasis !== 'committed_cap' ? { $set: data } : { $setOnInsert: data }, upsert: true } });
-            delete account.reservations[key];
-        }
-        for (const [key, period] of Object.entries(account.periods)) {
-            if (financial.length >= 250) break;
-            if (period.end.getTime() >= cutoff || key === account.currentPeriodId || Object.values(account.outbox).some(row => row.periodId === key)) continue;
-            if (period.archiveHydrated || Object.values(period.usageAmounts || {}).some(bucket => nonnegativeAtoms(bucket.settledExactAtoms) !== nonnegativeAtoms(bucket.invoicedExactAtoms) || bucket.roundingReservedMicros > 0)
-                || Object.values(account.reservations).some(row => row.state === 'reserved' && row.periodId === key)) continue;
-            financial.push({ updateOne: { filter: { _id: ledgerKey(`${subject}:period:${key}`) },
-                update: { $setOnInsert: { authSubject: subject, kind: 'period', data: period, archivedAt: new Date() } }, upsert: true } });
-            delete account.periods[key];
-        }
-        // Each collection is idempotent before the user CAS. Partial archive success can be retried safely.
-        if (quota.length) await db.collection<Archive>('billing_usage_receipts').bulkWrite(quota);
-        if (financial.length) await db.collection<Archive>('billing_financial_archive').bulkWrite(financial);
-    }
-    if (JSON.stringify(account).length > 8 * 1024 * 1024) throw new Error('Financial history requires archival before more spending can be accepted.');
+export function isBillingAccountDrained(user: LedgerUser): boolean {
+    const account = getBillingAccount(user);
+    return !Object.keys(account.outbox).length && !Object.values(account.reservations).some(row => row.state === 'reserved')
+        && !Object.values(account.localUsage?.audio || {}).some(row => row.state === 'reserved') && !Object.keys(account.localUsage?.uploads || {}).length;
 }
 
 function updateRoundingReserve(account: BillingAccount, period: UsagePeriod, bucket: UsageAmountAccumulator) {
@@ -805,7 +709,7 @@ export async function reconcileUsageInvoiceRounding(account: BillingAccount, inp
     }
     for (const row of Object.values(account.reservations)) {
         if (!shortfall()) break;
-        if (row.state === 'released' || !(row.usageCostBudgetMicros || 0)) continue;
+        if (row.accountingMode === 'retail_only' || row.state === 'released' || !(row.usageCostBudgetMicros || 0)) continue;
         const cohort = getUsageFunding(account)[row.usageTier || 'recurring'];
         let move = Math.min(shortfall(), row.usageCostBudgetMicros || 0);
         for (const [lotKey, lot] of Object.entries(account.fundingLots)) {

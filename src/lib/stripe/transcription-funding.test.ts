@@ -70,7 +70,7 @@ test('customer retail credit is required for overage but operator principal is n
     assert.equal(memory.collection('billing_provider_attempts').values.length, 0);
     await creditPrepaidFunds(user.authSubject, { id: 'deposit', amountMicros: 5_000_000, reference: 'cs_deposit', source: 'stripe', processorFeeMicros: 0 }, db);
     const receipt = await createTranscriptionReceipt(user, 'no-operator-cash', 'attempt', 'soniox', 'stt-async-v5', 30, 1024, db);
-    assert.equal(receipt.accountingMode, 'retail_only'); assert.equal(receipt.maximumCostMicros, 0);
+    assert.equal(receipt.accountingMode, 'retail_only'); assert.equal(receipt.maximumCostMicros, undefined);
     assert.equal(memory.collection('billing_provider_attempts').values.length, 1);
     assert.equal(memory.collection('billing_processing_budgets').values.length, 0);
 });

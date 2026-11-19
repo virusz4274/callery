@@ -8,24 +8,13 @@ import { getMongoDb, Collections } from '@/lib/mongodb';
 import { ensureBillingPeriod, getBillingAccount, type LedgerUser } from './ledger';
 import type { Db } from 'mongodb';
 
-export interface TranscriptionBillingContext {
-    authSubject: string;
-    customerId: string;
-    subscriptionId: string;
-    source: 'subscription' | 'lifetime';
-    acceptedAt: Date;
-}
+import type { TranscriptionBillingContext } from '@/lib/billing-runtime/transcription-receipt';
+export { captureTranscriptionBilling, type TranscriptionBillingContext } from '@/lib/billing-runtime/transcription-receipt';
+
 export interface UsageOptions {
     multiplier?: number;
     identifier?: string;
     acceptedBilling?: TranscriptionBillingContext | null;
-}
-
-/** Capture at actual provider submission, after access checks; overage controls admission, not accounting. */
-export function captureTranscriptionBilling(user: User, acceptedAt = new Date()): TranscriptionBillingContext | undefined {
-    const source = user.billingEntitlement?.source;
-    if (!user.stripeCustomerId || !user.stripeSubscriptionId || !hasVerifiedMetering(user) || (source !== 'subscription' && source !== 'lifetime')) return;
-    return { authSubject: user.authSubject, customerId: user.stripeCustomerId, subscriptionId: user.stripeSubscriptionId, source, acceptedAt };
 }
 
 export function meterQuantity(quantity: number, multiplier = 1): number {
@@ -39,6 +28,7 @@ export function buildUsageEvent(subject: string, type: 'storage' | 'transcriptio
     if (!meterQuantity(quantity, options?.multiplier)) return;
     if (type === 'transcription' && options?.acceptedBilling === null) return;
     let context = type === 'transcription' ? options?.acceptedBilling : undefined;
+    if (user?.localBilling && !context) return;
     if (context && (context.authSubject !== subject || !options?.identifier || !context.customerId || !context.subscriptionId
         || !['subscription', 'lifetime'].includes(context.source) || !Number.isFinite(new Date(context.acceptedAt).getTime()))) return;
     if (!context && type === 'transcription' && options?.identifier && user?.stripeCustomerId && user.stripeSubscriptionId
@@ -64,7 +54,7 @@ export async function reportUsage(subject: string, type: 'storage' | 'transcript
     if (!billingEnabled() || !meterQuantity(quantity, options?.multiplier)) return;
     const user = await findUserByAuthSubject(subject);
     if (type === 'storage') {
-        if (!user || !hasVerifiedMetering(user)) return;
+        if (!user || user.localBilling || !hasVerifiedMetering(user)) return;
         await ensureBillingPeriod(subject);
         await drainLedgerOutbox(subject);
         await flushUsageEvents(10);
@@ -78,18 +68,24 @@ export async function reportUsage(subject: string, type: 'storage' | 'transcript
 }
 
 /** Copy committed user outboxes before clearing by revision. A crash at either boundary is harmless. */
-export async function drainLedgerOutbox(subject?: string, database?: Db): Promise<number> {
+export async function drainLedgerOutbox(subject?: string, database?: Db, onFailure?: () => void): Promise<number> {
     const db = database || await getMongoDb(); let count = 0;
     for (const collection of [Collections.USERS, 'billing_deleted_accounts']) {
         const users = db.collection<LedgerUser>(collection);
         for await (const user of users.find({ ...(subject ? { authSubject: subject } : {}), 'billingAccount.version': 2 })) {
             for (const [key, event] of Object.entries(getBillingAccount(user).outbox)) {
-                await enqueueUsageEvent({ _id: event.id, authSubject: event.subject, customerId: event.customerId, type: event.type, value: event.value,
-                    timestamp: event.timestamp, catalogVersion: event.tariffVersion, meterPriceId: event.meterPriceId,
-                    usageTier: event.usageTier, eventName: event.eventName, tariff: event.tariff,
-                    periodStart: event.periodStart, periodEnd: event.periodEnd }, db);
-                await users.updateOne({ _id: user._id, [`billingAccount.outbox.${key}.revision`]: event.revision }, { $unset: { [`billingAccount.outbox.${key}`]: '' }, $inc: { 'billingAccount.revision': 1 } });
-                count++;
+                try {
+                    await enqueueUsageEvent({ _id: event.id, authSubject: event.subject, customerId: event.customerId, type: event.type, value: event.value,
+                        timestamp: event.timestamp, catalogVersion: event.tariffVersion, meterPriceId: event.meterPriceId,
+                        usageTier: event.usageTier, eventName: event.eventName, tariff: event.tariff,
+                        periodStart: event.periodStart, periodEnd: event.periodEnd }, db);
+                    await users.updateOne({ _id: user._id, [`billingAccount.outbox.${key}.revision`]: event.revision }, { $unset: { [`billingAccount.outbox.${key}`]: '' }, $inc: { 'billingAccount.revision': 1 } });
+                    count++;
+                } catch (error) {
+                    if (!onFailure) throw error;
+                    // Leave durable evidence intact and continue settling independent records.
+                    onFailure();
+                }
             }
         }
     }

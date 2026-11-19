@@ -19,6 +19,9 @@ import { getPublishedCatalogBundle } from './catalog-bundle';
 import { GRANT_TRANSFERS, type GrantTransfer, resolveGrantLineage, grantLineageIds, originalGrantForDescendant, handlePlannedGrantExpiry, suspendGrantLineage } from './grant-transfer';
 import { assertDedicatedUsageCustomer } from './grant-prices';
 import { hasBlockingBillingReview } from './financial-review';
+import { migrationEvidenceKey } from '@/lib/billing-runtime/migration-baseline';
+import { externalReference, PaymentProviderError, type ProviderScope } from '@/lib/billing/providers/contract';
+import { stripeLegacyWalletCollection, type StripeWalletCollectionIntent } from '@/lib/billing/providers/stripe-wallet-collection';
 
 export const PREPAID_TOPUPS = 'billing_prepaid_topups';
 export interface PrepaidTopup {
@@ -38,12 +41,15 @@ function checkAmount(value: number) {
 }
 function availableAccount(user: User) {
     if (user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending || hasBlockingBillingReview(user.billingReview) || user.billingRecovery?.purgingAt) throw new BillingChangeError('Usage credit is unavailable while this account needs review or archive removal.', 403);
+    if (user.billingMigrationWalletRetirement || user.billingMigrationActiveCutover || user.billingMigration) throw new BillingChangeError('This Stripe wallet is reserved for the approved billing migration.', 409);
 }
 async function pricesForUser(user: User, runtime: BillingDependencies) {
     return resolveApprovedUsageGrantPrices(user, runtime.db, runtime.stripe);
 }
 async function assertAttemptPaymentMapping(user: User, attempt: PrepaidTopup, runtime: BillingDependencies) {
-    await assertPublishedUsageMapping(user, runtime.db, attempt.meterPriceIds);
+    const reviewed = await assertPublishedUsageMapping(user, runtime.db, attempt.meterPriceIds);
+    const purchased = reviewed.bundleId && await getPublishedCatalogBundle(reviewed.bundleId, runtime.db);
+    if (!purchased) throw new BillingChangeError('The purchased Stripe wallet scope is unavailable.');
     await validateApprovedGrantPrices(attempt.approvedMeterPairs, attempt.grantPriceIds, runtime.stripe);
     await assertDedicatedUsageCustomer(user, runtime.db, runtime.stripe);
     for (const pair of attempt.approvedMeterPairs!) {
@@ -52,15 +58,34 @@ async function assertAttemptPaymentMapping(user: User, attempt: PrepaidTopup, ru
         await assertArchivedUsageTariff(tariffs.transcription, runtime.db);
         if (tariffs.storage.catalogVersion !== tariffs.transcription.catalogVersion) throw new BillingChangeError('The frozen usage-credit catalog requires review.');
         const bundle = await getPublishedCatalogBundle(tariffs.storage.catalogVersion, runtime.db);
-        if (!bundle) throw new BillingChangeError('The frozen usage-credit catalog is unavailable.');
+        if (!bundle || bundle.stripeAccountId !== purchased.stripeAccountId || bundle.livemode !== purchased.livemode) {
+            throw new BillingChangeError('The frozen usage-credit catalog does not match the purchased Stripe wallet scope.');
+        }
         assertCatalogBillingReady(undefined, [pair.ids.storage, pair.ids.transcription], bundle.acceptanceEvidence,
             { catalogVersion: bundle._id, costFingerprint: bundle.costFingerprint, stripeAccountId: bundle.stripeAccountId, livemode: bundle.livemode });
+    }
+    const scope: ProviderScope = { provider: 'stripe', merchantAccount: purchased.stripeAccountId, environment: purchased.livemode ? 'live' : 'test' };
+    const input: StripeWalletCollectionIntent = { operationId: attempt._id, subject: attempt.authSubject,
+        customer: externalReference(scope, 'customer', attempt.customerId), amount: { currency: 'USD', amountMinor: attempt.amountMinor } };
+    if (attempt.authSubject !== user.authSubject || attempt.customerId !== user.stripeCustomerId) throw new BillingChangeError('The payment customer changed.');
+    return { scope, input };
+}
+
+async function verifyTopupAuthority(runtime: BillingDependencies, user: User, owner: string, attempt: PrepaidTopup) {
+    const latest = await runtime.db.collection<User>(Collections.USERS).findOne(billingFence(user, owner));
+    if (!latest || latest.localBilling || latest.billingProviderSelection) throw new BillingBusyError();
+    availableAccount(latest);
+    if (attempt.kind !== 'automatic') return;
+    const settings = latest.automaticTopup;
+    if (!settings?.enabled || !settings.consentedAt || attempt.createdAt < settings.consentedAt || attempt.amountMinor !== settings.amountMinor
+        || getPrepaidState(latest).availableMicros >= settings.thresholdMinor * 10_000) {
+        throw new PaymentProviderError('preflight_failed', 'Automatic top-up consent or spendable balance changed before submission.');
     }
 }
 export async function createUsageTopup(subject: string, amountMinor: number, urls: { success: string; cancel: string }, dependencies?: BillingDependencies) {
     checkAmount(amountMinor);
     const runtime = await billingDependencies(dependencies), { db, stripe } = runtime;
-    return withBillingLease(db, subject, async user => {
+    return withBillingLease(db, subject, async (user, owner) => {
         availableAccount(user);
         const customerId = user.stripeCustomerId || await ensureStripeCustomerId(user, runtime);
         user.stripeCustomerId = customerId;
@@ -95,11 +120,19 @@ export async function createUsageTopup(subject: string, amountMinor: number, url
             if (found) throw new BillingChangeError('Duplicate usage-credit sessions need review.');
             found = session;
         }
-        if (!found) await assertAttemptPaymentMapping(user, attempt, runtime);
-        const session = found || await stripe.checkout.sessions.create(attempt.checkoutParams!, { idempotencyKey: `usage-topup:${attempt._id}` });
-        await attempts.updateOne({ _id: attempt._id }, { $set: { sessionId: session.id, url: session.url || undefined, state: 'open', updatedAt: new Date() } });
-        if (!session.url || session.status !== 'open') throw new BillingChangeError('This top-up is already being confirmed.');
-        return { url: session.url, attemptId: attempt._id };
+        let opened: { sessionId: string; url?: string; open: boolean };
+        if (found) opened = { sessionId: found.id, url: found.url ?? undefined, open: found.status === 'open' };
+        else {
+            const { scope, input } = await assertAttemptPaymentMapping(user, attempt, runtime);
+            if (!attempt.checkoutParams) throw new BillingChangeError('The original hosted usage-credit request needs review.');
+            const original = attempt;
+            const collection = stripeLegacyWalletCollection(stripe, scope, () => verifyTopupAuthority(runtime, user, owner, original));
+            const result = await collection.startHosted(input, attempt.checkoutParams);
+            opened = { sessionId: result.checkout.id, url: result.redirectUrl, open: result.open };
+        }
+        await attempts.updateOne({ _id: attempt._id }, { $set: { sessionId: opened.sessionId, url: opened.url, state: 'open', updatedAt: new Date() } });
+        if (!opened.url || !opened.open) throw new BillingChangeError('This top-up is already being confirmed.');
+        return { url: opened.url, attemptId: attempt._id };
     });
 }
 
@@ -233,7 +266,7 @@ async function activeAutomaticTopupSubscription(user: User, runtime: BillingDepe
 export async function reconcileAutomaticTopup(subject: string, dependencies?: BillingDependencies) {
     const runtime = await billingDependencies(dependencies), { db, stripe } = runtime;
     let paid: PrepaidTopup | undefined;
-    await withBillingLease(db, subject, async user => {
+    await withBillingLease(db, subject, async (user, owner) => {
         availableAccount(user);
         const settings = user.automaticTopup;
         if (!settings?.enabled || !settings.consentedAt || !user.stripeCustomerId || getPrepaidState(user).availableMicros >= settings.thresholdMinor * 10_000) return;
@@ -265,7 +298,7 @@ export async function reconcileAutomaticTopup(subject: string, dependencies?: Bi
         if (Date.now() - attempt.createdAt.getTime() > 23 * 60 * 60_000 && !attempt.paymentIntentId) {
             await attempts.updateOne({ _id: attempt._id }, { $set: { state: 'needs_review', lastError: 'Payment result unknown', updatedAt: new Date() } }); return;
         }
-        let intent: Stripe.PaymentIntent;
+        let published: Awaited<ReturnType<typeof assertAttemptPaymentMapping>> | undefined;
         if (!attempt.paymentIntentId) {
             let recovered: Stripe.PaymentIntent | undefined;
             for await (const candidate of stripe.paymentIntents.list({ customer: attempt.customerId,
@@ -283,22 +316,32 @@ export async function reconcileAutomaticTopup(subject: string, dependencies?: Bi
                     await attempts.updateOne({ _id: attempt._id }, { $set: { state: 'needs_review', lastError: 'Automatic payment was not started because active usage service could not be verified.', updatedAt: new Date() } });
                     return;
                 }
-                await assertAttemptPaymentMapping(user, attempt, runtime);
+                published = await assertAttemptPaymentMapping(user, attempt, runtime);
             }
         }
-        try { intent = attempt.paymentIntentId ? await stripe.paymentIntents.retrieve(attempt.paymentIntentId)
-            : await stripe.paymentIntents.create(attempt.paymentParams!, { idempotencyKey: `automatic-usage-topup:${attempt._id}` }); }
-        catch (error) {
-            const failed = (error as { payment_intent?: Stripe.PaymentIntent }).payment_intent;
-            if (failed?.id) {
+        let result: { paymentIntentId: string; succeeded: boolean };
+        try {
+            if (attempt.paymentIntentId) {
+                const intent = await stripe.paymentIntents.retrieve(attempt.paymentIntentId);
+                result = { paymentIntentId: intent.id, succeeded: intent.status === 'succeeded' };
+            } else {
+                if (!published || !attempt.paymentParams) throw new BillingChangeError('The original automatic usage-credit request needs review.');
+                const original = attempt;
+                const collection = stripeLegacyWalletCollection(stripe, published.scope, () => verifyTopupAuthority(runtime, user, owner, original));
+                const sent = await collection.chargeSavedMethod(published.input, attempt.paymentParams);
+                result = { paymentIntentId: sent.payment.id, succeeded: sent.succeeded };
+            }
+        } catch (error) {
+            const failed = error instanceof PaymentProviderError && error.reference?.kind === 'payment' ? error.reference : undefined;
+            if (failed) {
                 await attempts.updateOne({ _id: attempt._id }, { $set: { paymentIntentId: failed.id, state: 'needs_review', lastError: 'Update payment and add credit manually.', updatedAt: new Date() } });
                 await db.collection<User>(Collections.USERS).updateOne({ _id: user._id, stripeCustomerId: user.stripeCustomerId }, { $set: { 'automaticTopup.enabled': false } });
             }
             throw error;
         }
-        attempt.paymentIntentId = intent.id;
-        await attempts.updateOne({ _id: attempt._id }, { $set: { paymentIntentId: intent.id, state: intent.status === 'succeeded' ? 'paid' : 'needs_review', updatedAt: new Date() } });
-        if (intent.status === 'succeeded') paid = attempt;
+        attempt.paymentIntentId = result.paymentIntentId;
+        await attempts.updateOne({ _id: attempt._id }, { $set: { paymentIntentId: result.paymentIntentId, state: result.succeeded ? 'paid' : 'needs_review', updatedAt: new Date() } });
+        if (result.succeeded) paid = attempt;
     });
     if (paid) await grantPaidAttempt(paid, runtime);
 }
@@ -450,6 +493,8 @@ export async function suspendPrepaidForCharge(chargeId: string, dependencies?: B
     const attempt = await db.collection<PrepaidTopup>(PREPAID_TOPUPS).findOne({ customerId, paymentIntentId: intentId });
     if (!attempt) return;
     await withBillingLease(db, attempt.authSubject, async user => {
+        if (user.billingMigration?.state === 'applied') throw new BillingBusyError();
+        if (user.stripeCustomerId !== customerId) return;
         const collection = await db.collection<User>(Collections.USERS).findOne({ _id: user._id }) ? Collections.USERS : DELETED_BILLING_ACCOUNTS;
         await db.collection<User>(collection).updateOne({ _id: user._id, stripeCustomerId: customerId }, { $set: {
             billingReview: { reason: 'prepaid_refund_or_dispute', createdAt: new Date() }, updatedAt: new Date(), 'automaticTopup.enabled': false,
@@ -468,13 +513,36 @@ export async function suspendPrepaidForCharge(chargeId: string, dependencies?: B
     });
 }
 
-/** Dashboard grant expiry/voiding is authoritative and must also remove local spendable credit. */
+async function observeMigrationRetirement(user: User, attempt: PrepaidTopup, grant: Stripe.Billing.CreditGrant, runtime: BillingDependencies) {
+    const retirement = user.billingMigrationWalletRetirement;
+    const approved = retirement?.grants.find(row => row.id === grant.id);
+    if (!retirement || !approved) return false;
+    const { sourceScope } = retirement;
+    const retiredAt = grant.voided_at ?? grant.expires_at;
+    // The original planned expiry is the only exception. Missing or foreign scope
+    // cannot drive either a planned retirement or a legacy cash suspension.
+    const merchant = await runtime.stripe.accounts.retrieve(null);
+    if (merchant.id !== sourceScope.merchantAccount || grant.livemode !== (sourceScope.environment === 'live')
+        || stripeObjectId(grant.customer) !== retirement.sourceCustomerId) throw new BillingBusyError();
+    if (user.stripeSubscriptionId !== retirement.sourceSubscriptionId || (user.stripeCustomerGeneration ?? 0) !== retirement.sourceCustomerGeneration
+        || user.stripeSubscriptionStatus !== 'canceled' || attempt.state !== 'complete' || grant.category !== 'paid' || grant.amount.monetary?.currency !== 'usd'
+        || grant.metadata?.authSubject !== user.authSubject || retiredAt == null || retiredAt < Math.ceil(retirement.armedAt.getTime() / 1_000)) return false;
+    const kind = grant.voided_at ? 'voided' : 'expired';
+    const identity = migrationEvidenceKey('stripe-wallet-retirement', JSON.stringify([retirement.reviewId, grant.id, kind, retiredAt]));
+    await runtime.db.collection<{ _id: string }>('billing_migration_wallet_retirement_events').updateOne({ _id: identity }, { $setOnInsert: {
+        authSubject: user.authSubject, reviewId: retirement.reviewId, sourceScope, grantId: grant.id, type: kind, openingMinor: approved.openingMinor,
+        retiredAt: new Date(retiredAt * 1_000), observedAt: new Date(),
+    } }, { upsert: true });
+    return true;
+}
+
+/** Ordinary Stripe grant withdrawal suspends the corresponding local credit. */
 export async function syncUsageCreditGrant(grantId: string, dependencies?: BillingDependencies) {
     const runtime = await billingDependencies(dependencies), { db, stripe } = runtime;
     const grant = await stripe.billing.creditGrants.retrieve(grantId);
     if (await handlePlannedGrantExpiry(grantId, runtime)) return;
     const customerId = stripeObjectId(grant.customer);
-    if (!customerId) return;
+    if (!customerId || grant.id !== grantId) return;
     const ancestor = await originalGrantForDescendant(grantId, runtime);
     const attempt = ancestor
         ? await db.collection<PrepaidTopup>(PREPAID_TOPUPS).findOne({ creditGrantId: ancestor.originalGrantId, customerId })
@@ -482,6 +550,9 @@ export async function syncUsageCreditGrant(grantId: string, dependencies?: Billi
     if (!attempt) return;
     if (!grant.voided_at && (!grant.expires_at || grant.expires_at > Date.now() / 1000)) return;
     await withBillingLease(db, attempt.authSubject, async user => {
+        if (user.billingMigration?.state === 'applied') throw new BillingBusyError();
+        if (user.stripeCustomerId !== customerId) return;
+        if (await observeMigrationRetirement(user, attempt, grant, runtime)) return;
         const collection = await db.collection<User>(Collections.USERS).findOne({ _id: user._id }) ? Collections.USERS : DELETED_BILLING_ACCOUNTS;
         await suspendGrantLineage(user, ancestor?.originalGrantId || grant.id, `grant-unavailable:${grant.id}`, runtime);
         await db.collection<User>(collection).updateOne({ _id: user._id, stripeCustomerId: attempt.customerId }, { $set: {

@@ -9,9 +9,11 @@ import { chromium } from '@playwright/test';
 import { encryptGoogleRefreshToken, decryptGoogleRefreshToken } from '../src/services/google/refresh-token-crypto.ts';
 import { waitUntil } from './ci-acceptance.mjs';
 import { resolvePackageChain } from './dependency-resolution.mjs';
-import { assertFreshBillingBootstrap, assertFreshBillingPricing } from './ci-billing-smoke.mjs';
+import { assertFreshBillingBootstrap, assertFreshBillingPricing, assertFreshDodoBillingBootstrap } from './ci-billing-smoke.mjs';
+import { assertPaidDodoBilling } from './ci-dodo-paid-smoke.mjs';
 
 const base = new URL(process.env.TEST_BASE_URL);
+const publicApp = new URL(process.env.NEXT_PUBLIC_APP_URL || base.origin);
 const uri = new URL(process.env.VOSIFT_TEST_API_MONGODB_URI);
 const storage = new URL(process.env.VOSIFT_TEST_STORAGE_ENDPOINT);
 const mailpit = new URL(process.env.TEST_MAILPIT_URL);
@@ -26,13 +28,17 @@ const password = 'AcceptancePassword123!';
 const recoveredPassword = 'RecoveredAcceptancePassword123!';
 const otherEmail = 'other@acceptance.invalid';
 const sha = data => createHash('sha256').update(data).digest('hex');
-const call = (pathname, body, token, options = {}) => fetch(new URL(pathname, base), {
+const proxyHeaders = publicApp.origin === base.origin ? {} : { 'x-forwarded-host': publicApp.host,
+  'x-forwarded-proto': publicApp.protocol.slice(0, -1) };
+const call = (pathname, body, token, { headers, ...options } = {}) => fetch(new URL(pathname, base), {
   ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
-  headers: { origin: base.origin, ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+  headers: { origin: publicApp.origin, ...proxyHeaders, ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
+  redirect: 'manual',
   ...options,
 });
-async function signIn(targetEmail = email, targetPassword = recoveredPassword) {
-  const response = await call('/api/auth/sign-in/email', { email: targetEmail, password: targetPassword });
+async function signIn(targetEmail = email, targetPassword = recoveredPassword, request = call) {
+  const response = await request('/api/auth/sign-in/email', { email: targetEmail, password: targetPassword });
   assert.equal(response.status, 200, 'Fixture login must succeed.');
   return (await response.json()).token;
 }
@@ -47,7 +53,7 @@ async function emailLink(recipient, subject) {
     link = message.HTML?.match(/href="([^"]+)"/)?.[1]?.replaceAll('&amp;', '&');
     return Boolean(link);
   }, 'SMTP delivery');
-  const url = new URL(link); assert.equal(url.origin, base.origin, 'Mail links must preserve the isolated public origin.');
+  const url = new URL(link); assert.equal(url.origin, publicApp.origin, 'Mail links must preserve the isolated public origin.');
   return url;
 }
 function wav() {
@@ -58,16 +64,51 @@ function wav() {
   audio.write('data', 36); audio.writeUInt32LE(16000, 40);
   return audio;
 }
-async function seed() {
-  const signup = await call('/api/auth/sign-up/email', { name: 'Acceptance Operator', email, password, callbackURL: '/recordings' });
+async function signUpVerifiedFixture(name, address, request = call) {
+  const signup = await request('/api/auth/sign-up/email', { name, email: address, password, callbackURL: '/recordings' });
   assert.equal(signup.status, 200);
   const identity = await signup.json(); assert.equal(identity.token, null);
-  assert.equal((await call('/api/auth/sign-in/email', { email, password })).status, 403);
+  assert.equal((await request('/api/auth/sign-in/email', { email: address, password })).status, 403);
   assert.equal((await db.collection('users').findOne({ authSubject: identity.user.id }))?.role, 'user');
-  const verification = await emailLink(email, 'Verify');
-  assert.equal((await fetch(verification, { redirect: 'manual' })).status, 302);
-  const session = await signIn(email, password);
-  assert.equal((await db.collection('users').findOne({ authSubject: identity.user.id }))?.role, 'admin');
+  const verification = await emailLink(address, 'Verify');
+  // Follow the verified public path through the isolated HTTP listener.
+  const verify = new URL(base);
+  verify.pathname = verification.pathname;
+  verify.search = verification.search;
+  assert.equal((await request(verify.href)).status, 302);
+  const session = await signIn(address, password, request);
+  return { identity, session };
+}
+
+async function signUpOperator() {
+  const fixture = await signUpVerifiedFixture('Acceptance Operator', email);
+  assert.equal((await db.collection('users').findOne({ authSubject: fixture.identity.user.id }))?.role, 'admin');
+  return fixture;
+}
+
+async function dodoReadiness() {
+  assert.equal(process.env.NEXT_PUBLIC_ENABLE_BILLING, 'true');
+  assert.equal(process.env.BILLING_NEW_CHECKOUT_PROVIDER, 'dodo');
+  assert.equal(publicApp.origin, 'https://billing.acceptance.invalid', 'Use the reserved, synthetic HTTPS origin.');
+  assert.ok(process.env.DODO_PAYMENTS_API_KEY === ['dodo', 'test', 'acceptance-fixture'].join('_'), 'Use the synthetic Test Mode fixture key.');
+  assert.equal(process.env.DODO_PAYMENTS_LIVE_ENABLED, 'false');
+  assert.equal(Object.keys(process.env).some(key => key.startsWith('STRIPE_') && process.env[key]?.trim()), false,
+    'Stripe credentials must be absent from the smoke environment.');
+  const { identity, session } = await signUpOperator();
+  await assertFreshDodoBillingBootstrap({ db, request: call, token: session, subject: identity.user.id });
+  // Model the proxy's second client address so the fixture respects the sign-in rate limit.
+  const observerAddress = '192.0.2.2';
+  const observerRequest = (pathname, body) => call(pathname, body, undefined, { headers: { 'x-forwarded-for': observerAddress } });
+  const observer = await signUpVerifiedFixture('Second Acceptance Customer', otherEmail, observerRequest);
+  assert.notEqual(observer.identity.user.id, identity.user.id);
+  assert.equal((await db.collection('users').findOne({ authSubject: observer.identity.user.id }))?.role, 'user');
+  await assertPaidDodoBilling({ db, request: call, token: session, subject: identity.user.id, observerToken: observer.session,
+    observerSubject: observer.identity.user.id, observerBrowser: { base, email: otherEmail, password, proxyAddress: observerAddress },
+    browser: { base, email, password }, audio: wav(), storage: { client: s3, bucket: process.env.VOSIFT_TEST_STORAGE_BUCKET } });
+}
+
+async function seed() {
+  const { identity, session } = await signUpOperator();
   await assertFreshBillingBootstrap({ db, request: call, token: session, subject: identity.user.id,
     billing: process.env.NEXT_PUBLIC_ENABLE_BILLING === 'true' });
   await db.collection('users').updateOne({ authSubject: identity.user.id }, { $set: {
@@ -193,5 +234,9 @@ async function verifyRestore() {
 }
 try {
   const step = process.argv[2];
-  if (step === 'seed') await seed(); else if (step === 'restore') await restore(); else if (step === 'verify-restore') await verifyRestore(); else throw new Error('Unknown isolated smoke step.');
+  if (step === 'seed') await seed();
+  else if (step === 'restore') await restore();
+  else if (step === 'verify-restore') await verifyRestore();
+  else if (step === 'dodo-readiness') await dodoReadiness();
+  else throw new Error('Unknown isolated smoke step.');
 } finally { await mongo.close(); s3.destroy(); }

@@ -11,7 +11,7 @@ export function productionAppEnvironment(environment = process.env) {
     CALLERY_DEPLOYMENT: 'production',
     NEXT_PUBLIC_APP_URL: productionProfile.appOrigin,
     NEXT_PUBLIC_MARKETING_URL: productionProfile.websiteOrigin,
-    NEXT_PUBLIC_ENABLE_BILLING: 'true',
+    NEXT_PUBLIC_ENABLE_BILLING: environment.NEXT_PUBLIC_ENABLE_BILLING === 'false' ? 'false' : 'true',
   };
 }
 

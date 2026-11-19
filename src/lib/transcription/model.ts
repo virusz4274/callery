@@ -1,5 +1,5 @@
 import { billingEnabled, compatTranscriptionConfig, geminiModel, type TranscriptionProvider } from '@/lib/config';
-import { managedProvider } from '@/lib/stripe/catalog';
+import { managedProvider } from '@/lib/billing/catalog';
 
 /** Resolve once when approving work; the worker must honor the reviewed model. */
 export function defaultTranscriptionModel(provider: TranscriptionProvider): string | undefined {

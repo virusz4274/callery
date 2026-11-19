@@ -19,6 +19,7 @@ import { scanSubjectCreditNotes } from './credit-notes';
 import { syncOwnedBillingScheduleBoundary } from './subscription-schedule';
 import { hasBlockingBillingReview } from './financial-review';
 import { assertCurrentBasePeriodPaid } from './paid-base-service';
+import { findRetiredStripeAccount } from './retired-source-events';
 
 export { applyOneTimeCheckoutPlan } from './lifetime';
 
@@ -27,6 +28,7 @@ export function isVerifiedSubscriptionActivation(user: User | null, subscription
 }
 
 export function canAdoptSubscription(user: User, subscription: Stripe.Subscription): boolean {
+    if (user.localBilling || user.billingProviderSelection) return false;
     if (stripeObjectId(subscription.customer) !== user.stripeCustomerId) return false;
     if (user.billingEntitlement?.source === 'admin') return subscription.id === user.stripeSubscriptionId
         || Boolean(subscription.metadata.checkoutAttemptId && user.pendingCheckout?.attemptId === subscription.metadata.checkoutAttemptId);
@@ -53,6 +55,8 @@ export async function syncSubscription(subscriptionId: string, dependencies?: Bi
     const customer = stripeObjectId(initial.customer);
     if (!customer) throw new Error('Subscription has no customer.');
     const user = await db.collection<User>(Collections.USERS).findOne({ stripeCustomerId: customer });
+    if (!user && await findRetiredStripeAccount(db, customer, initial.livemode ? 'live' : 'test')) return;
+    if (user?.localBilling) return;
     if (!user || user.disabled || user.softDelete?.isDeleted) {
         const retired = user || await db.collection<User>(DELETED_BILLING_ACCOUNTS).findOne({ stripeCustomerId: customer });
         if (!retired) throw new Error('Subscription customer is not linked to a billing account.');
@@ -92,6 +96,7 @@ export async function syncSubscription(subscriptionId: string, dependencies?: Bi
         }
     }
     await withBillingLease(db, user.authSubject, async (current, owner) => {
+        if (current.localBilling || current.stripeCustomerId !== customer) return;
         await syncOwnedBillingScheduleBoundary(current, owner, runtime);
         const users = db.collection<User>(Collections.USERS);
         const subscription = await stripe.subscriptions.retrieve(subscriptionId, { expand: ['items.data.price.product'] });
@@ -199,10 +204,13 @@ export async function linkCustomerToUser(customerId: string, authSubject: string
     const { db, stripe } = await billingDependencies(dependencies);
     const customer = await stripe.customers.retrieve(customerId);
     if (customer.deleted || customer.metadata.authSubject !== authSubject) throw new Error('Checkout customer identity does not match.');
-    const result = await db.collection<User>(Collections.USERS).updateOne({ authSubject, $or: [
-        { stripeCustomerId: customerId }, { stripeCustomerId: { $exists: false } },
-    ] }, { $set: { stripeCustomerId: customerId, updatedAt: new Date() } });
+    const result = await db.collection<User>(Collections.USERS).updateOne({
+        authSubject, billingProviderSelection: { $exists: false }, localBilling: { $exists: false },
+        $or: [{ stripeCustomerId: customerId }, { stripeCustomerId: { $exists: false } }],
+    }, { $set: { stripeCustomerId: customerId, updatedAt: new Date() } });
     if (!result.matchedCount) {
+        const retired = await findRetiredStripeAccount(db, customerId, customer.livemode ? 'live' : 'test');
+        if (retired?.subject === authSubject) return;
         if (await db.collection<User>(DELETED_BILLING_ACCOUNTS).findOne({ authSubject, stripeCustomerId: customerId })) return;
         throw new Error('Checkout customer is already linked elsewhere.');
     }

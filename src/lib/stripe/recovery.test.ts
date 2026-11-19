@@ -5,8 +5,9 @@ import { financialAccountSnapshot, cancellationBoundary } from './financial-sett
 import { userFixture, MemoryBillingDatabase, FakeBillingStripe } from './test-support';
 import type Stripe from 'stripe';
 import { Collections } from '@/lib/mongodb';
+import { processArchiveRecovery } from '@/lib/billing-runtime/archive-recovery';
 import { usageTariffFixture, archiveUsageTariffFixture } from './usage-test-support';
-import { creditBaseFunds, creditPrepaidFunds, ensureBillingPeriod, getBillingAccount } from './ledger';
+import { creditBaseFunds, creditPrepaidFunds, ensureBillingPeriod, getBillingAccount, ledgerKey } from './ledger';
 import { PrepaidFundingRequiredError } from './billing-errors';
 import type { ManagedCostPolicy } from './economics';
 import { refreshBillingForPurge } from './reconcile';
@@ -93,6 +94,30 @@ test('an expired customerless trial purges on its original expiry plus 30 days w
     assert.deepEqual(deleted, ['trial/audio.mp3']);
     assert.equal(memory.collection(Collections.RECORDINGS).values.length, 0);
     assert.equal(expiredTrialStart(userFixture({ trialEndsAt: new Date('invalid') })), undefined);
+});
+
+test('an armed Stripe wallet retirement preserves an existing archive and its original deadline', async t => {
+    const prior = process.env.NEXT_PUBLIC_ENABLE_BILLING;
+    process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
+    t.after(() => { if (prior === undefined) delete process.env.NEXT_PUBLIC_ENABLE_BILLING; else process.env.NEXT_PUBLIC_ENABLE_BILLING = prior; });
+    const { memory, db } = trialRecoveryFixture(new Date(0));
+    const user = memory.user();
+    user.billingEntitlement = { source: 'subscription', grantedAt: new Date(0) };
+    user.stripeCustomerId = 'cus_source';
+    user.stripeSubscriptionId = 'sub_source';
+    user.stripeSubscriptionStatus = 'canceled';
+    user.billingRecovery = { startedAt: new Date(0), purgeAt: new Date(1), warnings: [] };
+    user.billingMigrationWalletRetirement = { version: 1, reviewId: 'review', sourceCheckpointId: 'checkpoint',
+        sourceScope: { provider: 'stripe', environment: 'test', merchantAccount: 'acct_source' }, sourceCustomerId: user.stripeCustomerId,
+        sourceSubscriptionId: user.stripeSubscriptionId, sourceCustomerGeneration: 0, armedAt: new Date(1), proposedCutoverAt: new Date(2),
+        openingMicros: 5_000_000, grants: [{ id: 'credgr_source', openingMinor: 500 }] };
+    const originalRecovery = structuredClone(user.billingRecovery);
+    const calls: string[] = [];
+    const result = await processBillingRecovery(db, 50, async key => { calls.push(key); });
+    assert.deepEqual(result, { started: 0, restored: 0, purged: 0, failed: 0 });
+    assert.deepEqual(calls, []);
+    assert.deepEqual(memory.user().billingRecovery, originalRecovery);
+    assert.equal(memory.collection(Collections.RECORDINGS).values.length, 1);
 });
 
 test('a concurrent administrator upgrade fails the trial purge claim before any stored object is removed', async t => {
@@ -327,4 +352,30 @@ test('missing costs, processor fees and old expense reviews cannot start recover
         assert.equal(result.restored, existingRecovery ? 1 : 0); assert.equal(memory.user().billingRecovery, undefined);
         assert.equal(memory.user().billingAccount!.costReview?.reason, 'verified_provider_cost_requires_operating_funding');
     }
+});
+
+test('a Dodo-selected trial retains its original recovery deadline but waits for unresolved payment', async t => {
+    const prior = process.env.NEXT_PUBLIC_ENABLE_BILLING;
+    process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
+    t.after(() => { if (prior === undefined) delete process.env.NEXT_PUBLIC_ENABLE_BILLING; else process.env.NEXT_PUBLIC_ENABLE_BILLING = prior; });
+    const expiry = new Date(Date.now() - 45 * 86_400_000);
+    const { memory, db } = trialRecoveryFixture(expiry);
+    const user = memory.user();
+    user.billingProviderSelection = 'dodo';
+    const purchases = memory.collection('billing_provider_purchases');
+    purchases.values.push({ _id: 'trial-base-operation', activeSlot: ledgerKey(JSON.stringify([user.authSubject, 'base'])), status: 'needs_review' });
+    const removed: string[] = [];
+    const remove = async (key: string) => { removed.push(key); };
+    const pending = await processArchiveRecovery(db, 50, remove);
+    assert.equal(pending.started, 1);
+    assert.equal(pending.purged, 0);
+    assert.equal(memory.user().billingRecovery?.purgingAt, undefined);
+    assert.equal(memory.user().billingRecovery?.purgeAt.getTime(), recoveryDeadline(expiry).getTime());
+    assert.deepEqual(removed, []);
+    // Only verified cancellation releases the provider purchase slot.
+    purchases.values[0].status = 'canceled';
+    delete purchases.values[0].activeSlot;
+    const ended = await processArchiveRecovery(db, 50, remove);
+    assert.equal(ended.purged, 1);
+    assert.deepEqual(removed, ['trial/audio.mp3']);
 });

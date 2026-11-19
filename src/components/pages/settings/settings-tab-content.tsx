@@ -98,7 +98,9 @@ export function SettingsTabContent({ isMobileDetailView, state }: SettingsTabCon
                         )}
 
                         {state.showBilling && state.activeTab === 'billing' && state.user && state.userProfile && (
-                            <BillingSettings userProfile={state.userProfile} />
+                            <BillingSettings userProfile={state.userProfile} providerPurchase={state.providerPurchase}
+                                checkingProviderPurchase={state.checkingProviderPurchase} billingAccountStatus={state.billingAccountStatus}
+                                billingStatusError={state.billingStatusError} refreshBillingStatus={state.refreshBillingStatus} />
                         )}
                     </ClientOnly>
                 </div>

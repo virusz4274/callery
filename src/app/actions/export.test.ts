@@ -23,9 +23,12 @@ const hook = registerHooks({ resolve(specifier, context, next) {
         if (specifier === '@/lib/export-processor/object-lifecycle') source = `export async function confirmExportJobAdmission(){}`;
     }
     if (parent.endsWith('/lib/team-policy.ts')) {
-        if (specifier === './db/users') source = `export async function findUserByAuthSubject(subject){return ${s}.memory.asDb().collection('users').findOne({authSubject:subject});}export async function getSystemSettings(){return {team:{enabled:${s}.team}};}`;
+        if (specifier === './db/users/lookup') source = `export async function findUserByAuthSubject(subject){return ${s}.memory.asDb().collection('users').findOne({authSubject:subject});}`;
         if (specifier === './db/recordings') source = `export async function getRecordingById(){return null;}`;
         if (specifier === './db/recordings/hydrate-contacts') source = `export async function hydrateRecordingContacts(_subject,rows){return rows;}`;
+    }
+    if (parent.endsWith('/lib/team-settings.ts') && specifier === './db/users/lookup') {
+        source = `export async function getSystemSettings(){return {team:{enabled:${s}.team}};}`;
     }
     if (parent.endsWith('/export-processor/failed-retry.ts') && specifier === './object-lifecycle') {
         source = `export async function verifyCheckpointParts(){${s}.verified++;if(${s}.checkpointUnavailable)throw new Error('Synthetic unavailable object');}`;

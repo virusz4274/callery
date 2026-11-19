@@ -6,7 +6,7 @@ import type { TranscriptionExecution } from '@/lib/transcription/manual';
 import { LEGACY_AI_BUDGET_REJECTION, ProcessingError } from '@/lib/transcription/processing-errors';
 import type { Recording } from '@/lib/db/types';
 import { recordingNeedsRefresh } from '@/lib/recording-refresh';
-import { acquireRecordingMutationLease, acquireRecordingProcessingLease, claimExpiredProcessingSlot, quarantineProcessingSlot, readProcessingCoordinator, renewProcessingSlot, releaseProcessingSlot, releaseRecordingMutationLease,
+import { acquireRecordingMutationLease, advanceLocalAudioPhase, acquireRecordingProcessingLease, claimExpiredProcessingSlot, quarantineProcessingSlot, readProcessingCoordinator, renewProcessingSlot, releaseProcessingSlot, releaseRecordingMutationLease,
     reserveProcessingSlot, settleProviderWait, updateProcessingLimits } from '@/lib/processing-coordinator';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
 
@@ -120,6 +120,7 @@ interface RunnerState {
     searchCalls: { owner: string; recordingId: string; execution: TranscriptionExecution; profileId: string; revision: string }[];
     onSearchRun?: () => Promise<void | 'continue'>;
     searchRecoverySafe?: boolean;
+    cancelLocal?: (owner: string, id: string, attempt: string) => Promise<void>;
 }
 const stateKey = Symbol.for('vosift.test.queue-unit');
 const shared = globalThis as typeof globalThis & { [stateKey]: RunnerState };
@@ -139,6 +140,11 @@ const hook = registerHooks({
                 return { success: true };
             }`)}`,
             shortCircuit: true,
+        };
+        if (context.parentURL?.endsWith('/integrations/jobs.ts') && specifier === '@/lib/billing-runtime/transcription-receipt') return {
+            url: `data:text/javascript,${encodeURIComponent(`export async function cancelUnsubmittedLocalAudio(owner, id, attempt) {
+                await globalThis[Symbol.for('vosift.test.queue-unit')].cancelLocal?.(owner, id, attempt);
+            }`)}`, shortCircuit: true,
         };
         if (context.parentURL?.endsWith('/integrations/jobs.ts') && specifier === '@/lib/search/reindex') return {
             url: `data:text/javascript,${encodeURIComponent(`export async function runSearchIndexJob(owner, recordingId, execution, profileId, revision) {
@@ -1197,4 +1203,31 @@ test('cron cannot validate or fail a refresh journal while its recording prepara
     assert.equal(interleaved, true); assert.equal(jobs.values[0].state, 'pending');
     assert.equal(recording.transcriptionEnrichmentPending, true);
     assert.equal(await processTranscriptionJobs(1, db), 1); assert.equal(state.calls.length, 1);
+});
+
+
+for (const submitted of [false, true]) test(`expired local audio ${submitted ? 'holds a possible provider call for review' : 'releases a provably unsubmitted attempt after a retryable cleanup failure'}`, async () => {
+    const { database, db, state, recordings } = setup(1), recording = recordings[0] as Recording;
+    const id = recording._id.toString(), jobId = `manual:${id}`;
+    await enqueueTranscription('owner', id, { provider: 'gemini' }, jobId, false, db);
+    const slot = await reserveProcessingSlot(db, { owner: 'owner', recordingId: id, jobId, attemptId: 'interrupted-admission' });
+    assert.ok(slot);
+    await acquireRecordingProcessingLease(db, 'owner', id, slot);
+    await renewProcessingSlot(db, slot, true);
+    assert.equal(await advanceLocalAudioPhase(db, slot, 'reserving'), true);
+    if (submitted) assert.equal(await advanceLocalAudioPhase(db, slot, 'submitting'), true);
+    const job = database.collection('integration_jobs').values[0];
+    Object.assign(job, { state: 'running', attemptId: slot.attemptId, leaseUntil: new Date(0) });
+    (database.collection('processing_coordinator').values[0].slots as Row[])[0].until = new Date(0);
+    let cancellations = 0;
+    state.cancelLocal = async (subject, recordingId, attemptId) => {
+        assert.deepEqual([subject, recordingId, attemptId], ['owner', id, slot.attemptId]);
+        assert.equal(await advanceLocalAudioPhase(db, slot, 'submitting'), false);
+        if (++cancellations === 1) throw new Error('Transient ledger outage');
+    };
+    if (!submitted) await assert.rejects(processTranscriptionJobs(0, db), /Transient ledger outage/);
+    await processTranscriptionJobs(0, db);
+    assert.equal(cancellations, submitted ? 0 : 2);
+    assert.equal(job.state, submitted ? 'needs_review' : 'failed');
+    assert.equal((await readProcessingCoordinator(db)).slots.length, submitted ? 1 : 0);
 });

@@ -18,6 +18,7 @@ const policy = { version: 'export-funding-test', exports: { fixedMicros: 100, pe
 const hook = registerHooks({ resolve(specifier, context, next) {
     if (context.parentURL?.endsWith('/export-processor/policy.ts')) {
         const source = specifier === '@/lib/config' ? `export function billingEnabled(){return true;}`
+            : specifier === '@/lib/billing-runtime/service-coverage' ? `export async function ensurePaidServiceForNewWork(){}`
             : specifier === '@/lib/stripe/economics' ? `export function assertManagedEconomicsReady(){${s}.economicsReads++;return ${JSON.stringify(policy)};} export function getManagedCostPolicy(){return ${JSON.stringify(policy)};}`
             : specifier === '@/lib/stripe/ledger' ? `export async function ensurePaidBaseForNewWork(user){return user;} export async function settlePrepaidReservation(subject,id,input){${s}.settlements.push({kind:'customer',id,...input});} export async function releasePrepaidReservation(subject,id){${s}.settlements.push({kind:'release-customer',id});}`
             : specifier === '@/lib/stripe/legacy-operator-costs' ? `export async function settleOperatorCost(subject,id,input){${s}.settlements.push({kind:'operator',id,...input});} export async function releaseOperatorCost(subject,id){${s}.settlements.push({kind:'release-operator',id});}`
@@ -27,7 +28,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
     return next(specifier, context);
 } });
 const { assertFreshExportWindow, reserveExportBudget, finishExportBudget, exportBudgetFields, linkRecoveryExportBudget, getRecoveryExport, withExportRequestLease } = await import('./policy');
-hook.deregister();
+test.after(() => hook.deregister());
 const snapshot = { revision: 'immutable-source', bytes: 100, estimatedArchiveBytes: 1024 ** 3, count: 1 };
 
 function setup(source: 'trial' | 'grant' | 'internal' | 'customer' | 'recovery') {

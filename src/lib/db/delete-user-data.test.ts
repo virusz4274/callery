@@ -186,3 +186,21 @@ test('an access-lease release error cannot turn a completed closure into a failu
     assert.equal(result.cleanupPending, false);
     assert.equal(memory.collection('users').values.length, 0);
 });
+
+for (const opaque of [true, false]) test(`identity deletion accepts ${opaque ? 'opaque Better Auth identifiers' : 'historical mixed BSON identifiers'}`, async () => {
+    const { memory, subject: original } = setup();
+    const subject = opaque ? 'opaque-fixture-subject' : original;
+    memory.user().authSubject = subject;
+    const ids = opaque ? [subject] : [subject, new ObjectId(subject)];
+    for (const id of ids) {
+        memory.collection('user').values.push({ _id: id });
+        memory.collection('account').values.push({ _id: new ObjectId(), userId: id });
+        memory.collection('oauthRefreshToken').values.push({ _id: new ObjectId(), userId: id });
+    }
+    memory.collection('user').values.push({ _id: 'other-fixture-owner' });
+    const result = await deleteUserData(subject, { db: memory.asDb(), removeObject: async () => {} });
+    assert.equal(result.cleanupPending, false);
+    assert.deepEqual(memory.collection('user').values, [{ _id: 'other-fixture-owner' }]);
+    assert.equal(memory.collection('account').values.length, 0);
+    assert.equal(memory.collection('oauthRefreshToken').values.length, 0);
+});

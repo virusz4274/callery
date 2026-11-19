@@ -12,6 +12,7 @@ test('production app uses only committed public origins and preserves runtime cr
   assert.equal(environment.NEXT_PUBLIC_APP_URL, 'https://app.getcallery.com');
   assert.equal(environment.NEXT_PUBLIC_MARKETING_URL, 'https://getcallery.com');
   assert.equal(environment.NEXT_PUBLIC_ENABLE_BILLING, 'true');
+    assert.equal(productionAppEnvironment({ NEXT_PUBLIC_ENABLE_BILLING: 'false' }).NEXT_PUBLIC_ENABLE_BILLING, 'false');
   assert.equal(environment.CALLERY_DEPLOYMENT, 'production');
   assert.equal(environment.STRIPE_SECRET_KEY, saved.STRIPE_SECRET_KEY);
   assert.equal(saved.NEXT_PUBLIC_APP_URL, 'https://test-instance.invalid');

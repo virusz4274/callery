@@ -18,5 +18,6 @@ export interface ProcessingAiModel {
     embeddingProfile?: import('@/lib/search/types').EmbeddingProfile;
 }
 
+export type AiStep = 'summary' | 'transliteration' | 'embedding';
 export type AiPlannerVersion = 1 | 2;
 export const CURRENT_AI_PLANNER_VERSION: AiPlannerVersion = 2;

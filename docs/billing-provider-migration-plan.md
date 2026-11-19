@@ -1,19 +1,50 @@
-# Payment-provider independence and Dodo Payments migration
+# Billing simplification, provider independence, and Dodo Payments migration
 
-Status: Proposed implementation plan\
+Status: Core prepaid flows and provider routing pass local verification. Dodo acceptance and cutover have open items.\
 Prepared: 2026-11-18\
-Reviewed against implementation and provider documentation: 2026-11-18
+Reviewed against implementation and provider documentation: 2026-11-19
 
 ## Objective
 
-Make Callery own its subscription entitlements, resource allowances, weighted usage, and prepaid wallet. Payment providers collect money and supply verified payment outcomes through adapters.
+Simplify Callery's money flow while making its subscription entitlements, resource allowances, weighted usage, and prepaid wallet independent of Stripe. Payment providers collect money and supply verified payment outcomes through adapters.
 
 Deliver this in two parts:
 
-1. Decouple the billing domain from Stripe and establish provider-independent prepaid settlement.
+1. Simplify customer money handling, remove unnecessary expense/profitability controls from new work, decouple billing from Stripe, and establish provider-independent prepaid settlement.
 2. Integrate Dodo Payments, migrate applicable accounts, and retire Stripe dependencies after legacy settlement completes.
 
-This document is a plan, not evidence that implementation, payment certification, or migration has been completed. Creating it does not change production billing, deployment configuration, or customer contracts.
+## Implementation audit on 2026-11-19
+
+| Part | Built and exercised locally | Work remaining |
+| --- | --- | --- |
+| 1. Prepaid accounting and provider separation | Confirmed payments grant access and monthly allowances. Weighted transcription and peak storage settle against the local ledger, with incremental USD 5 funding for extra usage. Checkout dispatch uses the saved provider and supports registered local handlers. An independent adapter exercised signed deliveries, subscription and renewal, wallet purchases, weighted usage, refunds and cancellation with disposable MongoDB. A managed Dodo-only deployment passed authenticated HTTP checks without Stripe credentials. | Retain scoped Stripe history, accepted metered work, and migration settlement until the existing obligations clear. Production provider configuration currently registers Dodo for local checkout and Stripe for legacy checkout. |
+| 2. Dodo and migration | Dodo checkout, paid fulfillment, renewals, separate automatic funding, queued transcription and upload resume, renewal plan changes, and whole-deposit refunds gated by live acceptance. Test Mode supports operator partial returns and Lifetime conversion. The app sandbox diagnostic includes successful and failed renewals, manual retries, repeated automatic USD 5 purchases, partial returns, scheduled changes, replacement subscriptions, and fixed-amount immediate upgrades. A disposable database rehearsal recovered the interrupted wallet handoff. | Verify the flows with real Dodo Test Mode payments and signed webhooks. Review live support for Test Mode capabilities, publish approved live offers, and rehearse the actual source-to-destination handoff before moving any applicable cohort. |
+
+- The transitive dependency tests cover pure billing modules, the runtime ledger, local usage settlement, transcription receipt admission and repair, account indexes, billing maintenance, usage statements, and payment-history projection. Historical receipt paths preserve the applicable provider and tariff. Rejected meter rows retain evidence while unrelated outbox rows and local settlement continue. [Dependency test](../src/lib/billing/provider-boundary.test.ts) [Transcription receipts](../src/lib/billing-runtime/transcription-receipt.ts) [Usage worker](../src/app/api/cron/process-usage/route.ts)
+- Dodo Test Mode loads the legacy Stripe catalog only for an explicit, valid compatibility mapping when the Dodo offer publication is absent. Pricing and checkout share the verified offer snapshot. The worker reports `publication_required` while no eligible offer exists. A missing local provider connection stops checkout before any Stripe catalog read. [Offer routing](../src/lib/billing-runtime/customer-routing.ts) [Provider dispatch](../src/lib/billing-runtime/checkout-routing.ts)
+- Manual wallet checkout and automatic funding accept scoped capabilities. The independent adapter used opaque payment and offer IDs and exercised duplicate delivery, cross-merchant isolation, paused or unavailable capabilities, and restoration after an interrupted refund response. [Local wallet checkout](../src/lib/billing-runtime/local-wallet-checkout.ts) [Independent provider lifecycle](../src/lib/billing-runtime/provider-lifecycle.integration.test.ts)
+- An exact full refund observed before an automatic top-up posts releases its pending slot and preserves the original purchase caps and saved consent. A stale success cannot later add credit. The refund uses ordinary wallet reversal if the original credit already posted. The worker verifies the paid-through and request deadlines at the final submission write. An expired reservation releases its cap without starting a charge. [Automatic funding settlement](../src/lib/billing-runtime/automatic-topups.ts)
+- Checkout, pricing, wallet and portal sessions, settlement, and worker startup share one local provider registration. Worker reconciliation, recovery, and closeout match the full saved provider, merchant, and mode. Storage and usage maintenance continue when a provider's connection is unavailable. The operator can report exhausted inbox deliveries and requeue the exact reviewed event for another bounded retry cycle with an audit trail. [Provider registration](../src/lib/billing-runtime/local-payment-providers.ts) [Billing worker](../src/lib/billing-runtime/billing-maintenance.ts) [Inbox replay command](../scripts/billing-event-replay.ts)
+- The paginated customer statement shows purchases, usage deductions, released holds, and reversals. In-app alerts cover low credit, successful or failed automatic purchases, payment verification, purchase limits, verified overdue renewals, and migration status. Customer receipt links remain available through the reviewed portal. [Usage statement](../src/lib/billing-runtime/usage-statement.ts) [Billing alerts](../src/lib/billing-runtime/customer-billing-alerts.ts)
+- Wallet mutations archive up to 64 settled records per pass, retaining exact payment IDs, historical statement rows, and late-reversal evidence for fully spent or refunded local lots. Open, refundable, or reserved credit and legacy Stripe grants remain in the active ledger. [Wallet archive](../src/lib/billing-runtime/account-ledger.ts)
+- The operator refund command returns whole unused deposits. It also returns an approved portion of unused principal from a verified single-line, tax-free USD Dodo deposit in Test Mode. Taxed, multi-line, or otherwise unverified partial returns require review. Current daily and monthly automatic funding caps count credit principal when the charge is reserved in UTC. A separate cap on usage spending remains an open product choice. [Refund runbook](billing.md#dodo-test-mode-integration) [Automatic funding caps](../src/lib/billing/automatic-topup.ts)
+- Discounted and zero-cash renewals can extend coverage when Dodo supplies a linked successful payment and a finalized paid invoice proving the exact unit price, discount, and service period. If the invoice has no payment record, the operator report verifies the scoped invoice and eligible credits or discount. Coverage still requires proof that it is a renewal of the saved subscription. [Local fulfillment](../src/lib/billing-runtime/fulfillment.ts) [Zero-cash report](../scripts/dodo-zero-cash-renewal.ts)
+- The retired Stripe invoice operator verifies the archived merchant, mode, customer and subscription and settles linked journal entries for supported paid, void, or credited invoices. Ambiguous credits, payments or disputes stay in review. The operator records source evidence without changing the destination entitlement or wallet. [Retired invoice settlement](../scripts/settle-retired-stripe-invoice.ts)
+- Local-prepaid erasure records settled status after the contract and accepted obligations clear. It requires authoritative terminal status, the last paid period, and renewal history across all payment statuses. A failed attempt needs evidence that the same invoice settled or was voided. A late renewal requires a verified full refund. Unused wallet principal and ambiguous payments stay in review, and new adverse evidence can reopen a closed record. Erasure retains minimal settlement evidence for delivered transcription. [Local account closeout](../src/lib/billing-runtime/local-account-closeout.ts)
+- Single and bulk recording deletion and recovery archive purges preserve a delivered transcription's unsettled receipt through a revision check. Archive purge requires terminal subscription and payment evidence when recovery is based on an ended local contract. A billing lease and exact recording IDs fence concurrent workers and restored service. [Recording deletion](../src/lib/db/recordings/write.ts) [Recovery archive purge](../src/lib/billing-runtime/archive-recovery.ts) [Financial receipt retention](../src/lib/billing-runtime/erased-usage-delivery.ts)
+- The replacement subscription flow opens fresh Dodo checkout for an eligible account after the former subscription has ended. It requires a verified non-overlapping new paid period and retains wallet value, earlier usage, and the old contract history. A fully refunded early renewal can clear source closure once its saved payment and dates match a fresh refund lookup, the terminal subscription still reports the original boundary, and the remaining payment history clears. Unresolved, partially refunded, or conflicting renewal evidence stays in review. Verify the complete cancellation and replacement flow in Dodo Test Mode, including late source invoice and payment outcomes. [Replacement checkout](../src/lib/billing-runtime/replacement-subscription.ts) [Source closure verification](../src/lib/billing-runtime/subscription-closure-proof.ts)
+- Initial and replacement subscriptions require proof of a full monthly or annual paid term, including UTC month-end and leap-year boundaries. Conflicting provider dates, cadence, or reported proration go to review. Delayed reconciliation can apply an independently verified original term after the provider advances to a later one. The verified period-end cancellation state preserves paid service, and payment replay preserves later cancellation changes. [Purchase verification](../src/lib/billing/purchases.ts) [Independent provider lifecycle](../src/lib/billing-runtime/provider-lifecycle.integration.test.ts)
+- An ordinary full-price renewal must match the exact next monthly or annual period on the saved billing calendar. Conflicting evidence preserves the existing paid-through date and goes to reconciliation. A payment received early stays staged against its exact scoped payment and next period while current coverage and allowance remain in effect. At the boundary, the worker rechecks the payment and reversals before extending access. Refunding the staged payment preserves current paid service. [Renewal fulfillment](../src/lib/billing-runtime/fulfillment.ts) [Worker verification](../src/lib/billing-runtime/reconciliation.ts)
+- Paid immediate upgrades, recurring-to-Lifetime conversion, annual-related plan switches, and app-confirmed manual renewal retries are Test Mode capabilities. Paid immediate upgrades also require observed evidence for the exact hosted total, manual collection, deadline and void, linked cash settlement, and switching without a second charge. The sandbox diagnostic checks a portal session against the authenticated fixture and its paid subscription. Actual portal controls, checkout, renewals, manual and automatic funding, and signed deliveries still require Test Mode acceptance. [Dodo Test Mode runbook](billing.md#dodo-test-mode-integration)
+- The Stripe handoff uses fresh Dodo checkout after verified source cancellation and final settlement. Existing Stripe Lifetime ownership has a no-charge operator handoff for verified direct paid purchases and supported positive-cash invoice conversions. Zero-payment or ambiguous conversions and exceptional outstanding source debt or credits stay in review. [Migration runbook](billing.md#live-dodo-readiness)
+
+Local verification passed 1,497 default tests, 1,144 focused tests with disposable MongoDB, and 157 release tests. The default and focused runs skipped 74 and 6 cases, respectively. Type and lint checks passed. Isolated builds covered Next.js managed, Next.js self-hosted, and vinext. In the managed Dodo-only test, an admin rejects a mismatched offer and publishes a matching offer in Chromium. The worker reconciles subscription checkout against that publication, wallet funding, refunds, and an early renewal. The paid app accepts and replays a real WAV upload with one stored object, one included-storage increment, and zero wallet charge. Chromium verifies the storage meter, 2 GiB and 60 weighted minutes, the wallet statement, and separate overage and automatic funding consent. The driver settles two USD 5 automatic top-ups with weighted usage between collections and verifies the USD 10 UTC spending caps and mandate revocation. Pending, confirmed, and refunded early renewals preserve the current paid term, allowance, usage, and wallet. Cancellation keeps the same paid-through date. Authenticated requests verify purchase isolation across two customers. The local app run uses an offline Dodo fixture and a loopback S3 emulator. The CI driver uses its existing disposable MinIO service. Three additional team integration cases failed in both the worktree and the unchanged baseline.
+
+The second customer in the managed smoke has an expired paid term. The app rejects new top-ups and overage. After signed terminal processing, Chromium shows the restart offer without opening a purchase. A separate MongoDB test completes one replacement after a fully refunded early renewal and verifies the preserved wallet, usage, and old payment evidence. [Terminal smoke](../scripts/ci-dodo-terminal-smoke.mjs) [Replacement integration](../src/lib/billing-runtime/replacement-subscription.test.ts)
+
+A MongoDB integration sends a signed ElevenLabs callback through its route after the original paid coverage ends. New transcription admission pauses. The accepted job spends its held overage once in its original period and preserves the transcript for enrichment. Stale and repeated callbacks leave the balance unchanged, and the local account emits no Stripe meter event. [Signed callback integration](../src/lib/webhooks/transcription-prepaid-callback.integration.test.ts)
+
+The billing runbook includes a read-only Test Mode preflight for the exact three products and the isolated app's enabled webhook endpoint. Local payment fixtures exercise the app's handling of provider-shaped responses and failures. Provider acceptance also requires a hosted Test Mode payment and automatic signed delivery to the isolated HTTPS deployment. The live rollout and customer migration remain pending. [Billing runbook](billing.md#dodo-test-mode-integration)
 
 ## Target customer experience
 
@@ -50,6 +81,49 @@ Keep these settings distinct:
 
 A customer choosing USD 5 top-ups has not consented to unlimited repeated charges. A low-balance threshold is an early funding trigger; admission must still check whether the next operation is fully funded.
 
+## Money flow and limits of responsibility
+
+The purpose of billing protection is to prevent unpaid retail usage, duplicate collection, and spending beyond customer authorization. The application does not guarantee a profit on every recording or allocate each customer's payments into budgets for Callery's business expenses.
+
+This simplification is a required part of Part 1, delivered alongside provider separation. Do not defer it until after Dodo integration or recreate the existing expense engine inside the new billing core.
+
+### Subscription purchase and included resources
+
+- Confirmed subscription payment purchases service for a defined interval, with the published included storage capacity and weighted transcription allowance.
+- Store payment/coverage evidence and track resource consumption. The subscription amount does not become a usage-wallet deposit, a per-user AI budget, or a pool of spendable operating cash that admission must protect.
+- Included work reserves resource units only. No purchased wallet credit, known provider cost, processing-fee attribution, or available operating reserve is required for work fully covered by the paid plan.
+- Annual paid coverage, trial grants, Internal access, and Lifetime ownership retain their respective resource rules. Lifetime has no implied recurring allowance or requirement to fund a lifetime-hosting reserve before access is granted.
+
+### Extra usage and prepaid purchases
+
+- A successful manual or authorized automatic purchase creates the promised usage credit exactly once.
+- Published retail rates determine the amount reserved and deducted for extra transcription and storage. Customer debit is independent of Callery's actual provider expense.
+- Reserve chargeable retail value before starting work, settle delivered usage, and release unused holds. A successful transcript remains chargeable if its bundled enrichment later fails; an enrichment retry does not create another audio debit.
+- One customer usage ledger coordinates all funding sources and deductions; separate payment records explain collections, refunds, and reversals. Do not create a second spendable balance in a payment provider.
+- Pending settlement, refund holds, concurrency controls, and small rounding holds protect real customer value. They are not provider-expense budgets.
+
+### Business expenses and monitoring
+
+- AI services, storage, hosting, and payment-provider fees are Callery's expenses. They can inform pricing and operational decisions without becoming per-customer spending gates.
+- If a payment promises USD 5 of wallet value, the wallet receives USD 5 after verified fulfillment. Record any actual collection fee separately when available; do not silently subtract it from the promised balance. Taxes or explicitly disclosed purchase charges remain distinct from purchased credit.
+- Missing, changed, or expired expense estimates must not block checkout, catalog publication, paid included work, prepaid usage, refunds under the published policy, or bundled features.
+- Keep operational measurements such as duration, storage bytes, tokens, attempts, failures, and latency. Unknown dollar costs remain unknown; do not claim an estimated cost is an actual provider invoice.
+- Existing provider dashboards, operational alerts, bounded workloads, and the manual processing pause are sufficient for this scope. Do not build a replacement in-app profit report, expense wallet, cost-attestation workflow, or automatic per-user margin enforcement system.
+
+### Plan changes, refunds, and customer credit
+
+- Apply the explicit commercial policy for unused service, plan changes, purchased usage credit, and refunds. New quotes must not deduct estimated AI costs, historical storage costs, fees, recovery reserves, or a desired margin from otherwise valid unused-service credit.
+- Preserve ordinary plan proration, paid-source proof, and protection against issuing the same service credit twice. Plan-change credit does not become usage-wallet credit.
+- Preserve already accepted historical terms through an isolated compatibility path. Unaccepted stale quotes are refreshed under the current policy; historical records are not rewritten to fabricate a different agreement.
+- Reconcile unused wallet value, spent value, live reservations, prior refunds, and actual payment reversals when refunding. Retain the required payment evidence without turning Callery's expense attribution into a customer refund condition.
+- Settle the remaining commercial-policy choices in one pass during implementation using existing published terms as the baseline. Do not silently change prices, add refund deductions, introduce credit expiry, or add new fees as part of simplification.
+
+### Admission rules that remain
+
+New work requires eligible account access, valid entitlement/paid coverage where applicable, enough included resource units or consented prepaid retail credit, and the ordinary execution limits. Retain provider configuration checks, file/duration/token/output limits, rate/concurrency limits, bounded retries, explicit manual pause, and real payment/debt/dispute restrictions.
+
+No admission decision may depend on minimum profit, a provider-expense reservation, a customer's share of operating cash, expired cost evidence, or a fee-amortization budget. A manual pause, operational failure, or cost-only review does not authorize customer nonpayment recovery or media deletion.
+
 ## Current implementation findings
 
 The existing application already collects subscription payments in advance and implements a local prepaid wallet, retail reservations, paid-service proof, and automatic top-up settings. Reuse those mechanisms rather than replacing the accounting system wholesale.
@@ -81,9 +155,11 @@ Relevant starting points:
 
 Published catalog snapshots, rather than installation examples, determine actual customer offers. This migration must not silently change prices or allowances.
 
+The existing simplified flow already removed some older expense restrictions, while the repository retains cost-policy, operating-reserve, cost-capped plan-credit, and historical expense-recovery code. Inventory actual call paths and version guards before classifying or deleting helpers. Preserve current retail safeguards and genuine historical obligations; do not assume every cost-related function remains active for new customers.
+
 Scope remains managed individual accounts. Preserve the existing self-hosted organization model; this work does not add organization subscriptions, seats, or shared team wallets.
 
-## Part 1 — Decouple billing from Stripe
+## Part 1 — Simplify money handling and decouple billing from Stripe
 
 ### 1.1 Establish the accounting baseline
 
@@ -91,6 +167,7 @@ Tasks:
 
 - Inventory subscriptions, Lifetime ownership, paid-through dates, wallet funding lots, reservations, usage periods, pending payments, invoices, grants, and undelivered meter events.
 - Identify direct Stripe dependencies in access checks, uploads, transcription, callbacks, account deletion, admin tools, catalog publication, and background jobs.
+- Classify money-related paths as current customer retail accounting, payment verification/reversal handling, operational observations, accepted historical compatibility, or removable expense/profitability machinery. Record reachability and version guards; document behavior already simplified so the refactor preserves it.
 - Document existing invariants and capture meaningful regression coverage before moving implementation.
 - Define separate billing-engine versions for legacy metered settlement and local prepaid settlement.
 - Store settlement-engine ownership on each accepted usage receipt, reservation, payment operation, and period as applicable. An account's current default engine must not reinterpret an older in-flight operation.
@@ -119,6 +196,7 @@ Tasks:
 - Give tariffs internal identities; provider Price IDs, meter IDs, and event names become optional adapter mappings.
 - Preserve immutable historical snapshots and accepted-operation terms.
 - Keep provider costs and processor fees distinct from customer retail balances; do not reintroduce legacy expense-budget admission rules.
+- Make optional expense observations unable to fail a successful retail settlement. Preserve their provenance separately from customer funding and do not require expense fields in new usage receipts, retail reservations, paid coverage, or wallet admission.
 
 Required module disposition:
 
@@ -133,6 +211,7 @@ Required module disposition:
 | `usage-queue.ts`, `metering.ts`, `meter-errors.ts`, `grant-prices.ts`, grant transfer, legacy invoice reconciliation | Explicit legacy Stripe-metering adapter; never required by new local-prepaid processing |
 | `stripe.ts`, `objects.ts`, Stripe webhook parsing, credit-note parsing, remote schedules/portal and SDK request builders | Stripe adapter implementation only |
 | `http.ts`, `checkout-http.ts`, application API routes and server actions | Transport/application boundary using neutral services and errors, rather than importing business policy from an adapter |
+| `economics.ts`, `cost-schedule.ts`, `processing-cost-bound.ts`, `provider-costs.ts`, `plan-credit-economics.ts`, legacy expense helpers | Classify callers first; delete unused expense-control paths, isolate required historical interpretation, and keep only optional operational observations outside new retail admission |
 
 Existing mixed modules should be split by responsibility rather than moved unchanged behind a new directory name. Historical expense-only helpers may remain isolated and readable for old receipts; do not make their existence a dependency of the new engine.
 
@@ -302,6 +381,7 @@ Tasks:
 - Specify schema versions and an idempotent backfill for neutral account/contract references, statuses, coverage, offers, and financial tombstones. During coexistence, confine legacy field reads to a compatibility repository and define one authoritative writer per engine; avoid uncontrolled dual writes or automatic inference of a provider from the most recently received event.
 - Preserve immutable tariff publication, notices for applicable price changes, and scheduled effective dates.
 - Keep upgrades payment-dependent, downgrades effective at renewal, and consumed allowance intact across plan changes.
+- Remove new-quote cost-based credit caps and retention adjustments while preserving paid-service lineage, discounts/taxes, ordinary commercial proration, and idempotent credit application. Confirm that legacy `actual-cost-v1` operations cannot become the default policy again.
 - Preserve the pricing contract shared by in-app pricing, estimates, `shared/website-pricing.ts`, the website pricing snapshot, and `scripts/sync-website-pricing.ts`. Remove public Stripe-ID requirements without exporting private provider metadata.
 
 The billing screen should explain subscription status, paid-through date, included resources, weighted usage, wallet balance, reservations, deductions, receipts, overage consent, and top-up limits.
@@ -353,6 +433,30 @@ Part 1 is complete only when adding another adapter no longer requires changing 
 - Maintain an explicit list of remaining Stripe-specific fields, imports, routes, and fixtures, each with its adapter/legacy reason and retirement condition. Historical names and compatibility endpoints are allowed; shared business decisions based on them are not.
 - Retain the Stripe package and operational adapter until legacy obligations allow retirement in Part 2. Part 1 adds no Dodo SDK, live credentials, provider provisioning, or automatic customer migration.
 
+### 1.14 Remove the unnecessary money-protection machinery
+
+Deliver this cleanup in the same implementation sequence as the new core, rather than preserving it as a permanent dependency behind the Stripe adapter.
+
+| Area | Required treatment for new work |
+| --- | --- |
+| Subscription and Lifetime funding | Keep payment/ownership evidence; remove retained operating-cash and lifetime-hosting-reserve admission requirements |
+| Included resource usage | Reserve allowance only; do not require wallet funds or estimated expense funding |
+| Extra retail usage | Keep wallet reservations, deductions, refunds, rounding protection, and payment provenance; remove AI/storage/provider-fee expense reservations |
+| Bundled AI, search, and exports | Keep existing entitlement, workload, retry, and export-frequency limits; remove cost-attestation or per-customer expense-wallet requirements |
+| Plan proration/refunds | Use the commercial policy and verified original payment/service value; remove new cost-based refundable-base calculations and retention deductions |
+| Catalog publication and launch | Keep payment/offer acceptance, physical units, safe execution limits, and storage checks; remove profitability targets, cost-contract attestations, and expense-review expiry requirements |
+| Financial reviews | Keep real funding mismatch, debt, duplicate-payment, refund/dispute, and ownership reviews; cost-only historical findings are nonblocking for new retail work |
+| Monitoring | Retain useful operational measurements and provider-dashboard alerts; no replacement customer expense-budget or profitability subsystem |
+
+Implementation tasks:
+
+- Trace helpers such as `reserveCost`, `reserveEntitlementOperatingCosts`, `retainedFundingCapacity`, `refundableBaseMicros`, fee amortization, and `MANAGED_COST_POLICY_JSON` requirements. Remove them from new admission, purchase fulfillment, quote, and publication paths wherever still reachable.
+- Split retail ledger fields and source-payment provenance from historical `costMicros`, `reservedCostMicros`, operating-capacity, cost-policy fingerprint, and fee-budget fields. Do not erase old records or turn estimated expenses into actual customer debt. New retail records must not populate unused compatibility fields merely to satisfy old validators.
+- Route accepted legacy operations through a versioned recovery adapter only when their recorded terms require it. Remove compatibility code with no retained obligations. Preserve genuinely unresolved payment or provider execution outcomes without requiring missing expense estimates before new independent work can proceed.
+- Classify old review reasons explicitly before migrating them. Never blanket-clear unknown reviews or real debt/disputes. Proven expense-only reviews become historical observations and cannot trigger a new funding hold or retention deadline.
+- Remove obsolete settings, UI requirements, environment examples, setup steps, catalog validators, launch evidence, scripts, and tests that otherwise reinstate the retired expense model. Preserve optional observation data without maintaining an unnecessary expense-control engine to interpret every new operation.
+- Replace tests that enforce obsolete cost budgets with tests for the agreed retail money flow; retain tests covering immutable accepted legacy terms and actual financial uncertainty.
+
 ### Part 1 completion criteria
 
 - The billing core imports no Stripe SDK types and makes no direct Stripe API calls.
@@ -366,6 +470,8 @@ Part 1 is complete only when adding another adapter no longer requires changing 
 - Monthly boundary processing and scheduled notices no longer require provider meter items for new-model accounts.
 - Internal commercial offers and provider bindings are separate; adding a new binding does not change prices, allowances, or historical lookup.
 - Neutral schemas, public responses, saved operations, and cron queries pass the independent-adapter scenarios in section 1.13, and the dependency-boundary check passes.
+- The money-flow rules and section 1.14 cleanup pass with no cost-policy configuration or provider-expense evidence: paid included work, funded extra usage, bundled enrichment, plan quotes, publication, search, and exports follow their commercial and execution policies.
+- No new operation creates a provider-expense reservation, a per-customer operating-cash budget, or a profit-based credit deduction. Missing fee attribution and expense-only reviews do not change customer wallet value or authorize media deletion.
 
 ## Part 2 — Integrate Dodo Payments and migrate
 
@@ -426,6 +532,7 @@ Plan changes:
 - Preserve consumed allowance and avoid duplicate unused-service credits.
 - Verify renewal downgrades, cancellation of scheduled changes, annual windows, and Lifetime conversion separately.
 - Explicitly compare proration modes: Dodo's `prorated_immediately` resets the billing cycle, while `prorated_immediately_keep_cycle` preserves it for supported changes and has interval restrictions. Do not assume equivalence with Stripe's existing behavior. Bind preview amount, effective dates, source revision, and expiry to confirmation; refresh stale previews. See [Dodo proration modes](https://docs.dodopayments.com/developer-resources/subscription-upgrade-downgrade).
+- For immediate paid changes, establish in Test Mode whether hosted checkout fixes the accepted gross amount and currency through payment. If the plan-change API cannot enforce those terms, verify a manual invoice flow that freezes the total before its hosted link is issued. After exact payment, verify the owned source and apply a single no-charge plan change. Retain uncertain payments or provider changes for reconciliation. Any paid adjustment that cannot be applied needs an owned return path. [Dodo finalize invoice](https://docs.dodopayments.com/api-reference/invoices/finalize-invoice) [Dodo change plan](https://docs.dodopayments.com/api-reference/subscriptions/change-plan)
 - Reconcile discounts, provider/customer credits, tax, partial refunds, voids, and zero-due renewals against verified commercial coverage. Zero cash due is neither automatic failure nor permission to grant arbitrary allowances or purchased wallet funds.
 - Implement recurring-to-Lifetime as a coordinated one-time purchase and source-contract transition; Dodo's recurring change-plan flow does not represent a one-time Lifetime product. Preserve paid-source access on failed conversion and stop future base renewals only after successful conversion.
 
@@ -470,10 +577,13 @@ Additional cutover requirements:
 - Keep source cancellations scoped to their source contract. A late Stripe cancellation or failed invoice after migration must not cancel the Dodo entitlement or restart its retention clock.
 - Preserve and reconcile genuine historical source debt or disputes as separate obligations. Contract scoping prevents stale events from replacing the destination state; it does not erase valid financial restrictions or outstanding liabilities.
 - Resolve source meter outboxes and already credited-but-not-invoiced usage before retiring source grants. Reconcile remaining source obligations against deductions already reflected locally: subtract only amounts not already represented in the opening balance, and carry reservation ownership without double holds. Never subtract the same earned usage again merely because its source invoice is still pending.
+- For a proven positive wallet on an ended Stripe subscription, record a scoped retirement approval before retiring the eligible grants. Verify each grant's captured cash, finalized usage debits, and remaining credit against the existing local balance. Pause new Stripe billing, usage, and destructive recovery during retirement. Require an independent post-retirement read for the same grants and amount before the paid Dodo checkout can activate the existing balance.
 - Store source/destination mappings by stable account and provider identity, not email. Assisted migration may create an additional provider customer record; verify the returned mapping before linking it.
 - Prove the migration checkpoints and balance reconstruction with disposable backup/restore and interrupted-resume exercises before moving a paid cohort.
 
 Preserve Lifetime ownership, trial history, administrative grants, and historical payment evidence without creating new purchases or allowances.
+
+For verified directly purchased Stripe Lifetime ownership, link the exact pre-provisioned Dodo customer using scoped account metadata and move only after the old usage-only contract and final tracked usage window have ended. Preserve the original captured Stripe payment and any proven wallet balance. The handoff creates no Dodo checkout, deposit, subscription, or recurring allowance.
 
 For saved cards, assess Dodo's assisted processor-to-processor subscription migration. Wallet payment methods may require fresh authorization. Dodo's import does not cancel Stripe subscriptions; cancellation timing must be explicitly coordinated to prevent duplicate renewal charges.
 
@@ -539,6 +649,8 @@ Use existing meaningful tests where available, then add coverage for changed fin
 | Partial delivery | Transcript saved but enrichment fails, batch partial success/retry, separately requested retranscription, deleted-recording callback |
 | Reversal ordering | Refund/dispute before delayed success, pending refund during admission, failed refund release, no restoration of revoked funds |
 | Outages | Paid proof remains usable until expiry, unproved renewal pauses safely, provider outage does not start media deletion |
+| Expense independence | No cost-policy config, unknown/changed/expired cost estimates, missing fee attribution, and expense-only legacy review do not block valid customer work or publication |
+| Commercial credits | New unused-service credit ignores incurred/estimated provider costs and reserves, accepted legacy terms remain isolated, credit cannot be issued twice |
 
 ### Worked financial acceptance examples
 
@@ -554,6 +666,10 @@ These are independent synthetic fixtures, not published offers. Assume USD 0.01 
 | USD 5 available; 2 GiB included and 3 GiB retained, with no existing peak charge | Debit USD 0.20 once; deleting to 2 GiB does not refund it; raising the same-period peak to 3.5 GiB adds USD 0.10 |
 | USD 5 funded, USD 1 already spent, USD 0.50 still reserved under the old engine | Cutover exposes USD 3.50 available; settling the old USD 0.50 hold leaves USD 3.50 available and USD 1.50 spent |
 | USD 5 purchase fully refunded before its delayed success webhook is processed | No spendable credit or new entitlement is created from that stale success |
+| Paid plan has sufficient included minutes and storage; usage wallet is empty and no cost schedule exists | Included work is admitted with resource reservations only; no customer cash or expense hold is created |
+| Verified purchase promises USD 5 wallet value; processor reports a USD 0.50 fee | Wallet receives USD 5 once; the USD 0.50 is an optional business-expense observation, not a wallet deduction |
+| Same retail job and allowance state; provider expense estimate changes or expires | Customer quote, debit, and eligibility are unchanged; normal execution/configuration limits still apply |
+| Current-policy unused-service credit is USD 4; historical AI expenses were USD 3 | Apply USD 4 of service credit under the verified commercial policy; do not invent a USD 3 retention deduction or create usage-wallet credit |
 
 Extend these fixtures with real provider rounding, taxes, and credit allocation during sandbox acceptance; local conservation and no-double-collection assertions must still hold.
 
@@ -565,18 +681,18 @@ Use disposable databases/storage and process-only test overrides. Preserve user-
 
 | Order | Work package | Depends on |
 | --- | --- | --- |
-| 1 | Accounting baseline and invariants | Existing implementation review |
-| 2 | Core domain extraction, neutral schemas/read models, and separate offer/binding identities | Baseline |
+| 1 | Accounting baseline, agreed money flow, and current-versus-legacy expense-path inventory | Existing implementation review |
+| 2 | Core domain extraction, expense-control removal/isolation, neutral schemas/read models, and separate offer/binding identities | Baseline and money-flow rules |
 | 3 | Adapter contract, Stripe adapter, and independent adapter contract tests | Core boundaries |
-| 4 | Local prepaid settlement, admission, and top-ups | Core and adapter contract |
-| 5 | Neutral routes/UI, local scheduling, launch gates, runtime/docs updates, migrations, dependency checks, and section 1.13 acceptance | Local prepaid engine |
+| 4 | Retail-only local prepaid settlement, resource admission, top-ups, and commercial plan-credit handling | Core and adapter contract |
+| 5 | Neutral routes/UI, local scheduling, simplified launch/configuration requirements, migrations, dependency checks, and sections 1.13–1.14 acceptance | Local prepaid engine and expense cleanup |
 | 6 | Dodo adapter and real test-mode acceptance | Part 1 and Dodo capability validation |
 | 7 | Controlled rollout and account migration | Dodo acceptance and reconciled migration tooling |
 | 8 | Stripe retirement | Completed migration and legacy financial reconciliation |
 
 ## Decisions to finalize during implementation
 
-These do not block the initial domain extraction:
+Resolve these together during the implementation policy pass before enabling the affected collection behavior. They do not block initial domain extraction; retain current published terms where no change is explicitly chosen. The separation of customer retail accounting from business expenses is already part of the target design, not an optional later decision:
 
 - Confirm which published prices and allowances must be preserved for existing customers.
 - Confirm the default top-up amount, threshold, automatic purchase limits, and whether to expose a separate usage-spending cap initially. USD 5 is the proposed incremental purchase example.

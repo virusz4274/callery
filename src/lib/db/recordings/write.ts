@@ -107,10 +107,9 @@ export async function deleteRecording(recordingId: string, authSubject: string):
     const db = await getMongoDb();
     await removeRecordingDerivedData([recordingId], authSubject, db);
 
-    const result = await db.collection<Recording>(Collections.RECORDINGS).findOneAndDelete({
-        _id: new ObjectId(recordingId),
-        authSubject,
-    });
+    const { deleteRecordingWithBillingProof } = await import('@/lib/billing-runtime/erased-usage-delivery');
+    const result = await deleteRecordingWithBillingProof(db, authSubject, new ObjectId(recordingId));
+    if (result === undefined) throw new Error('The recording changed during deletion. Try again.');
 
     if (result) {
         await updateUserRecordingStats(authSubject, {
@@ -134,19 +133,21 @@ export async function deleteRecordings(recordingIds: string[], authSubject: stri
     const db = await getMongoDb();
     const objectIds = recordingIds.map((id) => new ObjectId(id));
 
-    const recordings = await db
+    const candidates = await db
         .collection<Recording>(Collections.RECORDINGS)
         .find({
             _id: { $in: objectIds },
             authSubject,
-        })
+        }, { projection: { _id: 1 } })
         .toArray();
 
-    await removeRecordingDerivedData(recordings.map(recording => recording._id.toString()), authSubject, db);
-    await db.collection<Recording>(Collections.RECORDINGS).deleteMany({
-        _id: { $in: objectIds },
-        authSubject,
-    });
+    await removeRecordingDerivedData(candidates.map(recording => recording._id.toString()), authSubject, db);
+    const { deleteRecordingWithBillingProof } = await import('@/lib/billing-runtime/erased-usage-delivery');
+    const recordings: Recording[] = [];
+    for (const { _id } of candidates) {
+        const removed = await deleteRecordingWithBillingProof(db, authSubject, _id);
+        if (removed) recordings.push(removed);
+    }
 
     if (recordings.length > 0) {
         const totalDuration = recordings.reduce((sum, recording) => sum + recording.duration, 0);
@@ -165,10 +166,13 @@ export async function deleteRecordings(recordingIds: string[], authSubject: stri
     return recordings;
 }
 
-export async function claimRecordingForTranscription(id: string, subject: string, metadata: UpdateRecordingInput): Promise<boolean> {
+export async function claimRecordingForTranscription(id: string, subject: string, metadata: UpdateRecordingInput,
+    execution?: { jobId: string; attemptId: string }): Promise<boolean> {
     const db = await getMongoDb();
     const result = await db.collection<Recording>(Collections.RECORDINGS).updateOne(
-        { _id: new ObjectId(id), authSubject: subject, transcriptionStatus: { $ne: 'processing' } },
+        { _id: new ObjectId(id), authSubject: subject, transcriptionStatus: { $ne: 'processing' },
+            ...(execution ? { 'processingLease.kind': 'processing', 'processingLease.jobId': execution.jobId,
+                'processingLease.attemptId': execution.attemptId, 'processingLease.until': { $gt: new Date() } } : {}) },
         { $set: { ...metadata, transcriptionStatus: 'processing', updatedAt: new Date() } },
     );
     return result.modifiedCount > 0;

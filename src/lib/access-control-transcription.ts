@@ -3,7 +3,7 @@ import type { AccessResult } from './access-control-types';
 import { hasBillingIssue, isTrialExpired, isBillingEnabled, checkUserAccess, canUseMeteredOverage } from './access-control-common';
 import { isFreeTrialPlanKey } from './plans';
 import { getTranscriptionAllowanceUsed, hasUnlimitedTranscription } from './transcription/quota-policy';
-import { effectiveBillingEntitlementSource } from './stripe/entitlement-source';
+import { effectiveBillingEntitlementSource } from './billing/funding-source';
 
 export function checkTranscriptionAccess(user: User, secondsToAdd: number): AccessResult {
     const account = checkUserAccess(user);
@@ -29,10 +29,10 @@ export function checkTranscriptionAccess(user: User, secondsToAdd: number): Acce
     if (hasUnlimitedTranscription(user, true)) return { allowed: true };
 
     const currentUsage = getTranscriptionAllowanceUsed(user);
-    const allocation = user.transcriptionAllocation;
+    const allocation = user.localBilling?.allowance.transcriptionSeconds ?? user.transcriptionAllocation;
     const newUsage = currentUsage + secondsToAdd;
 
-    if (isFreeTrialPlanKey(user.planKey)) {
+    if (!user.localBilling && isFreeTrialPlanKey(user.planKey)) {
         if (newUsage > allocation) {
             const remaining = Math.max(0, allocation - currentUsage);
             return {

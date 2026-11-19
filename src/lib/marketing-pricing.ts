@@ -1,4 +1,4 @@
-import type { PublicPlan } from '@/app/actions/plans';
+import type { PublicPlan } from '@/lib/billing/public-types';
 import type { Plan } from '@/lib/db/types/plan';
 
 export type MarketingPlanKey = 'standard' | 'pro' | 'lifetime';
@@ -30,7 +30,7 @@ export type MarketingPlan = {
     storageBytes: number | null;
     weightedMinutes: number | null;
     usage: MarketingUsagePricing | null;
-    checkout: { stripePriceId: string; catalogVersion: string } | null;
+    checkout: { catalogVersion: string } | null;
 };
 
 export type MarketingPricing = {
@@ -90,8 +90,8 @@ export function projectMarketingPricing(paidPlans: PublicPlan[], trialPlan: Tria
             && typeof candidate.currency === 'string' && /^[a-z]{3}$/i.test(candidate.currency)
             && (key === 'lifetime' ? candidate.interval === 'lifetime' : ['monthly', 'yearly'].includes(candidate.interval)));
         if (!plan) return [];
-        const checkout = plan.isPurchasable === true && plan.stripePriceId?.startsWith('price_') && plan.catalogVersion
-            ? { stripePriceId: plan.stripePriceId, catalogVersion: plan.catalogVersion } : null;
+        const checkout = plan.isPurchasable === true && plan.catalogVersion
+            ? { catalogVersion: plan.catalogVersion } : null;
         return [{ key, ...publicPlans[key], price: plan.price, currency: plan.currency.toUpperCase(), interval: plan.interval,
             storageBytes: allowance(plan.storageBytes), weightedMinutes: allowance(plan.weightedMinutes),
             usage: usagePricing(plan), checkout }];

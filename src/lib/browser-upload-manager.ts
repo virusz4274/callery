@@ -94,6 +94,7 @@ export class BrowserUploadManager {
             const session = await this.api.status(item.sessionId, this.lifecycle.signal);
             if (epoch !== this.generation || !this.item(id)) return;
             if (session.state === 'completed') this.acceptCompleted(id, session);
+            else if (session.state === 'waiting_for_funding') this.markWaitingForFunding(id, session);
             else if (session.state === 'finalizing') {
                 this.patch(id, { status: 'queued', completedBytes: item.fileSize, progressBytes: item.fileSize }); this.pump();
             } else if (session.state === 'cancelled' || session.state === 'expired') this.patch(id, { status: session.state });
@@ -226,6 +227,10 @@ export class BrowserUploadManager {
         this.patch(id, { status: 'success', completedBytes: item.fileSize, progressBytes: item.fileSize, recordingId: session.recordingId || undefined, error: undefined });
         this.files.delete(id);
     }
+    private markWaitingForFunding(id: string, session: BrowserUploadSession) {
+        this.patch(id, { status: 'waiting-for-funding', expiresAt: session.funding?.expiresAt ?? session.expiresAt,
+            error: 'The upload will be ready for transfer after enough wallet credit is confirmed.' });
+    }
     private async run(id: string, controller: AbortController, epoch: number) {
         const signal = controller.signal;
         const current = () => { signal.throwIfAborted(); if (epoch !== this.generation) throw new DOMException('Account changed', 'AbortError'); return this.item(id)!; };
@@ -241,7 +246,12 @@ export class BrowserUploadManager {
             item = current();
             session = await this.api.status(item.sessionId!, signal); item = current();
             if (session.state === 'completed') { this.acceptCompleted(id, session); return; }
-            if (session.state === 'cancelled' || session.state === 'expired') { this.patch(id, { status: session.state }); return; }
+            if (session.state === 'waiting_for_funding') { this.markWaitingForFunding(id, session); return; }
+            if (session.state === 'cancelled' || session.state === 'expired') {
+                this.patch(id, { status: session.state, ...(session.errorCode === 'prepaid_credit_required' ? { error: 'Add storage credit in Billing before starting a new upload.' } : {}) });
+                return;
+            }
+            this.patch(id, { expiresAt: session.expiresAt });
             if (session.state !== 'finalizing') {
                 const file = this.files.get(id);
                 if (!file) { this.patch(id, { status: 'needs-file' }); return; }

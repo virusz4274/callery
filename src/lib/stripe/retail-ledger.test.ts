@@ -237,7 +237,7 @@ test('new storage holds and retained baselines use retail prices without cost po
     const { memory, db } = fixture(), GiB = 1073741824;
     await creditPrepaidFunds('owner', { id: 'topup', amountMicros: 1_000_000, source: 'stripe', reference: 'grant_topup' }, db);
     const upload = await reserveStorageUsage('owner', { id: 'upload', projectedStoredBytes: GiB }, db);
-    assert.equal(upload.accountingMode, 'retail_only'); assert.equal(upload.maximumCostMicros, 0);
+    assert.equal(upload.accountingMode, 'retail_only'); assert.equal(upload.maximumCostMicros, undefined);
     await releasePrepaidReservation('owner', upload.id, db);
     await mutateBillingAccount('owner', (account, user) => putStoragePeak(account, user, GiB, new Date('2026-10-20')), db);
     await mutateBillingAccount('owner', (account, user) => putStoragePeak(account, user, 0, new Date('2026-10-20')), db);

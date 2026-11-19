@@ -1,16 +1,14 @@
 import { ObjectId, type Db } from 'mongodb';
 import { Collections, getMongoDb } from './mongodb';
-import { getSystemSettings, findUserByAuthSubject } from './db/users';
+import { findUserByAuthSubject } from './db/users/lookup';
 import { getRecordingById } from './db/recordings';
 import { hydrateRecordingContacts } from './db/recordings/hydrate-contacts';
 import type { Recording, User } from './db/types';
-import { DEFAULT_TEAM_SETTINGS, canAccessTeamRecording, canDeleteTeamRecording, type TeamSettings } from './team-config';
+import { canAccessTeamRecording, canDeleteTeamRecording } from './team-config';
+import { getTeamSettings } from './team-settings';
 import { revokeAccountCredentials } from './account-revocation';
 
-export async function getTeamSettings(db?: Db): Promise<TeamSettings> {
-    const settings = db ? await db.collection(Collections.SYSTEM_SETTINGS).findOne({}) : await getSystemSettings();
-    return { ...DEFAULT_TEAM_SETTINGS, ...settings?.team };
-}
+export { getTeamSettings } from './team-settings';
 
 /** Caller identity must come from the authenticated session, never an input field. */
 export async function getRecordingForActor(id: string, actorSubject: string): Promise<Recording | null> {

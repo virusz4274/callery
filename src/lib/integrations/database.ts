@@ -21,6 +21,7 @@ export const INTEGRATION_INDEX_GROUPS: InitializationIndexGroup[] = [
     { collection: IntegrationCollections.uploads, indexes: [
         { key: { owner: 1, integrationId: 1, requestKey: 1 }, unique: true, partialFilterExpression: { requestKey: { $type: 'string' } }, name: 'upload_request_unique' },
         { key: { state: 1, expiresAt: 1, leaseUntil: 1 }, name: 'upload_worker' },
+        { key: { state: 1, leaseUntil: 1, createdAt: 1 }, partialFilterExpression: { 'fundingWait.operationId': { $type: 'string' } }, name: 'upload_funding_worker' },
     ] },
     { collection: IntegrationCollections.jobs, indexes: [
         { key: { state: 1, leaseUntil: 1, createdAt: 1 }, name: 'job_worker' },

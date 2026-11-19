@@ -4,7 +4,11 @@ export function openApiDocument() {
     const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
     const json = (schema: unknown) => ({ 'application/json': { schema } });
     const response = (schema: unknown, description = 'Success') => ({ description, content: json({ type: 'object', required: ['success', 'data', 'requestId'], properties: { success: { const: true }, data: schema, requestId: { type: 'string' } } }) });
-    const operation = (summary: string, scope: string | null, schema: unknown, body?: unknown, status = '200') => ({ summary, ...(scope ? { security: [{ apiToken: [] }, { oauth2: [] }], 'x-required-scope': scope } : { security: [] }), responses: { [status]: response(schema), default: { description: 'Error (400, 401, 403, 404, 409, 410, 413, 429, 500, 503)', content: json(ref('Error')) } }, ...(body ? { requestBody: { required: true, content: json(body) } } : {}) });
+    const operation = (summary: string, scope: string | null, schema: unknown, body?: unknown, status = '200') => ({ summary, ...(scope ? { security: [{ apiToken: [] }, { oauth2: [] }], 'x-required-scope': scope } : { security: [] }), responses: { [status]: response(schema), default: { description: 'Error (400, 401, 402, 403, 404, 409, 410, 413, 429, 500, 503)', content: json(ref('Error')) } }, ...(body ? { requestBody: { required: true, content: json(body) } } : {}) });
+    const startUpload = (summary: string, body?: unknown) => {
+        const route = operation(summary, 'recordings:upload', ref('UploadSession'), body, '201');
+        return { ...route, responses: { ...route.responses, '202': response(ref('UploadSession'), 'Waiting for confirmed wallet credit. Poll the upload session before sending or retrying file content.') } };
+    };
     const id = { name: 'id', in: 'path', required: true, schema: { type: 'string' } };
     const idem = { name: 'Idempotency-Key', in: 'header', required: true, description: 'Stable unique key for retries of the same request; retained for at least seven days.', schema: { type: 'string', minLength: 1, maxLength: 200 } };
     const organization = {
@@ -23,7 +27,7 @@ export function openApiDocument() {
         paths: {
             '/capabilities': { get: operation('Discover API limits and upload modes', null, ref('Capabilities')) },
             '/me': { get: operation('Read token permissions and effective account policy', 'authenticated', ref('AccountCapabilities')) },
-            '/uploads': { post: { ...operation('Initialize or recover resumable upload', 'recordings:upload', ref('UploadSession'), ref('UploadInput'), '201'), parameters: [idem] } },
+            '/uploads': { post: { ...startUpload('Initialize or recover resumable upload', ref('UploadInput')), parameters: [idem] } },
             '/uploads/{id}': { parameters: [id], get: operation('Read session and storage-confirmed uploaded parts', 'recordings:upload', ref('UploadSession')), delete: operation('Cancel unfinished upload', 'recordings:upload', ref('UploadSession')) },
             '/uploads/{id}/parts': { parameters: [id], post: operation('Get fresh signed PUT URLs for parts', 'recordings:upload', { type: 'object', properties: { parts: { type: 'array', items: { type: 'object', properties: { partNumber: { type: 'integer' }, method: { const: 'PUT' }, url: { type: 'string', format: 'uri' }, size: { type: 'integer' }, expiresAt: { type: 'string', format: 'date-time' }, headers: { type: 'object' } } } } } }, { type: 'object', additionalProperties: false, required: ['partNumbers'], properties: { partNumbers: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'integer', minimum: 1, maximum: Math.ceil(MAX_FILE_BYTES / PART_BYTES) } } } }) },
             '/uploads/{id}/complete': { parameters: [id], post: operation('Verify and finalize recording; safe to retry', 'recordings:upload', ref('UploadSession')) },
@@ -33,7 +37,7 @@ export function openApiDocument() {
                     { name: 'includeArchived', in: 'query', deprecated: true, schema: { type: 'boolean', default: false } },
                     ...Object.entries(organization).map(([name, schema]) => ({ name, in: 'query', schema, ...(name === 'tags' ? { style: 'form', explode: true } : {}) })),
                 ] },
-                post: { ...operation('Upload one file through the server', 'recordings:upload', ref('UploadSession'), undefined, '201'), parameters: [idem], requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['metadata', 'file'], properties: { metadata: { type: 'string', description: 'UploadInput serialized as JSON. This field MUST precede file.' }, file: { type: 'string', format: 'binary', description: `Maximum ${simpleUploadLimit()} bytes; runtime body limits may be lower.` } } } } } } },
+                post: { ...startUpload('Upload one file through the server'), parameters: [idem], requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['metadata', 'file'], properties: { metadata: { type: 'string', description: 'UploadInput serialized as JSON. This field MUST precede file.' }, file: { type: 'string', format: 'binary', description: `Maximum ${simpleUploadLimit()} bytes; runtime body limits may be lower.` } } } } } } },
             },
             '/recordings/search': { post: operation('Search personal recordings by meaning and keywords, with evidence and index coverage', 'recordings:read', ref('RecordingSearchResult'), ref('RecordingSearchInput')) },
             '/recordings/{id}/transcript': { parameters: [id], get: { ...operation('Read a bounded transcript page; stale cursors return 409 transcript_changed', 'recordings:read or company:recordings:read', ref('TranscriptPage')), parameters: [
@@ -84,10 +88,11 @@ export function openApiDocument() {
                 type: 'object', properties: {
                     summary: { type: ['string', 'null'] }, transcript: { type: ['array', 'null'], items: ref('TranscriptSegment') },
                     languageCode: { type: ['string', 'null'] }, transcriptionProvider: { type: ['string', 'null'] }, transcriptionModel: { type: ['string', 'null'] },
-                    processing: { type: ['object', 'null'], properties: { state: { enum: ['pending', 'running', 'submitted', 'failed'] }, error: { type: ['string', 'null'] } } },
+                    processing: { type: ['object', 'null'], description: 'Jobs waiting for funding are reconsidered after wallet credit is confirmed.',
+                        properties: { state: { enum: ['pending', 'running', 'submitted', 'waiting_for_funding', 'completed', 'failed', 'needs_review'] }, error: { type: ['string', 'null'] } } },
                 },
             }] },
-            UploadSession: { type: 'object', properties: { id: { type: 'string' }, state: { enum: ['initializing', 'uploading', 'finalizing', 'completed', 'cancelled', 'expired'] }, fileSize: { type: 'integer' }, partSize: { const: PART_BYTES }, partCount: { type: 'integer' }, expiresAt: { type: 'string', format: 'date-time' }, recordingId: { type: ['string', 'null'] }, errorCode: { type: 'string' }, parts: { type: 'array', items: { type: 'object', properties: { partNumber: { type: 'integer' }, etag: { type: 'string' }, size: { type: 'integer' } } } } } },
+            UploadSession: { type: 'object', properties: { id: { type: 'string' }, state: { enum: ['initializing', 'waiting_for_funding', 'uploading', 'finalizing', 'completed', 'cancelled', 'expired'] }, fileSize: { type: 'integer' }, partSize: { const: PART_BYTES }, partCount: { type: 'integer' }, expiresAt: { type: 'string', format: 'date-time' }, recordingId: { type: ['string', 'null'] }, errorCode: { type: 'string' }, funding: { type: 'object', properties: { operationId: { type: 'string' }, expiresAt: { type: 'string', format: 'date-time' } } }, parts: { type: 'array', items: { type: 'object', properties: { partNumber: { type: 'integer' }, etag: { type: 'string' }, size: { type: 'integer' } } } } } },
             Error: { type: 'object', required: ['success', 'error', 'requestId'], properties: { success: { const: false }, requestId: { type: 'string' }, error: { type: 'object', required: ['code', 'message'], properties: { code: { type: 'string' }, message: { type: 'string' } } } } },
         } },
     };

@@ -6,6 +6,13 @@ values. `VOSIFT_TEST_STRIPE_SETUP_PATH` defaults to the private approved setup
 manifest at `/tmp/vosift-stripe-sandbox-setup.json`. The script never loads or
 edits deployment environment files.
 
+Provision the isolated app at `https://billing-test.getcallery.com` and point
+the Stripe sandbox thin destination to
+`https://billing-test.getcallery.com/api/stripe/meter-webhook`. Set those exact
+values in the private setup manifest alongside the approved account and test
+destination. Both the initial run and replay check Stripe's current endpoint
+configuration. Begin a new evidence file for this hostname.
+
 It verifies the sandbox account and existing thin destination, then creates one
 new owned meter/customer. Unique error-sample identifiers are checked absent
 from application usage rows. The public Stripe CLI fixture strategy—creating a

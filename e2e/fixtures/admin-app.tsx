@@ -54,9 +54,9 @@ function AdminFixture() {
             ...adminProfile, planKey: lifetime ? 'lifetime' : 'standard', planName: lifetime ? 'Lifetime' : 'Standard',
             storageAllocation: lifetime ? 0 : adminProfile.storageAllocation,
             transcriptionAllocation: lifetime ? 0 : adminProfile.transcriptionAllocation,
-            stripeSubscriptionStatus: usageSetup === 'ready' ? 'active' : 'past_due',
             billingStatus: { entitlement: lifetime ? 'lifetime' : 'subscription', lifetimePurchased: lifetime,
-                usageSetup: lifetime ? usageSetup : undefined, needsAttention: usageSetup !== 'ready', canManageBilling: true },
+                usageSetup: lifetime ? usageSetup : undefined, needsAttention: usageSetup !== 'ready', canManageBilling: true,
+                canChangePlan: !lifetime, paymentPastDue: usageSetup !== 'ready' },
         }} /></AdminPageShell>;
     }
     else if (pathname === '/admin/plans') content = <AdminPageShell eyebrow="" title="Pricing plans"><PlansList initialPlans={empty ? [] : adminPlans} /></AdminPageShell>;

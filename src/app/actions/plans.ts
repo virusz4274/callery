@@ -1,42 +1,74 @@
 'use server';
 
+import { getAuthSubjectFromSession } from '@/lib/auth-utils';
+import { findUserByAuthSubject } from '@/lib/db/users';
+import type { User } from '@/lib/db/types';
+import { loadConfiguredDodoRuntime } from '@/lib/billing-runtime/dodo-config';
+import { checkoutProviderForAccount, defaultCheckoutProvider } from '@/lib/billing-runtime/provider-selection';
+import { sameExternalReference } from '@/lib/billing/local-account';
+import { canScheduleAtRenewal } from '@/lib/billing/renewal-boundary';
+import { isPendingLocalPlanChange, isSupportedImmediateUpgrade, isSupportedRenewalChange } from '@/lib/billing-runtime/scheduled-plan-change';
+import { publicOffer } from '@/lib/billing-runtime/offer-views';
+import { readReplacementSubscription } from '@/lib/billing-runtime/replacement-subscription';
 import { getMongoDb } from '@/lib/mongodb';
-import { assertPublishedPlan } from '@/lib/stripe/catalog-publication';
-import { getActiveCatalogBundle, type CatalogPlanEntry } from '@/lib/stripe/catalog-bundle';
 import { billingEnabled } from '@/lib/config';
-import { usagePricePresentation, type UsagePricePresentation } from '@/lib/stripe/usage-presentation';
+import type { PublicPlan } from '@/lib/billing/public-types';
+import { registeredLocalPaymentProviders } from '@/lib/billing-runtime/local-payment-providers';
 
-export type PublicPlan = {
-    id: string; key: string; name: string; description: string; price: number; currency: string;
-    interval: 'monthly' | 'yearly' | 'lifetime' | 'trial'; features: string[]; stripePriceId: string;
-    isPurchasable?: boolean; catalogVersion?: string; storageBytes?: number; weightedMinutes?: number;
-    usagePricing?: UsagePricePresentation;
-};
-
-async function publicPlan(entry: CatalogPlanEntry, db: Awaited<ReturnType<typeof getMongoDb>>, strict: boolean): Promise<PublicPlan> {
-    const plan = entry.plan;
-    const usagePricing = usagePricePresentation(plan.interval === 'lifetime' ? 'lifetime' : 'recurring', entry.usageTariffs);
-    let purchasable = false;
-    try { await assertPublishedPlan(plan, db); purchasable = usagePricing.ready; }
-    catch (error) {
-        // Static publication must not turn an incomplete read into a new snapshot.
-        if (strict) throw error;
-        /* Interactive prices remain visible while cost or acceptance evidence needs attention. */
+async function getPlansForCheckout(strict: boolean, provider: string): Promise<PublicPlan[]> {
+    if (!billingEnabled()) return [];
+    if (provider !== 'stripe') {
+        const local = await registeredLocalPaymentProviders.get(provider)?.();
+        if (local) return local.readPublicPlans(await getMongoDb(), strict);
+        if (strict) throw new Error('Published pricing requires a configured payment provider.');
+        return [];
     }
-    return { id: plan._id.toString(), key: plan.key, name: plan.name, description: plan.description || '', price: plan.price,
-        currency: plan.currency, interval: plan.interval, features: plan.features, stripePriceId: plan.stripePriceId,
-        isPurchasable: purchasable, catalogVersion: entry.catalogVersion, storageBytes: plan.limits.storage,
-        weightedMinutes: plan.limits.transcription / 60, usagePricing };
+    const { readLegacyPublicPlans } = await import('@/lib/billing-runtime/legacy-public-plans');
+    return readLegacyPublicPlans(await getMongoDb(), strict);
 }
 
 export async function getPublishedPlans(strict = false): Promise<PublicPlan[]> {
-    if (!billingEnabled()) return [];
-    const db = await getMongoDb(), bundle = await getActiveCatalogBundle(db);
-    if (!bundle) return [];
-    return Promise.all(bundle.plans.filter(entry => entry.plan.isActive && !entry.plan.isDefault && !entry.plan.archivedAt)
-        .sort((a, b) => a.plan.price - b.plan.price || a.plan.name.localeCompare(b.plan.name)).map(entry => publicPlan(entry, db, strict)));
+    return getPlansForCheckout(strict, defaultCheckoutProvider());
 }
 
-export async function getUpgradeablePlans(): Promise<PublicPlan[]> {
-    return getPublishedPlans();
+async function checkoutOffersForAccount(user: User | null): Promise<PublicPlan[]> {
+    const available = await getPlansForCheckout(false, user ? checkoutProviderForAccount(user) : defaultCheckoutProvider());
+    const migration = user?.billingMigration;
+    if (migration?.state !== 'authorized') return available;
+    return available.filter(plan => plan.key === migration.destinationOffer.planKey && plan.catalogVersion === migration.destinationOffer.catalogVersion);
+}
+
+export async function getPublishedPlansForViewer(): Promise<PublicPlan[]> {
+    if (!billingEnabled()) return [];
+    const subject = await getAuthSubjectFromSession();
+    return checkoutOffersForAccount(subject ? await findUserByAuthSubject(subject) : null);
+}
+
+export async function getUpgradeablePlans(purpose?: 'replacement'): Promise<PublicPlan[]> {
+    if (!billingEnabled()) return [];
+    const subject = await getAuthSubjectFromSession();
+    const user = subject ? await findUserByAuthSubject(subject) : null;
+    if (purpose === 'replacement') {
+        if (!user?.localBilling) return [];
+        const db = await getMongoDb();
+        const runtime = await loadConfiguredDodoRuntime(db);
+        const replacement = await readReplacementSubscription(db, user, runtime);
+        if (!replacement?.available || replacement.purchase) return [];
+        return runtime?.publication?.offers.filter(offer => offer.interval === 'month' || offer.interval === 'year')
+            .map(publicOffer).sort((left, right) => left.price - right.price || left.name.localeCompare(right.name)) ?? [];
+    }
+    if (user && user.localBilling) {
+        const local = user.localBilling;
+        const dodo = await loadConfiguredDodoRuntime(await getMongoDb());
+        if (!dodo?.planChangesEnabled || !sameExternalReference(local.customer, { ...dodo.scope, kind: 'customer', id: local.customer.id })
+            || !canScheduleAtRenewal(local) || isPendingLocalPlanChange(local.planChange)) return [];
+        const sandbox = dodo.scope.environment === 'test';
+        return dodo.publication?.offers.filter(offer => isSupportedRenewalChange(local, offer, sandbox))
+            .map(offer => ({
+                ...publicOffer(offer),
+                ...(sandbox && dodo.adapter.previewImmediatePlanChange && isSupportedImmediateUpgrade(local, offer)
+                    ? { immediateEstimateAvailable: true } : {}),
+            })).sort((a, b) => a.price - b.price) ?? [];
+    }
+    return checkoutOffersForAccount(user);
 }

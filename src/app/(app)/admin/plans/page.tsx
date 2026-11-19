@@ -4,6 +4,8 @@ import { getPlans } from '@/app/actions/admin-plans';
 import { PlansList } from '@/components/admin/plans-list';
 import { AdminPageShell } from '@/components/admin/admin-page-shell';
 import { getBillingCatalogReview } from '@/app/actions/admin-billing-catalog';
+import { getLocalOfferReview } from '@/app/actions/admin-local-offers';
+import { LocalOffersPanel } from '@/components/admin/local-offers-panel';
 import { BillingCatalogPanel } from '@/components/admin/billing-catalog-panel';
 
 export default async function PlansPage() {
@@ -13,7 +15,7 @@ export default async function PlansPage() {
     }
 
     const plans = await getPlans();
-    const catalog = await getBillingCatalogReview();
+    const [catalog, localOffers] = await Promise.all([getBillingCatalogReview(), getLocalOfferReview()]);
 
     return (
         <AdminPageShell
@@ -41,7 +43,7 @@ export default async function PlansPage() {
                 },
             ]}
         >
-            <div className="space-y-6"><BillingCatalogPanel initial={catalog} /><PlansList initialPlans={plans} managedBilling={catalog.enabled} /></div>
+            <div className="space-y-6">{localOffers && <LocalOffersPanel review={localOffers} />}<BillingCatalogPanel initial={catalog} /><PlansList initialPlans={plans} managedBilling={catalog.enabled} /></div>
         </AdminPageShell>
     );
 }

@@ -92,6 +92,8 @@ test('MongoDB usage delivery and account cleanup survive duplicates and external
             await db.collection('users').insertOne({ _id: id, authSubject: 'cleanup', email: 'cleanup@example.com', disabled: false, softDelete: { isDeleted: false } });
             await db.collection('recordings').insertOne({ authSubject: 'cleanup', r2Key: 'audio' });
             await db.collection('export_jobs').insertOne({ authSubject: 'cleanup', parts: [{ key: 'archive' }] });
+            await db.collection('oauthAccessToken').insertMany([{ userId: 'cleanup' }, { userId: 'another-owner' }]);
+            await db.collection('oauthRefreshToken').insertOne({ userId: 'cleanup' });
             let identitiesRemoved = 0;
             const first = await deleteUserData('cleanup', { db,
                 removeObject: async key => { if (key === 'audio') throw new Error('Storage offline'); },
@@ -110,6 +112,9 @@ test('MongoDB usage delivery and account cleanup survive duplicates and external
             assert.equal(await db.collection('users').countDocuments({ _id: id }), 0);
             assert.equal(await db.collection('recordings').countDocuments({ authSubject: 'cleanup' }), 0);
             assert.equal(await db.collection('export_jobs').countDocuments({ authSubject: 'cleanup' }), 0);
+            assert.equal(await db.collection('oauthAccessToken').countDocuments({ userId: 'cleanup' }), 0);
+            assert.equal(await db.collection('oauthAccessToken').countDocuments({ userId: 'another-owner' }), 1);
+            assert.equal(await db.collection('oauthRefreshToken').countDocuments({ userId: 'cleanup' }), 0);
         });
     } finally {
         await db.dropDatabase();

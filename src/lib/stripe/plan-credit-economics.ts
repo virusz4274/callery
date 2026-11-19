@@ -4,7 +4,7 @@ import { mutateBillingAccount, unearnedPrepaidFeeMicros } from './ledger';
 
 export const PLAN_CREDIT_POLICY_VERSION = 'actual-cost-v1';
 
-interface FundingLot { kind: string; amountMicros: number; creditedMicros: number; costMicros: number; reservedCostMicros: number;
+interface FundingLot { kind: string; amountMicros: number; creditedMicros: number; costMicros?: number; reservedCostMicros?: number;
     processorFeeMicros?: number; processorFeeRecognizedMicros?: number }
 interface CreditReservation { id: string; amountMicros: number; allocations: Record<string, number>; state: 'reserved' | 'applied' | 'released';
     redeemedMicros?: number; redeemedAllocations?: Record<string, number>; redemptionReceipts?: Record<string, number> }
@@ -20,9 +20,9 @@ export function refundableBaseMicros(account: CreditAccount): number {
     if (account.costReview || ![account.prepaidSpentMicros, account.recognizedCostMicros, account.reservedCostMicros]
         .every(value => Number.isSafeInteger(value) && value! >= 0)) return 0;
     if (Object.values(account.fundingLots).some(lot => [lot.amountMicros, lot.creditedMicros, lot.costMicros, lot.reservedCostMicros]
-        .some(value => !Number.isSafeInteger(value) || value < 0))) return 0;
+        .some(value => value === undefined || !Number.isSafeInteger(value) || value < 0))) return 0;
     const perLot = Object.values(account.fundingLots).filter(lot => lot.kind === 'base').reduce((total, lot) => {
-        return total + Math.max(0, lot.amountMicros - lot.creditedMicros - lot.costMicros - lot.reservedCostMicros);
+        return total + Math.max(0, lot.amountMicros - lot.creditedMicros - lot.costMicros! - lot.reservedCostMicros!);
     }, 0);
     if (account.usageFunding) {
         if (Object.values(account.usageFunding).some(cohort => [cohort.revenueMicros, cohort.costMicros, cohort.reservedCostMicros]
@@ -30,10 +30,10 @@ export function refundableBaseMicros(account: CreditAccount): number {
         // Costs paid by earned usage are distinct from base principal. Verify
         // attribution so an unknown cost cannot release unfunded base credit.
         const base = Object.values(account.fundingLots).filter(lot => lot.kind !== 'prepaid');
-        const fundedCost = base.reduce((sum, lot) => sum + lot.costMicros, 0) + Object.values(account.usageFunding).reduce((sum, cohort) => sum + cohort.costMicros, 0);
-        const fundedReservations = base.reduce((sum, lot) => sum + lot.reservedCostMicros, 0) + Object.values(account.usageFunding).reduce((sum, cohort) => sum + cohort.reservedCostMicros, 0);
+        const fundedCost = base.reduce((sum, lot) => sum + lot.costMicros!, 0) + Object.values(account.usageFunding).reduce((sum, cohort) => sum + cohort.costMicros, 0);
+        const fundedReservations = base.reduce((sum, lot) => sum + lot.reservedCostMicros!, 0) + Object.values(account.usageFunding).reduce((sum, cohort) => sum + cohort.reservedCostMicros, 0);
         if ((account.recognizedCostMicros || 0) > fundedCost || (account.reservedCostMicros || 0) > fundedReservations) return 0;
-        const retained = base.reduce((sum, lot) => sum + lot.amountMicros - lot.creditedMicros - lot.costMicros - lot.reservedCostMicros, 0);
+        const retained = base.reduce((sum, lot) => sum + lot.amountMicros - lot.creditedMicros - lot.costMicros! - lot.reservedCostMicros!, 0);
         const earned = Object.values(account.usageFunding).reduce((sum, cohort) => sum + cohort.revenueMicros - cohort.costMicros - cohort.reservedCostMicros, 0);
         return Math.min(perLot, Math.max(0, retained + earned - unearnedPrepaidFeeMicros(account)));
     }
@@ -57,7 +57,7 @@ export async function reservePlanCredit(subject: string, operationId: string, cr
         const allocations: Record<string, number> = {};
         for (const [lotId, lot] of Object.entries(account.fundingLots)) {
             if (lot.kind !== 'base' || !remaining) continue;
-            const capacity = Math.max(0, lot.amountMicros - lot.creditedMicros - lot.costMicros - lot.reservedCostMicros);
+            const capacity = Math.max(0, lot.amountMicros - lot.creditedMicros - lot.costMicros! - lot.reservedCostMicros!);
             const amount = Math.min(remaining, capacity);
             if (amount) { lot.creditedMicros += amount; allocations[lotId] = amount; remaining -= amount; }
         }

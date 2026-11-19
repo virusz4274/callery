@@ -72,6 +72,28 @@ test('file and global part concurrency remain bounded while reporting transferre
     assert.ok(manager.getSnapshot().items.every(item => item.progressBytes === item.fileSize));
 });
 
+test('pending storage funds prevent part transfer and retry uses the same owned upload session', async () => {
+    const server = fixture(), storage = memory(), manager = new BrowserUploadManager(server.api, storage.persistence);
+    const create = server.api.create;
+    server.api.create = async (item, signal) => {
+        const created = await create(item, signal), session = server.sessions.get(created.id)!;
+        session.state = 'waiting_for_funding';
+        session.funding = { operationId: 'fixture', expiresAt: session.expiresAt };
+        return structuredClone(session);
+    };
+    await manager.setOwner('owner'); manager.add([sample('funding.wav')]);
+    const id = manager.getSnapshot().items[0].id;
+    manager.start([id]);
+    await until(() => storage.saved.get('owner')?.[0]?.status === 'waiting-for-funding');
+    assert.equal(server.partCalls.length, 0);
+    assert.equal(server.createCount, 1);
+    server.sessions.get(id)!.state = 'uploading';
+    manager.start([id]);
+    await until(() => manager.getSnapshot().items[0].status === 'success');
+    assert.equal(server.createCount, 1);
+    assert.equal(server.completeCount, 1);
+});
+
 test('paused/reloaded uploads reselect the original file and transfer only unfinished parts', async () => {
     const server = fixture(), storage = memory(), manager = new BrowserUploadManager(server.api, storage.persistence), file = sample('resume.wav', 80);
     await manager.setOwner('owner'); manager.add([file]);

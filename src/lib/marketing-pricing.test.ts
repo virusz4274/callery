@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { PublicPlan } from '@/app/actions/plans';
+import type { PublicPlan } from '@/lib/billing/public-types';
 import {
     formatMarketingPrice,
     formatMarketingStorage,
@@ -12,7 +12,7 @@ function paidPlan(key = 'standard', overrides: Partial<PublicPlan> = {}): Public
     return {
         id: `internal-db-${key}`, key, name: `Sandbox ${key}`, description: 'Internal setup and acceptance fixture',
         price: 12.5, currency: 'usd', interval: key === 'lifetime' ? 'lifetime' : 'monthly',
-        features: ['Internal use', 'Pro-only semantic search', 'Unlimited storage'], stripePriceId: `price_test_${key}`,
+        features: ['Internal use', 'Pro-only semantic search', 'Unlimited storage'],
         catalogVersion: `catalog-${key}-v1`, isPurchasable: true, storageBytes: key === 'lifetime' ? 0 : 2 * 1024 ** 3,
         weightedMinutes: key === 'lifetime' ? 0 : 60,
         usagePricing: {
@@ -110,8 +110,8 @@ test('unverified, mismatched and malformed usage rates are omitted without inven
 
 test('checkout identifiers are preserved only for purchasable offers with complete published checkout data', () => {
     const available = projectMarketingPricing([paidPlan()], null).plans[0];
-    assert.deepEqual(available.checkout, { stripePriceId: 'price_test_standard', catalogVersion: 'catalog-standard-v1' });
-    for (const overrides of [{ isPurchasable: false }, { isPurchasable: undefined }, { catalogVersion: undefined }, { stripePriceId: '' }]) {
+    assert.deepEqual(available.checkout, { catalogVersion: 'catalog-standard-v1' });
+    for (const overrides of [{ isPurchasable: false }, { isPurchasable: undefined }, { catalogVersion: undefined }, { catalogVersion: '' }]) {
         const unavailable = projectMarketingPricing([paidPlan('standard', overrides)], null).plans[0];
         assert.equal(unavailable.checkout, null);
         assert.equal(unavailable.price, available.price);

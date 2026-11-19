@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Db } from 'mongodb';
 import type Stripe from 'stripe';
 import { Collections } from '@/lib/mongodb';
 import type { Plan, User } from '@/lib/db/types';
@@ -8,10 +9,14 @@ import type { PendingCheckout } from './billing-types';
 import { billingDependencies, type BillingDependencies } from './runtime';
 import { validateCheckoutPlan } from './metering';
 import { stripeObjectId } from './objects';
-import { assertPublishedPlan } from './catalog-publication';
+import { assertPublishedPlan, type PublishedCatalog } from './catalog-publication';
+import { getPublishedCatalogBundle } from './catalog-bundle';
 import { BILLING_CATALOG } from './catalog';
 import { assertCompletePublishedUsageCatalog } from './grant-prices';
 import { hasBlockingBillingReview } from './financial-review';
+import { checkoutProviderForAccount } from '@/lib/billing-runtime/provider-selection';
+import { stripePublishedCheckoutAdapter } from '@/lib/billing/providers/stripe-published-checkout';
+import { externalReference, type ProviderScope } from '@/lib/billing/providers/contract';
 
 export class CheckoutConflictError extends Error {}
 const NONTERMINAL_STATUSES = new Set(['active', 'trialing', 'past_due', 'unpaid', 'incomplete', 'paused']);
@@ -96,17 +101,39 @@ export function checkoutParams(user: User, plan: Plan, customer: string, attempt
     };
 }
 
+/** The published bundle supplies the provider binding for this immutable stored Stripe operation. */
+export async function startStoredStripeCheckout(db: Db, stripe: Stripe, subject: string, customer: string, attempt: PendingCheckout) {
+    const version = attempt.params.metadata?.billingCatalogVersion;
+    const archived = typeof version === 'string' && version && await db.collection<PublishedCatalog>('billing_catalog_versions').findOne({ _id: version });
+    const bundle = archived && archived.bundleId && await getPublishedCatalogBundle(archived.bundleId, db);
+    const selected = bundle && bundle.plans.find(entry => entry.catalogVersion === version && entry.plan.key === attempt.planKey
+        && entry.plan.stripePriceId === attempt.priceId && entry.plan.interval !== 'trial');
+    if (!bundle || !selected || !attempt.params.success_url || !attempt.params.cancel_url) {
+        throw new CheckoutConflictError('The stored checkout needs its original published offer before it can resume.');
+    }
+    const scope: ProviderScope = { provider: 'stripe', merchantAccount: bundle.stripeAccountId, environment: bundle.livemode ? 'live' : 'test' };
+    const price = { amountMinor: Math.round(selected.plan.price * 100), currency: selected.plan.currency.toUpperCase() };
+    const interval = selected.plan.interval === 'yearly' ? 'year' : selected.plan.interval === 'monthly' ? 'month' : undefined;
+    const adapter = stripePublishedCheckoutAdapter(stripe, scope, { subject, price, interval, params: attempt.params });
+    return adapter.startCheckout({ operationId: attempt.attemptId, purpose: selected.plan.interval === 'lifetime' ? 'lifetime' : 'subscription',
+        customer: externalReference(adapter.scope, 'customer', customer), offer: externalReference(adapter.scope, 'offer', attempt.priceId), price,
+        interval, returnUrl: attempt.params.success_url, cancelUrl: attempt.params.cancel_url });
+}
+
 export async function createOrResumeCheckout(subject: string, plan: Plan, urls: { success: string; cancel: string }, dependencies?: BillingDependencies): Promise<string> {
     const { db, stripe } = await billingDependencies(dependencies);
     const published = await assertPublishedPlan(plan, db);
     if (plan.billingCatalogVersion !== published._id) throw new CheckoutConflictError('The published offer changed. Reload pricing before checking out.');
     plan = { ...published.plan, usageTariffs: published.usageTariffs };
-    await assertCompletePublishedUsageCatalog(plan, db, stripe);
     return withBillingLease(db, subject, async (user, owner) => {
         const users = db.collection<User>(Collections.USERS);
+        if (checkoutProviderForAccount(user) !== 'stripe' || user.billingMigrationWalletRetirement || user.billingMigrationActiveCutover) {
+            throw new CheckoutConflictError('Continue managing your payment from Billing & Plans.');
+        }
         if (user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending || user.billingRecovery?.purgingAt) throw new CheckoutConflictError('Account is unavailable while its archive is being removed.');
         if (hasBlockingBillingReview(user.billingReview)) throw new CheckoutConflictError('Billing needs review before another purchase.');
         if (user.lifetimePurchase) throw new CheckoutConflictError('You already own lifetime access. Use billing settings to manage usage payments.');
+        await assertCompletePublishedUsageCatalog(plan, db, stripe);
         const customer = user.stripeCustomerId || await ensureStripeCustomerId(user, dependencies);
         user.stripeCustomerId = customer;
         let attempt = user.pendingCheckout;
@@ -146,13 +173,19 @@ export async function createOrResumeCheckout(subject: string, plan: Plan, urls: 
             const written = await users.updateOne(billingFence(user, owner), { $set: { pendingCheckout: attempt, updatedAt: now } });
             if (!written.matchedCount) throw new BillingBusyError();
         }
-        session ||= await stripe.checkout.sessions.create(attempt.params, { idempotencyKey: `checkout:${attempt.attemptId}` });
-        if (!session.url || session.status !== 'open') throw new CheckoutConflictError('Checkout is no longer open. Please retry shortly.');
+        let sessionId, redirectUrl, expiresAt;
+        if (session) {
+            if (!session.url || session.status !== 'open') throw new CheckoutConflictError('Checkout is no longer open. Please retry shortly.');
+            sessionId = session.id; redirectUrl = session.url; expiresAt = new Date(session.expires_at * 1000);
+        } else {
+            const started = await startStoredStripeCheckout(db, stripe, subject, customer, attempt);
+            sessionId = started.checkout.id; redirectUrl = started.redirectUrl; expiresAt = new Date(started.expiresAt);
+        }
         const written = await users.updateOne({ ...billingFence(user, owner), 'pendingCheckout.attemptId': attempt.attemptId }, {
-            $set: { 'pendingCheckout.phase': 'open', 'pendingCheckout.sessionId': session.id, 'pendingCheckout.url': session.url,
-                'pendingCheckout.expiresAt': new Date(session.expires_at * 1000), updatedAt: new Date() },
+            $set: { 'pendingCheckout.phase': 'open', 'pendingCheckout.sessionId': sessionId, 'pendingCheckout.url': redirectUrl,
+                'pendingCheckout.expiresAt': expiresAt, updatedAt: new Date() },
         });
         if (!written.matchedCount) throw new BillingBusyError();
-        return session.url;
+        return redirectUrl;
     });
 }

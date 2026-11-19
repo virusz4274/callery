@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import type { Db } from 'mongodb';
 import { getMongoDb, Collections } from '@/lib/mongodb';
 import type { User } from '@/lib/db/types';
-import { getTeamSettings } from '@/lib/team-policy';
+import { getTeamSettings } from '@/lib/team-settings';
 import { ApiError, TokenSchema, type Scope } from './contracts';
 import { IntegrationCollections, integrationDb } from './database';
 
@@ -84,8 +84,8 @@ export async function changeApiToken(owner: string, id: string, rotate: boolean)
     await auditToken(db, owner, rotate ? 'rotated' : 'revoked', id);
     return { ...tokenResponse(token), ...(rotate ? { secret: credential.secret } : {}) };
 }
-export async function activeIntegration(owner: string, integrationId: string) {
-    const db = await getMongoDb();
+export async function activeIntegration(owner: string, integrationId: string, database?: Db) {
+    const db = database ?? await getMongoDb();
     if (integrationId.startsWith('oauth:')) {
         const { currentOAuthConnection, oauthAccountActive } = await import('./oauth-state');
         const { integrationResource } = await import('./oauth-resource');
@@ -95,5 +95,5 @@ export async function activeIntegration(owner: string, integrationId: string) {
     }
     const token = await db.collection<ApiToken>(IntegrationCollections.tokens).findOne({ owner, integrationId, revokedAt: { $exists: false } });
     const user = await db.collection<User>(Collections.USERS).findOne({ authSubject: owner });
-    return token && tokenIsActive(token, user) ? user : null;
+    return token && token.scopes.includes('recordings:upload') && tokenIsActive(token, user) ? user : null;
 }

@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { checkTranscriptionAccess, checkUserAccess } from '@/lib/access-control';
 import { billingEnabled, transcriptionPricing } from '@/lib/config';
 import { effectiveTranscriptionProvider, resolveEffectiveTranscriptionPolicy, type EffectiveTranscriptionPolicy } from '@/lib/transcription-multipliers';
-import { assertManagedTranscriptionLimits } from '@/lib/stripe/catalog';
+import { assertManagedTranscriptionLimits } from '@/lib/billing/catalog';
 import type { Recording, SystemSettings, User } from '@/lib/db/types';
 import { ApiError } from '@/lib/integrations/contracts';
 import { integrationDb, IntegrationCollections } from '@/lib/integrations/database';
@@ -15,7 +15,7 @@ import { buildTranscriptionFileSizeError, isTranscriptionFileSizeAllowed } from 
 import { calculateBilledDuration, isKnownAudioDuration } from '@/lib/utils/billing';
 import { resolveTranscriptionProvider } from '@/services/transcription';
 import { TranscriptionFactory } from '@/services/transcription/factory';
-import type { BatchResponse, BatchSelection, TranscriptionBatch, TranscriptionImport, TranscriptionWorkspace, WaitingRecording } from './batch-types';
+import type { BatchRecording, BatchResponse, BatchSelection, TranscriptionBatch, TranscriptionImport, TranscriptionWorkspace, WaitingRecording } from './batch-types';
 import { defaultTranscriptionModel as defaultModel } from './model';
 import type { ProcessingStatus } from './processing-errors';
 
@@ -56,7 +56,7 @@ const UpdateSchema = z.object({
 interface BatchLock { _id: string; token: string; until: Date }
 interface BatchJob {
     _id: string; owner: string; recordingId: string; batchId?: string;
-    state: 'pending' | 'running' | 'submitted' | 'completed' | 'failed' | 'needs_review';
+    state: NonNullable<BatchRecording['jobState']>;
     error?: string;
     processingStatus?: ProcessingStatus;
 }

@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { ObjectId, MongoServerError, type Db } from 'mongodb';
 import { Collections } from '@/lib/mongodb';
-import type { Recording, Contact } from '@/lib/db/types';
+import type { Recording, Contact, User } from '@/lib/db/types';
 import { prepareUploadContext, type PreparedUploadContext } from '@/app/actions/upload/prepare-upload-context';
 import { findContactById, findContactByName, findContactByPhone } from '@/lib/db/contacts';
 import { buildRecordingDisplayName } from '@/lib/recording-label';
 import { generateRecordingKey } from '@/lib/r2';
 import { buildRecordingWriteData } from '@/lib/db/recordings/write';
-import { reportUsage } from '@/lib/stripe/usage';
+import { reportHistoricalUsage } from '@/lib/billing-runtime/historical-usage';
 import { getTeamSettings } from '@/lib/team-policy';
 import { IntegrationCollections, integrationDb } from './database';
 import { ApiError, PART_BYTES, SESSION_MS, fingerprint, type UploadInput } from './contracts';
@@ -18,13 +18,17 @@ import { enqueueTranscription } from './jobs';
 import { parseRecordingFilename } from '@/lib/utils/filename-parser';
 import { checkStorageAccess } from '@/lib/access-control';
 import { billingEnabled } from '@/lib/config';
-import { completeStorageUsage } from '@/lib/stripe/ledger';
+import { ledgerKey } from '@/lib/billing-runtime/account-ledger';
+import { hasAcceptedTrialUpload } from '@/lib/billing-runtime/local-usage-ledger';
 import { directUploadLengthsVerified } from './upload-policy';
+import { clearStorageFundingDemand, findStorageFundingDemand, rememberAutomaticTopupDemand, storageFundingReadiness } from '@/lib/billing-runtime/automatic-topup-demand';
+import { localUsageWindow } from '@/lib/billing/local-usage';
+import { logger } from '@/lib/logger';
 
 export interface UploadSession {
     _id: string; owner: string; integrationId: string; requestKey?: string; fingerprint: string;
     input: UploadInput; prepared: PreparedUploadContext;
-    mode: 'direct' | 'simple' | 'legacy' | 'browser'; state: 'initializing' | 'uploading' | 'finalizing' | 'completed' | 'cancelled' | 'expired';
+    mode: 'direct' | 'simple' | 'legacy' | 'browser'; state: 'initializing' | 'waiting_for_funding' | 'uploading' | 'finalizing' | 'completed' | 'cancelled' | 'expired';
     stagingKey: string; finalKey: string; storageUploadId?: string; recordingId?: string;
     createdAt: Date; expiresAt: Date; leaseUntil: Date; leaseOwner?: string;
     cleanupPending: boolean; errorCode?: string; autoQueued?: boolean;
@@ -32,9 +36,13 @@ export interface UploadSession {
     completedAt?: Date;
     /** Persisted before any upload URL is issued; recovery must preserve this hold. */
     bulkImportId?: string;
+    fundingWait?: { operationId: string; expiresAt: Date };
 }
 export function uploadResponse(session: UploadSession, parts?: unknown[]) {
-    return { id: session._id, state: session.state, fileSize: session.input.fileSize, partSize: PART_BYTES, partCount: Math.ceil(session.input.fileSize / PART_BYTES), expiresAt: session.expiresAt.toISOString(), recordingId: session.recordingId ?? null, ...(parts ? { parts } : {}), ...(session.errorCode ? { errorCode: session.errorCode } : {}) };
+    return { id: session._id, state: session.state, fileSize: session.input.fileSize, partSize: PART_BYTES, partCount: Math.ceil(session.input.fileSize / PART_BYTES), expiresAt: session.expiresAt.toISOString(), recordingId: session.recordingId ?? null,
+        ...(session.state === 'waiting_for_funding' && session.fundingWait ? { funding: {
+            operationId: session.fundingWait.operationId, expiresAt: session.fundingWait.expiresAt.toISOString(),
+        } } : {}), ...(parts ? { parts } : {}), ...(session.errorCode ? { errorCode: session.errorCode } : {}) };
 }
 async function preparedContext(owner: string, input: UploadInput) {
     const prepared = await prepareUploadContext(owner, input.fileName, input.mimeType);
@@ -110,29 +118,95 @@ async function duplicateReceipt(principal: UploadPrincipal, input: UploadInput, 
     try { await db.collection<UploadSession>(IntegrationCollections.uploads).insertOne(session); return session; }
     catch (error) { if (!(error instanceof MongoServerError) || error.code !== 11000) throw error; return createPrincipalUpload(principal, input, key, principal.kind === 'browser' ? 'browser' : 'direct'); }
 }
+async function deferUploadForFunding(db: Db, session: UploadSession, lease: string) {
+    if (session.mode === 'legacy' || session.fundingWait) return;
+    const user = await db.collection<User>(Collections.USERS).findOne({ authSubject: session.owner });
+    const contract = user?.localBilling, now = new Date();
+    const period = contract && localUsageWindow(contract, now);
+    if (!contract || !period) return;
+    const operationId = ledgerKey(`storage-upload-funding:${session._id}`);
+    const saved = await rememberAutomaticTopupDemand(db, session.owner, {
+        kind: 'storage_upload', operationId, contractId: contract.contractId, periodId: period.id, uploadId: session._id,
+        integrationId: session.integrationId, fingerprint: session.fingerprint, bytes: session.input.fileSize,
+    }, now, lease);
+    if (!saved) return;
+    const found = await findStorageFundingDemand(db, session);
+    if (!found || found.demand.operationId !== saved) return;
+    return db.collection<UploadSession>(IntegrationCollections.uploads).findOneAndUpdate({ _id: session._id, owner: session.owner,
+        state: 'initializing', leaseOwner: lease, storageUploadId: { $exists: false } }, {
+        $set: { state: 'waiting_for_funding', fundingWait: { operationId: saved, expiresAt: found.demand.expiresAt }, leaseUntil: new Date(0) },
+        $unset: { leaseOwner: '' },
+    }, { returnDocument: 'after' });
+}
+
 export async function initializeUpload(session: UploadSession, database?: Db) {
     const db = database || await integrationDb();
     const uploads = db.collection<UploadSession>(IntegrationCollections.uploads); const lease = randomUUID();
-    const claimed = await uploads.findOneAndUpdate({ _id: session._id, state: 'initializing', leaseUntil: { $lte: new Date() } }, { $set: { leaseOwner: lease, leaseUntil: new Date(Date.now() + 5 * 60_000) } }, { returnDocument: 'after' });
+    const now = new Date();
+    if (session.state !== 'initializing' && session.state !== 'waiting_for_funding' || session.expiresAt <= now) throw new ApiError(410, 'upload_expired', 'Upload session is no longer active.');
+    if (session.fundingWait && await storageFundingReadiness(db, session, now) !== 'ready') return session;
+    const claimed = await uploads.findOneAndUpdate({ _id: session._id, owner: session.owner, integrationId: session.integrationId,
+        state: session.state, expiresAt: { $gt: now }, leaseUntil: { $lte: now } }, { $set: { state: 'initializing', leaseOwner: lease, leaseUntil: new Date(+now + 5 * 60_000) } }, { returnDocument: 'after' });
     if (!claimed) throw new ApiError(409, 'upload_busy', 'Upload initialization is in progress.', 5);
-    let storageUploadId: string | undefined;
+    let storageUploadId = claimed.storageUploadId;
+    let createdUploadId: string | undefined;
     try {
-        await reserveUpload(session.owner, session._id, session.input.fileSize, db);
-        if (session.mode !== 'legacy') {
-            storageUploadId = await ingestionStorage.create(session.stagingKey, session.prepared.mimeType);
+        if (claimed.fundingWait) await assertUploadAccess(claimed, db, false);
+        await reserveUpload(claimed.owner, claimed._id, claimed.input.fileSize, db);
+        if (claimed.mode !== 'legacy' && !storageUploadId) {
+            createdUploadId = storageUploadId = await ingestionStorage.create(claimed.stagingKey, claimed.prepared.mimeType);
             // Persist the cleanup reference even if access was revoked while
             // the storage provider was creating the multipart upload.
-            await uploads.updateOne({ _id: session._id, leaseOwner: lease }, { $set: { storageUploadId } });
+            const recorded = await uploads.updateOne({ _id: session._id, state: 'initializing', leaseOwner: lease }, { $set: { storageUploadId } });
+            if (!recorded.matchedCount) throw new ApiError(409, 'upload_busy', 'Upload initialization changed. Refresh its status.', 5);
         }
-        const updated = await uploads.findOneAndUpdate({ _id: session._id, state: 'initializing', leaseOwner: lease }, { $set: { state: 'uploading', ...(storageUploadId ? { storageUploadId } : {}), leaseUntil: new Date(0) }, $unset: { leaseOwner: '' } }, { returnDocument: 'after' });
-        if (!updated) { if (storageUploadId) await ingestionStorage.abort(session.stagingKey, storageUploadId); throw new ApiError(410, 'upload_cancelled', 'Upload was cancelled.'); }
+        const updated = await uploads.findOneAndUpdate({ _id: session._id, state: 'initializing', leaseOwner: lease }, { $set: { state: 'uploading', ...(storageUploadId ? { storageUploadId } : {}), leaseUntil: new Date(0) }, $unset: { leaseOwner: '', fundingWait: '', errorCode: '' } }, { returnDocument: 'after' });
+        if (!updated) throw new ApiError(410, 'upload_cancelled', 'Upload was cancelled.');
+        if (claimed.fundingWait) await clearStorageFundingDemand(db, claimed).catch(() => logger.warn('Could not clear the funded upload demand.'));
         return updated;
     } catch (error) {
-        if (storageUploadId) await ingestionStorage.abort(session.stagingKey, storageUploadId).catch(() => {});
-        await uploads.updateOne({ _id: session._id, leaseOwner: lease }, { $set: { state: 'cancelled', cleanupPending: true, leaseUntil: new Date(0) }, $unset: { leaseOwner: '' } });
-        await releaseUpload(session.owner, session._id, db);
+        if (!storageUploadId && error instanceof ApiError && error.code === 'prepaid_credit_required') {
+            const waiting = await deferUploadForFunding(db, claimed, lease).catch(() => { logger.warn('Could not save the upload funding wait.'); });
+            if (waiting) return waiting;
+        }
+        const cancelled = await uploads.updateOne({ _id: session._id, leaseOwner: lease }, { $set: { state: 'cancelled', cleanupPending: true, leaseUntil: new Date(0),
+            ...(error instanceof ApiError ? { errorCode: error.code } : {}) }, $unset: { leaseOwner: '' } });
+        if (cancelled.matchedCount) {
+            if (storageUploadId) await ingestionStorage.abort(session.stagingKey, storageUploadId).catch(() => {});
+            await releaseUpload(session.owner, session._id, db);
+        } else if (createdUploadId && !await uploads.findOne({ _id: session._id, storageUploadId: createdUploadId })) {
+            await ingestionStorage.abort(session.stagingKey, createdUploadId).catch(() => {});
+        }
         throw error;
     }
+}
+
+export async function resumeStorageFundingUploads(db: Db, limit: number, now = new Date()) {
+    const uploads = db.collection<UploadSession>(IntegrationCollections.uploads);
+    let failed = 0;
+    const waiting = uploads.find({ state: { $in: ['waiting_for_funding', 'initializing'] }, 'fundingWait.operationId': { $type: 'string' },
+        leaseUntil: { $lte: now } }).sort({ leaseUntil: 1, createdAt: 1 }).limit(limit);
+    for await (const session of waiting) {
+        const wait = session.fundingWait!;
+        const filter = { _id: session._id, owner: session.owner, integrationId: session.integrationId,
+            state: session.state, leaseUntil: session.leaseUntil, 'fundingWait.operationId': wait.operationId };
+        try {
+            const expired = wait.expiresAt <= now || session.expiresAt <= now;
+            const readiness = expired ? 'unavailable' : await storageFundingReadiness(db, session, now);
+            if (readiness === 'waiting') {
+                await uploads.updateOne(filter, { $set: { leaseUntil: new Date(Math.min(+now + 60_000, +wait.expiresAt)) } });
+            } else if (readiness === 'ready') {
+                await initializeUpload(session, db);
+            } else {
+                const terminal = await uploads.updateOne(filter, { $set: { state: expired ? 'expired' : 'cancelled',
+                    cleanupPending: session.state === 'initializing', errorCode: expired ? 'funding_wait_expired' : 'prepaid_credit_required', leaseUntil: new Date(0) } });
+                if (terminal.matchedCount) await clearStorageFundingDemand(db, session);
+            }
+        } catch (error) {
+            if (!(error instanceof ApiError && error.code === 'upload_busy')) failed++;
+        }
+    }
+    return failed;
 }
 export async function ownedUpload(actor: ApiActor, id: string) {
     const session = await (await integrationDb()).collection<UploadSession>(IntegrationCollections.uploads).findOne({ _id: id, owner: actor.token.owner, integrationId: actor.token.integrationId });
@@ -141,12 +215,20 @@ export async function ownedUpload(actor: ApiActor, id: string) {
 }
 export function ensureUploading(session: UploadSession) {
     if (session.expiresAt <= new Date() || ['expired', 'cancelled'].includes(session.state)) throw new ApiError(410, 'upload_expired', 'Upload session expired or was cancelled.');
+    if (session.state === 'waiting_for_funding') throw new ApiError(402, 'automatic_funding_pending', 'Waiting for confirmed storage credit. Retry this upload when it is ready.', 60);
     if (session.state !== 'uploading') throw new ApiError(409, 'upload_busy', 'Upload is not accepting parts.', 5);
 }
-export async function cancelUpload(session: UploadSession) {
-    const db = await integrationDb();
+export async function cancelUpload(session: UploadSession, database?: Db) {
+    const db = database ?? await integrationDb();
+    if (session.state === 'waiting_for_funding') {
+        const cancelled = await db.collection<UploadSession>(IntegrationCollections.uploads).findOneAndUpdate({ _id: session._id, owner: session.owner,
+            state: 'waiting_for_funding' }, { $set: { state: 'cancelled', cleanupPending: false } }, { returnDocument: 'after' });
+        if (!cancelled) throw new ApiError(409, 'upload_busy', 'Upload staging changed. Refresh its status.', 5);
+        await clearStorageFundingDemand(db, cancelled).catch(() => logger.warn('Could not clear the cancelled upload demand.'));
+        return uploadResponse(cancelled);
+    }
     if (session.state === 'cancelled' || session.state === 'expired') {
-        await cleanupUpload(session, db);
+        if (session.cleanupPending || !session.fundingWait) await cleanupUpload(session, db);
         return uploadResponse(session);
     }
     const result = await db.collection<UploadSession>(IntegrationCollections.uploads).findOneAndUpdate({ _id: session._id, state: { $in: ['initializing', 'uploading'] }, leaseUntil: { $lte: new Date() } }, { $set: { state: 'cancelled', cleanupPending: true } }, { returnDocument: 'after' });
@@ -157,6 +239,7 @@ export async function cancelUpload(session: UploadSession) {
 export async function completeUpload(session: UploadSession, database?: Db) {
     const db = database || await integrationDb(); const uploads = db.collection<UploadSession>(IntegrationCollections.uploads);
     if (session.state === 'completed') return session;
+    if (session.state === 'waiting_for_funding') ensureUploading(session);
     if (session.expiresAt <= new Date() && session.state !== 'finalizing') throw new ApiError(410, 'upload_expired', 'Upload session expired.');
     const lease = randomUUID();
     const claimed = await uploads.findOneAndUpdate({ _id: session._id, state: { $in: ['uploading', 'finalizing'] }, leaseUntil: { $lte: new Date() } }, { $set: { state: 'finalizing', leaseOwner: lease, leaseUntil: new Date(Date.now() + 5 * 60_000) } }, { returnDocument: 'after' });
@@ -199,8 +282,11 @@ export async function completeUpload(session: UploadSession, database?: Db) {
             if (!await uploads.findOne({ _id: session._id, state: 'finalizing', leaseOwner: lease })) throw new ApiError(409, 'upload_busy', 'Completion lease was lost.', 5);
             const user = await accountUpload(session.owner, session._id, recording.fileSize, recording.duration, db);
             if (!user) throw new ApiError(403, 'account_unavailable', 'Account unavailable.');
-            if (billingEnabled() && ['subscription', 'lifetime'].includes(user.billingEntitlement?.source || '')) await completeStorageUsage(session.owner, { id: session._id, storedBytes: user.storageUsed }, db);
-            await reportUsage(session.owner, 'storage', user.storagePeakUsed);
+            if (!user.localBilling && billingEnabled() && ['subscription', 'lifetime'].includes(user.billingEntitlement?.source || '')) {
+                const { completeStorageUsage } = await import('@/lib/stripe/ledger');
+                await completeStorageUsage(session.owner, { id: session._id, storedBytes: user.storageUsed }, db);
+                await reportHistoricalUsage(session.owner, 'storage', user.storagePeakUsed);
+            }
             await reconcileContact(recording, db);
             const team = await getTeamSettings(db);
             if (!session.bulkImportId && !recording.bulkImportId && !user.disabled && !user.softDelete?.isDeleted && (team.enabled ? team.transcriptionMode === 'automatic' : user.transcriptionSettings.autoTranscribe)) await enqueueTranscription(session.owner, recording._id.toString(), {}, `auto:${session._id}`, true, db);
@@ -219,10 +305,17 @@ export async function completeUpload(session: UploadSession, database?: Db) {
 }
 export async function assertUploadAccess(session: UploadSession, db: Db, requireStorage = true) {
     const sessionAuthenticated = session.mode === 'legacy' || session.mode === 'browser';
-    const user = sessionAuthenticated ? await db.collection<import('@/lib/db/types').User>(Collections.USERS).findOne({ authSubject: session.owner }) : await activeIntegration(session.owner, session.integrationId);
+    const user = sessionAuthenticated ? await db.collection<User>(Collections.USERS).findOne({ authSubject: session.owner }) : await activeIntegration(session.owner, session.integrationId, db);
     if (!user || user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending ||
         (sessionAuthenticated && user.accessRevokedAt && session.createdAt <= user.accessRevokedAt)) throw new ApiError(403, 'account_unavailable', 'Upload access was revoked.');
     if (!requireStorage) return;
+    // Storage is billed when retained. Recheck an open hold before promotion
+    // so a session spanning a renewal cannot use the previous window's quote.
+    if (billingEnabled() && hasAcceptedTrialUpload(user, session._id, session.input.fileSize)) return;
+    if (billingEnabled() && user.localBilling && user.billingAccount?.localUsage?.uploads[session._id]) {
+        await reserveUpload(session.owner, session._id, session.input.fileSize, db);
+        return;
+    }
     const otherReservations = Object.entries(user.uploadReservations || {}).reduce((sum, [id, bytes]) => sum + (id === session._id ? 0 : bytes), 0);
     const access = checkStorageAccess({ ...user, storageUsed: user.storageUsed + otherReservations }, session.input.fileSize);
     if (!access.allowed) throw new ApiError(403, 'upload_access_denied', access.reason || 'New uploads are unavailable until billing is healthy.');

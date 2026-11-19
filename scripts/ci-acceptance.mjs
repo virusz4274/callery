@@ -2,11 +2,12 @@
 // installed repository dependencies and the exact host Node/pnpm versions.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { dodoFixture } from './dodo-acceptance-transport.mjs';
 
 export function sourceFileAllowed(file) {
   return !file.split('/').some(part => /^(?:(?:\.env|\.dev\.vars)(?:\..*)?|\.git|node_modules|\.next|release-artifacts|test-results|playwright-report)$/.test(part))
@@ -15,6 +16,25 @@ export function sourceFileAllowed(file) {
 
 export function isolatedEnvironment(parent) {
   return Object.fromEntries(['PATH', 'HOME', 'USER', 'TMPDIR', 'XDG_CACHE_HOME', 'PNPM_HOME', 'CI', 'PLAYWRIGHT_BROWSERS_PATH', 'GITHUB_ACTIONS'].filter(key => parent[key]).map(key => [key, parent[key]]));
+}
+
+export function dodoOnlyAcceptanceEnvironment() {
+  return {
+    NEXT_PUBLIC_APP_URL: dodoFixture.appOrigin,
+    NEXT_PUBLIC_ENABLE_BILLING: 'true',
+    BILLING_NEW_CHECKOUT_PROVIDER: 'dodo',
+    DODO_PAYMENTS_API_KEY: dodoFixture.apiKey,
+    DODO_PAYMENTS_WEBHOOK_KEY: `whsec_${randomBytes(24).toString('base64')}`,
+    DODO_PAYMENTS_BUSINESS_ID: dodoFixture.businessId,
+    DODO_PAYMENTS_BRAND_ID: dodoFixture.brandId,
+    DODO_PAYMENTS_LIVE_ENABLED: 'false',
+    DODO_PAYMENTS_LIVE_COLLECTION_ENABLED: 'false',
+    DODO_PAYMENTS_TEST_MANUAL_TOPUPS_ENABLED: 'true',
+    DODO_PAYMENTS_TEST_WALLET_PRODUCT_ID: dodoFixture.walletProductId,
+    DODO_PAYMENTS_TEST_AUTOMATIC_TOPUPS_ENABLED: 'true',
+    DODO_PAYMENTS_TEST_MANDATE_PRODUCT_ID: dodoFixture.mandateProductId,
+    GOOGLE_GENERATIVE_AI_API_KEY: 'synthetic-acceptance-preflight',
+  };
 }
 
 async function unusedPort(reserved) {
@@ -40,6 +60,8 @@ export async function waitUntil(probe, label, timeout = 120_000) {
 async function main() {
   const billing = process.argv.find(arg => arg.startsWith('--billing='))?.split('=')[1];
   if (!['false', 'true'].includes(billing)) throw new Error('Use --billing=false or --billing=true.');
+  const dodoOnly = process.argv.includes('--dodo-only');
+  if (dodoOnly && billing !== 'true') throw new Error('--dodo-only requires --billing=true.');
   const root = process.cwd();
   const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
   const requiredNode = (await readFile(path.join(root, '.nvmrc'), 'utf8')).trim();
@@ -57,6 +79,7 @@ async function main() {
   const snapshot = path.join(temporary, 'source'); await mkdir(snapshot);
   const fixtureFile = path.join(temporary, 'fixture.env');
   const composeFile = path.join(temporary, 'compose.json');
+  const dodoStateDir = path.join(temporary, 'dodo-provider-state');
   let created = false;
   const command = (binary, args, options = {}) => new Promise((resolve, reject) => {
     const child = spawn(binary, args, { cwd: snapshot, env: safe, stdio: 'inherit', ...options });
@@ -89,8 +112,8 @@ async function main() {
       S3_REGION: 'us-east-1', S3_FORCE_PATH_STYLE: 'true',
       EMAIL_PROVIDER: 'smtp', EMAIL_FROM: 'Callery <noreply@acceptance.invalid>', SMTP_HOST: 'mailpit', SMTP_PORT: '1025', SMTP_SECURE: 'false',
       APP_PORT: String(appPort), MINIO_API_PORT: String(storagePort), MINIO_CONSOLE_PORT: String(await unusedPort(ports)),
-      // Blank keys and internal-only runtime networking prevent live provider use.
-      STRIPE_SECRET_KEY: '', STRIPE_WEBHOOK_SECRET: '', SONIOX_API_KEY: '', ELEVENLABS_API_KEY: '', GOOGLE_GENERATIVE_AI_API_KEY: '',
+      SONIOX_API_KEY: '', ELEVENLABS_API_KEY: '', GOOGLE_GENERATIVE_AI_API_KEY: '',
+      ...(dodoOnly ? dodoOnlyAcceptanceEnvironment() : { STRIPE_SECRET_KEY: '', STRIPE_WEBHOOK_SECRET: '' }),
     };
     const envText = Object.entries(fixture).map(([key, value]) => `${key}=${value}`).join('\n');
     await writeFile(fixtureFile, envText, { mode: 0o600 });
@@ -104,6 +127,23 @@ async function main() {
       ports: [{ target: 8025, published: '0', host_ip: '127.0.0.1' }, { target: 1025, published: '0', host_ip: '127.0.0.1' }],
     };
     config.services.app.depends_on.mailpit = { condition: 'service_started', required: true };
+    if (dodoOnly) {
+      // The driver controls each worker run and simulated hosted payment. Only
+      // the throwaway app gets the preload, with runtime egress still disabled.
+      delete config.services.cron;
+      await mkdir(dodoStateDir);
+      // The outer mkdtemp directory is private. The host runner and the
+      // disposable app container have different user IDs on some hosts.
+      await chmod(dodoStateDir, 0o777);
+      const fixturePath = '/callery-dodo-fixture.mjs';
+      const fixtureState = '/callery-dodo-state';
+      Object.assign(config.services.app.environment, { NODE_OPTIONS: `--import=${fixturePath}`, CALLERY_DODO_FIXTURE_STATE_DIR: fixtureState });
+      config.services.app.volumes ??= [];
+      config.services.app.volumes.push(
+        { type: 'bind', source: path.join(snapshot, 'scripts/dodo-acceptance-transport.mjs'), target: fixturePath, read_only: true },
+        { type: 'bind', source: dodoStateDir, target: fixtureState },
+      );
+    }
     // Runtime containers can use only the fixture network. Image/dependency builds
     // retain ordinary build networking; app code cannot reach paid provider APIs.
     config.networks = { default: { internal: true } };
@@ -124,6 +164,13 @@ async function main() {
       TEST_BASE_URL: base, TEST_MAILPIT_URL: mailpit,
       VOSIFT_TEST_SHARE_SECRET: fixture.SHARE_LINK_SECRET,
     };
+    if (dodoOnly) {
+      await command(process.execPath, ['--import', 'tsx', 'scripts/ci-smoke.mjs', 'dodo-readiness'], {
+        env: { ...hostEnv, CALLERY_DODO_PAID_SMOKE_STATE_DIR: dodoStateDir },
+      });
+      console.log('Managed Dodo-only acceptance passed with admin catalog publication, synthetic checkout, paid billing UI, included storage upload, capped automatic top-ups, early renewal, refunds, period-end cancellation, and restart after expiry.');
+      return;
+    }
     if (process.argv.includes('--checks')) {
       const checksEnv = { ...hostEnv, NEXT_PUBLIC_ENABLE_BILLING: 'false' };
       await command('pnpm', ['check'], { env: checksEnv });

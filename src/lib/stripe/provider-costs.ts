@@ -5,6 +5,9 @@ import { settleOperatorCost } from './legacy-operator-costs';
 import { env } from '@/lib/env';
 import { getUsageFunding, earnedUsageFundingBalance, ledgerKey, money, mutateBillingAccount, retainedFundingCapacity, retainedLotCapacity, type BillingAccount, type CostReservation, type UsageSettlement } from './ledger';
 import { hasBlockingFinancialReview } from './financial-review';
+import { hasLegacyProviderCostWork } from '@/lib/billing-runtime/historical-usage';
+
+export { hasLegacyProviderCostWork } from '@/lib/billing-runtime/historical-usage';
 
 export interface ProviderCostEvidence {
     id: string; subject: string; receiptId: string; provider: string; model: string; costPolicyVersion: string;
@@ -36,7 +39,7 @@ export function applyProviderCostEvidence(account: BillingAccount, evidence: Pro
     for (const [key, previous] of Object.entries(reservation.costAllocations || {})) {
         const lot = account.fundingLots[key]; if (!lot) throw new ProviderCostReviewError('Provider cost funding provenance is missing.');
         const next = Math.min(desiredBaseCost, previous);
-        lot.costMicros += next - previous; reservation.costAllocations![key] = next; desiredBaseCost -= next;
+        lot.costMicros = (lot.costMicros ?? 0) + next - previous; reservation.costAllocations![key] = next; desiredBaseCost -= next;
     }
     for (const [key, lot] of Object.entries(account.fundingLots)) {
         if (!desiredBaseCost) break;
@@ -86,11 +89,13 @@ export async function recordProviderCostEvidence(evidence: ProviderCostEvidence,
             const parent = await db.collection<UsageSettlement & { _id: string }>('billing_usage_receipts').findOne({ _id: key });
             if (parent) account.receipts[key] = parent;
         }
-        if (evidence.costMicros > account.reservations[key].maximumCostMicros) await db.collection('billing_provider_circuits').updateOne({ provider: evidence.provider, model: evidence.model, costPolicyVersion: evidence.costPolicyVersion }, {
+        const reservation = account.reservations[key];
+        if (reservation.accountingMode === 'retail_only') throw new ProviderCostReviewError('Retail-only usage cannot accept historical provider-expense evidence.');
+        if (evidence.costMicros > reservation.maximumCostMicros) await db.collection('billing_provider_circuits').updateOne({ provider: evidence.provider, model: evidence.model, costPolicyVersion: evidence.costPolicyVersion }, {
             $set: { state: 'open', reason: 'verified_cost_exceeded_accepted_cap', evidenceId: evidence.id, updatedAt: new Date() },
         }, { upsert: true });
         applyProviderCostEvidence(account, evidence);
-        return evidence.costMicros > account.reservations[key].maximumCostMicros;
+        return evidence.costMicros > reservation.maximumCostMicros;
     }, db);
     if (breached) await db.collection('billing_provider_circuits').updateOne({ provider: evidence.provider, model: evidence.model, costPolicyVersion: evidence.costPolicyVersion }, {
         $set: { state: 'open', reason: 'verified_cost_exceeded_accepted_cap', evidenceId: evidence.id, updatedAt: new Date() },
@@ -132,20 +137,6 @@ export async function reconcilePendingProviderCosts(database?: Db, limit = 50) {
         }
     }
     return applied;
-}
-/** New execution-policy jobs never enter the historical expense engine. Keep
- * actual unresolved journals, including malformed old evidence, recoverable. */
-export async function hasLegacyProviderCostWork(db: Db, provider?: string): Promise<boolean> {
-    const evidence = db.collection<EvidenceRow>('billing_provider_cost_evidence');
-    if (await evidence.findOne({ ...(provider ? { provider } : {}), appliedAt: { $exists: false } })) return true;
-    const attempts = db.collection<{ _id: string; receipt: { id: string } }>('billing_provider_attempts').find({
-        ...(provider ? { provider } : {}), 'receipt.costPolicyVersion': { $type: 'string' },
-        'receipt.executionPolicy': { $exists: false }, 'receipt.accountingMode': { $ne: 'retail_only' },
-    });
-    for await (const attempt of attempts) {
-        if (!await evidence.findOne({ receiptId: attempt.receipt.id, appliedAt: { $exists: true } })) return true;
-    }
-    return false;
 }
 /** Read-only provider reconciliation. A fixed window and cursor are durable; errors never advance it. */
 export async function reconcileSonioxCosts(database?: Db, fetcher: typeof fetch = fetch, maxPages = 2) {
@@ -203,7 +194,7 @@ export async function hasUnsettledProviderCosts(subject: string, database?: Db):
     const account = await db.collection<{ authSubject: string; billingAccount?: BillingAccount }>('users').findOne({ authSubject: subject })
         || await db.collection<{ authSubject: string; billingAccount?: BillingAccount }>('billing_deleted_accounts').findOne({ authSubject: subject });
     const providerKind = (kind: string) => kind === 'transcription' || kind.startsWith('ai:') || kind === 'search:embedding';
-    if (Object.values(account?.billingAccount?.reservations || {}).some(row => providerKind(row.kind) && row.state !== 'released' && row.maximumCostMicros > 0
+    if (Object.values(account?.billingAccount?.reservations || {}).some(row => row.accountingMode !== 'retail_only' && providerKind(row.kind) && row.state !== 'released' && row.maximumCostMicros > 0
         && (row.state === 'reserved' || !['verified', 'provider_verified'].includes(row.costBasis || '')
             && !(row.state === 'settled' && row.outcome === 'completed' && row.costBasis === 'committed_cap')))) return true;
     if (await db.collection('billing_provider_cost_evidence').findOne({ subject, appliedAt: { $exists: false } })) return true;

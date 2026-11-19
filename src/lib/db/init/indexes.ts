@@ -1,7 +1,7 @@
 import type { Db, Document, IndexDescription } from 'mongodb';
 import { logger } from '@/lib/logger';
 import { initializeIntegrationIndexes, INTEGRATION_INDEX_GROUPS } from '@/lib/integrations/database';
-import { initializeBillingIndexes, BILLING_INDEX_GROUPS } from '@/lib/stripe/database';
+import { initializeBillingIndexes, BILLING_INDEX_GROUPS } from '@/lib/billing-runtime/account-indexes';
 import { initializationIndexName, type InitializationIndexGroup } from '@/lib/db/index-definitions';
 import { SHARING_INDEX_GROUPS } from '@/lib/recording-share-indexes';
 import { SEARCH_INDEX_GROUPS } from '@/lib/search/passages';

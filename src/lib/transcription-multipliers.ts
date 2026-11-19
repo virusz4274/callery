@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BILLING_CATALOG, managedProvider } from '@/lib/stripe/catalog';
+import { MANAGED_TRANSCRIPTION_PROVIDERS, managedProvider } from '@/lib/billing/catalog';
 
 const multiplier = z.number().finite().positive('Enter a number greater than zero.');
 
@@ -37,7 +37,7 @@ export function resolveEffectiveTranscriptionPolicy(
 ): EffectiveTranscriptionPolicy {
     if (managed) return {
         mode: 'managed',
-        multipliers: Object.fromEntries(Object.entries(BILLING_CATALOG.providers).map(([id, provider]) => [id, provider.multiplier])),
+        multipliers: Object.fromEntries(Object.entries(MANAGED_TRANSCRIPTION_PROVIDERS).map(([id, provider]) => [id, provider.multiplier])),
     };
     return { mode: 'self-hosted', multipliers: resolveTranscriptionMultipliers(defaults, overrides) };
 }
@@ -49,7 +49,7 @@ export function effectiveTranscriptionProvider(
     model?: string,
 ): { multiplier: number; model?: string } {
     if (policy.mode === 'managed') {
-        if (!Object.hasOwn(BILLING_CATALOG.providers, provider)) throw new Error('This transcription provider is not available in the managed catalog.');
+        if (!Object.hasOwn(MANAGED_TRANSCRIPTION_PROVIDERS, provider)) throw new Error('This transcription provider is not available in the managed catalog.');
         const entry = managedProvider(provider, model);
         return { multiplier: entry.multiplier, model: entry.model };
     }

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type Stripe from 'stripe';
 import { Collections } from '@/lib/mongodb';
 import type { Plan, User } from '@/lib/db/types';
+import { planChangeTransport } from '@/lib/billing/providers/stripe-plan-change';
 import { billingDependencies, type BillingDependencies } from './runtime';
 import { billingFence, BillingBusyError, withBillingLease } from './billing-lock';
 import { hasVerifiedMetering, sourcePlanUsableWhileAwaitingPayment, type BillingOperationSummary } from './billing-types';
@@ -96,6 +97,7 @@ export async function assertCustomerDebtFree(stripe: Stripe, customer: string): 
 }
 function validateAccount(user: User) {
     if (user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending) throw new BillingChangeError('Account unavailable.', 403);
+    if (user.billingMigrationWalletRetirement || user.billingMigrationActiveCutover || user.billingMigration) throw new BillingChangeError('Change plans after the billing migration completes.');
     if (hasBlockingBillingReview(user.billingReview)) throw new BillingChangeError('Billing needs administrator review before changing plans.');
     if (user.lifetimePurchase) throw new BillingChangeError('Lifetime ownership is already permanent. Manage usage credit instead.');
     if (!user.stripeCustomerId || !user.stripeSubscriptionId) throw new BillingChangeError('Choose a plan through Checkout first.');
@@ -367,7 +369,7 @@ export async function cancelUnpaidUpgradeForSourceUsage(subject: string, conflic
         await saveOperation(operation, runtime, user, owner);
         if (invoice.status !== 'void') {
             await assertOperationLease(operation, runtime, user, owner);
-            await stripe.invoices.voidInvoice(invoice.id, {}, { idempotencyKey: `source-usage-upgrade-cancel:${operation._id}` });
+            await planChangeTransport(runtime).voidHostedInvoice(operation, invoice.id, 'source_usage');
             invoice = await stripe.invoices.retrieve(invoice.id);
         }
         await assertHostedInvoiceCancellationSafe(operation, invoice, stripe, 'after_void', operation.sourceUsageCancellation.paymentIntentIds);
@@ -529,6 +531,7 @@ async function restorePaidChangeSchedule(operation: BillingChangeOperation, runt
 
 async function advanceHostedPlanChange(operation: BillingChangeOperation, runtime: BillingDependencies, user: User, owner: string): Promise<void> {
     const { db, stripe } = runtime;
+    const transport = planChangeTransport(runtime);
     const localGrantChanged = Boolean(operation.sourceLocalFingerprint && operation.sourceLocalFingerprint !== localSourceFingerprint(user));
     const accountClosed = user.disabled || user.softDelete?.isDeleted || !await db.collection<User>(Collections.USERS).findOne({ _id: user._id });
     if (accountClosed || localGrantChanged) {
@@ -551,13 +554,15 @@ async function advanceHostedPlanChange(operation: BillingChangeOperation, runtim
                     : 'The account entitlement changed during payment. The paid change needs financial review and does not replace the newer grant.';
                 await saveOperation(operation, runtime, user, owner); return;
             }
-            if (!await voidUnpaidHostedPlanInvoice(operation, stripe, () => assertOperationLease(operation, runtime, user, owner))) throw new BillingChangeError('The closed account payment invoice needs financial review.');
+            if (!await voidUnpaidHostedPlanInvoice(operation, stripe, () => assertOperationLease(operation, runtime, user, owner), transport)) {
+                throw new BillingChangeError('The closed account payment invoice needs financial review.');
+            }
         }
         operation.state = 'canceled'; operation.sourcePlanUsable = false;
         operation.error = accountClosed ? 'The unpaid change was canceled because the account was closed.' : 'The unpaid change was canceled because the account entitlement changed.';
         await saveOperation(operation, runtime, user, owner); await finishCanceledOperation(operation, runtime, user, owner); return;
     }
-    let subscription = await stripe.subscriptions.retrieve(operation.subscriptionId);
+    let subscription: Stripe.Subscription = await stripe.subscriptions.retrieve(operation.subscriptionId);
     if (!operation.invoiceStartedAt) {
         const active = await resolveCatalogPlan(operation.target.key, db);
         if (active.catalogVersion !== operation.target.billingCatalogVersion || operation.expiresAt < new Date()
@@ -583,10 +588,12 @@ async function advanceHostedPlanChange(operation: BillingChangeOperation, runtim
         operation.state = 'applying'; await saveOperation(operation, runtime, user, owner);
     }
     let invoice: Stripe.Invoice;
-    try { invoice = await createHostedPlanInvoice(operation, stripe, () => saveOperation(operation, runtime, user, owner), () => assertOperationLease(operation, runtime, user, owner)); }
+    try { invoice = await createHostedPlanInvoice(operation, stripe, () => saveOperation(operation, runtime, user, owner),
+        () => assertOperationLease(operation, runtime, user, owner), transport); }
     catch (error) {
         if (!(error instanceof HostedPlanInvoiceMismatchError)) throw error;
-        if (subscriptionFingerprint(subscription) === operation.sourceFingerprint && await voidUnpaidHostedPlanInvoice(operation, stripe, () => assertOperationLease(operation, runtime, user, owner))) {
+        if (subscriptionFingerprint(subscription) === operation.sourceFingerprint
+            && await voidUnpaidHostedPlanInvoice(operation, stripe, () => assertOperationLease(operation, runtime, user, owner), transport)) {
             operation.state = 'canceled'; operation.sourcePlanUsable = false;
             operation.error = 'Stripe could not reproduce the confirmed invoice. No payment was requested; request a fresh preview.';
             await saveOperation(operation, runtime, user, owner); await finishCanceledOperation(operation, runtime, user, owner); return;
@@ -602,7 +609,7 @@ async function advanceHostedPlanChange(operation: BillingChangeOperation, runtim
         if (operation.paymentExpiresAt! <= new Date() || subscriptionFingerprint(subscription) !== operation.sourceFingerprint) {
             // This is an isolated base-only invoice: voiding it cannot discard metered usage.
             await assertOperationLease(operation, runtime, user, owner);
-            await stripe.invoices.voidInvoice(invoice.id, {}, { idempotencyKey: `hosted-plan-expire:${operation._id}` });
+            await transport.voidHostedInvoice(operation, invoice.id, 'expiry');
             operation.state = 'canceled'; operation.sourcePlanUsable = false; operation.error = 'The unpaid change expired or subscription details changed. Review billing and request a fresh preview.';
             await saveOperation(operation, runtime, user, owner); await finishCanceledOperation(operation, runtime, user, owner); return;
         }
@@ -650,15 +657,13 @@ async function advanceHostedPlanChange(operation: BillingChangeOperation, runtim
     const baseMatches = operation.kind === 'lifetime_conversion' ? base.length === 0 : base.length === 1 && base[0].price.id === operation.target.stripePriceId;
     if (!baseMatches || subscription.metadata.billingOperationId !== operation._id) {
         await assertOperationLease(operation, runtime, user, owner);
-        subscription = await stripe.subscriptions.update(operation.subscriptionId, { items: baseItems, proration_behavior: 'none',
-            billing_cycle_anchor: { type: 'unchanged' }, metadata: operation.params.metadata }, { idempotencyKey: `hosted-plan-base:${operation._id}` });
+        subscription = await transport.applyPaidHostedBase(operation, baseItems);
     }
     const targetIds = { storage: operation.target.stripeStoragePriceId!, transcription: operation.target.stripeTranscriptionPriceId! };
     if (!verifiedSubscriptionMeters(subscription, targetIds)) {
         // Flexible billing retains old reported usage as pending invoice items for the next invoice.
         await assertOperationLease(operation, runtime, user, owner);
-        subscription = await stripe.subscriptions.update(operation.subscriptionId, { items: meterItems, proration_behavior: 'create_prorations',
-            billing_cycle_anchor: { type: 'unchanged' } }, { idempotencyKey: `hosted-plan-meters:${operation._id}` });
+        subscription = await transport.applyPaidHostedMeters(operation, meterItems);
     }
     await activatePaidPlanChange(operation, invoice, subscription, runtime, user, owner);
 }
@@ -666,6 +671,7 @@ async function advanceHostedPlanChange(operation: BillingChangeOperation, runtim
 /** Every provider mutation has immutable persisted params and an operation-specific idempotency key. */
 export async function advancePlanChange(operationId: string, dependencies?: BillingDependencies): Promise<BillingChangeOperation> {
     const runtime = await billingDependencies(dependencies), { db, stripe } = runtime;
+    const transport = planChangeTransport(runtime);
     const operation = await db.collection<BillingChangeOperation>(BILLING_OPERATIONS).findOne({ _id: operationId });
     if (!operation) throw new BillingChangeError('Billing operation not found.', 404);
     if (operation.state === 'applied') return operation;
@@ -700,7 +706,7 @@ export async function advancePlanChange(operationId: string, dependencies?: Bill
         if (operation.paymentRejectedAt) {
             await recoverRejectedPayment(operation, runtime, user, owner); return;
         }
-        let subscription = await stripe.subscriptions.retrieve(operation.subscriptionId);
+        let subscription: Stripe.Subscription = await stripe.subscriptions.retrieve(operation.subscriptionId);
         if (!operation.remoteStartedAt) {
             const active = await resolveCatalogPlan(operation.target.key, db);
             if (active.catalogVersion !== operation.target.billingCatalogVersion) {
@@ -756,7 +762,7 @@ export async function advancePlanChange(operationId: string, dependencies?: Bill
             }
             try {
                 await assertOperationLease(operation, runtime, user, owner);
-                subscription = await stripe.subscriptions.update(operation.subscriptionId, operation.params, { idempotencyKey: `plan-change:${operationId}` });
+                subscription = await transport.applyAcceptedSubscription(operation);
             } catch (error) {
                 if (operation.params.payment_behavior !== 'error_if_incomplete' || (error as { statusCode?: number }).statusCode !== 402) throw error;
                 operation.paymentRejectedAt = new Date();
@@ -767,16 +773,15 @@ export async function advancePlanChange(operationId: string, dependencies?: Bill
         let invoiceId = await recoverOperationInvoice(stripe, subscription, operation);
         if (!invoiceId) {
             await assertOperationLease(operation, runtime, user, owner);
-            const invoice = await stripe.invoices.create({ customer: operation.customerId, subscription: subscription.id,
-                pending_invoice_items_behavior: 'include', auto_advance: false, metadata: { billingOperationId: operationId } }, { idempotencyKey: `plan-change-invoice:${operationId}` });
+            const invoice = await transport.createProrationInvoice(operation);
             invoiceId = invoice.id;
         }
         operation.invoiceId = invoiceId;
         await saveOperation(operation, runtime, user, owner);
-        let invoice = await stripe.invoices.retrieve(invoiceId);
+        let invoice: Stripe.Invoice = await stripe.invoices.retrieve(invoiceId);
         if (invoice.status === 'draft') {
             await assertOperationLease(operation, runtime, user, owner);
-            invoice = await stripe.invoices.finalizeInvoice(invoice.id, { auto_advance: true }, { idempotencyKey: `plan-change-finalize:${operationId}` });
+            invoice = await transport.finalizeInvoice(operation, invoice.id, 'automatic');
         }
         operation.paymentUrl = invoice.hosted_invoice_url || undefined;
         if (invoice.status !== 'paid') {
@@ -820,7 +825,7 @@ export async function cancelPlanChange(subject: string, id: string, dependencies
             }
             if (invoice.status === 'open') {
                 await assertOperationLease(operation, runtime, user, owner);
-                await runtime.stripe.invoices.voidInvoice(invoice.id, {}, { idempotencyKey: `hosted-plan-cancel:${id}` });
+                await planChangeTransport(runtime).voidHostedInvoice(operation, invoice.id, 'customer');
             }
             else if (invoice.status !== 'void') throw new BillingChangeError('The payment invoice must be verified before cancellation.');
             operation.sourcePlanUsable = false;

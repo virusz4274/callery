@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Db } from 'mongodb';
 import type { User } from '@/lib/db/types';
-import { resolveFundingSource } from '@/lib/stripe/funding-source';
+import { resolveFundingSource } from '@/lib/billing/funding-source';
 
 export const INTERNAL_STORAGE_EXPENSES = 'billing_internal_storage_expenses';
 export interface InternalStorageExpense {

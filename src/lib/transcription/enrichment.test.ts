@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import type { RecordingPassage } from '@/lib/search/passages';
 import type { Recording, User } from '@/lib/db/types';
 import type { AiStepContext, IAIService } from '@/services/ai/types';
-import type { ExecutionPolicySnapshot } from '@/lib/stripe/execution-policy';
+import type { ExecutionPolicySnapshot } from '@/lib/transcription/execution-policy';
 import { ProcessingError } from './processing-errors';
 import { defaultTranscriptEnvelope, processingModels } from './ai-work-plan';
 import { AI_PROMPT_V1 } from '@/services/ai/prompts';
@@ -24,7 +24,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
             '@/lib/search/passages': `export async function claimPassageAttempt(){} export function passageId(o,r,g,n){return g+':'+n;} export async function preparePassageRows(o,r,g,rev,profile,parts){for(const p of parts){const id=g+':'+p.ordinal;if(!s().passages.has(id))s().passages.set(id,{...p,_id:id,owner:o,recordingId:r,generation:g,transcriptRevision:rev,profileId:profile.id});}} export async function savedPassageResponse(id,o,req,c){const p=s().passages.get(id);return p?.response?.reservationId===c.reservationId?structuredClone(p):null;} export async function savePassageResponse(id,o,req,c,vector,usage){const p=s().passages.get(id);if(!p)throw new Error('Deleted');Object.assign(p,{vector,response:{reservationId:c.reservationId,usage}});} export async function publishPassageGeneration(){}` ,
             '@/lib/stripe/legacy-processing-budget': `export async function retireLegacyProcessingBudget(owner,id){(s().legacyRetirements??=[]).push(id);return true;}`,
             './execution': `export async function updateEnrichmentCheckpoint(owner,id,previous,patch){const f=s();if(!f.recording||f.recording.aiWorkRevision!==previous.aiWorkRevision||JSON.stringify(f.recording.fullTranscript)!==JSON.stringify(previous.fullTranscript))throw new Error('A newer processing checkpoint owns this recording');if(f.saveFailure&&patch.aiWorkCheckpoints&&Object.values(patch.aiWorkCheckpoints).some(c=>c.state===f.saveFailure)){f.saveFailure=undefined;throw new Error('Checkpoint unavailable');}const revision=(previous.aiWorkRevision||0)+1;Object.assign(f.recording,structuredClone(patch),{aiWorkRevision:revision});f.writes++;return revision;}`,
-            '@/lib/stripe/execution-policy': `export async function getExecutionPolicy(owner,id){return structuredClone(s().budgets.get(id));}
+            './execution-policy': `export async function getExecutionPolicy(owner,id){return structuredClone(s().budgets.get(id));}
                 export async function prepareExecutionPolicy(owner,input){const old=s().budgets.get(input.id);if(old)return structuredClone(old);s().budgets.set(input.id,input);return structuredClone(input);}
                 export async function acceptExecutionCall(owner,parent,id,hash){if(s().budgetDenial)throw new Error('Processing paused');s().children.set(id,{receipt:{id,parentReceiptId:parent}});}
                 export async function recordExecutionOutcome(owner,parent,id,outcome){if(s().settlementFailures-->0)throw new Error('Checkpoint unavailable');let child=s().children.get(id);if(!child){child={receipt:{id,parentReceiptId:parent}};s().children.set(id,child);}child.outcome=outcome;}
@@ -36,7 +36,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
     return next(specifier, context);
 } });
 const { finishTranscriptionEnrichment } = await import('./enrichment');
-hook.deregister();
+test.after(() => hook.deregister());
 
 const prior = { billing: process.env.NEXT_PUBLIC_ENABLE_BILLING, cost: process.env.MANAGED_COST_POLICY_JSON };
 test.after(() => { for (const [name, value] of [['NEXT_PUBLIC_ENABLE_BILLING', prior.billing], ['MANAGED_COST_POLICY_JSON', prior.cost]]) { if (value === undefined) delete process.env[name!]; else process.env[name!] = value; } });

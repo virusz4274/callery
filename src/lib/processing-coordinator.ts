@@ -19,6 +19,7 @@ export interface ProcessingIdentity { jobId: string; attemptId: string; slotId?:
 export interface ProcessingSlot extends ProcessingIdentity {
     slotId: number; owner: string; recordingId: string; token: string; until: Date;
     state: 'reserved' | 'running' | 'quarantined'; paidStarted?: boolean; asyncProvider?: string;
+    localAudioPhase?: 'reserving' | 'submitting';
 }
 export interface ProviderWait extends ProcessingIdentity {
     owner: string; recordingId: string; provider: string; state: 'reserved' | 'submitted' | 'unknown'; until: Date;
@@ -78,6 +79,15 @@ export async function renewProcessingSlot(db: Db, execution: ProcessingIdentity,
         return { next: { ...current, slots: current.slots.map(item => same(item, execution) ? { ...item, state: 'running', paidStarted: item.paidStarted || paidStarted, until: new Date(Date.now() + PROCESSING_LEASE_MS) } : item) }, result: true };
     }));
 }
+/** Fence the retail hold before admission and the provider request before dispatch. */
+export async function advanceLocalAudioPhase(db: Db, execution: ProcessingIdentity, phase: NonNullable<ProcessingSlot['localAudioPhase']>): Promise<boolean> {
+    return Boolean(await mutateProcessingCoordinator(db, current => {
+        const slot = current.slots.find(item => same(item, execution));
+        const previous = phase === 'reserving' ? undefined : 'reserving';
+        if (!slot || slot.state !== 'running' || slot.until <= new Date() || slot.localAudioPhase !== previous) return;
+        return { next: { ...current, slots: current.slots.map(item => same(item, execution) ? { ...item, localAudioPhase: phase } : item) }, result: true };
+    }));
+}
 export async function releaseProcessingSlot(db: Db, execution: ProcessingIdentity, releaseWait = false): Promise<void> {
     await mutateProcessingCoordinator(db, current => ({ next: { ...current, slots: current.slots.filter(item => !same(item, execution)),
         waits: releaseWait ? current.waits.filter(item => !same(item, execution)) : current.waits }, result: true }));
@@ -100,12 +110,21 @@ export async function adoptProviderWait(db: Db, wait: ProviderWait): Promise<voi
 export async function quarantineProcessingSlot(db: Db, execution: ProcessingIdentity): Promise<void> {
     await mutateProcessingCoordinator(db, current => ({ next: { ...current, slots: current.slots.map(item => same(item, execution) ? { ...item, state: 'quarantined' } : item) }, result: true }));
 }
+/** Fence an unsubmitted attempt even if the worker reported failure before its lease expired. */
+export async function quarantineUnsubmittedLocalAudio(db: Db, execution: ProcessingIdentity): Promise<ProcessingSlot | undefined> {
+    return mutateProcessingCoordinator(db, current => {
+        const slot = current.slots.find(item => same(item, execution));
+        if (slot?.localAudioPhase !== 'reserving') return;
+        const claimed: ProcessingSlot = { ...slot, state: 'quarantined' };
+        return { next: { ...current, slots: current.slots.map(item => same(item, execution) ? claimed : item) }, result: claimed };
+    });
+}
 /** Fence activation/heartbeats before recovery reasons about an expired lease. */
 export async function claimExpiredProcessingSlot(db: Db, observed: ProcessingSlot): Promise<ProcessingSlot | undefined> {
     return mutateProcessingCoordinator(db, current => {
         const slot = current.slots.find(item => same(item, observed) && item.slotId === observed.slotId);
         if (!slot || slot.state === 'quarantined' || slot.until > new Date() || slot.until.getTime() !== observed.until.getTime()
-            || Boolean(slot.paidStarted) !== Boolean(observed.paidStarted)) return;
+            || Boolean(slot.paidStarted) !== Boolean(observed.paidStarted) || slot.localAudioPhase !== observed.localAudioPhase) return;
         const claimed: ProcessingSlot = { ...slot, state: 'quarantined' };
         return { next: { ...current, slots: current.slots.map(item => same(item, slot) ? claimed : item) }, result: claimed };
     });

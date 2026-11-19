@@ -94,8 +94,7 @@ export function WorkspaceStatusRail({
         }
 
         if (publicEnv.NEXT_PUBLIC_ENABLE_BILLING && userProfile) {
-            const status = userProfile.stripeSubscriptionStatus;
-            const isPastDue = status === 'past_due' || status === 'unpaid';
+            const isPastDue = userProfile.billingStatus?.paymentPastDue ?? false;
             const trialEndsAt = userProfile.trialEndsAt ? new Date(userProfile.trialEndsAt) : null;
             const isTrialExpired = isFreeTrialPlanKey(userProfile.planKey) &&
                 trialEndsAt &&

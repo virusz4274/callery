@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import { ObjectId, type Db } from 'mongodb';
 import type { Recording } from '@/lib/db/types';
 import type { IAIService, AiStepContext } from '@/services/ai/types';
-import type { ExecutionPolicySnapshot } from '@/lib/stripe/execution-policy';
+import type { ExecutionPolicySnapshot } from '@/lib/transcription/execution-policy';
 import { MemoryBillingDatabase, clone, userFixture } from '@/lib/stripe/test-support';
 import { ProcessingError } from '@/lib/transcription/processing-errors';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
@@ -40,8 +40,8 @@ const hook = registerHooks({ resolve(specifier, context, next) {
         const code = specifier === '@/lib/config' ? 'export function billingEnabled(){return s().managed;}'
             : specifier === './profile' ? `export {validateEmbedding} from ${JSON.stringify(new URL('./profile.ts', import.meta.url).href)};export function embeddingProfile(){return structuredClone(s().profile);}`
             : specifier === '@/lib/processing-availability' ? "export async function assertProcessingAvailable(){if(s().paused)throw new Error('Processing paused');}"
-            : specifier === '@/lib/stripe/ledger' ? "export async function ensurePaidBaseForNewWork(){}"
-            : specifier === '@/lib/stripe/execution-policy' ? `export async function prepareExecutionPolicy(o,p){const old=s().policies.get(p.id);if(old&&JSON.stringify(old)!==JSON.stringify(p))throw new Error('Changed policy');s().policies.set(p.id,structuredClone(p));return p;}
+            : specifier === '@/lib/billing-runtime/service-coverage' ? "export async function ensurePaidServiceForNewWork(){}"
+            : specifier === '@/lib/transcription/execution-policy' ? `export async function prepareExecutionPolicy(o,p){const old=s().policies.get(p.id);if(old&&JSON.stringify(old)!==JSON.stringify(p))throw new Error('Changed policy');s().policies.set(p.id,structuredClone(p));return p;}
                 export async function acceptExecutionCall(o,p,id,hash){if(s().paused)throw new Error('Processing paused');const old=s().calls.get(id);if(old&&old!==hash)throw new Error('Changed call');s().calls.set(id,hash);}
                 export async function recordExecutionOutcome(o,p,id,state){if(s().settlementFailures-->0)throw new Error('Completion journal unavailable');s().settlements.set(id,state);}
                 export async function closeExecutionPolicy(o,p){if([...s().calls.keys()].some(id=>!s().settlements.has(id)))throw new Error('Unsettled call');}` : undefined;

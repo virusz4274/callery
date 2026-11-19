@@ -3,10 +3,8 @@ import { ObjectId, type Db } from 'mongodb';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { Recording, User } from '@/lib/db/types';
 import { billingEnabled } from '@/lib/config';
-import { ensurePaidBaseForNewWork, releasePrepaidReservation, settlePrepaidReservation } from '@/lib/stripe/ledger';
-import { releaseOperatorCost, settleOperatorCost } from '@/lib/stripe/legacy-operator-costs';
-import { resolveFundingSource } from '@/lib/stripe/funding-source';
-import { sourcePlanUsableWhileAwaitingPayment } from '@/lib/stripe/billing-types';
+import { resolveFundingSource, sourcePlanUsableWhileAwaitingPayment } from '@/lib/billing/funding-source';
+import { ensurePaidServiceForNewWork } from '@/lib/billing-runtime/service-coverage';
 import { EXPORT_CACHE_MS } from './constants';
 
 export interface ExportSourceSnapshot { revision: string; bytes: number; estimatedArchiveBytes: number; count: number }
@@ -95,7 +93,7 @@ export async function reserveExportBudget(subject: string, snapshot: ExportSourc
         throw new Error('Billing recovery is being synchronized. Retry the recovery archive shortly; individual recording downloads remain available.');
     }
     if (source !== 'internal' && account.billingRecovery) return reserveRecoveryExport(subject, snapshot, db);
-    await ensurePaidBaseForNewWork(account, db);
+    await ensurePaidServiceForNewWork(account, db);
     return { version: 2, id: `export:${subject}:${randomUUID()}`, source };
 }
 
@@ -142,11 +140,13 @@ export async function finishExportBudget(subject: string, budget: ExportBudget, 
     }
     if (budget.maximumCostMicros === undefined) throw new Error('Legacy export expense evidence is unavailable.');
     if (budget.source === 'customer') {
+        const { releasePrepaidReservation, settlePrepaidReservation } = await import('@/lib/stripe/ledger');
         if (spent) await settlePrepaidReservation(subject, budget.id, { actualCostMicros: budget.maximumCostMicros, chargedMicros: 0, outcome: 'completed', costBasis: 'committed_cap' }, db);
         else await releasePrepaidReservation(subject, budget.id, db);
         return;
     }
     if (budget.source === 'trial' || budget.source === 'grant' || budget.source === 'internal') {
+        const { releaseOperatorCost, settleOperatorCost } = await import('@/lib/stripe/legacy-operator-costs');
         if (spent) await settleOperatorCost(subject, budget.id, { actualCostMicros: budget.maximumCostMicros, outcome: 'completed', costBasis: budget.unpriced ? 'unpriced' : budget.estimateStale ? 'stale_estimate' : 'committed_cap',
             evidence: { provider: 'storage', model: 'archive', source: budget.unpriced ? 'unknown_cost' : 'committed_cap', measured: false } }, db);
         else await releaseOperatorCost(subject, budget.id, db);

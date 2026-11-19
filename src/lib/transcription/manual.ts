@@ -4,7 +4,7 @@ import { claimRecordingForTranscription, getRecordingById } from '@/lib/db/recor
 import { getTranscriptionAudioUrl } from '@/services/transcription/audio-url';
 import { completeTranscriptionResult, continueSavedTranscription } from './completion';
 import { Collections, getMongoDb } from '@/lib/mongodb';
-import { ObjectId } from 'mongodb';
+import { ObjectId, type Db } from 'mongodb';
 import { defaultTranscriptionModel } from './model';
 import { updateTranscriptionAttempt } from './execution';
 import { classifyExternalServiceError } from '@/lib/external-service-incident-classification';
@@ -17,9 +17,8 @@ import { calculateBilledDuration, isKnownAudioDuration } from '@/lib/utils/billi
 import { billingEnabled } from '@/lib/config';
 import { findUserByAuthSubject } from '@/lib/db/users';
 import { logger } from '@/lib/logger';
-import { captureTranscriptionBilling } from '@/lib/stripe/usage';
-import { createTranscriptionReceipt, rememberProviderReference, rememberProviderUsage, releaseTranscriptionReservation } from '@/lib/stripe/transcription-receipt';
-import { managedProvider, assertManagedTranscriptionLimits } from '@/lib/stripe/catalog';
+import { captureTranscriptionBilling, createTranscriptionReceipt, rememberProviderReference, rememberProviderUsage, releaseTranscriptionReservation } from '@/lib/billing-runtime/transcription-receipt';
+import { managedProvider, assertManagedTranscriptionLimits } from '@/lib/billing/catalog';
 import { notifyProcessingOutcome } from './notifications';
 import { buildTranscriptionFileSizeError, isTranscriptionFileSizeAllowed } from '@/lib/transcription-limits';
 import { RecordingIdSchema } from '@/lib/schemas';
@@ -29,6 +28,7 @@ import { toFailureDetails } from '@/services/transcription/failure-events';
 import { ProcessingError, processingFailure } from './processing-errors';
 import { assertProcessingAvailable } from '@/lib/processing-availability';
 import { getTeamSettings } from '@/lib/team-policy';
+import { advanceLocalAudioPhase } from '@/lib/processing-coordinator';
 
 
 const ManualTranscriptionOptionsSchema = z.object({
@@ -40,7 +40,7 @@ const ManualTranscriptionOptionsSchema = z.object({
 
 export type ManualTranscriptionOptions = z.infer<typeof ManualTranscriptionOptionsSchema>;
 
-export interface TranscriptionExecution { jobId: string; attemptId: string; slotId?: number }
+export interface TranscriptionExecution { jobId: string; attemptId: string; slotId?: number; fundingResumption?: boolean }
 export interface TranscriptionRequestResult {
     success?: boolean; error?: string; jobId?: string; recordingId?: string; state?: 'queued';
     processingStatus?: import('./processing-errors').ProcessingStatus; providerOutcomeUncertain?: boolean; requiresReview?: boolean;
@@ -55,6 +55,7 @@ async function runManualTranscriptionJob({
     model,
     multiplier,
     execution,
+    localBillingDb,
 }: {
     recordingId: string;
     authSubject: string;
@@ -64,6 +65,7 @@ async function runManualTranscriptionJob({
     model?: string;
     multiplier: number;
     execution: TranscriptionExecution;
+    localBillingDb?: Db;
 }) {
     const saved = await getRecordingById(recordingId, authSubject);
     if (saved?.transcriptionEnrichmentPending && saved.fullTranscript) {
@@ -77,6 +79,11 @@ async function runManualTranscriptionJob({
     catch (error) { throw new ProcessingError(error instanceof Error ? error.message : 'The recording audio URL is unavailable.',
         { stage: 'transcription', state: 'blocked', code: 'recording_audio_unavailable', retryAction: 'retry_transcription', providerOutcome: 'not_started' }); }
     const transcriptionService = TranscriptionFactory.getService(providerId);
+    if (localBillingDb && (!saved?.transcriptionReceipt?.localUsage || saved.transcriptionAttemptId !== execution.attemptId
+        || !await advanceLocalAudioPhase(localBillingDb, execution, 'submitting'))) {
+        throw new ProcessingError('Transcription execution is no longer authorized.',
+            { stage: 'transcription', state: 'blocked', code: 'processing_interrupted', retryAction: 'retry_transcription', providerOutcome: 'not_started' });
+    }
 
     if (providerId === 'elevenlabs' && duration > 300 && transcriptionService instanceof ElevenLabsService) {
         const asyncResult = await transcriptionService.transcribeAsync(fileUrl, {
@@ -241,11 +248,18 @@ export async function executeTranscription(uid: string, recordingId: string, opt
         if (!await isTranscriptionExecutionAuthorized(uid, recording, execution)) throw new Error('Transcription execution is no longer authorized');
         const db = await getMongoDb();
         // Remove old callback correlation before a new submission; saved enrichment keeps its provider result.
-        if (!recording.transcriptionEnrichmentPending) await db.collection(Collections.RECORDINGS).updateOne(
-            { _id: new ObjectId(validatedRecordingId), authSubject: uid }, { $unset: { externalTranscriptionId: '', transcriptionResultAttemptId: '', transcriptionBillingContext: '' } },
-        );
+        if (!recording.transcriptionEnrichmentPending) {
+            const cleared = await db.collection(Collections.RECORDINGS).updateOne({ _id: new ObjectId(validatedRecordingId), authSubject: uid,
+                ...(execution.slotId !== undefined ? { 'processingLease.kind': 'processing', 'processingLease.jobId': execution.jobId,
+                    'processingLease.attemptId': execution.attemptId, 'processingLease.until': { $gt: new Date() } } : {}),
+            }, { $unset: { externalTranscriptionId: '', transcriptionResultAttemptId: '', transcriptionBillingContext: '' } });
+            if (!cleared.matchedCount) throw new Error('Transcription execution is no longer authorized.');
+        }
+        if (billingEnabled() && user.localBilling && !recording.transcriptionEnrichmentPending
+            && !await advanceLocalAudioPhase(db, execution, 'reserving')) throw new Error('Transcription execution is no longer authorized.');
         const receipt = billingEnabled() && !recording.transcriptionEnrichmentPending
-            ? await createTranscriptionReceipt(user, validatedRecordingId, execution.attemptId, providerId, model, recording.duration, recording.fileSize) : undefined;
+            ? await createTranscriptionReceipt(user, validatedRecordingId, execution.attemptId, providerId, model, recording.duration, recording.fileSize,
+                db, execution.slotId === undefined ? undefined : execution) : undefined;
         const claimed = await claimRecordingForTranscription(validatedRecordingId, uid, {
             transcriptionProvider: providerId,
             transcriptionModel: model,
@@ -257,7 +271,7 @@ export async function executeTranscription(uid: string, recordingId: string, opt
                 state: 'running', providerOutcome: 'not_started' },
             ...(!recording.transcriptionEnrichmentPending ? { transcriptionBillingContext: captureTranscriptionBilling(user) ?? null } : {}),
             ...(receipt ? { transcriptionReceipt: receipt } : {}),
-        });
+        }, execution.slotId === undefined ? undefined : execution);
         if (!claimed) {
             if (receipt) await releaseTranscriptionReservation(uid, receipt);
             return { error: 'This recording is already being transcribed' };
@@ -275,6 +289,7 @@ export async function executeTranscription(uid: string, recordingId: string, opt
                     model,
                     multiplier,
                     execution,
+                    localBillingDb: receipt?.localUsage ? db : undefined,
                 });
                 logger.info(`[Action/Transcribe] Job completed for ${validatedRecordingId}`);
             } catch (error) {

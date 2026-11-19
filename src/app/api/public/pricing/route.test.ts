@@ -6,7 +6,7 @@ import type { MarketingPricing } from '@/lib/marketing-pricing';
 const fixture: MarketingPricing = { trial: null, plans: [{
     key: 'standard', name: 'Standard', description: 'An example public plan.', price: 12, currency: 'USD', interval: 'monthly',
     storageBytes: 1024, weightedMinutes: 60, usage: null,
-    checkout: { stripePriceId: 'price_private_identifier', catalogVersion: 'private-catalog-version' },
+    checkout: { catalogVersion: 'private-catalog-version' },
 }] };
 
 test('pricing export contains only safe display fields and the configured app origin', async () => {
@@ -15,7 +15,6 @@ test('pricing export contains only safe display fields and the configured app or
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'no-store');
     const text = await response.text();
-    assert.equal(text.includes('price_private_identifier'), false);
     assert.equal(text.includes('private-catalog-version'), false);
     const body = JSON.parse(text);
     assert.equal(body.pricing.plans[0].available, true);

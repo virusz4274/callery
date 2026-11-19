@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { z } from 'zod';
 import { useToast } from '@/components/toast-provider';
 import { useUserProfile } from '@/hooks/use-user-profile';
@@ -14,6 +14,9 @@ import { buildCurrentPath, buildLoginRedirectHref } from '@/lib/auth-redirect';
 import { useAuthActions, useUser } from '@/lib/auth/client';
 import { publicEnv } from '@/lib/public-env';
 import { useSettingsForm } from '@/hooks/settings/use-settings-form';
+import { authFetch } from '@/lib/api-client';
+import type { BillingAccountStatus } from '@/lib/billing/public-types';
+import type { ProviderPurchaseStatus } from '@/lib/billing/purchases';
 
 export type { SettingsTab } from '@/hooks/settings/use-settings-page-utils';
 
@@ -55,6 +58,18 @@ export function useSettingsPage() {
     } = usePreferenceSettings(user, userProfile);
 
     const [isSavingPassword, setSavingPassword] = useState(false);
+    const [purchaseRead, setPurchaseRead] = useState<{ owner: string; purchase: ProviderPurchaseStatus }>();
+    const providerPurchase = purchaseRead?.owner === user?.id ? purchaseRead?.purchase : undefined;
+    const [billingRefresh, setBillingRefresh] = useState(0);
+    const [billingRead, setBillingRead] = useState<{ owner: string; status?: BillingAccountStatus; error?: string }>();
+    const currentBilling = billingRead?.owner === user?.id ? billingRead : undefined;
+    const callbackOperation = searchParams.get('paymentOperation');
+    const validCallback = callbackOperation && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(callbackOperation) ? callbackOperation : undefined;
+    const pendingOperation = currentBilling?.status?.purchase?.operationId;
+    const replacementOperation = currentBilling?.status?.replacementSubscription?.purchase?.operationId;
+    const paymentOperation = replacementOperation
+        ?? (currentBilling?.status?.migration && pendingOperation ? pendingOperation : validCallback ?? pendingOperation);
+    const refetchBillingProfile = useEffectEvent(() => refetchUserProfile());
     const handledBillingStateRef = useRef<string | null>(null);
     const { form: passwordForm } = useSettingsForm<z.infer<typeof passwordFormSchema>>(user?.id, {
         currentPassword: '', newPassword: '', confirmPassword: '',
@@ -86,6 +101,46 @@ export function useSettingsPage() {
     }, [isUserLoading, router, searchParams, user]);
 
     useEffect(() => {
+        if (!showBilling || activeTab !== 'billing' || !user?.id) return;
+        const owner = user.id;
+        const controller = new AbortController();
+        void (async () => {
+            try {
+                const response = await authFetch('/api/billing/status', { signal: controller.signal });
+                if (!response.ok) throw new Error('Billing status could not be loaded.');
+                const status = await response.json() as BillingAccountStatus;
+                if (!controller.signal.aborted) setBillingRead({ owner, status });
+            } catch {
+                if (!controller.signal.aborted) setBillingRead({ owner, error: 'Billing status could not be loaded.' });
+            }
+        })();
+        return () => controller.abort();
+    }, [showBilling, activeTab, user?.id, billingRefresh, providerPurchase?.status]);
+
+    useEffect(() => {
+        if (!showBilling || activeTab !== 'billing' || !user?.id || !paymentOperation) return;
+        const owner = user.id;
+        const controller = new AbortController();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let attempts = 0;
+        const check = async () => {
+            attempts++;
+            try {
+                const response = await authFetch(`/api/billing/purchases/${encodeURIComponent(paymentOperation)}`, { signal: controller.signal });
+                if (!response.ok) throw new Error('Payment status unavailable.');
+                const purchase = await response.json() as ProviderPurchaseStatus;
+                if (controller.signal.aborted) return;
+                setPurchaseRead({ owner, purchase });
+                if (purchase.status === 'paid') void refetchBillingProfile();
+                if (['paid', 'failed', 'canceled'].includes(purchase.status)) return;
+            } catch { /* The last confirmed status remains visible while waiting. */ }
+            if (!controller.signal.aborted && attempts < 30) timer = setTimeout(() => { void check(); }, 2000);
+        };
+        void check();
+        return () => { controller.abort(); clearTimeout(timer); };
+    }, [showBilling, activeTab, user?.id, paymentOperation, billingRefresh]);
+
+    useEffect(() => {
         const success = searchParams.get('success');
         const canceled = searchParams.get('canceled');
 
@@ -110,8 +165,9 @@ export function useSettingsPage() {
 
         if (success) {
             toast({
-                title: 'Payment Successful',
-                status: 'success',
+                title: 'Returned from checkout',
+                description: 'Billing updates after payment is verified.',
+                status: 'default',
             });
         }
 
@@ -161,6 +217,14 @@ export function useSettingsPage() {
     return {
         user,
         userProfile,
+        billingAccountStatus: currentBilling?.status,
+        billingStatusError: currentBilling?.error,
+        refreshBillingStatus: () => {
+            setBillingRefresh(version => version + 1);
+            void refetchUserProfile();
+        },
+        providerPurchase: paymentOperation && providerPurchase?.operationId === paymentOperation ? providerPurchase : null,
+        checkingProviderPurchase: Boolean(paymentOperation && providerPurchase?.operationId !== paymentOperation),
         isLoading: isUserLoading || isProfileLoading,
         profileForm,
         passwordForm,

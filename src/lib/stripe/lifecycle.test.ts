@@ -9,7 +9,7 @@ import { creditBaseFunds, getBillingAccount, ledgerKey, creditPrepaidFunds, sett
 import { BillingSyncPendingError } from './billing-errors';
 import { refundableBaseMicros, reservePlanCredit, settlePlanCredit } from './plan-credit-economics';
 import { NORMAL_PRORATION_POLICY_VERSION } from './subscription-schedule';
-import { createPlanChangePreview, applyPlanChange, advancePlanChange, cancelPlanChange } from './plan-change';
+import { createPlanChangePreview, applyPlanChange, advancePlanChange, cancelPlanChange, type BillingChangeOperation } from './plan-change';
 import { ensureRecurringUsageBilling } from './bootstrap';
 import { createUsageTopup, confirmUsageTopup, suspendPrepaidForCharge, updateAutomaticTopup } from './prepaid-topup';
 import { syncPaidInvoiceFunding } from './invoice-funding';
@@ -20,6 +20,7 @@ import { syncSubscription } from './sync';
 import { createOrResumeCheckout } from './checkout';
 import { assertPrepaidGrantsCoverTarget } from './grant-prices';
 import { hasBillingIssue } from '@/lib/access-control-common';
+import { stripeLegacyPlanChangeTransport } from '@/lib/billing/providers/stripe-plan-change';
 
 process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
 process.env.MANAGED_COST_POLICY_JSON = JSON.stringify({ version: 'lifecycle-unit', reviewedAt: '2020-01-01', expiresAt: '2099-01-01',
@@ -218,7 +219,7 @@ test('normal upgrade and prepaid grant fulfillment require no provider-cost conf
     const grant = await deps.stripe.billing.creditGrants.retrieve(String(attempt.creditGrantId));
     assert.deepEqual(grant.applicability_config.scope, { price_type: 'metered' });
     assert.equal(database.user().billingAccount?.prepaidFundedMicros, 10_000_000);
-    assert.equal(Object.values(database.user().billingAccount?.reservations || {}).some(row => row.maximumCostMicros > 0), false);
+    assert.equal(Object.values(database.user().billingAccount?.reservations || {}).some(row => (row.maximumCostMicros ?? 0) > 0), false);
 });
 
 test('broad usage-credit payment is refused before checkout for a customer with an unrelated subscription', async () => {
@@ -345,9 +346,26 @@ test('hosted upgrade verification keeps the paid source plan usable and cancella
 
 test('hosted invoice creation recovers response loss without a second invoice or subscription mutation', async () => {
     const { database, deps, state } = fixture(); state.decline = true; state.loseInvoiceResponse = true;
+    const underlying = stripeLegacyPlanChangeTransport(deps.stripe);
+    const writes: string[] = [];
+    const runtime = { ...deps, planChangeTransport: { ...underlying,
+        async createHostedInvoice(...args: Parameters<typeof underlying.createHostedInvoice>) {
+            writes.push('create');
+            const [{ _id }] = args;
+            const saved = await deps.db.collection<BillingChangeOperation>('billing_operations').findOne({ _id });
+            assert.equal(saved?.state, 'applying');
+            assert.ok(saved?.invoiceStartedAt);
+            return underlying.createHostedInvoice(...args);
+        },
+        async finalizeInvoice(...args: Parameters<typeof underlying.finalizeInvoice>) {
+            writes.push('finalize');
+            return underlying.finalizeInvoice(...args);
+        },
+    } };
     const quote = await createPlanChangePreview('owner', 'pro', deps);
-    await assert.rejects(applyPlanChange('owner', quote.id, false, deps), /Invoice response lost/);
-    assert.equal((await advancePlanChange(quote.id, deps)).state, 'awaiting_payment');
+    await assert.rejects(applyPlanChange('owner', quote.id, false, runtime), /Invoice response lost/);
+    assert.equal((await advancePlanChange(quote.id, runtime)).state, 'awaiting_payment');
+    assert.deepEqual(writes, ['create', 'finalize']);
     assert.equal(state.invoiceCreates, 1); assert.equal(state.updates, 0); assert.equal(hasBillingIssue(database.user()), null);
 });
 

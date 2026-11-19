@@ -6,8 +6,7 @@ import { logger } from '@/lib/logger';
 import { env } from '@/lib/env';
 import { getMongoDb, Collections } from '@/lib/mongodb';
 import { Recording } from '@/lib/db/types';
-import { drainLedgerOutbox } from '@/lib/stripe/usage';
-import { settleRemovedRecording, settleFailedTranscription } from '@/lib/stripe/transcription-receipt';
+import { settleRemovedRecording, settleFailedTranscription } from '@/lib/billing-runtime/transcription-receipt';
 import { updateDeferredTranscriptionResult, updateLegacyTranscriptionResult, updateTranscriptionAttempt } from '@/lib/transcription/execution';
 import { acceptTranscriptionResult, completeTranscriptionResult } from '@/lib/transcription/completion';
 import { ProcessingError, processingFailure } from '@/lib/transcription/processing-errors';
@@ -202,7 +201,6 @@ export async function POST(request: Request) {
         if (!recording) {
             if (['success', 'failed'].includes(payload.status || '') && await settleRemovedRecording(authSubject, recordingId, 'elevenlabs', [payload.transcription_id, payload.request_id].filter((id): id is string => Boolean(id)), attemptId, payload.status === 'success', db)) {
                 await settleRemovedProcessing(db, authSubject, recordingId, attemptId || undefined);
-                await drainLedgerOutbox(authSubject, db);
                 return NextResponse.json({ success: true, status: 'financial_receipt_retained' });
             }
             logger.error(`[ElevenLabs Webhook] Recording not found: ${recordingId}`);

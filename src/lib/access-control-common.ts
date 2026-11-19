@@ -2,14 +2,15 @@ import { publicEnv } from './public-env';
 import type { User } from './db/types';
 import type { AccessResult } from './access-control-types';
 import { isFreeTrialPlanKey } from './plans';
-import { hasVerifiedMetering, sourcePlanUsableWhileAwaitingPayment } from './stripe/billing-types';
-import { effectiveBillingEntitlementSource } from './stripe/entitlement-source';
-import { hasBlockingBillingReview, hasBlockingFinancialReview } from './stripe/financial-review';
+import { hasVerifiedMetering } from './billing/legacy-metering-status';
+import { effectiveBillingEntitlementSource, sourcePlanUsableWhileAwaitingPayment } from './billing/funding-source';
+import { hasBlockingBillingReview, hasBlockingFinancialReview } from './billing/financial-review';
+import { localServiceCovers } from './billing/local-account';
 
 export function isBillingEnabled(): boolean { return publicEnv.NEXT_PUBLIC_ENABLE_BILLING; }
 
 export function isTrialExpired(user: User, now = new Date()): boolean {
-    if (!isBillingEnabled()) {
+    if (!isBillingEnabled() || user.localBilling) {
         return false;
     }
 
@@ -28,12 +29,27 @@ export function checkUserAccess(user: User): AccessResult {
     return { allowed: true };
 }
 
+function stagedCutoverNeedsPaidCoverage(user: User, now: Date) {
+    const staged = user.billingMigrationActiveCutover, paid = user.billingPaidBasePeriod;
+    if (!staged || now < staged.paidThrough || effectiveBillingEntitlementSource(user) !== 'subscription') return false;
+    return !paid || paid.invoiceId === staged.paidInvoiceId || paid.start > now || paid.end <= now
+        || paid.customerId !== user.stripeCustomerId || paid.subscriptionId !== user.stripeSubscriptionId
+        || paid.customerGeneration !== (user.stripeCustomerGeneration ?? 0) || paid.basePriceId !== user.stripePriceId;
+}
+
 /** Only new paid operations use this policy. Reading/exporting data does not. */
 export function hasBillingIssue(user: User, now = new Date()): AccessResult | null {
-    void now;
     const blocked = (reason: string): AccessResult => ({ allowed: false, reason });
     if (hasBlockingBillingReview(user.billingReview) || hasBlockingFinancialReview(user.billingAccount)) return blocked('Your billing account needs review. Existing recordings remain available; contact support before starting new usage.');
     if (user.billingRecovery?.purgingAt) return blocked('Archive deletion is already in progress. Contact your administrator before starting new work.');
+    if (user.localBilling) {
+        if (user.billingRecovery) return blocked('Restore funded billing before starting new usage. Your archive remains available during recovery.');
+        return localServiceCovers(user.localBilling, now) ? null
+            : blocked('Paid service must be confirmed before starting new uploads or transcription. Existing recordings remain available.');
+    }
+    if (user.billingMigration?.state === 'authorized' || user.billingMigrationWalletRetirement || stagedCutoverNeedsPaidCoverage(user, now)) {
+        return blocked('Confirm your new billing subscription before starting more usage. Existing recordings remain available.');
+    }
     const source = effectiveBillingEntitlementSource(user);
     if (source === 'admin') return null;
     if (source === 'trial' || (!source && isFreeTrialPlanKey(user.planKey))) return null;
@@ -55,6 +71,8 @@ export function hasBillingIssue(user: User, now = new Date()): AccessResult | nu
 }
 
 export function canUseMeteredOverage(user: User): boolean {
+    if (user.localBilling) return user.billingSettings.allowOverage && !hasBillingIssue(user);
+    if (user.billingMigration?.state === 'authorized' || user.billingMigrationWalletRetirement || stagedCutoverNeedsPaidCoverage(user, new Date())) return false;
     const source = effectiveBillingEntitlementSource(user);
     return user.billingSettings.allowOverage && (source === 'subscription' || source === 'lifetime') &&
         user.stripeSubscriptionStatus === 'active' && !hasBlockingBillingReview(user.billingReview) && !hasBlockingFinancialReview(user.billingAccount)

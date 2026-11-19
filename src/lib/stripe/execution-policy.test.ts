@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MemoryBillingDatabase, userFixture } from './test-support';
-import { getBillingAccount } from './ledger';
-import { acceptExecutionCall, closeExecutionPolicy, getExecutionPolicy, prepareExecutionPolicy, recordExecutionOutcome, type ExecutionPolicySnapshot } from './execution-policy';
+import { getBillingAccount, ledgerKey } from './ledger';
+import { acceptExecutionCall, closeExecutionPolicy, getExecutionPolicy, prepareExecutionPolicy, recordExecutionOutcome, type ExecutionPolicySnapshot } from '@/lib/transcription/execution-policy';
 import { defaultTranscriptEnvelope } from '@/lib/transcription/ai-work-plan';
 import { ProcessingPausedError } from '@/lib/processing-availability';
 
@@ -37,6 +37,21 @@ test('unknown submitted call is retained and cannot automatically start or close
     await recordExecutionOutcome('owner', policy.id, 'summary-1', 'completed', db);
     await closeExecutionPolicy('owner', policy.id, db);
     await closeExecutionPolicy('owner', policy.id, db);
+});
+test('the neutral execution service reconciles an accepted checkpoint at its original persisted keys', async () => {
+    const { db, policy, memory } = await fixture();
+    const calls = memory.collection('processing_execution_policies');
+    const policyId = ledgerKey(`owner:${policy.id}`);
+    const callId = 'accepted-before-extraction';
+    const persistedCallKey = ledgerKey(callId);
+    assert.equal(calls.values[0]._id, policyId);
+    await calls.updateOne({ _id: policyId }, { $set: {
+        [`calls.${persistedCallKey}`]: { id: callId, requestHash: 'original', state: 'unknown' },
+    } });
+    await assert.rejects(acceptExecutionCall('owner', policy.id, callId, 'original', db), /outcome review/);
+    await recordExecutionOutcome('owner', policy.id, callId, 'completed', db);
+    await closeExecutionPolicy('owner', policy.id, db);
+    assert.equal(calls.values[0].state, 'closed');
 });
 test('manual pause blocks unstarted work but a durably saved response can complete', async () => {
     const { db, policy, memory } = await fixture();

@@ -21,6 +21,7 @@ import { verifyUsageInvoice } from '@/lib/stripe/invoice-verification';
 import { markCatalogDiscoveryDirty } from '@/lib/stripe/catalog-discovery';
 import { syncCreditNoteReview } from '@/lib/stripe/credit-notes';
 import { sourcePlanUsableWhileAwaitingPayment } from '@/lib/stripe/billing-types';
+import { retainRetiredStripeDelivery } from '@/lib/stripe/retired-source-events';
 
 export const runtime = 'nodejs';
 
@@ -157,6 +158,10 @@ export async function POST(req: NextRequest) {
     }
 
     try {
+        if (await retainRetiredStripeDelivery(db, getStripe(), event)) {
+            if (!await finishWebhookEvent(db, event.id, owner)) return new NextResponse('Processing lease changed; retry delivery', { status: 503 });
+            return new NextResponse('Received', { status: 200 });
+        }
         switch (event.type) {
             case 'price.created':
             case 'price.updated':

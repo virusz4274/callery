@@ -1,4 +1,5 @@
 import type Stripe from 'stripe';
+import { stripeLegacyPlanChangeTransport, type StripePlanChangeTransport } from '@/lib/billing/providers/stripe-plan-change';
 import type { BillingChangeOperation } from './plan-change';
 import { completeInvoiceLines } from './invoice-funding';
 import { getInvoiceSubscriptionId, invoiceLinePriceId, stripeObjectId } from './objects';
@@ -217,7 +218,8 @@ export async function assertHostedInvoiceCancellationSafe(operation: BillingChan
 }
 
 /** Only this operation's isolated, unpaid base lines may be discarded. Meter invoices never enter here. */
-export async function voidUnpaidHostedPlanInvoice(operation: BillingChangeOperation, stripe: Stripe, beforeMutation: () => Promise<unknown>): Promise<boolean> {
+export async function voidUnpaidHostedPlanInvoice(operation: BillingChangeOperation, stripe: Stripe, beforeMutation: () => Promise<unknown>,
+    transport: StripePlanChangeTransport = stripeLegacyPlanChangeTransport(stripe)): Promise<boolean> {
     if (!operation.invoiceId || !operation.hostedInvoice) return false;
     const invoice = await stripe.invoices.retrieve(operation.invoiceId);
     if (invoice.status === 'paid' || stripeObjectId(invoice.customer) !== operation.customerId
@@ -227,19 +229,14 @@ export async function voidUnpaidHostedPlanInvoice(operation: BillingChangeOperat
     if (lines.some(line => line.metadata?.billingOperationId !== operation._id || !operation.hostedInvoice!.lines.some(frozen =>
         frozen.key === line.metadata.hostedLineKey && (line.metadata.originalPriceId || undefined) === frozen.originalPriceId))) return false;
     await beforeMutation();
-    if (invoice.status === 'draft') await stripe.invoices.del(invoice.id, {}, { idempotencyKey: `hosted-plan-discard:${operation._id}` });
-    else if (invoice.status === 'open') await stripe.invoices.voidInvoice(invoice.id, {}, { idempotencyKey: `hosted-plan-discard:${operation._id}` });
+    if (invoice.status === 'draft') await transport.deleteHostedDraft(operation, invoice.id);
+    else if (invoice.status === 'open') await transport.voidHostedInvoice(operation, invoice.id, 'discard');
     else if (invoice.status !== 'void') return false;
     return true;
 }
 
-export function hostedInvoiceCreateParams(operation: BillingChangeOperation): Stripe.InvoiceCreateParams {
-    return { customer: operation.customerId, currency: operation.hostedInvoice!.currency, collection_method: 'send_invoice', days_until_due: 1,
-        auto_advance: false, discounts: '', automatic_tax: { enabled: false }, pending_invoice_items_behavior: 'exclude',
-        description: `Immediate change to ${operation.target.name}; your current plan continues until payment is confirmed.`,
-        metadata: { billingOperationId: operation._id, purpose: 'plan_change_payment', sourceSubscriptionId: operation.subscriptionId } };
-}
-export async function createHostedPlanInvoice(operation: BillingChangeOperation, stripe: Stripe, save: () => Promise<void>, beforeMutation: () => Promise<unknown>): Promise<Stripe.Invoice> {
+export async function createHostedPlanInvoice(operation: BillingChangeOperation, stripe: Stripe, save: () => Promise<void>, beforeMutation: () => Promise<unknown>,
+    transport: StripePlanChangeTransport = stripeLegacyPlanChangeTransport(stripe)): Promise<Stripe.Invoice> {
     if (!operation.invoiceId) {
         let recovered: Stripe.Invoice | undefined;
         for await (const candidate of stripe.invoices.list({ customer: operation.customerId,
@@ -250,24 +247,23 @@ export async function createHostedPlanInvoice(operation: BillingChangeOperation,
         }
         if (!recovered && Date.now() - operation.invoiceStartedAt!.getTime() > 23 * 60 * 60_000) throw new Error('The previous invoice creation result requires financial review.');
         await beforeMutation();
-        const invoice = recovered || await stripe.invoices.create(hostedInvoiceCreateParams(operation), { idempotencyKey: `hosted-plan-invoice:${operation._id}` });
+        const invoice = recovered || await transport.createHostedInvoice(operation, operation.hostedInvoice!.currency, operation.target.name);
         operation.invoiceId = invoice.id; await save();
     }
-    let invoice = await stripe.invoices.retrieve(operation.invoiceId);
+    let invoice: Stripe.Invoice = await stripe.invoices.retrieve(operation.invoiceId);
     if (invoice.status === 'draft') {
         const existing = await completeInvoiceLines(stripe, invoice);
         for (const line of operation.hostedInvoice!.lines) {
             if (existing.some(row => row.metadata?.hostedLineKey === line.key)) continue;
             await beforeMutation();
-            await stripe.invoiceItems.create({ customer: operation.customerId, invoice: invoice.id, amount: invoiceItemAmount(line),
+            await transport.addHostedInvoiceLine(operation, invoice.id, line.key, { amount: invoiceItemAmount(line),
                 currency: operation.hostedInvoice!.currency, description: line.description, period: line.period, tax_behavior: line.taxBehavior,
-                tax_rates: line.taxes.map(tax => tax.rateId), discountable: false, discounts: '', metadata: metadata(operation._id, line) },
-            { idempotencyKey: `hosted-plan-line:${operation._id}:${line.key}` });
+                tax_rates: line.taxes.map(tax => tax.rateId), discountable: false, discounts: '', metadata: metadata(operation._id, line) });
         }
         invoice = await stripe.invoices.retrieve(invoice.id);
         await assertHostedPlanInvoice(operation, invoice, stripe);
         await beforeMutation();
-        invoice = await stripe.invoices.finalizeInvoice(invoice.id, { auto_advance: false }, { idempotencyKey: `hosted-plan-finalize:${operation._id}` });
+        invoice = await transport.finalizeInvoice(operation, invoice.id, 'hosted');
     }
     await assertHostedPlanInvoice(operation, invoice, stripe);
     return invoice;

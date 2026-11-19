@@ -87,7 +87,8 @@ export async function scheduleCatalogUsageRollouts(previousBundleId: string | un
     for await (const candidate of runtime.db.collection<RolloutUser>(Collections.USERS).find({ 'billingEntitlement.source': { $in: ['subscription', 'lifetime'] }, stripeCustomerId: { $exists: true }, stripeSubscriptionId: { $exists: true }, disabled: { $ne: true }, 'softDelete.isDeleted': { $ne: true } })) {
         try { await withBillingLease(runtime.db, candidate.authSubject, async value => {
         const user = value as RolloutUser;
-        if (user.disabled || user.softDelete?.isDeleted || !user.stripeCustomerId || !user.stripeSubscriptionId || !['subscription', 'lifetime'].includes(user.billingEntitlement?.source || '')) return;
+        if (user.disabled || user.softDelete?.isDeleted || user.billingMigrationActiveCutover || !user.stripeCustomerId || !user.stripeSubscriptionId
+            || !['subscription', 'lifetime'].includes(user.billingEntitlement?.source || '')) return;
         const tier = usagePricingTier(user), target = bundle.plans.find(entry => entry.plan.key === user.planKey && entry.usageTariffs.storage.usageTier === tier)
             || bundle.plans.find(entry => entry.usageTariffs.storage.usageTier === tier);
         if (!target || !user.billingUsageTariffs || samePair(user.billingUsageTariffs, target.usageTariffs)) return;
@@ -258,6 +259,7 @@ export async function processUsagePriceRollouts(dependencies?: RolloutDependenci
             await save(row, { checkedAt: now }, runtime);
             await withBillingLease(db, row.authSubject, async (value, owner) => {
                 const user = value as RolloutUser;
+                if (user.billingMigrationActiveCutover && !user.disabled && !user.softDelete?.isDeleted) return;
                 const latest = await db.collection<UsagePriceRollout>(USAGE_PRICE_ROLLOUTS).findOne({ _id: row._id });
                 if (!latest || ['applied', 'canceled'].includes(latest.state)) return;
                 Object.assign(row, latest);

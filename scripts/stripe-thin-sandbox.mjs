@@ -8,6 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { MongoClient } from 'mongodb';
 import Stripe from 'stripe';
+import { stripeSandboxOrigin } from './stripe-sandbox-origin.mjs';
 
 const types = ['v1.billing.meter.error_report_triggered', 'v1.billing.meter.no_meter_found'];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -17,18 +18,41 @@ function failure(error) {
 }
 async function save(file, evidence) { await writeFile(file, JSON.stringify(evidence, null, 2), { mode: 0o600 }); }
 
+export function scopedMeterDestination(setup) {
+  const origin = stripeSandboxOrigin(setup.origin);
+  const destination = setup.webhookEndpoints?.meter;
+  assert.ok(destination?.id?.startsWith('ed_test_') && destination.secret?.startsWith('whsec_'), 'Supply the owned test meter destination.');
+  assert.equal(destination.url, `${origin}/api/stripe/meter-webhook`, 'Use the exact sandbox meter webhook URL.');
+  return destination;
+}
+
+export async function verifyThinEventDestination(stripe, destination) {
+  const remote = await stripe.v2.core.eventDestinations.retrieve(destination.id, { include: ['webhook_endpoint.url'] });
+  assert.ok(remote.id === destination.id && remote.livemode === false && remote.event_payload === 'thin'
+    && remote.status === 'enabled' && remote.type === 'webhook_endpoint' && Array.isArray(remote.enabled_events)
+    && types.every(type => remote.enabled_events.includes(type)) && remote.webhook_endpoint?.url === destination.url,
+  'The current Stripe test destination must be enabled, subscribe to both thin meter errors, and target the exact sandbox route.');
+}
+
+function sendMeterWebhook({ url }, body, signature) {
+  return fetch(url, { method: 'POST', redirect: 'error', body,
+    headers: { 'content-type': 'application/json', ...(signature ? { 'stripe-signature': signature } : {}) } });
+}
+
 /** Retry only real reports containing this private run's exact sample IDs. */
 export async function replayThinSandbox({ key, mongoUri, evidencePath, setupPath = '/tmp/vosift-stripe-sandbox-setup.json' }) {
   assert.ok(key?.startsWith('sk_test_')); assert.ok(mongoUri?.startsWith('mongodb'));
   assert.ok(path.resolve(evidencePath).startsWith(`${path.resolve(tmpdir())}${path.sep}`));
   const evidence = JSON.parse(await readFile(evidencePath, 'utf8')), setup = JSON.parse(await readFile(setupPath, 'utf8'));
-  assert.match(evidence.runId, /^[0-9a-f-]{36}$/); assert.equal(evidence.origin, setup.origin); assert.equal(setup.origin, 'https://vosift.coarde.com');
-  const destination = setup.webhookEndpoints.meter;
-  assert.equal(destination.id, evidence.destinationId); assert.ok(destination.secret.startsWith('whsec_'));
+  const destination = scopedMeterDestination(setup);
+  assert.match(evidence.runId, /^[0-9a-f-]{36}$/);
+  assert.equal(evidence.origin, stripeSandboxOrigin(setup.origin));
+  assert.equal(destination.id, evidence.destinationId);
   const stripe = new Stripe(key, { maxNetworkRetries: 0, timeout: 30_000 });
   const client = new MongoClient(mongoUri, { serverSelectionTimeoutMS: 15_000 });
   try {
     assert.equal((await stripe.accounts.retrieve(null)).id, setup.stripeAccountId);
+    await verifyThinEventDestination(stripe, destination);
     await client.connect(); const db = client.db();
     const results = [];
     for await (const event of stripe.v2.core.events.list({ types, created: { gte: evidence.startedAt }, limit: 100 })) {
@@ -41,13 +65,13 @@ export async function replayThinSandbox({ key, mongoUri, evidencePath, setupPath
       const before = await db.collection('stripe_meter_notifications').findOne({ _id: event.id });
       const payload = JSON.stringify(Object.fromEntries(Object.entries(event).filter(([key]) => ['id', 'object', 'type', 'created', 'livemode', 'context', 'related_object', 'reason'].includes(key))));
       const signature = Stripe.webhooks.generateTestHeaderString({ payload, secret: destination.secret });
-      const response = await fetch(destination.url, { method: 'POST', headers: { 'content-type': 'application/json', 'stripe-signature': signature }, body: payload });
+      const response = await sendMeterWebhook(destination, payload, signature);
       assert.equal(response.status, 200, `The public ${event.type} branch must recover this real event.`);
       const row = await db.collection('stripe_meter_notifications').findOne({ _id: event.id });
       assert.equal(row?.state, 'processed'); assert.equal(row.report.rejected, 0); assert.equal(row.report.quarantined, 0); assert.equal(row.report.unmatched, samples.length);
-      const duplicate = await fetch(destination.url, { method: 'POST', headers: { 'content-type': 'application/json', 'stripe-signature': signature }, body: payload });
+      const duplicate = await sendMeterWebhook(destination, payload, signature);
       assert.equal(duplicate.status, 200); assert.equal(await duplicate.text(), 'Already processed');
-      const unsigned = await fetch(destination.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload });
+      const unsigned = await sendMeterWebhook(destination, payload);
       assert.equal(unsigned.status, 400);
       results.push({ id: event.id, type: event.type, authoritativeFetch: true, previousState: before?.state, state: row.state,
         signedReplayStatus: response.status, duplicateStatus: duplicate.status, unsignedStatus: unsigned.status,
@@ -64,16 +88,13 @@ export async function runThinSandbox({ key, mongoUri, setupPath = '/tmp/vosift-s
   assert.ok(key?.startsWith('sk_test_'), 'An explicit sandbox key is required; never use a live credential.');
   assert.ok(mongoUri?.startsWith('mongodb'), 'An explicit app database connection is required.');
   const setup = JSON.parse(await readFile(setupPath, 'utf8'));
-  assert.equal(setup.origin, 'https://vosift.coarde.com');
-  const destination = setup.webhookEndpoints.meter;
-  assert.ok(destination.id.startsWith('ed_test_')); assert.ok(destination.secret.startsWith('whsec_'));
-  assert.equal(destination.url, `${setup.origin}/api/stripe/meter-webhook`);
+  const destination = scopedMeterDestination(setup);
   const runId = randomUUID(), file = path.join(tmpdir(), `vosift-thin-sandbox-${runId}.json`);
   const eventName = `vosift_thin_${runId.replaceAll('-', '')}`;
   const invalidName = `${eventName}_missing`;
   const identifiers = [`vosift-thin-${runId}-invalid:1`, `vosift-thin-${runId}-missing:1`];
   const evidence = { schemaVersion: 1, partialAcceptanceOnly: true, notLiveLaunchEvidence: true, runId,
-    startedAt: new Date().toISOString(), destinationId: destination.id, origin: setup.origin, identifiers,
+    startedAt: new Date().toISOString(), destinationId: destination.id, origin: stripeSandboxOrigin(setup.origin), identifiers,
     attempts: [], recognizedEvents: [], cleanup: {} };
   const stripe = new Stripe(key, { maxNetworkRetries: 0, timeout: 30_000 });
   const client = new MongoClient(mongoUri, { serverSelectionTimeoutMS: 15_000 });
@@ -83,10 +104,7 @@ export async function runThinSandbox({ key, mongoUri, setupPath = '/tmp/vosift-s
   try {
     const account = await stripe.accounts.retrieve(null);
     assert.equal(account.id, setup.stripeAccountId);
-    const remoteDestination = await stripe.v2.core.eventDestinations.retrieve(destination.id);
-    assert.equal(remoteDestination.livemode, false); assert.equal(remoteDestination.event_payload, 'thin');
-    assert.equal(remoteDestination.status, 'enabled');
-    assert.ok(types.every(type => remoteDestination.enabled_events.includes(type)));
+    await verifyThinEventDestination(stripe, destination);
     await client.connect(); const db = client.db();
     for (const identifier of identifiers) assert.equal(await db.collection('usage_events').findOne({ _id: identifier.slice(0, identifier.lastIndexOf(':')) }), null,
       'Fixture samples must never match an application usage receipt.');
@@ -144,7 +162,7 @@ export async function runThinSandbox({ key, mongoUri, setupPath = '/tmp/vosift-s
           const notification = Object.fromEntries(Object.entries(event).filter(([key]) => ['id', 'object', 'type', 'created', 'livemode', 'context', 'related_object', 'reason'].includes(key)));
           const payload = JSON.stringify(notification);
           const signature = Stripe.webhooks.generateTestHeaderString({ payload, secret: destination.secret });
-          const response = await fetch(destination.url, { method: 'POST', headers: { 'content-type': 'application/json', 'stripe-signature': signature }, body: payload });
+          const response = await sendMeterWebhook(destination, payload, signature);
           assert.equal(response.status, 200, 'The public handler must verify, authoritatively fetch and process this real owned error event.');
           signedReplay = true;
           row = await db.collection('stripe_meter_notifications').findOne({ _id: event.id });
@@ -167,8 +185,8 @@ export async function runThinSandbox({ key, mongoUri, setupPath = '/tmp/vosift-s
     const fetchedPing = await stripe.v2.core.events.retrieve(ping.id);
     const payload = JSON.stringify({ id: ping.id, object: ping.object, type: ping.type, created: ping.created, livemode: false });
     const signature = Stripe.webhooks.generateTestHeaderString({ payload, secret: destination.secret });
-    const replay = await fetch(destination.url, { method: 'POST', headers: { 'content-type': 'application/json', 'stripe-signature': signature }, body: payload });
-    const unsigned = await fetch(destination.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload });
+    const replay = await sendMeterWebhook(destination, payload, signature);
+    const unsigned = await sendMeterWebhook(destination, payload);
     evidence.ping = { id: ping.id, type: fetchedPing.type, signedStatus: replay.status, unsignedStatus: unsigned.status,
       response: (await replay.text()).slice(0, 100), recognizedMeterErrorProof: false };
     assert.equal(replay.status, 200); assert.equal(unsigned.status, 400);

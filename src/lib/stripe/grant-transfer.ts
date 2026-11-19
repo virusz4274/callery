@@ -238,6 +238,7 @@ export async function originalGrantForDescendant(grantId: string, runtime: Billi
 export async function ensureUsageGrantScope(user: User, targetPriceIds: string[], runtime: BillingDependencies): Promise<void> {
     const { db, stripe } = runtime, owner = user.stripeBillingLease?.owner;
     if (!owner || !user.stripeCustomerId) throw new GrantTransferReviewError('An owned billing lease is required before moving prepaid credit.');
+    if (user.billingMigrationWalletRetirement || user.billingMigrationActiveCutover || user.billingMigration) throw new GrantTransferReviewError('Stripe usage credit is awaiting migration.');
     const target = sorted(targetPriceIds), id = idHash(`usage-grant-scope:${user.authSubject}:${user.stripeCustomerId}:${JSON.stringify(target)}`);
     const operations = db.collection<GrantScopeOperation>(GRANT_SCOPE_OPERATIONS);
     let operation = await operations.findOne({ _id: id });

@@ -1,0 +1,161 @@
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import type { Db } from 'mongodb';
+import { z } from 'zod';
+import type { LocalBillingOffer } from './local-account';
+import { externalReference, PaymentProviderError, type ProviderScope } from './providers/contract';
+import { canonicalUnitAmountDecimal, createUsageTariffSnapshot } from './usage-tariff';
+
+const PlanKey = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
+const Minor = z.number().int().positive().max(2_147_483_647);
+const Decimal = z.string().trim().regex(/^\d{1,9}(?:\.\d{1,12})?$/).refine(value => /[1-9]/.test(value)).transform(canonicalUnitAmountDecimal);
+const ProviderOfferId = z.string().min(1).max(200).refine(value => value.trim() === value && !/\p{C}/u.test(value));
+const Terms = z.object({
+    key: PlanKey,
+    name: z.string().trim().min(1).max(120),
+    description: z.string().trim().max(600),
+    features: z.array(z.string().trim().min(1).max(180)).max(20),
+    interval: z.enum(['month', 'year', 'lifetime']),
+    amountMinor: Minor,
+    storageBytes: z.number().int().nonnegative(),
+    weightedSeconds: z.number().int().nonnegative(),
+    storageCentsPerMilliGiB: Decimal,
+    transcriptionCentsPerWeightedBlock: Decimal,
+}).strict();
+
+const Input = z.object({
+    offers: z.array(Terms).min(1).max(40),
+    bindings: z.array(z.object({ key: PlanKey, productId: ProviderOfferId }).strict()).min(1).max(40),
+}).strict();
+
+export type CommercialOffer = Omit<LocalBillingOffer, 'offer' | 'migration'> & Pick<z.infer<typeof Terms>, 'name' | 'description' | 'features'>;
+type Binding = { offerVersion: string; productId: string };
+type Publication = { _id: string; schemaVersion: 1; scope: ProviderScope; offers: CommercialOffer[]; bindings: Binding[]; publishedAt: Date; publishedBy: string };
+type Pointer = { _id: string; publicationId: string };
+
+const publications = (db: Db) => db.collection<Publication>('billing_offer_publications');
+const pointers = (db: Db) => db.collection<Pointer>('billing_offer_pointers');
+const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const scopeKey = (scope: ProviderScope) => hash([scope.provider, scope.merchantAccount, scope.environment]);
+
+export function prepareOfferPublication(input: unknown, scope: ProviderScope, options: { allowLive?: boolean } = {}) {
+    const parsed = Input.safeParse(input);
+    if (scope.environment === 'live' && (!options.allowLive || scope.provider !== 'dodo')) {
+        throw new PaymentProviderError('invalid_request', 'Select the reviewed live Dodo connection before preparing a live catalog.');
+    }
+    if (!parsed.success) {
+        throw new PaymentProviderError('invalid_request', 'Enter valid offers and product bindings.');
+    }
+    const rows = parsed.data.offers.sort((left, right) => left.key.localeCompare(right.key));
+    const products = new Map(parsed.data.bindings.map(binding => [binding.key, binding.productId]));
+    if (new Set(rows.map(row => row.key)).size !== rows.length || products.size !== rows.length
+        || parsed.data.bindings.length !== rows.length || new Set(products.values()).size !== rows.length
+        || rows.some(row => !products.has(row.key))) {
+        throw new PaymentProviderError('invalid_request', 'Each offer needs its own plan key and provider product.');
+    }
+    const offers = rows.map((row): CommercialOffer => {
+        const lifetime = row.interval === 'lifetime';
+        if (['free-trial', 'internal', 'custom'].includes(row.key) || (row.key === 'lifetime') !== lifetime
+            || (lifetime && (row.storageBytes || row.weightedSeconds))) {
+            throw new PaymentProviderError('invalid_request', 'Lifetime usage is prepaid separately. Trial and administrator plans have no paid offer.');
+        }
+        const catalogVersion = hash({ version: 1, currency: 'USD', ...row });
+        const usageTier = lifetime ? 'lifetime' : 'recurring';
+        return {
+            planKey: row.key, catalogVersion, name: row.name, description: row.description, features: row.features,
+            price: { currency: 'USD', amountMinor: row.amountMinor }, interval: row.interval,
+            allowance: { storageBytes: row.storageBytes, transcriptionSeconds: row.weightedSeconds },
+            tariffs: {
+                storage: createUsageTariffSnapshot({ catalogVersion, usageTier, currency: 'usd', kind: 'storage',
+                    quantityUnit: 'milliGiB', unitAmountDecimal: row.storageCentsPerMilliGiB, minimumChargeMicros: 0 }),
+                transcription: createUsageTariffSnapshot({ catalogVersion, usageTier, currency: 'usd', kind: 'transcription',
+                    quantityUnit: 'weighted_15s_block', unitAmountDecimal: row.transcriptionCentsPerWeightedBlock,
+                    minimumChargeMicros: lifetime ? 0 : 10_000 }),
+            },
+        };
+    });
+    const bindings = offers.map(offer => ({ offerVersion: offer.catalogVersion, productId: products.get(offer.planKey)! }));
+    return { _id: hash([scopeKey(scope), bindings]), schemaVersion: 1 as const, scope, offers, bindings };
+}
+
+export function offerPublicationInput(publication: Pick<Publication, 'offers' | 'bindings'>) {
+    return {
+        offers: publication.offers.map(offer => ({
+            key: offer.planKey, name: offer.name, description: offer.description, features: offer.features,
+            interval: offer.interval, amountMinor: offer.price.amountMinor,
+            storageBytes: offer.allowance.storageBytes, weightedSeconds: offer.allowance.transcriptionSeconds,
+            storageCentsPerMilliGiB: offer.tariffs.storage.unitAmountDecimal,
+            transcriptionCentsPerWeightedBlock: offer.tariffs.transcription.unitAmountDecimal,
+        })),
+        bindings: publication.bindings.map(binding => ({
+            key: publication.offers.find(offer => offer.catalogVersion === binding.offerVersion)?.planKey,
+            productId: binding.productId,
+        })),
+    };
+}
+
+function assertOfferPublicationIntegrity(publication: Omit<Publication, 'publishedAt' | 'publishedBy'>) {
+    try {
+        const rebuilt = prepareOfferPublication(offerPublicationInput(publication), publication.scope, { allowLive: true });
+        if (rebuilt._id !== publication._id || !isDeepStrictEqual(rebuilt.offers, publication.offers)
+            || !isDeepStrictEqual(rebuilt.bindings, publication.bindings)) throw new Error('Catalog content hash differs');
+    } catch {
+        throw new PaymentProviderError('unavailable', 'The saved offer catalog differs from its published terms.');
+    }
+}
+
+export async function readOfferPublication(db: Db, scope: ProviderScope): Promise<Publication | null> {
+    const current = await pointers(db).findOne({ _id: scopeKey(scope) });
+    if (!current) return null;
+    const published = await publications(db).findOne({ _id: current.publicationId, schemaVersion: 1,
+        'scope.provider': scope.provider, 'scope.merchantAccount': scope.merchantAccount, 'scope.environment': scope.environment });
+    if (!published) throw new PaymentProviderError('unavailable', 'The active offer catalog needs reconciliation.');
+    assertOfferPublicationIntegrity(published);
+    return published;
+}
+
+export async function publishOfferCatalog(
+    db: Db,
+    draft: ReturnType<typeof prepareOfferPublication>,
+    expectedActiveId: string | null,
+    publishedBy: string,
+    verify: (offer: LocalBillingOffer) => Promise<void>,
+) {
+    assertOfferPublicationIntegrity(draft);
+    const current = await readOfferPublication(db, draft.scope);
+    if (current?._id === draft._id) return current;
+    if ((current?._id ?? null) !== expectedActiveId) throw new PaymentProviderError('invalid_request', 'The active catalog changed. Reload it before publishing.');
+    for (const offer of draft.offers) {
+        await verify(bindPublishedOffer(draft, offer));
+    }
+    const publication = { ...draft, publishedAt: new Date(), publishedBy };
+    await publications(db).updateOne({ _id: draft._id }, { $setOnInsert: publication }, { upsert: true });
+    try {
+        const changed = await pointers(db).updateOne({ _id: scopeKey(draft.scope),
+            publicationId: expectedActiveId ?? { $exists: false } },
+        { $set: { publicationId: draft._id } }, { upsert: expectedActiveId === null });
+        if (!changed.matchedCount && !changed.upsertedCount) throw new Error('Catalog publication changed');
+    } catch (error) {
+        const active = await readOfferPublication(db, draft.scope);
+        if (active?._id === draft._id) return active;
+        if (active?._id !== current?._id) throw new PaymentProviderError('invalid_request', 'Another catalog was published. Reload it before trying again.');
+        throw error;
+    }
+    const saved = await publications(db).findOne({ _id: draft._id });
+    if (!saved) throw new PaymentProviderError('unavailable', 'The published offer catalog needs reconciliation.');
+    return saved;
+}
+
+function bindPublishedOffer(publication: Pick<Publication, 'bindings' | 'scope'>, offer: CommercialOffer): LocalBillingOffer {
+    const binding = publication.bindings.find(row => row.offerVersion === offer.catalogVersion);
+    if (!binding) throw new PaymentProviderError('unavailable', 'This offer has no verified payment product.');
+    return { planKey: offer.planKey, displayName: offer.name, catalogVersion: offer.catalogVersion,
+        price: offer.price, interval: offer.interval, tariffs: offer.tariffs, allowance: offer.allowance,
+        offer: externalReference(publication.scope, 'offer', binding.productId) };
+}
+
+export function findPublishedOffer(publication: Publication, planKey: string, version: string): LocalBillingOffer {
+    const offer = publication.offers.find(row => row.planKey === planKey && row.catalogVersion === version);
+    if (!offer) throw new PaymentProviderError('invalid_request', 'The published offer changed. Reload pricing before checking out.');
+    return bindPublishedOffer(publication, offer);
+}

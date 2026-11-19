@@ -68,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        billing: ['false', 'true']
+        billing: ['false', 'true', 'dodo']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,12 +82,17 @@ jobs:
           corepack enable pnpm
           corepack prepare pnpm@12.14.0 --activate
           pnpm install --frozen-lockfile
-          pnpm exec playwright install --with-deps chromium
-      - name: Production Docker, real fixture services, browser and restore acceptance
+      - name: Install Chromium for browser acceptance
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Production Docker acceptance with isolated fixture services
         env:
           BILLING_PROFILE: ${{ matrix.billing }}
         run: |
-          node scripts/ci-acceptance.mjs --billing="$BILLING_PROFILE" --checks
+          if [[ "$BILLING_PROFILE" == dodo ]]; then
+            node scripts/ci-acceptance.mjs --billing=true --dodo-only
+          else
+            node scripts/ci-acceptance.mjs --billing="$BILLING_PROFILE" --checks
+          fi
 
   workers-compatibility:
     needs: secrets

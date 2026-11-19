@@ -33,6 +33,7 @@ export async function updateContactPlan(
     try {
         await withBillingLease(db, oldUser.authSubject, async (current, owner) => {
             if (!current._id.equals(userObjectId) || current.disabled || current.softDelete?.isDeleted) throw new PlanAssignmentError('This account cannot receive a plan assignment.');
+            if (current.localBilling || current.billingProviderSelection) throw new PlanAssignmentError('This account uses local billing. Resolve the paid contract before assigning another plan.');
             if (current.billingRecovery?.purgingAt || current.billingRecovery?.purgedAt) throw new PlanAssignmentError('Archive cleanup has already started. Restore the account separately before assigning Internal access.');
             if (current.billingOperation && !['quoted', 'applied', 'canceled'].includes(current.billingOperation.state)) throw new PlanAssignmentError('Finish the pending plan change before assigning an administrator plan.');
             if (plan.key === 'free-trial' && (current.planKey !== 'free-trial' || current.billingEntitlement?.source !== 'trial'

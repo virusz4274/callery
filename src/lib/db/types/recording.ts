@@ -1,5 +1,5 @@
 import { ObjectId } from 'mongodb';
-import type { TranscriptionBillingContext } from '@/lib/stripe/usage';
+import type { TranscriptionBillingContext } from '@/lib/billing-runtime/transcription-receipt';
 import type { AiStep, AiUsage } from '@/services/ai/types';
 import type { ProcessingStatus } from '@/lib/transcription/processing-errors';
 import type { AiWorkPlan, AiCallCheckpoint } from '@/lib/transcription/ai-work-plan';
@@ -106,7 +106,7 @@ export interface Recording {
     /** Server-only snapshot of the paid account that authorized this provider attempt. */
     transcriptionBillingContext?: TranscriptionBillingContext | null;
     /** Immutable monetary/allowance receipt of the original audio submission. Never replaced by enrichment retries. */
-    transcriptionReceipt?: import('@/lib/stripe/transcription-receipt').TranscriptionReceipt;
+    transcriptionReceipt?: import('@/lib/billing-runtime/transcription-receipt').TranscriptionReceipt;
     transcriptionLegacyBilling?: { state: 'settled' | 'unmetered' | 'review'; reason?: string; receiptIds: string[]; reviewedAt: Date };
 
     // Summary & Embeddings

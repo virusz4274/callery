@@ -5,6 +5,7 @@ import type { Db } from 'mongodb';
 import { Collections } from '@/lib/mongodb';
 import { getStripe } from '@/lib/stripe';
 import type { Plan, User } from '@/lib/db/types';
+import { planChangeTransport } from '@/lib/billing/providers/stripe-plan-change';
 import { billingDependencies, type BillingDependencies } from './runtime';
 import { billingFence, BillingBusyError, withBillingLease } from './billing-lock';
 import { stripeObjectId, subscriptionUsagePeriod } from './objects';
@@ -136,17 +137,19 @@ async function pendingTransitions(user: User, runtime: BillingDependencies): Pro
 }
 /** Caller owns the billing lease. Stripe executes the prepared phases even if cron is late. */
 export async function coordinateBillingSchedule(user: User, owner: string, runtime: BillingDependencies, now = new Date()): Promise<void> {
+    if (user.billingMigrationActiveCutover) throw new BillingSyncPendingError('Stripe plan changes are paused during migration.');
+    const transport = planChangeTransport(runtime);
     await assertOwned(user, owner, runtime);
     const changes = await pendingTransitions(user, runtime), subscription = await runtime.stripe.subscriptions.retrieve(user.stripeSubscriptionId!);
     if (stripeObjectId(subscription.customer) !== user.stripeCustomerId || subscription.status !== 'active' || subscription.pending_update
         || subscription.cancel_at || subscription.cancel_at_period_end || subscription.items.has_more) throw new BillingSyncPendingError();
-    let remote = await assertOwnedSchedule(subscription, user, runtime);
+    let remote: Stripe.SubscriptionSchedule | undefined = await assertOwnedSchedule(subscription, user, runtime);
     const future = changes.filter(change => change.at * 1000 > now.getTime());
     if (future.length !== changes.length) throw new BillingSyncPendingError('A due billing transition must be confirmed before another schedule is prepared.');
     if (!future.length) {
         if (remote) {
             await assertOwned(user, owner, runtime);
-            await runtime.stripe.subscriptionSchedules.release(remote.id, { preserve_cancel_date: false }, { idempotencyKey: `billing-schedule-release:${remote.id}` });
+            await transport.releaseSchedule(remote.id, 'no_future_phases');
         }
         await runtime.db.collection<OwnedBillingSchedule>(BILLING_SCHEDULES).updateOne({ _id: scheduleKey(user) }, { $set: { state: 'released', updatedAt: now } });
         await runtime.db.collection<User>(Collections.USERS).updateOne(billingFence(user, owner), { $unset: { billingSchedule: '' } });
@@ -171,7 +174,7 @@ export async function coordinateBillingSchedule(user: User, owner: string, runti
         }
         if (!remote) {
             await assertOwned(user, owner, runtime);
-            remote = await runtime.stripe.subscriptionSchedules.create({ from_subscription: subscription.id }, { idempotencyKey: `billing-schedule-create:${_id}:${revision}` });
+            remote = await transport.createSchedule({ _id, revision, subscriptionId: subscription.id });
         }
         row.scheduleId = remote.id;
         await rows.updateOne({ _id }, { $set: { scheduleId: remote.id, state: 'preparing', updatedAt: now } });
@@ -181,7 +184,7 @@ export async function coordinateBillingSchedule(user: User, owner: string, runti
         end_behavior: 'release', proration_behavior: 'none', metadata: { billingOwner: ownerTag, authSubject: user.authSubject, billingScheduleId: _id, revision } };
     await rows.updateOne({ _id }, { $set: { params, revision, transitions: future, state: 'preparing', updatedAt: now } });
     await assertOwned(user, owner, runtime);
-    const verified = await runtime.stripe.subscriptionSchedules.update(remote.id, params, { idempotencyKey: `billing-schedule-prepare:${_id}:${revision}` });
+    const verified = await transport.prepareSchedule({ _id, revision, subscriptionId: subscription.id }, remote.id, params);
     if (verified.metadata?.revision !== revision || stripeObjectId(verified.subscription) !== subscription.id) throw new BillingSyncPendingError();
     Object.assign(row, { scheduleId: remote.id, revision, transitions: future, state: 'scheduled', params, updatedAt: now });
     await rows.updateOne({ _id }, { $set: { scheduleId: remote.id, revision, transitions: future, state: 'scheduled', params, updatedAt: now } });
@@ -263,7 +266,7 @@ export async function releaseScheduleForPaidUpgrade(user: User, owner: string, r
     const remote = await assertOwnedSchedule(subscription, user, runtime);
     if (remote) {
         await assertOwned(user, owner, runtime);
-        await runtime.stripe.subscriptionSchedules.release(remote.id, { preserve_cancel_date: false }, { idempotencyKey: `paid-upgrade-release:${remote.id}` });
+        await planChangeTransport(runtime).releaseSchedule(remote.id, 'paid_upgrade');
     }
     const pending = await runtime.db.collection<BillingChangeOperation>('billing_operations').find({ authSubject: user.authSubject, customerId: user.stripeCustomerId, state: 'scheduled' }).toArray();
     for (const operation of pending) await runtime.db.collection<BillingChangeOperation>('billing_operations').updateOne({ _id: operation._id, state: 'scheduled' },
@@ -282,7 +285,7 @@ export async function cancelOwnedBillingScheduleForClosedAccount(user: User, own
                 || schedule.metadata?.authSubject !== user.authSubject) throw new BillingSyncPendingError('The closed account schedule needs ownership reconciliation.');
             if (['active', 'not_started'].includes(schedule.status)) {
                 await assertOwned(user, owner, runtime);
-                await runtime.stripe.subscriptionSchedules.release(id, { preserve_cancel_date: true }, { idempotencyKey: `closed-account-schedule-release:${id}` });
+                await planChangeTransport(runtime).releaseSchedule(id, 'closed_account');
             }
         }
     }

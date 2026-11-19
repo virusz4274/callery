@@ -125,7 +125,7 @@ test('real MongoDB enrichment checkpoints preserve payload atomicity and reject 
             }, { upsert: true });
             updates.length = 0;
             await assert.rejects(updateEnrichmentCheckpoint(previous.authSubject, previous._id.toHexString(), previous,
-                { summary: 'Late response', aiWorkCheckpoints: { summary: checkpoint('Late response') } }, execution), /no longer active/);
+                { summary: 'Late response', aiWorkCheckpoints: { summary: checkpoint('Late response') } }, execution), /no longer owns an execution slot/);
             assert.equal(updates.length, 0, 'A lost lease cannot issue a recording write');
             const saved = await db.collection<Recording>('recordings').findOne({ _id: previous._id });
             assert.equal(saved?.summary, undefined); assert.equal(saved?.aiWorkRevision, undefined);

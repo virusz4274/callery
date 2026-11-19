@@ -6,6 +6,8 @@ import { PLAN_KEYS } from '@/lib/plans';
 import type { BillingCatalogBundle } from '@/lib/stripe/catalog-bundle';
 import type { PublishedCatalog } from '@/lib/stripe/catalog-publication';
 import { assertUsageTariff } from '@/lib/stripe/usage-tariff';
+import { readOfferPublication } from '@/lib/billing/offer-catalog';
+import { getDodoCatalogScope } from '@/lib/billing-runtime/dodo-settings';
 import { assertValidDefaultPlan } from '../default-plan';
 import { inspectInitializationIndexes } from './indexes';
 import type { SeedCollections } from './seed';
@@ -89,8 +91,19 @@ export async function inspectInitialization(db: Db, collections: Parameters<type
         }
     }
     for (const conflict of report.indexes.conflicts) report.errors.push(`${conflict.collection}.${conflict.name}: ${conflict.message}`);
-    if (report.plans.differences.length) report.warnings.push('Existing plans differ from installation templates and will be preserved. Published Stripe terms are checked separately.');
-    if (managed) {
+    if (report.plans.differences.length) report.warnings.push('Existing plans differ from installation templates and will be preserved. Published offers are checked separately.');
+    if (managed && process.env.BILLING_NEW_CHECKOUT_PROVIDER?.trim() === 'dodo') {
+        const scope = getDodoCatalogScope();
+        try {
+            const publication = scope && await readOfferPublication(db, scope);
+            if (publication) report.catalog = 'published';
+            else report.warnings.push('Configure the intended Dodo Payments environment and publish its verified offers before opening checkout.');
+        } catch (error) {
+            report.catalog = 'invalid';
+            report.errors.push(error instanceof Error ? error.message : 'The published Dodo Payments catalog requires review.');
+        }
+        report.warnings.push('This initialization report checks the saved Dodo Payments catalog. Payment, recovery and live-launch acceptance require separate verification.');
+    } else if (managed) {
         const pointer = await db.collection<{ _id: string; bundleId?: string }>('billing_catalog_state').findOne({ _id: 'active' });
         if (pointer?.bundleId) {
             try { await inspectPublishedCatalog(db, pointer.bundleId); report.catalog = 'published'; }

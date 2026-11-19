@@ -21,6 +21,8 @@ test('the shared codec preserves all twelve Stripe decimal-cent digits without f
 });
 test('realistic Lifetime storage rates retain their exact sub-microdollar unit remainder', () => {
     const rate = tariff('0.002154123456', 'storage'), quote = quoteUsageQuantity(rate, 1000);
+    assert.equal(rate.id, '15b96a8ae8026a52cf0f14159d004b85ed1d488501665ca232d4c714855d4510',
+        'Existing Stripe tariff receipts resolve the same persisted identity after extraction');
     assert.equal(quote.exactAtoms, '2154123456000'); assert.equal(quote.floorMicros, 21541); assert.equal(quote.ceilingMicros, 21542);
     assert.equal(formatUsdAtoms(quote.exactAtoms), '0.02154123456');
 });

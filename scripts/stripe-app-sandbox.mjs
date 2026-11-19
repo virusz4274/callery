@@ -10,9 +10,9 @@ import { hashPassword } from 'better-auth/crypto';
 import { MongoClient, ObjectId } from 'mongodb';
 import { chromium } from '@playwright/test';
 import Stripe from 'stripe';
+import { stripeSandboxOrigin } from './stripe-sandbox-origin.mjs';
 
 const OWNER = 'vosift-stripe-app-sandbox-v1';
-const ORIGIN = 'https://vosift.coarde.com';
 const MARKER = 'stripeSandboxFixtureRunId';
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const objectId = value => typeof value === 'string' ? value : value?.id;
@@ -20,9 +20,7 @@ const objectId = value => typeof value === 'string' ? value : value?.id;
 export function readSandboxConfig(environment = process.env) {
   const key = environment.VOSIFT_TEST_STRIPE_SECRET_KEY?.trim();
   assert.ok(key?.startsWith('sk_test_'), 'Set an explicit VOSIFT_TEST_STRIPE_SECRET_KEY=sk_test_…; live and fallback credentials are forbidden.');
-  const app = new URL(environment.VOSIFT_TEST_APP_URL || '');
-  assert.equal(app.origin, ORIGIN, 'This diagnostic is authorized only for https://vosift.coarde.com.');
-  assert.equal(app.href, `${ORIGIN}/`, 'Supply the application origin without a path, query or credentials.');
+  const app = stripeSandboxOrigin(environment.VOSIFT_TEST_APP_URL);
   const mongoUri = environment.VOSIFT_TEST_MONGODB_URI?.trim();
   assert.ok(mongoUri && /^mongodb(?:\+srv)?:\/\//.test(mongoUri), 'Set an explicit VOSIFT_TEST_MONGODB_URI; application connection fallbacks are forbidden.');
   const parsedMongo = new URL(mongoUri);
@@ -33,7 +31,7 @@ export function readSandboxConfig(environment = process.env) {
   assert.ok(catalogId, 'Pin VOSIFT_TEST_BILLING_CATALOG_ID to the published sandbox bundle.');
   const webhookSecret = environment.VOSIFT_TEST_STRIPE_WEBHOOK_SECRET?.trim();
   if (webhookSecret) assert.ok(webhookSecret.startsWith('whsec_'), 'Use the explicit test payment-webhook signing secret.');
-  return { key, app: app.origin, mongoUri, accountId, catalogId, webhookSecret };
+  return { key, app, mongoUri, accountId, catalogId, webhookSecret };
 }
 
 export function assertOwnedFixture(state, profile, customer) {
@@ -96,7 +94,9 @@ async function loadState(statePath, configuration) {
 
 function requestClient(origin, sessionToken) {
   return async (pathname, { method = 'GET', body, token = sessionToken, requestOrigin = origin, raw = false, headers = {} } = {}) => {
-    const response = await fetch(new URL(pathname, origin), { method,
+    const url = new URL(pathname, origin);
+    assert.equal(url.origin, origin, 'Send application requests only to the approved sandbox origin.');
+    const response = await fetch(url, { method,
       headers: { origin: requestOrigin, ...(token ? { authorization: `Bearer ${token}` } : {}),
         ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers },
       ...(body !== undefined ? { body: typeof body === 'string' ? body : JSON.stringify(body) } : {}), redirect: 'manual' });
@@ -548,6 +548,8 @@ async function runChange(configuration, state, statePath, db, stripe, request, c
 }
 
 export async function runAppSandbox(configuration, { statePath, headed = false, lifetime3ds = false, stopAfterStandard = false } = {}) {
+  assert.equal(configuration.app, stripeSandboxOrigin(configuration.app));
+  assert.ok(configuration.key?.startsWith('sk_test_'), 'An explicit sandbox key is required.');
   const destination = privateStatePath(statePath || path.join(tmpdir(), `vosift-app-sandbox-${randomUUID()}.json`));
   const state = await loadState(destination, configuration);
   const client = new MongoClient(configuration.mongoUri, { serverSelectionTimeoutMS: 15_000 });
@@ -577,6 +579,8 @@ export async function runAppSandbox(configuration, { statePath, headed = false, 
 }
 
 export async function cleanupAppSandbox(configuration, statePath) {
+  assert.equal(configuration.app, stripeSandboxOrigin(configuration.app));
+  assert.ok(configuration.key?.startsWith('sk_test_'), 'An explicit sandbox key is required.');
   const destination = privateStatePath(statePath), state = await loadState(destination, configuration);
   assert.ok(state.fixture && state.customerId, 'Cleanup requires an existing owned diagnostic run.');
   const client = new MongoClient(configuration.mongoUri, { serverSelectionTimeoutMS: 15_000 });

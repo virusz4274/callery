@@ -76,10 +76,43 @@ test('Checkout serializes concurrent requests and returns one immutable existing
 test('Checkout recovers remote success after response loss without creating a second purchase', async () => {
     const { database, stripe, deps } = fixture();
     stripe.throwAfterSessionCreate = true;
-    await assert.rejects(createOrResumeCheckout('owner', planFixture(), urls, deps), /Response lost/);
+    await assert.rejects(createOrResumeCheckout('owner', planFixture(), urls, deps), { code: 'uncertain' });
     assert.equal(database.user().pendingCheckout?.phase, 'creating');
     assert.equal(await createOrResumeCheckout('owner', planFixture(), urls, deps), 'https://checkout.stripe.test/cs_1');
     assert.equal(stripe.sessionCreates, 1);
+});
+
+test('Checkout cron resumes the original archived Stripe request and idempotency key after a failed response', async () => {
+    const { database, stripe, deps } = fixture();
+    const calls: { params: Stripe.Checkout.SessionCreateParams; idempotencyKey: string }[] = [];
+    const create = stripe.checkout.sessions.create;
+    stripe.checkout.sessions.create = async (params, options) => {
+        calls.push({ params, ...options });
+        if (calls.length === 1) throw new Error('Connection interrupted');
+        return create(params, options);
+    };
+    await assert.rejects(createOrResumeCheckout('owner', planFixture(), urls, deps), { code: 'uncertain' });
+    const attempt = clone(database.user().pendingCheckout!);
+    database.collection('billing_catalog_state').values[0].pausedPlanKeys = ['standard'];
+    assert.equal((await reconcileBilling(20, deps)).failed, 0);
+    assert.deepEqual(calls, Array.from({ length: 2 }, () => ({ params: attempt.params, idempotencyKey: `checkout:${attempt.attemptId}` })));
+    assert.equal(stripe.sessionCreates, 1);
+    assert.equal(database.user().pendingCheckout?.phase, 'open');
+    assert.equal(database.user().pendingCheckout?.sessionId, 'cs_1');
+});
+
+test('Stripe rechecks the current account provider before creating a customer or checkout', async t => {
+    const previous = process.env.BILLING_NEW_CHECKOUT_PROVIDER;
+    process.env.BILLING_NEW_CHECKOUT_PROVIDER = 'dodo';
+    t.after(() => {
+        if (previous === undefined) delete process.env.BILLING_NEW_CHECKOUT_PROVIDER;
+        else process.env.BILLING_NEW_CHECKOUT_PROVIDER = previous;
+    });
+    const { database, stripe, deps } = fixture({ stripeCustomerId: undefined });
+    await assert.rejects(createOrResumeCheckout('owner', planFixture(), urls, deps), CheckoutConflictError);
+    assert.equal(stripe.sessionCreates, 0);
+    assert.equal(database.user().stripeCustomerId, undefined);
+    assert.equal(database.user().pendingCheckout, undefined);
 });
 
 test('Checkout checks authoritative subscriptions even when local subscription state is missing', async () => {

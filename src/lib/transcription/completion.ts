@@ -3,8 +3,8 @@ import { incrementTranscriptionUsed } from '@/lib/db/users';
 import type { Recording, TranscriptionSegment, UpdateRecordingInput } from '@/lib/db/types';
 import { billingEnabled } from '@/lib/config';
 import { calculateBilledDuration } from '@/lib/utils/billing';
-import { drainLedgerOutbox, reportUsage } from '@/lib/stripe/usage';
-import { settleCanonicalTranscription } from '@/lib/stripe/transcription-receipt';
+import { settleCanonicalTranscription } from '@/lib/billing-runtime/transcription-receipt';
+import { drainHistoricalMeterOutbox, reportHistoricalUsage } from '@/lib/billing-runtime/historical-usage';
 import { assertTranscriptEnvelope, transcriptRevision } from './ai-work-plan';
 import { updateDeferredTranscriptionResult, updateLegacyTranscriptionResult, updateTranscriptionAttempt } from './execution';
 import { finishTranscriptionEnrichment } from './enrichment';
@@ -40,7 +40,7 @@ async function settleSavedAudioUsage(authSubject: string, recordingId: string, p
     }
     if (saved?.transcriptionReceipt) {
         await settleCanonicalTranscription(authSubject, saved.transcriptionReceipt);
-        await drainLedgerOutbox(authSubject);
+        if (saved.transcriptionReceipt.billing) await drainHistoricalMeterOutbox(undefined, authSubject);
         await incrementTranscriptionUsed(authSubject, saved.transcriptionReceipt.consumedSeconds, saved.transcriptionReceipt.id, undefined, saved.transcriptionReceipt.acceptedAt);
         await markTranscriptionUsageReported(recordingId, authSubject, saved.transcriptionReceipt.id);
         return;
@@ -54,7 +54,7 @@ async function settleSavedAudioUsage(authSubject: string, recordingId: string, p
     const identifier = `transcription:${authSubject}:recording:${recordingId}:${providerId}:${externalId}`;
     // Persist the meter event before recording the local completion receipt.
     // Replays use the same event ID and atomic per-account counter receipt.
-    await reportUsage(authSubject, 'transcription', calculateBilledDuration(duration), {
+    await reportHistoricalUsage(authSubject, 'transcription', calculateBilledDuration(duration), {
         multiplier, identifier, acceptedBilling: saved?.transcriptionBillingContext,
     });
     if (saved?.transcriptionUsageReportId !== usageReportId) {

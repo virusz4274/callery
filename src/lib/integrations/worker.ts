@@ -1,13 +1,14 @@
 import { Collections } from '@/lib/mongodb';
+import type { Db } from 'mongodb';
 import { IntegrationCollections, integrationDb } from './database';
-import { cleanupUpload, completeUpload, type UploadSession } from './uploads';
+import { cleanupUpload, completeUpload, resumeStorageFundingUploads, type UploadSession } from './uploads';
 import { processTranscriptionJobs } from './jobs';
 
-export async function processIngestion(limit = 20) {
-    const db = await integrationDb(); const uploads = db.collection<UploadSession>(IntegrationCollections.uploads);
+export async function processIngestion(limit = 20, database?: Db) {
+    const db = database ?? await integrationDb(); const uploads = db.collection<UploadSession>(IntegrationCollections.uploads);
     const now = new Date();
     await uploads.updateMany({ state: { $in: ['initializing', 'uploading'] }, expiresAt: { $lte: now }, leaseUntil: { $lte: now } }, { $set: { state: 'expired', cleanupPending: true } });
-    let recovered = 0; let cleaned = 0; let failed = 0;
+    let recovered = 0; let cleaned = 0; let failed = await resumeStorageFundingUploads(db, limit, now);
     const pending = await uploads.find({ $or: [{ state: 'finalizing', leaseUntil: { $lte: now } }, { cleanupPending: true, state: { $in: ['completed', 'cancelled', 'expired'] }, leaseUntil: { $lte: now } }] }).limit(limit).toArray();
     for (const session of pending) {
         try {

@@ -11,11 +11,12 @@ import { processingProgress } from '@/lib/transcription/progress';
 import type { Recording, RecordingResponse, Contact, ContactResponse, User, UserResponse } from './types';
 import { hasStoredGoogleRefreshToken } from '@/services/google/refresh-token-crypto';
 import { hasBillingIssue, isBillingEnabled, isTrialExpired } from '@/lib/access-control-common';
-import { hasBlockingBillingReview } from '@/lib/stripe/financial-review';
-import { effectiveBillingEntitlementSource } from '@/lib/stripe/entitlement-source';
+import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
+import { effectiveBillingEntitlementSource } from '@/lib/billing/funding-source';
 import { getTranscriptionAllowanceUsed, hasUnlimitedTranscription } from '@/lib/transcription/quota-policy';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
 import { readerTranscript } from '@/lib/transcript-content';
+import { localServiceCovers } from '@/lib/billing/local-account';
 
 // ============================================================================
 // Recording Converters
@@ -41,7 +42,7 @@ import { readerTranscript } from '@/lib/transcript-content';
  */
 export function toRecordingResponse(recording: Recording, playbackUrl?: string): RecordingResponse {
     const queued = recording.transcriptionQueuedJobId && recording.transcriptionStatus !== 'processing';
-    const processingStatus: RecordingResponse['processingStatus'] = queued ? {
+    const processingStatus: RecordingResponse['processingStatus'] = queued && recording.processingStatus?.code !== 'automatic_funding_pending' ? {
         stage: recording.transcriptionEnrichmentPending ? 'summary' : 'transcription', state: 'running', code: recording.transcriptionEnrichmentPending ? 'enrichment_queued' : 'queued', providerOutcome: 'not_started',
     } : recording.processingStatus;
     return {
@@ -125,6 +126,10 @@ export function toContactResponse(contact: Contact): ContactResponse {
  */
 export function toUserResponse(user: User, planName: string): UserResponse {
     const entitlement = effectiveBillingEntitlementSource(user);
+    const local = user.localBilling;
+    const planChange = local?.planChange;
+    const visiblePlanChange = planChange && ['submitting', 'scheduled', 'canceling', 'needs_review'].includes(planChange.state);
+    const now = new Date();
     return {
         id: user._id.toString(),
         email: user.email,
@@ -134,7 +139,7 @@ export function toUserResponse(user: User, planName: string): UserResponse {
         phoneNumber: user.phoneNumber,
         role: user.role,
         planKey: user.planKey,
-        planName,
+        planName: local?.terms.displayName ?? planName,
         timezone: user.timezone,
         createdAt: user.createdAt.toISOString(),
         notificationSettings: { activityDigest: user.notificationSettings.activityDigest },
@@ -147,13 +152,30 @@ export function toUserResponse(user: User, planName: string): UserResponse {
         transcriptionUnlimited: hasUnlimitedTranscription(user, isBillingEnabled()),
         transcriptionSettings: user.transcriptionSettings,
         billingSettings: user.billingSettings,
-        stripeSubscriptionStatus: user.stripeSubscriptionStatus,
         billingStatus: {
             recoveryDeadline: user.billingRecovery?.purgeAt.toISOString(),
+            ...(user.billingProviderSelection && !user.localBilling ? { checkoutStatusPending: true } : {}),
+            ...(user.billingMigration?.state === 'authorized' ? { migrationPending: true } : {}),
+            ...(user.billingRecovery?.localReason ? { recoveryReason: user.billingRecovery.localReason } : {}),
             entitlement: hasBlockingBillingReview(user.billingReview) ? 'review' : entitlement || (user.planKey === 'free-trial' ? 'trial' : 'review'),
-            lifetimePurchased: Boolean(user.lifetimePurchase),
-            usageSetup: user.lifetimeUsageSetup?.state,
-            canManageBilling: Boolean(user.stripeCustomerId && (entitlement !== 'admin' || user.stripeSubscriptionId)),
+            lifetimePurchased: Boolean(user.lifetimePurchase || user.localBilling?.source === 'lifetime'),
+            usageSetup: user.localBilling ? 'ready' : user.lifetimeUsageSetup?.state,
+            canManageBilling: !local && Boolean(user.stripeCustomerId && (entitlement !== 'admin' || user.stripeSubscriptionId)),
+            ...(user.localBilling ? {
+                canBuyUsageCredit: localServiceCovers(user.localBilling) && !hasBlockingBillingReview(user.billingReview),
+                canResumeUsage: false,
+                canCancelSubscription: user.localBilling.source === 'subscription' && user.localBilling.state !== 'ended',
+                cancelAtPeriodEnd: user.localBilling.cancelAtPeriodEnd,
+                paidThrough: user.localBilling.paidThrough?.end.toISOString(),
+            } : {}),
+            ...(visiblePlanChange ? { scheduledPlanChange: {
+                id: planChange.id, targetPlanKey: planChange.target.planKey, effectiveAt: planChange.effectiveAt.toISOString(),
+                state: planChange.state === 'scheduled' ? 'scheduled' as const : 'needs_review' as const,
+                canCancel: planChange.state !== 'canceling' && now < planChange.effectiveAt,
+            } } : {}),
+            canChangePlan: !local && entitlement === 'subscription' && Boolean(user.stripeSubscriptionId)
+                && user.stripeSubscriptionStatus !== 'canceled' && user.stripeSubscriptionStatus !== 'incomplete_expired',
+            paymentPastDue: user.stripeSubscriptionStatus === 'past_due' || user.stripeSubscriptionStatus === 'unpaid',
             needsAttention: isBillingEnabled() && Boolean(hasBillingIssue(user) || isTrialExpired(user)),
         },
         trialEndsAt: user.trialEndsAt?.toISOString(),

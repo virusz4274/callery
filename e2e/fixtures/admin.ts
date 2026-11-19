@@ -60,12 +60,12 @@ export async function mockAdmin(page: Page, url = '/admin', action?: (name: stri
         const parsed = new URL(request.url());
         if (parsed.pathname === '/api/system-settings/public') return route.fulfill({ json: { maintenanceMode: false, ...(team ? { team: teamSettings } : {}) } });
         if (parsed.pathname === '/api/user/profile') return route.fulfill({ json: { profile: adminProfile } });
-        if (parsed.pathname === '/api/stripe/invoices') return route.fulfill({ json: { invoices: [] } });
-        if (parsed.pathname === '/api/stripe/lifetime/resume') {
+        if (parsed.pathname === '/api/billing/invoices') return route.fulfill({ json: { invoices: [] } });
+        if (parsed.pathname === '/api/billing/lifetime/resume') {
             calls.push({ name: 'resumeLifetimeUsage', args: [] });
             return route.fulfill({ status: 409, json: { error: 'Update your payment method before resuming usage billing.' } });
         }
-        if (parsed.pathname === '/api/stripe/portal') {
+        if (parsed.pathname === '/api/billing/portal') {
             calls.push({ name: 'openBillingPortal', args: [] });
             return route.fulfill({ json: { url: '/admin/billing-fixture?lifetime&usage=ready' } });
         }

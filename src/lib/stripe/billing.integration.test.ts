@@ -45,7 +45,7 @@ test('billing concurrency and crash recovery on standalone MongoDB', { skip: !pr
             await users.insertOne(userFixture());
             const lost = new FakeBillingStripe(); lost.throwAfterSessionCreate = true;
             const lostDeps = { db, stripe: lost.asStripe() };
-            await assert.rejects(createOrResumeCheckout('owner', planFixture(), urls, lostDeps), /Response lost/);
+            await assert.rejects(createOrResumeCheckout('owner', planFixture(), urls, lostDeps), { code: 'uncertain' });
             await createOrResumeCheckout('owner', planFixture(), urls, lostDeps);
             assert.equal(lost.sessionCreates, 1);
         });

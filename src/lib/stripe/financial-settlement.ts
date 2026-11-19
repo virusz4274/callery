@@ -12,9 +12,10 @@ import { INTERNAL_STORAGE_EXPENSES } from '@/lib/integrations/internal-storage-e
 import { PROCESSING_BUDGETS } from './legacy-processing-budget';
 import { hasBlockingBillingReview } from './financial-review';
 
-export const DELETED_BILLING_ACCOUNTS = 'billing_deleted_accounts';
+export const DELETED_BILLING_ACCOUNTS = Collections.BILLING_DELETED_ACCOUNTS;
 export interface FinancialSettlement {
     _id: string;
+    billingEngine?: 'local';
     customerId?: string;
     subscriptionId?: string;
     customerIds?: string[];
@@ -27,6 +28,7 @@ export interface FinancialSettlement {
     lastError?: string;
     nextCheckAt?: Date;
     revision?: number;
+    localCloseout?: { ledgerRevision: number; fundedMicros: number; spentMicros: number };
 }
 
 /** Financial references only: no contact details, credentials, audio or text. */
@@ -35,7 +37,8 @@ export function financialAccountSnapshot(user: User): Partial<User> & Pick<User,
         'stripeCustomerId', 'stripeSubscriptionId', 'stripePriceId', 'stripeSubscriptionStatus', 'stripeCurrentPeriodStart',
         'stripeCurrentPeriodEnd', 'stripeBasePeriodStart', 'stripeBasePeriodEnd', 'stripePaymentIssues', 'billingAccount', 'billingOperation', 'usageBillingBootstrap', 'stripeCustomerGeneration',
         'billingLastAppliedOperationId', 'transcriptionReceipts', 'transcriptionUsed', 'transcriptionAllocation', 'storageUsed', 'storageAllocation', 'storagePeakUsed',
-        'storagePeakPeriodEnd', 'billingReview'] as const;
+        'storagePeakPeriodEnd', 'billingReview', 'localBilling', 'billingProviderSelection', 'billingMigration', 'billingMigrationWalletRetirement',
+        'billingMigrationActiveCutover'] as const;
     const source = user as unknown as Record<string, unknown>;
     const pendingCheckout = user.pendingCheckout ? {
         attemptId: user.pendingCheckout.attemptId, planKey: user.pendingCheckout.planKey, priceId: user.pendingCheckout.priceId,
@@ -43,7 +46,20 @@ export function financialAccountSnapshot(user: User): Partial<User> & Pick<User,
         // Keep only recovery references. Checkout return URLs can contain personal data.
         params: { customer: user.stripeCustomerId, metadata: { authSubject: user.authSubject } },
     } : undefined;
+    const automatic = user.localAutomaticTopup;
+    const enrollment = automatic?.enrollment && {
+        operationId: automatic.enrollment.operationId,
+        offer: automatic.enrollment.offer,
+        startedAt: automatic.enrollment.startedAt,
+        ...(automatic.enrollment.checkout ? { checkout: automatic.enrollment.checkout } : {}),
+    };
+    const localAutomaticTopup = automatic ? { ...automatic, enabled: false, ...(enrollment ? { enrollment } : {}) } : undefined;
+    if (localAutomaticTopup) delete localAutomaticTopup.demand;
+    const upgrade = user.billingImmediateUpgrade && { ...user.billingImmediateUpgrade };
+    if (upgrade) delete upgrade.url;
     return { ...Object.fromEntries(keys.filter(key => source[key] !== undefined).map(key => [key, source[key]])), ...(pendingCheckout ? { pendingCheckout } : {}),
+        ...(localAutomaticTopup ? { localAutomaticTopup } : {}),
+        ...(upgrade ? { billingImmediateUpgrade: upgrade } : {}),
         _id: user._id, authSubject: user.authSubject, disabled: true, billingSettings: { allowOverage: false } };
 }
 
@@ -51,14 +67,23 @@ export function financialAccountSnapshot(user: User): Partial<User> & Pick<User,
  * after cleanup so callbacks cannot disappear between snapshot and deletion. */
 export async function retainFinancialSettlement(user: User, db: Db): Promise<void> {
     const now = new Date();
+    const closedCharge = user.localAutomaticTopup?.closedAccountCharge;
+    const automaticPaymentAfterClosure = Boolean(closedCharge && !closedCharge.confirmedRefund);
     await db.collection<FinancialSettlement>('billing_settlements').updateOne({ _id: user.authSubject }, {
         $setOnInsert: { createdAt: now },
-        $set: { state: 'pending', ...(user.stripeCustomerId ? { customerId: user.stripeCustomerId } : {}), ...(user.stripeSubscriptionId ? { subscriptionId: user.stripeSubscriptionId } : {}), updatedAt: now, nextCheckAt: now },
-        $unset: { settledAt: '' },
+        $set: { state: automaticPaymentAfterClosure ? 'review' : 'pending',
+            ...(automaticPaymentAfterClosure ? { lastError: 'automatic_payment_after_closure' } : {}),
+            ...(user.localBilling || user.billingProviderSelection && !user.stripeCustomerId ? { billingEngine: 'local' } : {}),
+            ...(user.stripeCustomerId ? { customerId: user.stripeCustomerId } : {}), ...(user.stripeSubscriptionId ? { subscriptionId: user.stripeSubscriptionId } : {}), updatedAt: now, nextCheckAt: now },
+        $unset: { settledAt: '', localCloseout: '' },
         $inc: { revision: 1 },
         $addToSet: { ...(user.stripeCustomerId ? { customerIds: user.stripeCustomerId } : {}), ...(user.stripeSubscriptionId ? { subscriptionIds: user.stripeSubscriptionId } : {}) },
     }, { upsert: true });
-    await db.collection<Partial<User>>(DELETED_BILLING_ACCOUNTS).updateOne({ _id: user._id }, { $set: financialAccountSnapshot(user) }, { upsert: true });
+    await db.collection<Partial<User>>(DELETED_BILLING_ACCOUNTS).updateOne({ _id: user._id }, {
+        $set: financialAccountSnapshot(user),
+        $unset: Object.fromEntries((['billingReview', 'stripePaymentIssues', 'localAutomaticTopup', 'billingImmediateUpgrade'] as const)
+            .filter(field => user[field] === undefined).map(field => [field, ''])),
+    }, { upsert: true });
 }
 
 /** Late owned resources reopen settlement without overwriting a concurrently updated ledger. */
@@ -172,7 +197,7 @@ async function assertAcceptedWorkDrained(db: Db, subject: string): Promise<void>
 export async function processFinancialSettlements(db: Db, stripe: Stripe, limit = 25) {
     const settlements = db.collection<FinancialSettlement>('billing_settlements');
     const result = { scheduled: 0, settled: 0, review: 0 };
-    for (const row of await settlements.find({ state: { $ne: 'settled' }, $or: [{ nextCheckAt: { $exists: false } }, { nextCheckAt: { $lte: new Date() } }] }).sort({ updatedAt: 1 }).limit(limit).toArray()) {
+    for (const row of await settlements.find({ billingEngine: { $ne: 'local' }, state: { $ne: 'settled' }, $or: [{ nextCheckAt: { $exists: false } }, { nextCheckAt: { $lte: new Date() } }] }).sort({ updatedAt: 1 }).limit(limit).toArray()) {
         const fence = { _id: row._id, revision: row.revision ?? { $exists: false } };
         try {
             if (await db.collection(Collections.USERS).findOne({ authSubject: row._id, disabled: { $ne: true }, 'softDelete.isDeleted': { $ne: true } })) {
@@ -242,7 +267,7 @@ export async function processFinancialSettlements(db: Db, stripe: Stripe, limit 
         }
     }
     const cutoff = new Date(Date.now() - 90 * 86400_000);
-    for (const row of await settlements.find({ state: 'settled', settledAt: { $lt: cutoff } }).limit(limit).toArray()) {
+    for (const row of await settlements.find({ billingEngine: { $ne: 'local' }, state: 'settled', settledAt: { $lt: cutoff } }).limit(limit).toArray()) {
         const account = await db.collection<User>(DELETED_BILLING_ACCOUNTS).findOne({ authSubject: row._id });
         if ((await unsettledPlanChanges(db, row._id)).length || await db.collection(CREDIT_NOTE_REVIEWS).findOne({ authSubject: row._id, state: 'requires_reconciliation' }) || account?.billingGrantTransfer || await hasUnsettledUsagePriceOperations(db, row._id) || hasBlockingBillingReview(account?.billingReview) || Object.keys(account?.stripePaymentIssues || {}).length || Object.keys(account?.billingAccount?.outbox || {}).length
             || Object.values(account?.billingAccount?.reservations || {}).some(reservation => reservation.state === 'reserved') || await hasUnsettledOperatorCosts(row._id, db)

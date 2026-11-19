@@ -9,7 +9,7 @@ import { oauthProvider } from '@better-auth/oauth-provider';
 import { cimd } from '@better-auth/cimd';
 import { fetchClientMetadataResource } from '@better-auth/cimd/node';
 import { ObjectId, type Db } from 'mongodb';
-import { getMongoDb } from '@/lib/mongodb';
+import { getMongoDb, isMongoRequestScoped } from '@/lib/mongodb';
 import { getAuthCapabilities, getAuthSecret, getGoogleCredentials } from './config';
 import { ensureUserProfile, findUserByAuthSubject } from '@/lib/db/users';
 import { assertSignupAllowed } from '@/lib/team-invitations';
@@ -125,17 +125,29 @@ export function createAuth(db: Db, sendEmail: typeof sendAuthEmail = sendAuthEma
 type Auth = ReturnType<typeof createAuth>;
 
 let auth: Promise<Auth> | undefined;
+const scopedAuth = new WeakMap<Db, Auth>();
+
+async function getAuthDatabase(): Promise<Db> {
+    getAuthSecret();
+    getAuthCapabilities();
+    return getMongoDb();
+}
 
 /**
- * Lazily create (and cache) the better-auth instance.
+ * Reuse Better Auth only for as long as its MongoDB connection can be used.
  */
 export function getAuth(): Promise<Auth> {
+    if (isMongoRequestScoped()) {
+        return getAuthDatabase().then(db => {
+            const saved = scopedAuth.get(db);
+            if (saved) return saved;
+            const instance = createAuth(db);
+            scopedAuth.set(db, instance);
+            return instance;
+        });
+    }
     if (!auth) {
-        auth = Promise.resolve().then(() => {
-            getAuthSecret();
-            getAuthCapabilities();
-            return getMongoDb();
-        }).then(db => createAuth(db)).catch(error => {
+        auth = getAuthDatabase().then(db => createAuth(db)).catch(error => {
             auth = undefined;
             throw error;
         });

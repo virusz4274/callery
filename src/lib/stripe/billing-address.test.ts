@@ -63,7 +63,8 @@ test('automatic top-up sends its service description with the unchanged consente
     const calls: { params: Stripe.PaymentIntentCreateParams; idempotencyKey: string }[] = [];
     Object.assign(stripe.paymentIntents, { list: () => page([]), create: async (params: Stripe.PaymentIntentCreateParams, options: { idempotencyKey: string }) => {
         calls.push({ params, idempotencyKey: options.idempotencyKey });
-        return { id: 'pi_requires_payment', status: 'requires_payment_method' };
+        return { id: 'pi_requires_payment', status: 'requires_payment_method', amount: params.amount, currency: params.currency,
+            customer: params.customer, metadata: params.metadata, livemode: false };
     } });
     await reconcileAutomaticTopup('owner', dependencies);
     assert.equal(calls.length, 1);

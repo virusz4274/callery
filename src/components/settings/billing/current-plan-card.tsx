@@ -3,13 +3,15 @@ import { CreditCard, Sparkles, WalletCards } from 'lucide-react';
 import { UpgradePlanModal } from './upgrade-plan-modal';
 import { UsageProgressBar } from './usage-progress-bar';
 import { formatBytes, formatSeconds } from './format';
-import type { PublicPlan } from '@/app/actions/plans';
+import type { PublicPlan } from '@/lib/billing/public-types';
 
 type CurrentPlanCardProps = {
     planName: string;
     isFree: boolean;
     isTrial: boolean;
     canManageSubscription: boolean;
+    canChoosePlan: boolean;
+    canToggleLifetimeUsage?: boolean;
     allowOverage: boolean;
     isLifetime?: boolean;
     operatorFunded?: boolean;
@@ -28,7 +30,8 @@ type CurrentPlanCardProps = {
     availablePlans: PublicPlan[];
     onPortal: () => void;
     onUpgradeOpen: () => void;
-    onCheckout: (priceId: string) => void;
+    onCheckout: (planKey: string) => void;
+    onImmediateEstimate?: (planKey: string) => void;
     onToggleOverage: (newValue: boolean) => void;
 };
 
@@ -37,6 +40,8 @@ export function CurrentPlanCard({
     isFree,
     isTrial,
     canManageSubscription,
+    canChoosePlan,
+    canToggleLifetimeUsage = false,
     allowOverage,
     isLifetime = false,
     operatorFunded = false,
@@ -56,6 +61,7 @@ export function CurrentPlanCard({
     onPortal,
     onUpgradeOpen,
     onCheckout,
+    onImmediateEstimate,
     onToggleOverage,
 }: CurrentPlanCardProps) {
     return (
@@ -93,17 +99,18 @@ export function CurrentPlanCard({
                             {isLoadingPortal ? <Spinner size="sm" color="current" /> : <CreditCard className="h-4 w-4" />}
                             {isLoadingPortal ? 'Opening portal...' : 'Payments & invoices'}
                         </Button>
-                    ) : !operatorFunded ? (
+                    ) : canChoosePlan ? (
                         <UpgradePlanModal
                             plans={availablePlans}
                             isLoadingPlans={isLoadingPlans}
                             isCheckingOut={isCheckingOut}
                             onOpen={onUpgradeOpen}
                             onCheckout={onCheckout}
+                            onImmediateEstimate={onImmediateEstimate}
                         />
                     ) : null}
                 </div>
-                {canManageSubscription && !isLifetime && !operatorFunded && <UpgradePlanModal plans={availablePlans} isLoadingPlans={isLoadingPlans} isCheckingOut={isCheckingOut} onOpen={onUpgradeOpen} onCheckout={onCheckout} />}
+                {canManageSubscription && canChoosePlan && <UpgradePlanModal plans={availablePlans} isLoadingPlans={isLoadingPlans} isCheckingOut={isCheckingOut} onOpen={onUpgradeOpen} onCheckout={onCheckout} onImmediateEstimate={onImmediateEstimate} />}
 
                 <div className="space-y-4">
                     <div className="rounded-xl border border-border bg-default-50/70 p-4">
@@ -128,7 +135,7 @@ export function CurrentPlanCard({
 
                 </div>
 
-                {!isFree && !isTrial && !isLifetime && !operatorFunded && (
+                {!isFree && !isTrial && (!isLifetime || canToggleLifetimeUsage) && !operatorFunded && (
                     <div className="rounded-xl border border-border bg-background p-4 sm:p-5">
                         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                             <div className="space-y-2">

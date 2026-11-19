@@ -1,6 +1,7 @@
-import { TranscriptionSegment } from '@/lib/db/types';
+import type { TranscriptionSegment } from '@/lib/db/types';
+import type { AiStep } from '@/lib/transcription/processing-policy';
 
-export type AiStep = 'summary' | 'transliteration' | 'embedding';
+export type { AiStep } from '@/lib/transcription/processing-policy';
 /** Exact, server-created request. The transport must not substitute a model or enlarge limits. */
 export interface PlannedAiRequest {
     version: 1;

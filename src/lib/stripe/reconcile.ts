@@ -3,7 +3,8 @@ import type Stripe from 'stripe';
 import type { User } from '@/lib/db/types';
 import { billingEnabled } from '@/lib/config';
 import { billingDependencies, type BillingDependencies } from './runtime';
-import { checkoutOutcome, findAttemptSessions } from './checkout';
+import { checkoutOutcome, findAttemptSessions, startStoredStripeCheckout } from './checkout';
+import { checkoutProviderForAccount } from '@/lib/billing-runtime/provider-selection';
 import { applyOneTimeCheckoutPlan, syncSubscription } from './sync';
 import { reconcileLifetimeUsage } from './lifetime';
 import { stripeObjectId } from './objects';
@@ -72,7 +73,8 @@ export async function reconcileBilling(limit = 20, dependencies?: BillingDepende
     const { db, stripe } = runtime;
     const now = new Date();
     const users = db.collection<User>(Collections.USERS);
-    const candidates = await users.find({ disabled: { $ne: true }, 'softDelete.isDeleted': { $ne: true },
+    const candidates = await users.find({ disabled: { $ne: true }, 'softDelete.isDeleted': { $ne: true }, localBilling: { $exists: false },
+        billingProviderSelection: { $exists: false },
         $and: [{ $or: [{ billingReview: { $exists: false } }, { 'billingReview.reason': { $in: ['meter_configuration_invalid', 'meter_verification_failed', 'meter_items_mismatch', 'provider_cost_evidence_requires_review'] } }] }],
         $or: [
             { 'pendingCheckout.phase': { $in: ['creating', 'open', 'completed'] }, stripeSyncedAt: { $not: { $gt: new Date(now.getTime() - 5 * 60_000) } } },
@@ -90,7 +92,21 @@ export async function reconcileBilling(limit = 20, dependencies?: BillingDepende
                     const matches = await findAttemptSessions(stripe, user.stripeCustomerId, attempt);
                     if (matches.length > 1) throw new Error('Multiple checkout sessions match the same attempt.');
                     session = matches[0];
-                    if (!session && attempt.expiresAt.getTime() >= now.getTime() + 30 * 60_000) session = await stripe.checkout.sessions.create(attempt.params, { idempotencyKey: `checkout:${attempt.attemptId}` });
+                    if (!session && attempt.expiresAt.getTime() >= now.getTime() + 30 * 60_000) {
+                        await withBillingLease(db, user.authSubject, async (latest, owner) => {
+                            const pending = latest.pendingCheckout;
+                            if (!pending || pending.attemptId !== attempt.attemptId || pending.sessionId || pending.phase !== attempt.phase
+                                || !latest.stripeCustomerId || latest.stripeCustomerId !== user.stripeCustomerId
+                                || checkoutProviderForAccount(latest) !== 'stripe' || latest.billingMigrationWalletRetirement || latest.billingMigrationActiveCutover
+                                || latest.disabled || latest.softDelete?.isDeleted || latest.teamInvitationPending || latest.billingRecovery?.purgingAt) return;
+                            const started = await startStoredStripeCheckout(db, stripe, user.authSubject, latest.stripeCustomerId, pending);
+                            await users.updateOne({ ...billingFence(latest, owner), 'pendingCheckout.attemptId': pending.attemptId }, { $set: {
+                                'pendingCheckout.phase': 'open', 'pendingCheckout.sessionId': started.checkout.id, 'pendingCheckout.url': started.redirectUrl,
+                                'pendingCheckout.expiresAt': new Date(started.expiresAt), stripeSyncedAt: now,
+                            } });
+                        });
+                        continue;
+                    }
                 }
                 if (!session) {
                     await withBillingLease(db, user.authSubject, async (latest, owner) => {
@@ -141,6 +157,7 @@ export async function reconcileBilling(limit = 20, dependencies?: BillingDepende
     }
     await reconcileUsageTopups(limit, dependencies);
     for (const user of await users.find({ 'automaticTopup.enabled': true, disabled: { $ne: true }, 'softDelete.isDeleted': { $ne: true },
+        localBilling: { $exists: false }, billingProviderSelection: { $exists: false },
         $or: [{ billingReview: { $exists: false } }, { 'billingReview.reason': 'provider_cost_evidence_requires_review' }] }).limit(limit).toArray()) {
         try { await reconcileAutomaticTopup(user.authSubject, dependencies); }
         catch (error) { logger.warn('Automatic usage top-up remains pending', { authSubject: user.authSubject, error }); result.failed++; }

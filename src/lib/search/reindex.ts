@@ -5,9 +5,9 @@ import type { Recording, User } from '@/lib/db/types';
 import { billingEnabled } from '@/lib/config';
 import { checkUserAccess, hasBillingIssue, isTrialExpired } from '@/lib/access-control-common';
 import { assertProcessingAvailable } from '@/lib/processing-availability';
-import { resolveFundingSource, type FundingSource } from '@/lib/stripe/funding-source';
-import { ensurePaidBaseForNewWork } from '@/lib/stripe/ledger';
-import { acceptExecutionCall, closeExecutionPolicy, prepareExecutionPolicy, recordExecutionOutcome } from '@/lib/stripe/execution-policy';
+import { resolveFundingSource, type FundingSource } from '@/lib/billing/funding-source';
+import { ensurePaidServiceForNewWork } from '@/lib/billing-runtime/service-coverage';
+import { acceptExecutionCall, closeExecutionPolicy, prepareExecutionPolicy, recordExecutionOutcome } from '@/lib/transcription/execution-policy';
 import { getAiService } from '@/services/ai';
 import type { AiStepContext, AiUsage, IAIService } from '@/services/ai/types';
 import { AI_LIMITS, AI_PROMPT_VERSION } from '@/services/ai/prompts';
@@ -62,7 +62,7 @@ export async function assertSearchIndexingAccess(owner: string, db: Db): Promise
     if (!user || !checkUserAccess(user).allowed) throw blocked('This account cannot start search indexing.');
     const managed = billingEnabled(), funding = resolveFundingSource(user, managed);
     if (!funding || managed && (isTrialExpired(user) || hasBillingIssue(user))) throw blocked('Resolve the account’s processing access before indexing saved transcripts.');
-    if (managed) await ensurePaidBaseForNewWork(user, db);
+    if (managed) await ensurePaidServiceForNewWork(user, db);
     await assertProcessingAvailable(db);
     return funding;
 }

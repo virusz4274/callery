@@ -31,7 +31,10 @@ async function dispatch(request: NextRequest, context: Context) {
         }
         if (path[0] === 'uploads') {
             requireScope(actor, 'recordings:upload');
-            if (path.length === 1 && method === 'POST') return respond(uploadResponse(await createUpload(actor, await jsonBody(request, UploadSchema), idempotencyKey(request.headers))), 201);
+            if (path.length === 1 && method === 'POST') {
+                const session = await createUpload(actor, await jsonBody(request, UploadSchema), idempotencyKey(request.headers));
+                return respond(uploadResponse(session), session.state === 'waiting_for_funding' ? 202 : 201);
+            }
             if (path.length >= 2) {
                 const session = await ownedUpload(actor, path[1]);
                 if (path.length === 2 && method === 'GET') {
@@ -60,6 +63,7 @@ async function dispatch(request: NextRequest, context: Context) {
             if (path.length === 1 && method === 'POST') {
                 requireScope(actor, 'recordings:upload');
                 const result = await simpleUpload(request, actor, idempotencyKey(request.headers));
+                if (result.state === 'waiting_for_funding') return respond(uploadResponse(result), 202);
                 after(async () => { await processTranscriptionJobs(); });
                 return respond(uploadResponse(result), 201);
             }

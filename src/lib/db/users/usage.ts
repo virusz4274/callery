@@ -88,7 +88,7 @@ export async function incrementTranscriptionUsed(authSubject: string, seconds: n
     }
 
     await db.collection<User>(Collections.USERS).updateOne(
-        { authSubject, ...(receipt ? { [`transcriptionReceipts.${receipt}`]: { $exists: false } } : {}) },
+        { authSubject, localBilling: { $exists: false }, ...(receipt ? { [`transcriptionReceipts.${receipt}`]: { $exists: false } } : {}) },
         [{ $set: {
             transcriptionUsed: { $add: [{ $ifNull: ['$transcriptionUsed', 0] }, acceptedAt
                 ? { $cond: [{ $gt: ['$stripeCurrentPeriodStart', acceptedAt] }, 0, Math.ceil(seconds)] }
