@@ -328,7 +328,7 @@ When billing is enabled, users can:
 - open checkout or the available Dodo customer portal
 - add prepaid credit and review payment and usage history
 
-If billing is disabled for the deployment, these controls are not shown. Free-trial users cannot enable pay-per-usage overage. Lifetime usage draws on prepaid credit. Recurring customers can manage the subscription through Billing & Plans. [Managed billing and usage](billing.md)
+These controls appear on instances with billing enabled. Free trials have fixed allowances. Lifetime usage draws on prepaid credit. Recurring customers can manage the subscription through **Billing & Plans**.
 
 ## Company Archives
 

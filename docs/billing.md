@@ -1,6 +1,6 @@
 # Managed billing
 
-Managed billing serves individual accounts. Organizations remain self-hosted. Billing-disabled self-hosted deployments require no payment credentials. Preserve saved deployment configuration and running services; use disposable databases/storage and process-only overrides for acceptance tests.
+This reference accompanies the [managed hosting runbook](managed-hosting.md). Managed billing serves individual accounts. Use disposable databases and storage and process-only configuration for acceptance tests.
 
 ## Dodo test-mode integration
 
@@ -16,11 +16,11 @@ For customer receipts and payment-method updates, allow the test portal after re
 
 With an active recurring fixture that has passed checkout verification, run `node scripts/dodo-app-sandbox.mjs portal <state-file>`. The diagnostic checks the existing fixture session, paid subscription, and matching Dodo customer before opening a Test Mode portal session. It stores the temporary link in the private state file. In the browser, verify the fixture's subscription, receipt and payment methods, the return to Callery, and the cancellation controls and paid access through the renewal date. Record the browser review separately. [Sandbox diagnostic](../scripts/dodo-app-sandbox.mjs)
 
-Register `/api/billing/webhooks/dodo` against the same test account. A successful webhook response acknowledges verified delivery into the inbox. The authenticated `/api/cron/process-usage` job then reads provider payment evidence and applies paid coverage or a wallet deposit exactly once. Account closure retains references needed to finish provider cancellation after erasure.
+Register `/api/billing/webhooks/dodo` against the same test account. Select Dodo payment, subscription, refund, and dispute events for reconciliation. A 204 acknowledges verified delivery into the inbox. The authenticated `/api/cron/process-usage` job then reads provider payment evidence and applies paid coverage or a wallet deposit exactly once. Account closure retains references needed to finish provider cancellation after erasure. [Dodo webhook event types](https://docs.dodopayments.com/developer-resources/webhooks/intents/webhook-events-guide)
 
 Use `pnpm exec tsx scripts/billing-event-replay.ts report` with `--provider`, `--merchant`, `--environment`, and the intended `MONGODB_URI` in the command process to inspect stuck inbox deliveries. Review the reported row ID and token for a `needs_review` event. To approve another retry cycle, run the same command in `requeue` mode and pass `--row`, `--expected-review`, `--operator`, `--case` and `--confirm`. Use the same `--partition` for a discovered reversal. The inbox retains prior attempts and the operator decision, and the next normal worker run verifies payment evidence. [Inbox replay command](../scripts/billing-event-replay.ts)
 
-Enable the test manual wallet product through `DODO_PAYMENTS_TEST_WALLET_PRODUCT_ID` and `DODO_PAYMENTS_TEST_MANUAL_TOPUPS_ENABLED=true` after verifying in Dodo test mode that checkout cannot spend Dodo wallet credit or discounts to buy Callery wallet value. For local accounts, included resources need no wallet and extra usage consumes the balance in Callery without a provider meter event. A verified refund reverses the original unused wallet principal. A dispute or an unverifiable refund can place the applicable account under review while preserving money committed to accepted work.
+Enable the test manual wallet product through `DODO_PAYMENTS_TEST_WALLET_PRODUCT_ID` and `DODO_PAYMENTS_TEST_MANUAL_TOPUPS_ENABLED=true` after verifying in Dodo Test Mode that checkout cannot spend Dodo wallet credit or discounts to buy Callery wallet value. Use a tax-exclusive one-time USD product. For a single USD 5 diagnostic purchase, a fixed USD 5 product suffices. To support the app's selectable USD 5–1,000 deposits, use a tax-exclusive Pay What You Want product with a minimum no higher than USD 5, then verify the app-selected amount and provider collection match. For local accounts, included resources need no wallet and extra usage consumes the balance in Callery. A verified refund reverses the original unused wallet principal. A dispute or an unverifiable refund can place the applicable account under review while preserving money committed to accepted work. [Dodo dynamic pricing](https://docs.dodopayments.com/developer-resources/dynamic-pricing-checkout) · [Wallet purchase validation](../src/lib/billing/providers/dodo.ts)
 
 An operator can use [the wallet refund command](../scripts/dodo-wallet-refund.ts) to return a whole unspent Dodo deposit to its original payment, including for an erased account. `preview` reports wallet principal and gross payment separately. `start` requires the gross amount reviewed by the operator, a new UUID, and `--confirm`. Callery holds the deposit before submitting. Use `check` with the same UUID and payment. An uncertain response keeps the hold while Callery looks up the refund by operation metadata. Verified failure releases the hold and confirmed success removes the original principal once. `release-unsubmitted` applies only before submission. [Dodo refund API](https://docs.dodopayments.com/api-reference/refunds/post-refunds)
 
@@ -103,7 +103,17 @@ In Test Mode, verify a terminal subscription with no collectible renewal, a fail
 
 On the canonical app origin `https://app.getcallery.com`, `DODO_PAYMENTS_LIVE_ENABLED=true` activates the live connection for its configured Dodo business, brand, live API key, and live webhook signing key. Publish the commercial offers and verify each live product binding for that scope.
 
-Set `DODO_PAYMENTS_LIVE_COLLECTION_ENABLED=true` and provide the current reviewed launch record in `DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON` to open new app-initiated collection. The launch record uses schema version `1` and engine `local_prepaid`, and identifies the live scope, app origin, brand, active publication ID, complete offer-version-to-product bindings, review time, expiry, evidence reference, and every required launch check. The app rechecks that approval against the active publication and matches each new checkout against the accepted product, interval, and principal. [Launch record schema](../src/lib/billing/launch-acceptance.ts)
+Set `DODO_PAYMENTS_LIVE_COLLECTION_ENABLED=true` and provide the current reviewed launch record in `DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON` to open new app-initiated collection. The app rechecks the record's expiry and exact publication, then matches each new checkout against the accepted product, interval, and principal. Generate a fresh record when the active publication or enabled feature set changes. [Launch record schema](../src/lib/billing/launch-acceptance.ts)
+
+| Record field | Required value |
+| --- | --- |
+| `schemaVersion`, `engine` | `1` (number), `local_prepaid` |
+| `scope` | `provider` is `dodo`, `environment` is `live`, and `merchantAccount` is the configured business ID |
+| `appOrigin`, `paymentBrandId` | `https://app.getcallery.com` and the configured live brand ID |
+| `publicationId`, `bindings` | Active publication ID and its complete array of `{offerVersion, productId}` pairs. Read these from the active publication as described in the [managed hosting runbook](managed-hosting.md#set-up-and-verify-dodo-payments). |
+| `reviewedAt`, `validUntil`, `evidenceReference` | ISO timestamps for the completed review and future expiry, with a private evidence reference |
+| `checks` | An object with each of `initialPayments`, `renewals`, `manualWallet`, `automaticWallet`, `webhookDelivery`, `paidPlanChanges`, `refundsAndDisputes`, `usageSettlement`, `concurrency`, `recoveryAndErasure`, `providerIsolation`, and `rollback` set to `true` after verification |
+| `features` | `manualWalletProductId` and `automaticTopupProductId` each contain the enabled product ID or `null`. `customerPortal` and `scheduledPlanChanges` are booleans matching the deployment flags. The optional `operatorWalletRefunds` boolean records approval for operator-initiated full wallet refunds. |
 
 For each live capability, match the configured feature to the reviewed launch record.
 
@@ -111,7 +121,7 @@ For each live capability, match the configured feature to the reviewed launch re
 - Automatic funding uses `DODO_PAYMENTS_LIVE_AUTOMATIC_TOPUPS_ENABLED` and a separate `DODO_PAYMENTS_LIVE_MANDATE_PRODUCT_ID`.
 - The restricted customer portal and supported plan changes use `DODO_PAYMENTS_LIVE_PORTAL_REVIEWED` and `DODO_PAYMENTS_LIVE_PLAN_CHANGES_ENABLED`, respectively.
 
-With the live connection configured, webhook receipt, payment and reversal reconciliation, invoice history, and subscription cancellation remain available while new collection is paused. Provider-scheduled renewals and already-submitted payments can still settle. The usage job reports the active environment and a collection status of `ready`, `paused`, `publication_required`, or `acceptance_required`.
+With the live connection configured, webhook receipt, payment and reversal reconciliation, invoice history, and subscription cancellation remain available while new collection is paused. Provider-scheduled renewals and already-submitted payments can still settle. The usage job reports the active environment and a collection status of `ready`, `paused`, `publication_required`, or `acceptance_required` under `provider.collectionStatus` when its reconciliation succeeds.
 
 ## Customer prices and usage
 
@@ -131,4 +141,4 @@ Storage uses the monthly peak above allowance, measured in milliGiB. Deletion fr
 
 Customers can review wallet funding, usage, and reversals in **Billing & Plans → Usage statement**. Automatic purchases require separate consent and stay within the customer's configured limits. Replayed provider events and resumed jobs use the original operation and liability records. [Scheduled billing work](cron-jobs.md)
 
-Keep the app's private storage, processing, email, and authenticated cron configured before opening paid service. Verify real hosted payments, signed delivery, and settlement in isolated Test Mode in addition to the disposable acceptance suite. [Deployment setup](setup-guide.md) · [Release checks](releases.md)
+Keep the app's private storage, processing, email, and authenticated cron configured before opening paid service. Verify hosted payments, signed delivery, and settlement in isolated Test Mode in addition to the disposable acceptance suite. [Managed hosting runbook](managed-hosting.md) · [Release checks](releases.md)

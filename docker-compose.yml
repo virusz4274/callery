@@ -92,7 +92,8 @@ services:
   # their definitions but creates only ordinary indexes and seed data.
   # Here AI search can return keyword matches and ordinary search uses regex.
   # For vector search, use Atlas or separately configured self-managed mongot;
-  # create recordings_vector_search on recordings (see docs/setup-guide.md).
+  # create recording_passages_vector_search on recording_passages
+  # (see docs/setup-guide.md).
   # recordings_text_search is optional for fuzzy API text search.
   mongo:
     profiles: [selfhost]

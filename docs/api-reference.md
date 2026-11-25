@@ -268,7 +268,7 @@ token. They are limited to 30 credential operations per owner per minute.
 | `PATCH` | `/api/billing/settings` | updates overage consent |
 | `POST` | `/api/billing/webhooks/dodo` | verifies and persists signed payment events for reconciliation |
 
-Managed billing requires `NEXT_PUBLIC_ENABLE_BILLING=true`. Checkout returns a Callery `paymentOperation` ID so the app can check fulfillment. Provider-backed capabilities depend on the configured mode and approval. [Managed billing setup](billing.md)
+Managed billing requires `NEXT_PUBLIC_ENABLE_BILLING=true`. Checkout returns a Callery `paymentOperation` ID so the app can check fulfillment. Provider-backed capabilities depend on the configured mode and approval.
 
 ### Mobile Sync
 
@@ -345,7 +345,7 @@ On the managed site (`NEXT_PUBLIC_ENABLE_BILLING=true`), it:
 
 ## Dodo webhook delivery
 
-`POST /api/billing/webhooks/dodo` verifies the signature on the raw request body and writes the event to `billing_provider_event_inbox`. A `204` acknowledges durable receipt. The authenticated usage job reads payment evidence and reconciles purchases, renewals, refunds, and reversals. [Managed billing setup](billing.md) · [Scheduled jobs](cron-jobs.md)
+`POST /api/billing/webhooks/dodo` verifies the signature on the raw request body and writes the event to `billing_provider_event_inbox`. A `204` acknowledges durable receipt. The authenticated usage job reads payment evidence and reconciles purchases, renewals, refunds, and reversals. [Scheduled jobs](cron-jobs.md)
 
 ## Deployment authentication and retained APIs
 

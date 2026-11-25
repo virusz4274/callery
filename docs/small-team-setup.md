@@ -1,12 +1,12 @@
 # Small team setup and recovery
 
-Each self-hosted deployment can serve one company. Employees manually upload recordings from their phones, use their own archive, and understand that company administrators can retrieve their uploads. Personal deployments stay personal until an administrator explicitly enables the company archive.
+Each self-hosted deployment can serve one company. Employees manually upload recordings from their phones and manage their own archive. Company administrators can retrieve company uploads. For a new deployment, complete the [self-hosting setup](setup-guide.md) and verify administrator sign-in before enabling the company archive.
 
 ## Enable the company archive
 
 1. Back up the deployment before adopting existing recordings as company records.
 2. Use an existing verified administrator. Keep the current bootstrap administrator configuration.
-3. Keep billing disabled and configure SMTP or Resend. The setup action sends a real test notification to the administrator; a sending failure leaves setup disabled. Check that the message also reaches the intended inbox.
+3. Keep billing disabled and configure [SMTP or Resend](setup-guide.md#email). The setup action sends a test notification to the administrator. A sending failure leaves setup disabled. Check that the message arrives before inviting employees.
 4. Run the normal additive `pnpm db:init` on the deployment after upgrading. It adds invitation and company recording indexes and preserves saved settings. Do not copy `.env.example` over the deployment configuration.
 5. Open **Admin → Settings → Set up a small team** (`/admin/settings`). Enter the company name. Start with retention **Until the administrator deletes them** and transcription **Off — back up audio only**.
 6. Confirm adoption. Existing accounts and recordings join the company archive, new employees need invitations, and public share links stop working. Bootstrap administrator addresses retain their configured signup exception. There is no switch back to personal mode in this version.
@@ -20,7 +20,7 @@ Members upload, search, play, download, export and organise their own recordings
 
 **Remove access** retains the employee profile, contacts, recordings and usage. It revokes login sessions and denies old sync and upload tokens, including completion of an upload started earlier. **Restore access** permits a fresh login without reviving those old tokens. The last active administrator cannot be removed or demoted.
 
-Delete recordings separately, with the recording deletion confirmation. The administration log records explicit company recording deletions. A company retention policy applies to active and former employees. The existing scheduler uses 90, 180 or 365 days for three months, six months or one year, based on the recording date; changing policy can delete old uploads at the next cleanup. Keep the cleanup and export scheduler configured as described in the deployment setup guide.
+Delete recordings separately, with the recording deletion confirmation. The administration log records explicit company recording deletions. A company retention policy applies to active and former employees. The scheduler uses 90, 180 or 365 days for three months, six months or one year, based on the recording date. Changing policy can delete old uploads at the next cleanup. Keep the cleanup and export [scheduled jobs](cron-jobs.md) configured.
 
 Transcription is off, manual on request, or automatic after upload, using one company provider/model. Leaving the model blank uses the provider’s deployment configuration. Members cannot override retention or processing through their settings or direct requests. Transcription failures do not prevent the original audio backup. Provider processing already underway may finish after a policy change.
 
@@ -30,7 +30,7 @@ Storage usage includes former employees and has no team quotas. Administrators e
 
 An employee export contains their library and viewer. It cannot restore deployment identities, invitations, configuration or encrypted integrations.
 
-Keep three matching backups: the MongoDB application database, every object in the private audio bucket, and an encrypted copy of deployment configuration/secrets. Use a second location with restricted access. Record the app revision, MongoDB version, database/bucket names, snapshot time and checksums in a backup manifest. A daily backup is a practical starting point; keep earlier snapshots so an accidental retention change does not erase the only recoverable copy.
+Back up the MongoDB application database, every object in the private storage bucket, and an encrypted copy of deployment settings and secrets together. Use a second location with restricted access. Record the app revision, MongoDB version, database/bucket names, snapshot time and checksums in a backup manifest. Save any MongoDB Search and Vector Search index definitions separately so they can be recreated. Keep earlier snapshots to recover from a bad retention change.
 
 Pause the app and its cron/scheduler workers while taking the snapshot, so uploads, exports and retention cannot change the database or object store between copies. Restart them after both copies finish. Include Better Auth collections (`user`, `account`, `session`, `verification`), application profiles, recordings, contacts, team invitations, settings, export jobs, usage and administration logs.
 
@@ -64,7 +64,7 @@ mongorestore --uri="$restoreUri" --archive="callery-mongo.archive.gz" --gzip --n
 aws --profile callery-restore --endpoint-url "$restoreStorageEndpoint" s3 sync "./callery-audio-backup" "s3://$restoreBucket"
 ```
 
-5. Compare collection counts/indexes, audio counts/sizes/hashes, company policy and per-employee usage with the manifest. Check retained former employees and their contacts. Clear restored login sessions before exposing a recovered deployment; employees should sign in again. Expired invitations need resending.
+5. Compare collection counts/indexes, audio counts/sizes/hashes, company policy and per-employee usage with the manifest. Check retained former employees and their contacts. Recreate any [MongoDB Search indexes](setup-guide.md#search-setup) and wait for them to become queryable. Clear restored login sessions before exposing a recovered deployment so employees sign in again. Resend expired invitations.
 6. Start the matching app revision. Verify administrator and member login, member isolation, playback of several samples, an employee export, and retained access removal. Confirm that a stored Google token can be decrypted before reconnecting Contacts. Reopen the Export panel to refresh completed-archive links against the restored bucket. Request a fresh archive only if the saved parts are unavailable or expired and a new export is eligible; fresh-export limits still apply.
 7. For actual recovery, route the saved public origin to the recovered deployment only after these checks pass. Restore email/integration settings and resume cron jobs after reviewing retention dates. Keep the previous deployment and backup available until recovery has been checked.
 

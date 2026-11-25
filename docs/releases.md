@@ -1,6 +1,6 @@
 # Release verification and deployment boundaries
 
-The first supported distribution is a versioned source release, built with native Node or Docker Compose. Self-hosting is free under AGPL-3.0. Paid managed plans serve individual accounts and include hosting/setup; company archives remain self-host features. Lifetime access remains available on the managed service with explicit processing and overage terms in [billing](billing.md).
+Self-hosting is free under AGPL-3.0. The supported distribution is a versioned source release, built with native Node.js or Docker Compose. Use the [self-hosting setup guide](setup-guide.md) to install it.
 
 There is no generic pull-only app image. Next.js inlines `NEXT_PUBLIC_*` values, and serializes build configuration into standalone output. Set the public origin, billing flag and optional public integration settings before building. A build for one origin/profile must not be advertised as runtime-reconfigurable for every deployment. The installed Next.js output/environment guides are the implementation reference.
 
@@ -41,7 +41,7 @@ Bundled MinIO is optional compatibility storage and an acceptance fixture, with 
 
 On a `v<package.json version>` tag, the workflow creates a **draft** GitHub release with a source archive and SHA-256 checksum only after secret review, website validation, the self-host and managed acceptance profiles and the Workers compatibility job succeed. That compatibility job runs the lifecycle tests and vinext build; it does not deploy or certify a Worker. An operator reviews and publishes the draft. The workflow does not deploy the managed service or change a self-host installation.
 
-Verify real email delivery and any enabled Google OAuth callbacks separately. Before live collection, use isolated Dodo Test Mode to verify hosted payments, signed webhook delivery, renewal, refunds, and the recovery features being enabled. Apply the reviewed launch record to the scoped live offer publication. [Managed billing runbook](billing.md)
+Verify real email delivery and any enabled Google OAuth callbacks on your deployment.
 
 Before upgrading a self-host deployment, record its version and back up MongoDB, every bucket object and encrypted deployment configuration as described in [backup and recovery](small-team-setup.md#back-up-the-complete-deployment). Preserve `.env`, public URLs, keys, named volumes and custom providers. Build the tagged source with the saved public settings, run additive `db:init`, test health/login/upload/playback/export, and resume scheduler work after checking retention. Keep the old source/image and matching backup. If data or schema changed incompatibly, rollback requires the matching database/object/config backup rather than merely running older code.
 

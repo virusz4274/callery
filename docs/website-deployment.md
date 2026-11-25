@@ -23,7 +23,7 @@ The Astro website is served by the `callery-website` Cloudflare Pages project. I
 | Node version | `24.22.0` or a compatible newer host runtime |
 | Package manager | `pnpm@12.14.0`, pinned by the repository |
 
-Use `NODE_VERSION=24.22.0` and `PNPM_VERSION=12.14.0` in Pages build settings when explicit overrides are needed. The manual upload command uses the installed Wrangler CLI; verification used host Wrangler 4.156.0.
+Pin `NODE_VERSION=24.22.0` and `PNPM_VERSION=12.14.0` in Pages build settings. The manual upload command uses the installed Wrangler CLI. [Cloudflare Pages build image](https://developers.cloudflare.com/pages/configuration/build-image/)
 
 Install from the committed lockfile with `pnpm install --frozen-lockfile`. Configure the build environment's Node/pnpm versions using the hosting provider's normal settings. Do not substitute a bundled agent runtime. The Astro output is static: it needs no Next.js adapter, database connection, object storage, or app secrets. For a manual release with an already authenticated host Wrangler, run `pnpm website:deploy:production`; it uploads to the existing Git-integrated Pages project. Choose the account that owns `getcallery.com` through the CLI environment or provider settings.
 
@@ -65,17 +65,9 @@ The existing app site profile contains support/sales mailboxes under `callery.co
 
 Public `NEXT_PUBLIC_*` values are compiled into the app's browser bundle. Supply the intended values through the existing native or Docker build configuration and rebuild the relevant deployment. Do not edit an existing deployment's `.env` merely to test the website.
 
-## Production app on Workers
+## Production app
 
-`pnpm build:vinext:production` applies the public profile to a Vinext build. It selects Worker `callery`, custom domain `app.getcallery.com`, `NEXT_PUBLIC_APP_URL=https://app.getcallery.com`, and `NEXT_PUBLIC_MARKETING_URL=https://getcallery.com`. Managed billing is enabled by default. Set `NEXT_PUBLIC_ENABLE_BILLING=false` for both the build and deployment when testing the app at its canonical hostname before payment acceptance. Generic Vinext and Node commands keep their existing behavior.
-
-The matching `pnpm deploy:vinext:production` command uses the same profile. Configure the intended Cloudflare account and the deployment's runtime settings in the provider before invoking it. This command publishes the application and domain; it is not a local preview. A successful bundle does not close the runtime acceptance gaps in [the Workers guide](cloudflare-workers.md).
-
-Run the production app commands from an isolated source checkout without `.env` or `.dev.vars` files and supply reviewed production settings explicitly. The wrapper refuses a checkout containing deployment files before starting the build or deployment; it does not read or change their contents. This prevents automatic loading of the shared self-host configuration into a production build.
-
-The Worker needs MongoDB, Better Auth, private object storage, Resend, and an authenticated scheduler. The live Dodo profile declares payment bindings with `DODO_PAYMENTS_LIVE_ENABLED=true`. Supply payment credentials and any reviewed launch record through the Worker secret store. [Worker deployment settings](cloudflare-workers.md#managed-dodo-settings)
-
-Provider callback registrations use the app origin: Google sign-in `/api/auth/callback/google`, Google Contacts `/api/auth/google/callback`, and the configured webhook routes. Register exact URLs with the relevant provider before offering those integrations. Production database, storage, email, payment configuration, and authenticated Workers acceptance are required before routing real app traffic.
+Provision the app and verify its launch readiness using the [managed hosting runbook](managed-hosting.md). Keep the Pages site in `coming-soon` until the app is ready for public signup and the production pricing snapshot is reviewed.
 
 ## Configure production domains
 

@@ -1,198 +1,265 @@
-# Setup Guide
+# Self-host Callery
 
-Callery supports free AGPL-3.0 self-hosting and paid managed individual accounts from one codebase. Company archives are a separate self-host feature; organizations and seats are not part of the managed launch. Managed Lifetime access retains the billing and processing limits described in [billing](billing.md).
-The Docker deployment uses Next.js standalone on Node. Set public settings
-before building; `NEXT_PUBLIC_*` values are compiled into the browser bundle.
-`.env.example` is the shared starting template for native self-hosting, Docker
-Compose, and managed deployments. Copy it once and follow the profile comments.
-Advanced billing acceptance flags and API upload limits are documented in the
-[billing](billing.md) and [integration API](integration-api.md) guides.
+Run Callery on your infrastructure for a personal archive or a
+[small team](small-team-setup.md). Keep `NEXT_PUBLIC_ENABLE_BILLING=false`.
+Self-hosting requires MongoDB and private S3-compatible storage. You can add
+transcription, AI search, email delivery and Google integrations as needed.
 
-Copy the template only for a new installation. Preserve an existing `.env`,
-including its credentials, provider choices, and public URLs; update only the
-settings you intend to change.
+## Choose how to run it
 
-## Prerequisites
+- **Start here for a new self-host install.** [Docker Compose with bundled
+  services](#bundled-mongodb-and-minio) runs the app, MongoDB, MinIO and a
+  scheduler. Compose creates the database and private bucket on first startup.
+  You can do the whole setup on one machine with Docker Engine or Docker
+  Desktop and Compose v2.20 or later. The build images provide Node.js, pnpm
+  and Go.
+- **[Docker Compose with external services](#external-mongodb-and-storage)**
+  runs the app and scheduler in Docker. Use your own MongoDB and S3-compatible
+  storage, or follow the steps to [create an Atlas cluster](#create-a-mongodb-atlas-cluster)
+  and [an R2 bucket](#create-a-cloudflare-r2-bucket).
+- **[Native Node.js](#quickstart-self-host-without-docker)** uses a separately
+  provisioned MongoDB server and bucket. Use Node.js
+  `24.22.0` from `.nvmrc` and pnpm `12.14.0` from `package.json`. Check with
+  `node --version` and `pnpm --version`. If you use Corepack, run
+  `corepack enable pnpm` or use `corepack pnpm` in place of `pnpm`.
 
-*   **Node.js**: v24.22.0, with **pnpm 12.14.0** (pinned in `package.json`). `.nvmrc` and Docker select the same Node release.
-    Docker users need Docker Engine/Desktop with Compose v2.20 or later. Builds also fetch pinned Node/Go base images, package dependencies and the optional MinIO source. No host Go installation is required.
-*   **MongoDB**: local, Docker (compose `selfhost` profile), or Atlas. The bundled
-    and currently verified baseline is 8.0.34. Vector search additionally requires
-    MongoDB Search support and the index described in [Search setup](#search-setup).
-    The bundled `mongo:8` service has no `mongot` search process, so it provides
-    regex keyword search. A separately configured self-managed search deployment
-    can support vectors too; follow MongoDB's version and deployment requirements.
-    Older external MongoDB versions are not certified by the current verification results.
-*   **S3-compatible storage**: MinIO, Cloudflare R2, AWS S3, or similar.
-*   **Transcription**: a Soniox, ElevenLabs, or Gemini key, or a local
-    Whisper-compatible server (see below). Organizing and playing recordings
-    do not require transcription.
+The bundled MongoDB version is 8.0.34. It supports ordinary recording and
+contact search. Semantic search requires a MongoDB deployment with Vector
+Search and the [passage index](#search-setup).
 
-Other integrations are optional for self-hosting. Managed paid billing has
-additional required configuration and release checks described below.
+## Prepare the checkout and environment
+
+Run the commands in this guide from the root of the [Callery repository](https://github.com/virusz4274/callery).
+For a fresh checkout, clone the repository and enter the directory.
+
+```bash
+git clone https://github.com/virusz4274/callery.git
+cd callery
+```
+
+Create `.env` from `.env.example` on a new installation. Keep your existing
+`.env` and update individual settings for an upgrade.
+
+```bash
+if [ ! -e .env ]; then cp .env.example .env; fi
+openssl rand -hex 32
+```
+
+Run the secret-generation command separately for each secret. Save the values
+in `.env` or your deployment's secret store. Keep `.env` private.
+
+| Setting | What to enter |
+| --- | --- |
+| `NEXT_PUBLIC_ENABLE_BILLING` | `false` |
+| `NEXT_PUBLIC_APP_URL` | The exact browser origin without a trailing slash. The default is `http://localhost:9000` for native development. The bundled Compose recipe uses `http://localhost:3000`. Use your public HTTPS origin for a remote deployment or tunnel. |
+| `BETTER_AUTH_SECRET` | A randomly generated secret of at least 32 characters. Preserve it across deploys. |
+| `ADMIN_EMAILS` | The email address for your first administrator. Separate multiple addresses with commas. |
+| `MONGODB_URI` | A MongoDB connection string including the application database name. See the bundled example or [external MongoDB setup](#external-mongodb). |
+| `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` | The S3 endpoint, credentials and private bucket from a [storage recipe](#storage-recipes). |
+| `CRON_SECRET` | A second randomly generated secret used by [scheduled jobs](cron-jobs.md). Set it for deployed instances and the Compose scheduler. |
+| `EMAIL_PROVIDER` | Use [SMTP or Resend](#email) for a deployed instance. Reserve `none` for private testing, where email addresses verify implicitly and password recovery is unavailable. |
+
+The public origin controls cookie handling, callbacks, email, and share links.
+It can be an HTTPS tunnel or reverse proxy while the server listens on a local
+port. Forward the public host and protocol and keep the app, OAuth and webhook
+URLs on the configured origin. Set `NEXT_PUBLIC_*` before building and rebuild
+after changing a public setting.
+
+## Quickstart (self-host with Docker Compose)
+
+### Bundled MongoDB and MinIO
+
+1. [Prepare the checkout and `.env`](#prepare-the-checkout-and-environment).
+   Set `ADMIN_EMAILS` to your address. Generate a separate random value for
+   each of `BETTER_AUTH_SECRET` and `CRON_SECRET`. Choose a MinIO access key and
+   a strong secret key (at least eight characters each) for `R2_ACCESS_KEY_ID`
+   and `R2_SECRET_ACCESS_KEY`. For a private local trial you can use
+   `EMAIL_PROVIDER=none`.
+2. Apply these settings in `.env` for a localhost install. The MongoDB and
+   MinIO hostnames refer to services in Compose.
+
+   ```dotenv
+   NEXT_PUBLIC_ENABLE_BILLING=false
+   NEXT_PUBLIC_APP_URL=http://localhost:3000
+   MONGODB_URI=mongodb://mongo:27017/callery
+   R2_ENDPOINT=http://minio:9000
+   R2_BUCKET_NAME=callery
+   S3_REGION=us-east-1
+   S3_FORCE_PATH_STYLE=true
+   S3_PUBLIC_ENDPOINT=http://localhost:9000
+   ```
+
+3. Start the Compose services and check their status.
+
+   ```bash
+   docker compose --profile selfhost up --build -d
+   docker compose --profile selfhost ps -a
+   ```
+
+   Compose starts MongoDB and MinIO, initializes the database and creates the
+   bucket, then starts the app and scheduler. Expect `db-init` and `minio-init`
+   to exit successfully after completing their work. If startup fails, inspect
+   `docker compose --profile selfhost logs db-init minio-init app cron`.
+4. Open `http://localhost:3000/signup`, sign up with the address you set in
+   `ADMIN_EMAILS`, and run the [first sign-in and upload checks](#first-sign-in-and-deployment-check).
+
+The bundled MongoDB lives on the Compose network. Keep that database private.
+Compose binds the app and MinIO ports to loopback by default. If a port is
+already in use, choose an available `APP_PORT` (default 3000),
+`MINIO_API_PORT` (9000) or `MINIO_CONSOLE_PORT` (9001). Update the corresponding
+browser-facing URL when it uses that port. Use a distinct Compose project name
+for a separate deployment. For remote use, place the app and MinIO S3 API behind
+HTTPS and set `NEXT_PUBLIC_APP_URL` and `S3_PUBLIC_ENDPOINT` to their respective
+browser-facing URLs. A reverse proxy on the Docker host can use the published
+loopback ports. A reverse proxy in another container can reach the services on
+a shared Docker network. Keep the MinIO console private.
+
+The bundled MinIO image uses pinned source from the archived community project.
+For a supported storage backend, use an external provider. See
+[storage image provenance and limitations](releases.md#storage-and-image-provenance).
+
+### External MongoDB and storage
+
+Provision the [external MongoDB](#external-mongodb) and [private bucket](#storage-recipes)
+first. For Atlas and R2, follow the [cluster](#create-a-mongodb-atlas-cluster)
+and [bucket](#create-a-cloudflare-r2-bucket) creation steps. Use the resulting
+settings in `.env` and set `NEXT_PUBLIC_APP_URL` to `http://localhost:3000` or
+your deployed app's HTTPS origin. The app container must be able to reach both
+services. These commands build the one-shot initialization image, run it without
+the bundled services, then start the app and scheduler.
+
+```bash
+docker compose --profile selfhost run --build --rm --no-deps db-init pnpm run db:init --dry-run
+docker compose --profile selfhost run --rm --no-deps db-init
+docker compose --profile scheduler up --build -d
+docker compose --profile scheduler ps -a
+```
+
+The `scheduler` profile runs only the app and cron sidecar. Create the external
+bucket before the first upload. When changing public configuration, rebuild with
+`--build`. Runtime credentials are excluded from the Docker build context and
+provided by Compose at startup.
+
+If you initialized the external database with `pnpm run db:init` on the host,
+run only the last two Compose commands.
+
+The initialization container must also reach MongoDB. If a local MongoDB
+server cannot be reached from that container, run initialization on the host
+with a host-reachable `MONGODB_URI` in that command's environment. Keep the
+app's saved URI set to its container-reachable address.
 
 ## Quickstart (self-host without Docker)
 
-Use your MongoDB server or Atlas cluster and an existing S3-compatible bucket
-(such as Cloudflare R2). Set a database name in `MONGODB_URI`; `db:init` creates
-the collections, indexes and initial settings, so you do not need to create the
-database manually. MongoDB credentials must permit those operations.
+Prepare an [external MongoDB database](#external-mongodb) and a
+[private bucket](#storage-recipes). Fill in their settings in `.env`, then
+install dependencies, initialize the database, and start the dev server.
 
 ```bash
-# New installation only; skip this if .env already exists.
-cp -n .env.example .env
-# PowerShell: if (!(Test-Path .env)) { Copy-Item .env.example .env }
-# Keep billing disabled. Set BETTER_AUTH_SECRET, ADMIN_EMAILS,
-# MONGODB_URI and the four R2_* values. Follow the storage recipe in the template.
-# Configure every REQUIRED IF field for the optional integrations you enable.
-corepack enable pnpm
 pnpm install --frozen-lockfile
 pnpm run db:init --dry-run
 pnpm run db:init
 pnpm run dev
 ```
 
-Open `http://localhost:9000`. The template defaults to this app URL, R2's `auto`
-region and path style off. It leaves storage endpoints and credentials blank
-so you can supply your own backend. For an upload/playback-only test, disable
-automatic transcription in Settings → Processing before uploading.
+For local development, open `http://localhost:9000`. For a deployment or tunnel,
+open the saved `NEXT_PUBLIC_APP_URL`.
 
-For a tunnel or deployed site, open the saved `NEXT_PUBLIC_APP_URL` instead.
-It is the public browser origin used for authentication, callbacks, email and
-share links; it is independent of the server's listening address. Keep the
-public HTTPS origin even when Next.js listens on localhost. Register OAuth and
-webhook URLs with that public origin, and preserve the Contacts callback override.
+### Native production
 
-### What database initialization does
-
-`pnpm db:init` adds missing ordinary indexes, installation plan templates and
-one shared settings document. It preserves configured plans, settings, published offers, and customer records. Its output distinguishes
-created records from preserved records and reports configuration differences.
-The starter paid templates are Standard USD 10/month with 60 weighted minutes
-and 2 GiB, Pro USD 20/month with 120 weighted minutes and 5 GiB, and Lifetime
-USD 250 once with no recurring allowance. Free Trial, Internal and Custom
-templates are also retained.
-New Free Trial templates use a nonrenewing trial interval: 10 weighted minutes,
-100 MiB, and one 30-day deadline. Internal uses an explicit unlimited
-transcription policy instead of a disguised high numeric limit. Existing seed
-differences are still reported and preserved.
-
-Use `pnpm db:init --dry-run` to inspect missing records/indexes, preserved
-differences, onboarding references and local catalog configuration without
-writing to MongoDB or contacting the payment provider. Missing bootstrap records are reported
-as planned creation. Missing managed billing configuration is a setup warning;
-structural conflicts, including duplicate settings or conflicting indexes,
-produce a nonzero exit in either mode. Resolve those conflicts explicitly;
-initialization never chooses or deletes one of several settings documents.
-Explicit initialization rechecks and repairs missing indexes even when the
-running process has already cached successful index setup. Unsafe TTL indexes
-on user profiles or any existing `billing_*` collection are structural conflicts;
-the conflict check preserves data and indexes for explicit operator review.
-
-Fresh settings reference the active Free Trial plan and omit optional
-transcription multiplier overrides. Self-hosted installations therefore use
-their environment defaults until an administrator saves an override. Managed
-signups require an active Free Trial default; self-hosted defaults must reference
-an existing active plan. Existing users and entitlements are not reassigned.
-
-Initialization creates templates, with no paid ownership, wallet funding, or published offers. Managed checkout requires a reviewed Dodo offer catalog published in `/admin/plans`.
-
-For native production, build first, then start on the intended listening port:
+Set the public HTTPS origin before building. The following Bash commands build
+and start the standalone server behind a reverse proxy on the same host.
 
 ```bash
 pnpm run build
-pnpm run start --port 9000
+cp -R public .next/standalone/
+cp -R .next/static .next/standalone/.next/
+HOSTNAME=127.0.0.1 PORT=9000 node --env-file=.env .next/standalone/server.js
 ```
 
-The example keeps the native development port. `pnpm run start` without a port
-argument listens on 3000; configure the public origin for the deployment before
-building rather than deriving it from the internal port.
+Use the same build, asset-copy and server entry point on other platforms. Set
+`HOSTNAME` and `PORT` through your service manager if it starts the server.
+The example assumes literal values in `.env`. If you use variable expansion,
+pass the resolved settings in the process environment. Keep this build output
+private because Next.js can copy loaded environment files into
+`.next/standalone`. For an artifact you intend to share, build in a clean
+checkout with only public build settings and inject secrets at runtime.
+Give the reverse proxy the internal address and keep `NEXT_PUBLIC_APP_URL`
+set to the public origin.
+Run the app under your usual process supervisor and configure an external
+[scheduler](cron-jobs.md) to call its authenticated routes.
 
-Run `corepack enable pnpm` once to use the package manager version pinned by this
-repository, or prefix commands with `corepack pnpm` if another pnpm version is
-installed globally.
+## External MongoDB
 
-## Quickstart (self-host with Docker Compose)
+Use a MongoDB server you operate or create a cluster in Atlas. For an existing
+local MongoDB server, supply its reachable connection string and include the
+database name in the path, for example `mongodb://127.0.0.1:27017/callery` when
+the app and MongoDB run on the same host outside Docker.
 
-```bash
-# New installation only; preserve an existing deployment's .env.
-cp -n .env.example .env
-# Apply the Docker Compose settings listed at the top of the template.
-# Set BETTER_AUTH_SECRET, CRON_SECRET, ADMIN_EMAILS, and MinIO credentials.
-# Configure a transcription backend if you want transcription.
-docker compose --profile selfhost up --build -d   # app (port 3000) + MongoDB + MinIO
-docker compose ps -a
+### Create a MongoDB Atlas cluster
+
+1. In your Atlas organization, select a project or use **Projects → New
+   Project** to create one. [Create an Atlas project](https://www.mongodb.com/docs/atlas/tutorial/manage-projects/#create-a-project)
+2. Open **Clusters** in the project and create a cluster. Choose a tier and a
+   region near the app host. The **Free** tier is enough for an initial trial.
+   Use a cluster name of your choice, such as `callery-selfhost`.
+   [Create a cluster](https://www.mongodb.com/docs/atlas/tutorial/create-new-cluster/?interface=atlas-ui)
+3. In **Database & Network Access → Database Users**, add a password-authenticated
+   database user for Callery. Under **Specific Privileges**, grant `readWrite`
+   on database `callery` and leave the collection blank.
+   Save its password in your secret store. [Configure database users](https://www.mongodb.com/docs/atlas/security-add-mongodb-users/)
+4. In the project's **IP Access List**, add the public outbound IP of the app
+   host. Also allow the host that will run `db:init` if it connects from a
+   separate IP. [Configure the Atlas IP access list](https://www.mongodb.com/docs/atlas/security/ip-access-list/)
+5. On the cluster, select **Connect → Drivers → Node.js** and copy the
+   `mongodb+srv://` URI. Fill in your database username and password and
+   include `/callery` before the query string. Percent-encode any reserved
+   characters in the username or password. Keep the parameters Atlas supplied.
+   Save the resulting URI as `MONGODB_URI` in your private `.env`.
+   [Connect with a driver](https://www.mongodb.com/docs/atlas/driver-connection/)
+
+```dotenv
+MONGODB_URI=mongodb+srv://<database-user>:<encoded-password>@<atlas-host>/callery?retryWrites=true&w=majority
 ```
 
-Generate the auth secret with `openssl rand -base64 32`, or with Node:
-`node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`.
-The bundled MinIO bucket (`R2_BUCKET_NAME`) is auto-created on first start; external backends need the bucket pre-created. Compose
-starts MongoDB, waits for it to be healthy, then runs the idempotent `db-init`
-service to create indexes and seed missing plans. The app starts only after
-initialization succeeds. `docker compose logs db-init app` shows startup errors.
+The cluster name and database name are separate. The app creates the database
+and collections during initialization.
 
-The community MinIO project is archived. Its optional server and initialization client are now built from pinned upstream source, rather than floating `latest` images. Use maintained external S3-compatible storage for production when ongoing vendor support/security maintenance is required. See [storage image provenance and limitations](releases.md#storage-and-image-provenance). This change does not alter an existing external bucket or its credentials.
+### Initialize the database
 
-Open `http://localhost:3000`, sign up with your `ADMIN_EMAILS` address, and test
-upload → playback → transcription → search → delete with a sample recording.
-`GET /api/health` returns 200 when the app can reach MongoDB, or 503 otherwise;
-it does not verify storage credentials or transcription providers. Ordinary
-keyword search has a fallback for self-hosted MongoDB. Semantic vector search
-still requires a search-enabled MongoDB deployment with the configured vector
-search index. `db-init` creates ordinary indexes and seed data; it only prints
-the Search/Vector Search definitions. Create those indexes separately below.
+`pnpm run db:init --dry-run` checks connectivity and reports missing indexes,
+installation records and configuration conflicts without writing to MongoDB.
+`pnpm run db:init` adds missing ordinary indexes, plan templates and shared
+settings. Rerun it on upgrades to apply missing indexes. It preserves existing
+configuration and accounts. A wrong default plan reference, duplicate settings
+or conflicting indexes can stop initialization. Review the error before
+changing existing data. The starter plan names and allowances do not impose
+trial, storage or transcription quotas with billing disabled.
 
-With external MongoDB/storage, retain those endpoints, run `pnpm run db:init`
-against the external database, then use
-`docker compose --profile scheduler up --build -d`. This runs the app and
-scheduler without starting the bundled MongoDB/MinIO services. The native
-`db:init` command requires the Node/pnpm prerequisites; all endpoints must also
-be reachable from the app container.
+## First sign-in and deployment check
 
-The app and MongoDB run locally; hosted transcription and AI providers still
-receive audio/text. Choose the local Whisper + Ollama recipe below when those
-operations also need to stay on your infrastructure.
+1. Check `GET /api/health` at the configured app origin. HTTP 200 confirms MongoDB
+   connectivity. HTTP 503 means the app could not reach MongoDB.
+2. Sign up with one of the `ADMIN_EMAILS` addresses, verify it when email
+   delivery is configured, and open `/admin`. Bootstrap access applies after
+   authentication. Keep a deployment using `EMAIL_PROVIDER=none` private.
+   Use **Admin → Settings → Allow new signups** to control further registrations.
+3. For audio-only use, turn off automatic transcription in **Settings →
+   Processing** before uploading a small sample. Upload it, play it and search
+   for it by filename. This checks object storage and browser access in addition
+   to MongoDB.
+4. Verify the [scheduled jobs](cron-jobs.md). Request a sample export and check
+   that it completes and downloads.
+5. If you configured email delivery, check password-reset mail. If you
+   configured transcription, process the sample. For Soniox or ElevenLabs,
+   also test a recording over five minutes to confirm the
+   [callback](#transcription-providers) arrives. Delete the test recordings
+   when you finish.
 
-For access from another computer, replace both localhost URLs with the
-browser-reachable app/storage addresses. Use HTTPS for a remote deployment
-and PWA installation. `EMAIL_PROVIDER=none` skips email verification and cannot
-send password resets; configure SMTP or Resend for those features.
+## External API and MCP connections
 
-When changing public settings, run the Compose command with `--build` again.
-Runtime secrets are excluded from the Docker build context and supplied via
-`env_file`. For a direct `docker build`, pass the corresponding public settings
-using `--build-arg`; the Dockerfile defaults to billing disabled.
-
-Compose binds published app/storage/console ports to `127.0.0.1` by default. For another deployment, use a distinct project name and unoccupied `APP_PORT` (default 3000), `MINIO_API_PORT` (9000), and `MINIO_CONSOLE_PORT` (9001). Keep the public HTTPS origin separate from these internal addresses. An external reverse proxy can reach the loopback ports; a proxy in another container needs a shared Docker network. Deliberate LAN/public binding uses `APP_BIND_ADDRESS` or `STORAGE_BIND_ADDRESS`; protect storage administration access. Existing servers must be preserved when choosing ports.
-
-## Deployment profiles
-
-| Concern | Self-host | Managed (SaaS) |
-|---|---|---|
-| Auth | Better Auth + MongoDB (email/password and optional Google) | Same |
-| Billing | Off by default (set nothing, or `NEXT_PUBLIC_ENABLE_BILLING=false`) | `NEXT_PUBLIC_ENABLE_BILLING=true` + reviewed Dodo offers and release prerequisites |
-| Email (`EMAIL_PROVIDER`) | `smtp` / `resend` (`none` for private testing) | `smtp` / `resend` |
-| Transcription | Your Soniox / ElevenLabs / Gemini key or compatible Whisper server | Approved Soniox / Gemini / ElevenLabs models, weighted at 1× / 3× / 5× |
-| Storage | Any S3-compatible backend | Same |
-| Database | Your MongoDB (compose includes one) | Same (usually Atlas) |
-
-Auth notes:
-
-*   Better Auth stores users, linked accounts and sessions in MongoDB for both
-    deployment types. Standalone MongoDB works with adapter transactions disabled.
-*   Set a randomly generated `BETTER_AUTH_SECRET` of at least 32 characters.
-    `ADMIN_EMAILS` grants admin access after verified authentication, including
-    email-verification completion. Signup restrictions and disabled/deleted
-    profiles are enforced on the server. Missing profiles are repaired idempotently.
-*   Google sign-in is enabled when both Google OAuth credentials exist.
-    `GET /api/auth/capabilities` reports login, verification and recovery availability
-    without connecting to MongoDB or disclosing credentials.
-
-### External API and MCP connections
-
-The public website publishes the [integration API](integration-api.md) and
-[AI assistant connection instructions](mcp-platforms.md). Each app instance exposes
-its live contract at `/api/v1/openapi.json` and credential controls in
+See the [integration API](integration-api.md) and
+[AI assistant connection instructions](mcp-platforms.md) for connecting clients.
+Each app instance exposes its live contract at `/api/v1/openapi.json` and credential controls in
 **Settings → Integrations**. New mobile and CRM clients use `/api/v1` with a named
 API key or an OAuth access token for that API resource. AI clients use `/mcp/v1`; their OAuth
 resource must match that full public URL. Do not change the saved public origin
@@ -217,27 +284,12 @@ account/device tests and public directory approval are not implied by a locally
 reachable endpoint. For native clients, direct resumable storage uploads must be
 advertised by capabilities; otherwise honor the bounded form-upload limit.
 
-Managed billing uses Dodo Payments. Set `NEXT_PUBLIC_ENABLE_BILLING=true` for the app build. Supply a server-side API key, webhook signing key, business ID, and brand ID for the same Dodo mode. Register `/api/billing/webhooks/dodo` on the public app origin and configure the authenticated usage scheduler. A self-host deployment can leave billing disabled and omit payment credentials. [Scheduled jobs](cron-jobs.md)
+## Optional website origin
 
-Test Mode uses an isolated HTTPS app origin. Live collection uses `https://app.getcallery.com` and requires reviewed offer publication, provider acceptance, and explicit configuration. Publish offers in **Admin → Plans** and verify hosted payments, reconciliation, and recovery using the billing runbook. [Dodo setup and live readiness](billing.md)
-
-The static website owns marketing, guides, developer documentation, changelog and
-legal pages. Set the optional `NEXT_PUBLIC_MARKETING_URL` to that website's public
-origin before building to enable external links and redirects for legacy
-informational GET/HEAD routes. Without it, documentation links use the GitHub
-guides, legacy `/developers` GET/HEAD requests redirect to the integration guide
-on GitHub, and removed legal/changelog routes return 404.
-
-The app's `/` always opens `/recordings` (preserving query parameters), with the
-usual login flow for signed-out visitors. Its sitemap is empty, crawling is
-disallowed, and all app page metadata requests no indexing. Pricing and support
-remain part of the managed app when `NEXT_PUBLIC_ENABLE_BILLING=true`. When billing
-is off or unset, pricing returns 404, and support links and `/support` lead to
-[GitHub Issues](https://github.com/virusz4274/callery/issues), where users can review
-existing issues or raise a new one. In that mode, `POST /api/support` returns 403 with `error`
-and `supportUrl` without storing a message or sending email. Rebuild production
-browser bundles after changing either public setting. There is no separate
-deployment-mode setting.
+Set `NEXT_PUBLIC_MARKETING_URL` before building if you also operate a separate
+website with the informational pages. By default, documentation links point to
+the GitHub guides and support uses
+[GitHub Issues](https://github.com/virusz4274/callery/issues).
 
 ## Storage recipes
 
@@ -281,35 +333,97 @@ cannot be fetched by their servers; use a reachable HTTPS storage endpoint.
 Gemini and local Whisper download audio through the app using `R2_ENDPOINT`;
 browser playback uses `S3_PUBLIC_ENDPOINT`. Those hosts may differ.
 
-**Cloudflare R2**: `R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com`,
-`S3_REGION=auto`, path style off, no public endpoint.
+**AWS S3**. Create a private bucket and grant the app credential object
+read/write/delete and multipart upload access to that bucket. Use its regional
+S3 API endpoint, set `S3_REGION` to that region, keep
+`S3_FORCE_PATH_STYLE=false` and leave `S3_PUBLIC_ENDPOINT` blank.
 
-**AWS S3**: the regional endpoint, your region, path style off, no public endpoint.
+### Create a Cloudflare R2 bucket
 
-Keep the bucket private. Configure provider-side lifecycle rules to expire
+If R2 is new to your Cloudflare account, activate it from **R2 → Overview**.
+[Enable R2](https://developers.cloudflare.com/r2/get-started/)
+
+1. In the Cloudflare dashboard, open **Storage & databases → R2 → Overview**
+   and select **Create bucket**. Name it something like `callery-recordings`.
+   Keep the bucket private.
+2. In **R2 → Overview**, open **API Tokens → Manage**. Create a token with
+   **Object Read & Write** access limited to your new bucket. Copy the
+   **Access Key ID**, **Secret Access Key**, and **S3 API endpoint** from the
+   confirmation page into your deployment configuration. [R2 S3 setup](https://developers.cloudflare.com/r2/get-started/s3/)
+3. Set the values below in your private `.env`. Use the endpoint Cloudflare
+   shows for your bucket. Presigned URLs use the S3 API endpoint.
+   [R2 presigned URLs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)
+
+   ```dotenv
+   R2_BUCKET_NAME=callery-recordings
+   R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
+   R2_ACCESS_KEY_ID=<access-key-id>
+   R2_SECRET_ACCESS_KEY=<secret-access-key>
+   S3_REGION=auto
+   S3_FORCE_PATH_STYLE=false
+   S3_PUBLIC_ENDPOINT=
+   ```
+
+4. Open your bucket's **Settings → CORS Policy → Add CORS policy** and paste
+   the [JSON policy below](#browser-access-and-lifecycle), using your app's
+   origin. Use **Settings → Object Lifecycle Rules** for the staging and
+   incomplete-upload cleanup rules described there.
+
+### Browser access and lifecycle
+
+For direct uploads and playback across origins, allow your exact app origin
+in the bucket CORS policy. Replace the example origin with the configured
+`NEXT_PUBLIC_APP_URL`. Cloudflare R2 and AWS S3 accept this rule structure.
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://callery.example.com"],
+    "AllowedMethods": ["GET", "HEAD", "PUT"],
+    "AllowedHeaders": ["*"],
+    "ExposeHeaders": ["ETag"]
+  }
+]
+```
+
+Use your provider's equivalent for other S3-compatible services. Avoid rewriting
+the storage host or path at a reverse proxy because both are part of the URL
+signature. Uploads can fall back to the app proxy, so allow at least 8 MiB
+request bodies through any reverse proxy in front of the app.
+[R2 CORS settings](https://developers.cloudflare.com/r2/buckets/cors/),
+[AWS S3 CORS settings](https://docs.aws.amazon.com/AmazonS3/latest/userguide/ManageCorsUsing.html)
+
+Configure provider-side lifecycle rules to expire
 `_staging/` objects and abort incomplete multipart uploads after 48 hours.
 The bundled initializer creates the bucket but does not install these rules.
 Ingestion cron separately expires application upload sessions after 24 hours.
-Managed direct uploads also require verified signed-length enforcement; keep
-the bounded upload path until that bucket passes the [billing acceptance checks](billing.md).
+[R2 lifecycle settings](https://developers.cloudflare.com/r2/buckets/object-lifecycles/)
 
 ## Transcription providers
 
-`TRANSCRIPTION_PROVIDER` sets the instance default (`soniox`); each user can
-override it in Settings → Processing when company policy permits. Keys: `SONIOX_API_KEY`,
-`ELEVENLABS_API_KEY` (+ optional `ELEVENLABS_MODEL_ID`, default `scribe_v2`),
-the Gemini key with optional `GEMINI_MODEL_TRANSCRIPTION`
-(default `gemini-3.8-flash`), or any Whisper-API server via `openai_compat`
-(`TRANSCRIPTION_COMPAT_BASE_URL` + `TRANSCRIPTION_COMPAT_MODEL`).
+`TRANSCRIPTION_PROVIDER` sets the instance default. Users can choose from
+configured providers in **Settings → Processing** when company policy permits.
 
-Managed processing uses the approved model policy and canonical weights:
-Soniox 1×, Gemini 3× and ElevenLabs 5×. Audio duration rounds up to 15 seconds
-before weighting. Callery allocates included usage and charges any eligible
-overage against prepaid credit in its own ledger. Self-hosted multiplier overrides cannot
-change managed prices or weights, and compatible/local models are not managed
-billing offers. See [billing](billing.md) for the exact approved models and units.
+| Provider | Configuration |
+| --- | --- |
+| `soniox` (default) | Set `SONIOX_API_KEY`. Set `SONIOX_MODEL_ID` to a model your account supports. Callery defaults to `stt-async-v4`. [Soniox models](https://docs.soniox.com/stt/models) |
+| `elevenlabs` | Set `ELEVENLABS_API_KEY`. `ELEVENLABS_MODEL_ID` defaults to `scribe_v2`. |
+| `gemini` | Set `GOOGLE_GENERATIVE_AI_API_KEY`. `GEMINI_MODEL_TRANSCRIPTION` defaults to `gemini-3.8-flash`. |
+| `openai_compat` | Set `TRANSCRIPTION_COMPAT_BASE_URL` (including `/v1`) and `TRANSCRIPTION_COMPAT_MODEL`. Set `TRANSCRIPTION_COMPAT_API_KEY` if the server requires it. |
 
-Self-hosted deployments retain configurable provider/model choices.
+Soniox and ElevenLabs fetch audio from signed storage URLs. For recordings
+over five minutes, they also need a public HTTPS app endpoint for their
+completion notifications.
+
+- **Soniox**. Generate a random `SONIOX_WEBHOOK_SECRET`. Callery sends the
+  `/api/webhooks/soniox` callback URL and authentication header with each
+  asynchronous request. [Soniox webhooks](https://docs.soniox.com/stt/async/webhooks)
+- **ElevenLabs**. In **Developers → Webhooks**, register
+  `https://your-app.example.com/api/webhooks/elevenlabs` with HMAC
+  authentication and the **Transcription completed** event. Set
+  `ELEVENLABS_WEBHOOK_SECRET` to that webhook's signing secret.
+  [ElevenLabs speech-to-text webhooks](https://elevenlabs.io/docs/eleven-api/guides/how-to/speech-to-text/batch/webhooks)
+
 `TRANSCRIPTION_PRICING_JSON` supplies their multiplier defaults
 (`{"soniox":1,"elevenlabs":5,"gemini":0.5,"openai_compat":0.1}`); an explicit
 administrator override takes precedence. Fresh seeds omit those overrides, so
@@ -419,9 +533,13 @@ for the default profile, replacing 3072 with your configured dimension:
 }
 ```
 
-`pnpm db:init` creates ordinary indexes and prints the vector definition; it does
-not provision Mongo Search. Wait until this search index is queryable. Passage
-indexing runs as checkpointed enrichment after transcription. Saved vectors and
+`pnpm db:init` creates ordinary indexes and prints the vector definition.
+In Atlas, go to **Search & Vector Search** for the cluster, select the
+application database and `recording_passages` collection, and create a
+**Vector Search** index from the definition above. Wait until it is queryable.
+[MongoDB Vector Search setup](https://www.mongodb.com/docs/vector-search/indexes/vector-search-type/)
+
+Passage indexing runs as checkpointed enrichment after transcription. Saved vectors and
 provider receipts are stored outside the recording document. Partial indexing
 can resume without retranscribing audio; only complete generations are published.
 Changing the embedding profile requires regenerating matching passage vectors
@@ -451,7 +569,7 @@ validate dimensions, cosine similarity and every required scope filter.
 ### Optional full-text index
 
 The API's fuzzy full-text search uses a separate **Search** index named
-**`recordings_text_search`**, on the same collection. It is optional for AI
+**`recordings_text_search`**, on the `recordings` collection. It is optional for AI
 vector search and is not needed for ordinary recording-page or contact search.
 Its definition is:
 
@@ -502,47 +620,42 @@ retrieval quality. Query/provider failures and unavailable indexes explicitly
 report keyword mode; no relevance percentage or exhaustive semantic total is
 claimed.
 
-Browser uploads use 8 MiB parts. A deployment using the proxied-part fallback
-must accept requests of that size; verified direct storage transfers avoid that
-app-body requirement. Bucket CORS for direct uploads must allow the app origin,
-PUT and required headers, and expose `ETag`. Upload sessions expire after 24 hours
-and use the existing ingestion cron for finalization and abandoned-part cleanup.
-
-## Configuration boundaries
-
-`src/lib/config.ts` owns lazy server defaults and validation. Existing `env.ts`
-imports delegate to it; `public-env.ts` contains only explicit browser-safe
-settings. Optional integrations are validated when used, so a self-hosted
-installation can build and read recordings with billing and SMTP disabled. Public settings remain compiled at build time; configuration
-cleanup does not change saved deployment values or the public HTTPS origin.
-
 ## Operations
 
 MongoDB data persists in the `mongo-data` volume. Recordings persist in the
 `minio-data` volume (bundled MinIO) or your external object-storage bucket
-if `R2_ENDPOINT` points elsewhere. Back up the database and whichever
-storage you use.
+if `R2_ENDPOINT` points elsewhere. Back up the database, storage and
+deployment secrets together. The [backup and restore steps](small-team-setup.md#back-up-the-complete-deployment)
+also apply to personal archives.
 `docker compose down` keeps named volumes; `down -v` deletes them.
 
-Transcription uses a persisted MongoDB queue. Next.js `after()` wakes processing and ingestion cron recovers interrupted work. Uncertain provider outcomes require review before retry to avoid duplicate charges. One recording pipeline runs at a time across the instance, including cloud work awaiting callbacks; measure capacity before expanding the managed service. See [transcription batches](transcription-batches.md).
+Transcription uses a persisted MongoDB queue. Uploads can wake processing
+immediately, and ingestion cron recovers interrupted work. Uncertain provider
+outcomes require review before retrying. One recording pipeline runs at a time
+across the instance, including cloud work awaiting callbacks.
+[Transcription batches](transcription-batches.md)
 
-Scheduled exports, billing retries, retention and activity digests use the protected
+Scheduled ingestion, exports, retention and activity digests use the protected
 routes documented in [Cron Jobs](cron-jobs.md). Compose includes the scheduler
 under the `selfhost` or `scheduler` profile; set `CRON_SECRET` before starting it.
 
-Next.js builds generate and verify the Serwist service worker. The experimental
-vinext/Cloudflare build is separate and is not required for self-hosting.
-
 Before switching embedding models/providers, plan to regenerate all stored
-summary embeddings with that same model and update the vector index width as
+transcript passage embeddings with that same model and update the vector index width as
 needed. See [Search setup](#search-setup) for index creation and verification.
 
 ## Email
 
 Better Auth sends verification and password-reset mail via `EMAIL_PROVIDER`:
 
-*   `resend` — Resend API delivery. Needs `RESEND_API_KEY` + `EMAIL_FROM`.
-*   `smtp` — your own relay (`SMTP_HOST` + `EMAIL_FROM`, optional port/secure/user/pass).
+*   `resend` — Resend API delivery. In Resend's **Domains** page, add a sending
+    domain you own, add the DNS records Resend provides, and verify it. In
+    **API Keys**, create a sending-access key and save it as `RESEND_API_KEY`.
+    Use a sender on the verified domain for `EMAIL_FROM`, such as
+    `Callery <noreply@example.com>`. [Verify a sending domain](https://resend.com/docs/dashboard/domains/introduction) · [Create an API key](https://resend.com/docs/dashboard/api-keys/introduction)
+*   `smtp` — set `SMTP_HOST` and `EMAIL_FROM`, plus `SMTP_USER` and `SMTP_PASS`
+    when the relay requires authentication. For port 587 with STARTTLS, leave
+    `SMTP_SECURE=false`. For implicit TLS on port 465, set `SMTP_PORT=465`
+    and `SMTP_SECURE=true`.
 *   `none` — testing only: accounts verify automatically and recovery is unavailable.
 
 Configure SMTP or Resend for deployed verification and recovery. Signup without
@@ -562,14 +675,24 @@ and server-only `GOOGLE_CLIENT_SECRET`. Register both exact callbacks on that cl
 | Login/signup | `http://localhost:9000/api/auth/callback/google` |
 | Contacts connection | `http://localhost:9000/api/auth/google/callback` |
 
-Use your HTTPS app origin for deployments (Compose defaults to localhost:3000).
+Use your HTTPS app origin for deployments (the bundled Compose example uses
+`http://localhost:3000`).
 `NEXT_PUBLIC_GOOGLE_REDIRECT_URI` overrides only the Contacts callback. Enable
-the People API, configure the consent screen and add test users when required.
+the People API for Contacts. Configure your OAuth audience and consent screen,
+and add test users when using an external app in testing status.
 Login requests identity permissions only; users connect Contacts separately in
-Settings to authorize `contacts.readonly`. Login does not start Contacts sync.
+Settings to authorize `https://www.googleapis.com/auth/contacts.readonly`.
 Partial credentials produce an error naming the missing variable without its value.
 Each request's redirect URI must exactly match its registered callback; see
-[Google OAuth guidance](https://developers.google.com/identity/protocols/oauth2/web-server).
+[Google OAuth guidance](https://developers.google.com/identity/protocols/oauth2/web-server)
+and the [People API scope reference](https://developers.google.com/people/api/rest/v1/people.connections/list).
+
+Choose an OAuth audience that covers the intended users. Personal limits
+authorization to the Google account that created the OAuth client. Internal
+limits it to your Google Cloud organization. External apps in Testing expire
+Contacts authorizations after seven days. For ongoing access, follow Google's
+production publishing and verification requirements for the Contacts scope.
+[Google OAuth audiences](https://support.google.com/cloud/answer/15549945?hl=en)
 
 ## Optional integrations
 
@@ -587,6 +710,10 @@ All of these can be absent — the app stays fully usable:
 *   **AI features** (summaries, transliteration, embeddings) — need
     `GOOGLE_GENERATIVE_AI_API_KEY` or an `openai_compat` server (see Text AI
     above). Without either, transcripts save without AI extras.
+*   **Browser push** — from the installed Node.js checkout, generate a matching
+    key pair with `node -e "console.log(require('web-push').generateVAPIDKeys())"`.
+    Set `NEXT_PUBLIC_VAPID_PUBLIC_KEY` before building and provide
+    `VAPID_PRIVATE_KEY` and `VAPID_CONTACT_EMAIL` to the app at runtime.
 *   **Sentry** — set `SENTRY_DSN` for server errors and `NEXT_PUBLIC_SENTRY_DSN`
     for browser errors. Optional build-time source-map uploads require all three
     of `SENTRY_ORG`, `SENTRY_PROJECT`, and `SENTRY_AUTH_TOKEN`. See the template's
@@ -599,17 +726,15 @@ All of these can be absent — the app stays fully usable:
 
 *   `pnpm run dev`: Start dev server (port 9000).
 *   `pnpm run build`: Production build (runs the PWA check after).
-*   `pnpm run start`: Start the built production server (port 3000 by default).
 *   `pnpm run lint`: Run ESLint.
 *   `pnpm run typecheck`: Generate Next.js route types, then run the TypeScript compiler check.
 *   `pnpm run db:init`: Create ordinary indexes, seed plans/settings, and print
     Search index definitions; exits nonzero on failure. Does not create Search indexes.
 *   `pnpm run db:init --dry-run`: Report planned initialization, preserved
     differences and local setup warnings without database writes or provider calls.
-*   `pnpm acceptance:selfhost` / `pnpm acceptance:managed`: Run Docker acceptance
-    against disposable services and a temporary source copy. Managed acceptance
-    uses a synthetic Dodo transport to verify unpublished checkout, offer
-    publication, paid access, wallet usage, and recovery without real payments.
+*   `pnpm acceptance:selfhost`: Run Docker acceptance against disposable
+    services and a temporary source copy. It requires Docker and the pinned
+    Node.js and pnpm releases.
 
 `pnpm check` runs typechecking, lint, tests, dependency checks, and the security
 audit. MongoDB integration tests are opt-in: set `VOSIFT_TEST_MONGODB_URI` to a
@@ -619,18 +744,3 @@ Without that variable, the integration suites are reported as skipped.
 Browser tests read the saved `.env` public origin unless `TEST_BASE_URL` overrides
 their target. Use a separate fixture deployment for tests that write data;
 changing only `TEST_BASE_URL` does not isolate the application's database or providers.
-
-Current verification results and outstanding dependency-audit findings are
-recorded in the [dependency review](dependency-review.md#verification--2026-11-03).
-
-The historical auth-unification validation on 2026-10-06 used `pnpm run check` (112 application
-tests, including isolated standalone MongoDB auth/cleanup tests, and five dependency
-tests), production builds with billing off/on, and eight Playwright browser tests.
-Browser upload/transcription checks used local storage and AI fixtures. Verification
-and recovery used captured email fixtures. Google credentials were saved during
-verification and preserved untouched. Live Google login succeeded, preserved the
-requested destination, and left Contacts disconnected; the registered callbacks
-were verified on the same web client. Live Contacts sync was skipped at the user's
-request; no Contacts permission was granted or contacts imported. Callback, scope
-and redirect separation was also checked with fixtures.
-Docker container startup and live SMTP/Resend delivery were not exercised.

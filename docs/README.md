@@ -1,22 +1,22 @@
 # Documentation Index
 
-This folder contains the maintained documentation for the current Callery codebase.
-
-- [Website deployment and domain split](website-deployment.md): Astro marketing site, device guides, static pricing publication, Cloudflare Pages, and app-origin cutover.
-
-The public website renders nine curated documents directly from this folder under `/docs`: user guide, setup guide, small-team setup, transcription batches, integration API, MCP platforms, API reference, recording filenames, and releases. Other engineering notes and operator runbooks remain in the repository.
-
-The maintained guides were checked against repository source on 2026-11-03.
-Runtime verification and remaining deployment checks are recorded in [Releases](releases.md).
+The public website publishes selected guides from this folder under [Documentation](https://getcallery.com/docs). The operator runbooks are available here in the repository.
 
 ## Start Here
 
-- [Setup Guide](setup-guide.md): step-by-step local setup, environment variables, service wiring (Better Auth, R2, Dodo Payments, transcription providers, push, SMTP), and first-login admin bootstrap
+- [Self-hosting Setup Guide](setup-guide.md) covers a fresh Node.js or Docker Compose install, database and object storage provisioning, and first-run checks.
 - [User Guide](user-guide.md): end-user workflow across recordings, contacts, files, sharing, settings, support, and the web PWA
 - [Small Team Setup and Recovery](small-team-setup.md): self-host company archives, invitations, access removal, and complete deployment backups
 - [Transcription Batches](transcription-batches.md): bulk imports, saved batches, processing limits, and failure recovery
 - [Admin Guide](admin-guide.md): admin routes, company access, health checks, incidents, plans, announcements, and operator runbook
-- [Releases](releases.md): free self-host/paid managed scope, isolated Docker/SMTP/restore gates, source releases and known limits
+- [Releases](releases.md) covers source releases, upgrades, and recorded verification results.
+
+## Callery operator runbooks
+
+- [Managed hosting](managed-hosting.md) extends the base installation for the paid service, from fresh production infrastructure through billing acceptance and launch.
+- [Billing](billing.md) covers Dodo offer publication, prepaid accounting, Test Mode, and live readiness.
+- [Cloudflare Workers](cloudflare-workers.md) covers the experimental app runtime and its compatibility checks.
+- [Website deployment](website-deployment.md) covers the separate Astro and Cloudflare Pages release.
 
 ## Developer Reference
 
@@ -29,7 +29,6 @@ Runtime verification and remaining deployment checks are recorded in [Releases](
 - [AI Assistant Connections](mcp-platforms.md): remote MCP, OAuth, client setup, platform acceptance, and public listing preparation
 - [Recording Filenames](recording-filenames.md): supported recorder patterns and validated contact/date metadata
 - [Data Model](data-model.md): MongoDB collections, important document fields, and index/TTL notes
-- [Billing](billing.md): Dodo offer publication, prepaid accounting, Test Mode and live readiness
 - [Cron Jobs](cron-jobs.md): background job schedule, authorization, and operational notes
 - [Android App](android-app.md): archived native work and retained upload/sync APIs
 

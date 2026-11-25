@@ -16,12 +16,21 @@ digests use the previous UTC calendar month; weekly digests use the seven days
 ending at the captured Monday run time. Both recording totals and top-contact
 statistics apply the same interval and exclude future-dated recordings.
 
-Set a random `CRON_SECRET` in `.env`. `EXPORT_JOB_STALE_MINUTES` defaults to 30 and `SOFT_DELETE_RESTORE_DAYS` to 30.
+Set a random `CRON_SECRET` in the app's runtime configuration. Use the same value in the scheduler's secret store. `EXPORT_JOB_STALE_MINUTES` defaults to 30 and `SOFT_DELETE_RESTORE_DAYS` to 30.
 
-Compose's `selfhost` profile includes a scheduler sidecar. For Compose with external MongoDB/storage, enable it with `--profile scheduler`. It waits for app health and requires `CRON_SECRET`. Container startup still needs a smoke test on a machine with Docker Engine.
+The Compose `selfhost` profile includes a scheduler sidecar that waits for app health. For Compose with external MongoDB and storage, enable it with `--profile scheduler`.
 
-These are the schedules configured in `vercel.json` and Compose, not timers started
-by the application itself. For Workers, configure a scheduler that sends authenticated HTTP requests to the app routes. A successful Dodo webhook acknowledgement means the signed delivery was saved. The scheduled usage request completes payment reconciliation. Use the production app origin `https://app.getcallery.com` for managed scheduling. [Worker setup](cloudflare-workers.md#managed-dodo-settings)
+For native Node.js or Workers, configure an external scheduler to make the authenticated GET requests above. On Vercel, the schedules come from `vercel.json` and Vercel sends the configured `CRON_SECRET` in the authorization header. Test an endpoint with and without the bearer header and monitor recurring job results. A healthy `/api/health` confirms database connectivity. Scheduled job results confirm that the dispatcher can reach the app and authenticate. [Vercel cron authorization](https://vercel.com/docs/schedules/cron-jobs/manage-cron-jobs#securing-cron-jobs)
+
+For a smoke check, load `CRON_SECRET` securely into the terminal environment and set `APP_ORIGIN` to your instance's origin. This endpoint returns 401 without the header. With billing disabled and the correct secret, it returns `{"billingEnabled":false}`.
+
+```sh
+curl --fail --silent --show-error \
+  --header "Authorization: Bearer ${CRON_SECRET}" \
+  "${APP_ORIGIN}/api/cron/process-usage"
+```
+
+A successful Dodo webhook acknowledgement means the signed delivery was saved. The scheduled usage request completes payment reconciliation.
 
 Export cron and development processing share an atomic worker claim and heartbeat. Cron can resume a stale worker within the two-generation-attempt limit. A job already marked failed requires the user's **Retry export** action; cron does not automatically spend its remaining attempt. Retried jobs keep their original archive identity and fresh-export window. Cleanup claims expired archives and abandoned writes before deleting their bytes, so it cannot delete a renewed part based on an old scan.
 
