@@ -281,7 +281,6 @@ export function getCachedMongoDb(client: MongoClient, databaseName?: string): Db
 export const Collections = {
     USERS: 'users',
     TEAM_INVITATIONS: 'team_invitations',
-    USAGE_EVENTS: 'usage_events',
     BILLING_DELETED_ACCOUNTS: 'billing_deleted_accounts',
     RECORDINGS: 'recordings',
     CONTACTS: 'contacts',
@@ -294,7 +293,6 @@ export const Collections = {
     EXTERNAL_SERVICE_INCIDENTS: 'external_service_incidents',
     SUPPORT_MESSAGES: 'support_messages',
     RATE_LIMIT_BUCKETS: 'rate_limit_buckets',
-    STRIPE_WEBHOOK_EVENTS: 'stripe_webhook_events',
     TRANSCRIPTION_WEBHOOK_EVENTS: 'transcription_webhook_events',
 } as const;
 

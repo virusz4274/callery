@@ -8,7 +8,7 @@ import { providerPurchaseReceiptId } from '@/lib/billing/purchases';
 import { settleWalletReservation } from '@/lib/billing/retail-wallet';
 import type { User } from '@/lib/db/types';
 import { Collections } from '@/lib/mongodb';
-import { MemoryBillingDatabase, userFixture } from '@/lib/stripe/test-support';
+import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { getBillingAccount, getPrepaidState, ledgerKey, mutateBillingAccount } from './account-ledger';
 import { applyLocalPaymentChange } from './fulfillment';
 import { previewWalletRefund, readWalletRefund, reconcileWalletRefund, startWalletRefund } from './wallet-refunds';
@@ -34,7 +34,7 @@ function owner() {
     ledger.prepaidReservedMicros = 1_000_000;
     ledger.fundingLots[lotKey] = { id: receiptId, source: 'dodo', reference: payment.id, kind: 'prepaid',
         amountMicros: ledger.prepaidFundedMicros, spentMicros: ledger.prepaidSpentMicros, creditedMicros: 0, createdAt: now };
-    return userFixture({ billingProviderSelection: 'dodo', billingAccount: ledger, localBilling: {
+    return userFixture({ billingAccount: ledger, localBilling: {
         version: 1, contractId: 'base', source: 'subscription', state: 'active', customer, offer: externalReference(scope, 'offer', 'prod_fixture'),
         terms: offer, tariffs: offer.tariffs, allowance: offer.allowance, initialPayment: externalReference(scope, 'payment', 'pay_initial'), activatedAt: now,
     } });

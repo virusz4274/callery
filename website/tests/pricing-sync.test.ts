@@ -55,7 +55,7 @@ test('network, HTTP, malformed and wrong-origin exports preserve the saved snaps
 
 test('display contract rejects malformed prices, duplicate plans and checkout internals', () => {
     for (const change of [{ price: -1 }, { price: 0 }, { available: 'yes' }, { currency: 'usd' },
-        { interval: 'lifetime' }, { stripePriceId: 'must-not-be-saved' }]) {
+        { interval: 'lifetime' }, { productId: 'must-not-be-saved' }]) {
         assert.equal(websitePricingSchema.safeParse({ ...fixture,
             pricing: { ...fixture.pricing, plans: [{ ...fixture.pricing.plans[0], ...change }] } }).success, false);
     }

@@ -7,31 +7,17 @@ export interface BillingEntitlement {
     grantedAt: Date;
 }
 
-export interface BillingEntitlementIdentity {
+interface BillingEntitlementIdentity {
     billingEntitlement?: BillingEntitlement;
     planKey?: string;
-    stripeSubscriptionId?: string;
-    stripeSubscriptionStatus?: string;
 }
 
-/** Legacy administrator plans did not persist their source. Old subscription links require explicit entitlement. */
-export function effectiveBillingEntitlementSource(user: BillingEntitlementIdentity): BillingEntitlement['source'] | undefined {
-    const source = user.billingEntitlement?.source;
-    if (source !== undefined) return source;
-    if ((user.planKey === 'internal' || user.planKey === 'custom') && !user.stripeSubscriptionId && !user.stripeSubscriptionStatus) return 'admin';
-    return undefined;
-}
-
-/** Funding follows the entitlement, never the administrator role or a selected paid plan. */
+/** Funding follows the entitlement, whether or not the account has a payment contract. */
 export function resolveFundingSource(user: BillingEntitlementIdentity, managed: boolean): FundingSource | undefined {
     if (!managed) return 'selfhost';
-    const source = effectiveBillingEntitlementSource(user);
+    const source = user.billingEntitlement?.source;
     if (source === 'admin') return user.planKey === 'internal' ? 'internal' : 'grant';
-    if (source === 'trial' || (!source && user.planKey === 'free-trial' && !user.stripeSubscriptionId && !user.stripeSubscriptionStatus)) return 'trial';
+    if (source === 'trial') return 'trial';
     if (source === 'subscription' || source === 'lifetime') return 'customer';
     return undefined;
-}
-
-export function sourcePlanUsableWhileAwaitingPayment(user: { billingOperation?: { state: string; sourcePlanUsable?: boolean } }): boolean {
-    return user.billingOperation?.state === 'awaiting_payment' && user.billingOperation.sourcePlanUsable === true;
 }

@@ -13,7 +13,7 @@ export interface InternalStorageExpense {
 }
 
 /** Record physical storage observations without a wallet, cost table or spending cap.
- * Historical expense evidence is preserved; new observations estimate no dollars. */
+ */
 export async function recordInternalStorageExpense(user: User, db: Db, at = new Date()): Promise<void> {
     if (resolveFundingSource(user, true) !== 'internal' || user.disabled || user.softDelete?.isDeleted) return;
     const bytes = user.storageUsed || 0;

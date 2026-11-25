@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Db } from 'mongodb';
 import type { User } from '@/lib/db/types';
 import { Collections } from '@/lib/mongodb';
-import { hasBlockingBillingReview, hasBlockingFinancialReview } from '@/lib/billing/financial-review';
+import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { immediateUpgradeInProgress } from '@/lib/billing/immediate-upgrade-state';
 import { expectedRenewalTarget } from '@/lib/billing/renewal-boundary';
 import {
@@ -25,7 +25,7 @@ function requiresAccountReview(user: User) {
         || account.lifetimeConversion && account.lifetimeConversion.state !== 'applied'
         || account.renewalRecovery && ['submitting', 'submitted'].includes(account.renewalRecovery.state)
         || immediateUpgradeInProgress(user.billingImmediateUpgrade)
-        || hasBlockingBillingReview(user.billingReview) || hasBlockingFinancialReview(user.billingAccount);
+        || hasBlockingBillingReview(user.billingReview);
 }
 
 export async function reviewZeroCashRenewal(db: Db, adapter: PaymentProviderAdapter, subject: string,

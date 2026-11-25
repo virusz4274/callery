@@ -6,7 +6,7 @@ import { ingestionStorage } from './storage';
 import { expectedPartLength, requireSignedContentLength } from './upload-policy';
 import { PART_BYTES } from './contracts';
 import type { UploadSession } from './uploads';
-import { userFixture } from '@/lib/stripe/test-support';
+import { userFixture } from '@/test/billing-fixtures';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
@@ -29,7 +29,7 @@ test('the installed S3 signer binds different reserved lengths into different si
 test('bounded fallback rejects undeclared excess/short data and aborts temporary multipart storage', async t => {
     const prior = process.env.NEXT_PUBLIC_ENABLE_BILLING;
     process.env.NEXT_PUBLIC_ENABLE_BILLING = 'false';
-    const session = { _id: 'upload', owner: 'owner', mode: 'legacy', state: 'uploading', input: { fileSize: 4 }, prepared: { mimeType: 'audio/wav' }, stagingKey: 'owner/.uploads/upload', expiresAt: new Date(Date.now() + 60_000), createdAt: new Date(), leaseUntil: new Date(0) } as UploadSession;
+    const session = { _id: 'upload', owner: 'owner', mode: 'mobile', state: 'uploading', input: { fileSize: 4 }, prepared: { mimeType: 'audio/wav' }, stagingKey: 'owner/.uploads/upload', expiresAt: new Date(Date.now() + 60_000), createdAt: new Date(), leaseUntil: new Date(0) } as UploadSession;
     const db = { collection: (name: string) => name === 'users'
         ? { findOne: async () => userFixture() }
         : { findOneAndUpdate: async () => session, updateOne: async () => ({ matchedCount: 1 }) } } as unknown as Db;

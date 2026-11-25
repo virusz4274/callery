@@ -7,7 +7,7 @@ import type { LocalBillingAccount } from '@/lib/billing/local-account';
 import { externalReference } from '@/lib/billing/providers/contract';
 import type { Notification, User } from '@/lib/db/types';
 import { Collections } from '@/lib/mongodb';
-import { fixtureUsageTariffs, userFixture } from '@/lib/stripe/test-support';
+import { fixtureUsageTariffs, userFixture } from '@/test/billing-fixtures';
 import { getBillingAccount } from './account-ledger';
 import { BILLING_INDEX_GROUPS } from './account-indexes';
 import { CUSTOMER_BILLING_ALERTS, processLocalBillingNotifications, queueAutomaticTopupLimitAlert, queueLocalBillingAlert } from './customer-billing-alerts';
@@ -111,34 +111,4 @@ test('current limits, cleared renewals and erased owners are rechecked at delive
         assert.deepEqual(notices.filter(row => row.title === 'Your renewal needs attention').map(row => row.userId.toString()), [overdue._id.toString()]);
         assert.ok(notices.some(row => row.title === 'Automatic purchase limit reached'));
         assert.equal(await db.collection(CUSTOMER_BILLING_ALERTS).countDocuments({ authSubject: deleted.authSubject }), 0);
-    }));
-
-test('migration alerts track approved checkout authority, expiry, and confirmed handoff', { skip: !process.env.VOSIFT_TEST_MONGODB_URI }, () =>
-    isolatedDb(async db => {
-        const user = owner('migration');
-        const contract = user.localBilling!;
-        delete user.localBilling;
-        const authorization: NonNullable<User['billingMigration']> = {
-            version: 1, state: 'authorized', authorizationId: 'transfer', reviewId: 'review', sourceCheckpointId: 'checkpoint',
-            sourceClearanceFingerprint: 'fingerprint', sourceScope: { provider: 'stripe', environment: 'test', merchantAccount: 'legacy-fixture' },
-            proposedCutoverAt: later(-1), authorizedAt: later(-1), checkoutUntil: later(6),
-            destinationOffer: { ...contract.terms, offer, tariffs: contract.tariffs, allowance: contract.allowance },
-        };
-        user.billingMigration = authorization;
-        const users = db.collection<User>(Collections.USERS);
-        await users.insertOne(user);
-        await processLocalBillingNotifications(db, now);
-        await processLocalBillingNotifications(db, later(7));
-        await users.updateOne({ _id: user._id }, { $set: { localBilling: contract, billingMigration: {
-            ...authorization, state: 'applied', appliedAt: later(10), destinationContractId: contract.contractId,
-            retiredStripe: { overageConsent: false }, destinationPayment: payment,
-        } } });
-        await processLocalBillingNotifications(db, later(13));
-        await processLocalBillingNotifications(db, later(20));
-        const notices = await db.collection<Notification>(Collections.NOTIFICATIONS).find({}).sort({ createdAt: 1 }).toArray();
-        assert.deepEqual(notices.map(row => [row.title, row.createdAt.toISOString()]), [
-            ['Billing transfer approved', later(-1).toISOString()],
-            ['Billing transfer checkout window ended', later(6).toISOString()],
-            ['Billing transfer complete', later(10).toISOString()],
-        ]);
     }));

@@ -5,7 +5,7 @@ import type { TranscriptionExecution } from './manual';
 import type { UpdateRecordingInput } from '@/lib/db/types';
 import { updateEnrichmentCheckpoint } from './execution';
 import { billingEnabled, geminiApiKey, compatTextConfig } from '@/lib/config';
-import { AI_LIMITS, AI_PROMPT_V1, AI_PROMPT_VERSION, buildSummaryPrompt } from '@/services/ai/prompts';
+import { AI_LIMITS, AI_PROMPT_VERSION, buildSummaryPrompt } from '@/services/ai/prompts';
 import type { AiStep, AiStepContext, AiUsage } from '@/services/ai/types';
 import { resolveFundingSource } from '@/lib/billing/funding-source';
 import { prepareExecutionPolicy, getExecutionPolicy, acceptExecutionCall, recordExecutionOutcome, closeExecutionPolicy, type ExecutionPolicySnapshot } from './execution-policy';
@@ -43,37 +43,14 @@ export async function finishTranscriptionEnrichment(owner: string, recordingId: 
         const fundingSource = resolveFundingSource(user, managed);
         if (!fundingSource) throw blocked('An active processing entitlement is required before enrichment.', 'summary');
         policy = refresh ? undefined : recording.transcriptionReceipt?.executionPolicy;
-        const historical = refresh ? undefined : recording.transcriptionReceipt?.processingBudget;
-        if (!policy && historical) {
-            // Reuse accepted service limits without reviving its expense allocator
-            // or changing the historical audio receipt's financial discriminator.
-            const envelope = historical.transcriptEnvelope;
-            const pinnedModels = Object.fromEntries(Object.entries(historical.aiModels).map(([step, model]) =>
-                [step, { provider: model.provider, model: model.model }])) as ExecutionPolicySnapshot['aiModels'];
-            policy = { version: 1, id: historical.id, parentReceiptId: historical.parentReceiptId,
-                fundingSource: historical.fundingSource, provider: historical.provider, model: historical.model,
-                aiModels: pinnedModels, transcriptEnvelope: {
-                    maxResponseBytes: envelope.maxResponseBytes, maxSourceTextBytes: envelope.maxSourceTextBytes,
-                    maxSegments: envelope.maxSegments, maxWords: envelope.maxWords,
-                    maxSummaryLeaves: envelope.maxSummaryLeaves, maxReduceLevels: envelope.maxReduceLevels,
-                    maxTransliterationChunks: envelope.maxTransliterationChunks,
-                    ...(envelope.maxAsrOutputTokens !== undefined ? { maxAsrOutputTokens: envelope.maxAsrOutputTokens } : {}),
-                }, promptVersion: AI_PROMPT_V1, plannerVersion: 1, maximumAttempts: 2, acceptedAt: historical.acceptedAt,
-                transcriptRevision: historical.transcriptRevision || revision, recordingId: historical.recordingId || recordingId,
-                ...(historical.audioDurationSeconds !== undefined ? { audioDurationSeconds: historical.audioDurationSeconds } : {}),
-                ...(historical.fileSize !== undefined ? { fileSize: historical.fileSize } : {}),
-            };
-            if (managed) policy = await prepareExecutionPolicy(owner, policy);
-        }
-        if (policy && policy.promptVersion !== ((policy.plannerVersion ?? 1) === 1 ? AI_PROMPT_V1 : AI_PROMPT_VERSION)) throw blocked('The accepted prompt version requires its original processing adapter.', 'summary', 'processing_configuration');
+        if (policy && policy.promptVersion !== AI_PROMPT_VERSION) throw blocked('The accepted prompt version requires its original processing adapter.', 'summary', 'processing_configuration');
         const models = policy?.aiModels || processingModels();
         const parentReceiptId = refresh ? `transcript-refresh-v1:${fingerprint({ owner, recordingId, revision, operation: refresh.id, steps })}`
             : policy?.id || `enrichment-v2:${fingerprint({ owner, recordingId, revision, models })}`;
         const service = getAiService(models.summary.provider as 'gemini' | 'openai_compat');
         plan = await buildAiWorkPlan({ segments: recording.fullTranscript, language: recording.languageCode || 'unknown', parentReceiptId,
             fundingSource: policy?.fundingSource || fundingSource, aiModels: models, service, managed,
-            envelope: policy?.transcriptEnvelope || defaultTranscriptEnvelope(recording.duration || 60),
-            plannerVersion: policy ? policy.plannerVersion ?? 1 : 2 });
+            envelope: policy?.transcriptEnvelope || defaultTranscriptEnvelope(recording.duration || 60) });
         await save({ aiWorkPlan: plan, aiWorkCheckpoints: {}, transcriptionEnrichmentPending: true });
     }
     const acceptedPlan: AiWorkPlan = plan;
@@ -205,7 +182,7 @@ export async function finishTranscriptionEnrichment(owner: string, recordingId: 
     const summary = level[0]?.text || '';
     const sourceIndexes = acceptedPlan.summaryLeaves.flatMap(leaf => leaf.sourceIndexes);
     if (recording.fullTranscript.some((segment, index) => segment.text.trim() && !sourceIndexes.includes(index))) throw blocked('Summary source coverage is incomplete.', 'summary');
-    await save({ summary, transcriptionEnrichmentSteps: { ...recording.transcriptionEnrichmentSteps, summary: true } });
+    await save({ summary });
     if (recording.derivedContentStale) await save({ derivedContentStale: { ...recording.derivedContentStale, summary: false } });
     }
     if (steps.transliteration) {
@@ -222,7 +199,7 @@ export async function finishTranscriptionEnrichment(owner: string, recordingId: 
             segments[source.index].transliteratedText = source.part === 0 ? values[i] : `${segments[source.index].transliteratedText || ''}${values[i]}`;
         }
     }
-    await save({ fullTranscript: segments, transcriptionEnrichmentSteps: { ...recording.transcriptionEnrichmentSteps, transliteration: true } });
+    await save({ fullTranscript: segments });
     if (recording.derivedContentStale) await save({ derivedContentStale: { ...recording.derivedContentStale, transliteration: false } });
     }
     if (steps.embedding) {
@@ -249,21 +226,14 @@ export async function finishTranscriptionEnrichment(owner: string, recordingId: 
             await save({ searchIndex: { ...searchIndex } });
         }
         await publishPassageGeneration(owner, recordingId, acceptedPlan.id, searchIndex.totalPassages);
-        await save({ searchIndex: { ...searchIndex, state: 'ready' }, transcriptionEnrichmentSteps: { ...recording.transcriptionEnrichmentSteps, embedding: true } });
+        await save({ searchIndex: { ...searchIndex, state: 'ready' } });
     } catch (error) {
         await save({ searchIndex: { ...searchIndex, state: 'failed' } }).catch(() => undefined);
         throw error;
     }
     if (recording.derivedContentStale) await save({ derivedContentStale: { ...recording.derivedContentStale, embedding: false } });
     }
-    if (managed) {
-        await closeExecutionPolicy(owner, acceptedPlan.parentReceiptId);
-        if (!refresh && recording.transcriptionReceipt?.processingBudget) {
-            const { retireLegacyProcessingBudget } = await import('@/lib/stripe/legacy-processing-budget');
-            await retireLegacyProcessingBudget(owner, acceptedPlan.parentReceiptId, checkpoints);
-            if (recording.transcriptionReceipt.id !== acceptedPlan.parentReceiptId) await retireLegacyProcessingBudget(owner, recording.transcriptionReceipt.id, checkpoints);
-        }
-    }
+    if (managed) await closeExecutionPolicy(owner, acceptedPlan.parentReceiptId);
     await save({ transcriptionStatus: 'completed', transcriptionEnrichmentPending: false, transcriptionError: '',
         processingStatus: { stage: 'completed', state: 'completed', retryAction: 'none', providerOutcome: 'responded' } });
 }

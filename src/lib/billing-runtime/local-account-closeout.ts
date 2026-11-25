@@ -1,17 +1,28 @@
 import 'server-only';
 import type { Db } from 'mongodb';
-import { hasBlockingBillingReview, hasBlockingFinancialReview } from '@/lib/billing/financial-review';
+import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { hasUnresolvedProviderPurchase } from '@/lib/billing/purchases';
 import { assertWalletAmount } from '@/lib/billing/retail-wallet';
 import { immediateUpgradeInProgress } from '@/lib/billing/immediate-upgrade-state';
 import type { User } from '@/lib/db/types';
 import { Collections } from '@/lib/mongodb';
-import type { FinancialSettlement } from '@/lib/stripe/financial-settlement';
 import { BillingBusyError, withBillingLease } from './account-lock';
 import { localContractClosureState } from './contract-closures';
 import { matchesLifetimeConversionCapture } from './lifetime-conversion';
 import { closedSubscriptionReview, isFullyRefundedPayment } from './subscription-closure-proof';
 import { adapterForWorkerScope, type BillingWorkerAdapters } from './worker-connection';
+
+export interface FinancialSettlement {
+    _id: string;
+    state: 'pending' | 'scheduled' | 'review' | 'settled';
+    createdAt: Date;
+    updatedAt: Date;
+    nextCheckAt?: Date;
+    settledAt?: Date;
+    lastError?: string;
+    revision: number;
+    localCloseout?: { ledgerRevision: number; fundedMicros: number; spentMicros: number };
+}
 
 const settlements = (db: Db) => db.collection<FinancialSettlement>('billing_settlements');
 const intervalMs = 5 * 60_000;
@@ -21,10 +32,44 @@ const reviewIntervalMs = 60 * 60_000;
 export async function reopenLocalAccountCloseout(db: Db, subject: string, now = new Date(), reason?: 'automatic_payment_after_closure' | 'renewal_payment_after_closure') {
     await settlements(db).updateOne({ _id: subject }, {
         $setOnInsert: { createdAt: now },
-        $set: { billingEngine: 'local', state: reason ? 'review' : 'pending', updatedAt: now, nextCheckAt: now, ...(reason ? { lastError: reason } : {}) },
+        $set: { state: reason ? 'review' : 'pending', updatedAt: now, nextCheckAt: now, ...(reason ? { lastError: reason } : {}) },
         $unset: { localCloseout: '', settledAt: '', ...(!reason ? { lastError: '' } : {}) },
         $inc: { revision: 1 },
     }, { upsert: true });
+}
+
+/** Retain only the state needed to finish account settlement after erasure. */
+export function financialAccountSnapshot(user: User): Partial<User> & Pick<User, '_id' | 'authSubject'> {
+    const keys = ['authSubject', 'planKey', 'billingEntitlement', 'billingReview', 'billingAccount',
+        'localBilling', 'transcriptionUsed', 'transcriptionAllocation', 'storageUsed', 'storageAllocation', 'storagePeakUsed', 'storagePeakPeriodEnd',
+        'billingImmediateUpgrade'] as const;
+    const snapshot: Record<string, unknown> = Object.fromEntries(keys.filter(key => user[key] !== undefined).map(key => [key, user[key]]));
+    const automatic = user.localAutomaticTopup;
+    if (automatic) {
+        const { demand: _demand, enrollment, ...settings } = automatic;
+        snapshot.localAutomaticTopup = { ...settings, enabled: false, ...(enrollment ? { enrollment: {
+            operationId: enrollment.operationId, offer: enrollment.offer, startedAt: enrollment.startedAt,
+            ...(enrollment.checkout ? { checkout: enrollment.checkout } : {}),
+        } } : {}) };
+    }
+    if (user.billingImmediateUpgrade) {
+        const { url: _url, ...upgrade } = user.billingImmediateUpgrade;
+        snapshot.billingImmediateUpgrade = upgrade;
+    }
+    return { ...snapshot, _id: user._id, authSubject: user.authSubject, disabled: true, billingSettings: { allowOverage: false } };
+}
+
+export async function retainFinancialSettlement(user: User, db: Db): Promise<void> {
+    const charge = user.localAutomaticTopup?.closedAccountCharge;
+    const snapshot = financialAccountSnapshot(user);
+    const { _id, ...fields } = snapshot;
+    await db.collection<User>(Collections.BILLING_DELETED_ACCOUNTS).updateOne({ _id }, {
+        $set: fields,
+        $unset: Object.fromEntries((['billingReview', 'localAutomaticTopup', 'billingImmediateUpgrade'] as const)
+            .filter(key => snapshot[key] === undefined).map(key => [key, ''])),
+    }, { upsert: true });
+    await reopenLocalAccountCloseout(db, user.authSubject, new Date(),
+        charge && !charge.confirmedRefund ? 'automatic_payment_after_closure' : undefined);
 }
 
 type CloseoutStatus = { state: 'pending' | 'scheduled' | 'review'; reason: string }
@@ -34,12 +79,9 @@ async function inspectCloseout(db: Db, account: User, now: Date, adapters?: Bill
     const local = account.localBilling, ledger = account.billingAccount, automatic = account.localAutomaticTopup;
     if (immediateUpgradeInProgress(account.billingImmediateUpgrade)) return { state: 'review', reason: 'immediate_upgrade_unresolved' };
     if (automatic?.closedAccountCharge && !automatic.closedAccountCharge.confirmedRefund) return { state: 'review', reason: 'automatic_payment_after_closure' };
-    if (Object.keys(local?.reversalReviews ?? {}).length || hasBlockingBillingReview(account.billingReview) || hasBlockingFinancialReview(ledger)
-        || Object.keys(account.stripePaymentIssues ?? {}).length) return { state: 'review', reason: 'outstanding_payment_review' };
-    const migration = account.billingMigration;
-    if (migration?.state === 'applied' && await db.collection('billing_retired_stripe_events').findOne({
-        subject: account.authSubject, authorizationId: migration.authorizationId, reviewState: 'needs_review',
-    }, { projection: { _id: 1 } })) return { state: 'review', reason: 'retired_provider_payment_review' };
+    if (Object.keys(local?.reversalReviews ?? {}).length || hasBlockingBillingReview(account.billingReview)) {
+        return { state: 'review', reason: 'outstanding_payment_review' };
+    }
     if (await hasUnresolvedProviderPurchase(db, account.authSubject)) return { state: 'pending', reason: 'checkout_unresolved' };
     const conversion = local?.lifetimeConversion;
     if (local && conversion && conversion.state !== 'applied') {
@@ -62,8 +104,7 @@ async function inspectCloseout(db: Db, account: User, now: Date, adapters?: Bill
         || local?.planChange && ['submitting', 'canceling', 'needs_review'].includes(local.planChange.state)) {
         return { state: 'review', reason: 'subscription_change_unresolved' };
     }
-    if (ledger?.walletRefund || Object.keys(ledger?.outbox ?? {}).length
-        || Object.values(ledger?.reservations ?? {}).some(item => item.state === 'reserved')
+    if (ledger?.walletRefund || Object.values(ledger?.includedAudio ?? {}).some(item => !item.releasedAt)
         || Object.values(ledger?.localUsage?.audio ?? {}).some(item => item.state === 'reserved')
         || Object.keys(ledger?.localUsage?.uploads ?? {}).length) {
         return { state: 'pending', reason: 'accepted_work_or_refund_unresolved' };
@@ -85,13 +126,13 @@ async function inspectCloseout(db: Db, account: User, now: Date, adapters?: Bill
 export async function processLocalAccountCloseouts(db: Db, now = new Date(), limit = 12, adapters?: BillingWorkerAdapters) {
     const rows = settlements(db);
     const result = { settled: 0, pending: 0, review: 0, failed: 0 };
-    const due = await rows.find({ billingEngine: 'local', state: { $ne: 'settled' }, $or: [
+    const due = await rows.find({ state: { $ne: 'settled' }, $or: [
         { nextCheckAt: { $exists: false } }, { nextCheckAt: { $lte: now } },
     ] }).sort({ nextCheckAt: 1, _id: 1 }).limit(limit).toArray();
     const started = Date.now();
     for (const row of due) {
         if (Date.now() - started > 30_000) break;
-        const fence = { _id: row._id, revision: row.revision ?? { $exists: false } };
+        const fence = { _id: row._id, revision: row.revision };
         try {
             if (await db.collection<User>(Collections.USERS).findOne({ authSubject: row._id }, { projection: { _id: 1 } })) {
                 await rows.updateOne(fence, { $set: { nextCheckAt: new Date(+now + intervalMs), updatedAt: now }, $inc: { revision: 1 } });

@@ -42,8 +42,8 @@ const modules: Record<string, string> = {
     'next/server': `export const NextResponse = { json: (body, init) => Response.json(body, init) }; export function after(task) { state().afterTasks.push(task); }`,
     '@/lib/mongodb': `export const Collections = { RECORDINGS: 'recordings' }; export async function getMongoDb() { return state().db; }`,
     '@/lib/db/recordings': `export async function getRecordingById(){return structuredClone(state().recording);} export async function updateRecording(id, owner, patch) { return state().save(owner, id, undefined, patch); }
-        export async function markTranscriptionUsageReported(id, owner, reportId) { const current = state(); if (current.usageIds.has(reportId)) return false; current.usageIds.add(reportId); current.recording.transcriptionUsageReportId = reportId; return true; }`,
-    '@/lib/db/users': `export async function findUserByAuthSubject() { return { _id: 'fixture-user' }; } export async function incrementTranscriptionUsed(owner, seconds, receipt) { const current = state(); if (!current.counterIds.has(receipt)) { current.counterIds.add(receipt); current.usageIncrements++; } }`,
+        export async function markTranscriptionUsageReported(id, owner, attemptId, reportId) { const current = state(); if (current.usageIds.has(reportId)) return false; current.usageIds.add(reportId); current.recording.transcriptionUsageReportId = reportId; return true; }`,
+    '@/lib/db/users': `export async function findUserByAuthSubject() { return { _id: 'fixture-user' }; } export async function incrementTranscriptionUsed(owner, seconds, receipt) { const current = state(); if (current.failUsage) { current.failUsage = false; throw new Error('Fixture usage ledger interruption'); } if (!current.counterIds.has(receipt)) { current.counterIds.add(receipt); current.usageIncrements++; } }`,
     '@/lib/billing-runtime/historical-usage': `export async function drainHistoricalMeterOutbox() {} export async function reportHistoricalUsage(owner, type, quantity, options) { const current = state(); if (current.failUsage) { current.failUsage = false; throw new Error('Fixture usage ledger interruption'); } if (!current.meterIds.has(options.identifier)) { current.meterIds.add(options.identifier); current.usageReports++; } }`,
     '@/lib/notifications': `export async function createNotification(user,type,title,message,link,options) { if(state().notificationKeys.has(options.eventKey))return;state().notificationKeys.add(options.eventKey);state().notificationTypes.push(type);state().notifications++; }`,
     '@/lib/transcription/execution': `export async function updateDeferredTranscriptionResult(owner,id,previous,execution,patch){return state().save(owner,id,execution,patch);} export async function updateLegacyTranscriptionResult(owner,id,previous,patch){return state().save(owner,id,undefined,patch);} export async function updateTranscriptionAttempt(owner, id, execution, patch) { return state().save(owner, id, execution, patch); }`,
@@ -51,7 +51,7 @@ const modules: Record<string, string> = {
         const current = state(); current.enrichCalls++; if (current.failEnrichment) throw new Error('Fixture AI busy');
         await current.save(owner, id, execution, { transcriptionStatus: 'completed', transcriptionEnrichmentPending: false, summary: 'Saved summary', transcriptionEnrichmentSteps: { summary: true, transliteration: true, embedding: true } });
     }`,
-    '@/lib/integrations/jobs': `export async function adoptLegacyTranscriptionExecution(){throw new Error('Unexpected legacy adoption');} export async function queueDeferredTranscriptionCompletion(){state().jobState='pending';delete state().recording.transcriptionCompletionPending;} export async function beginQueuedWebhookExecution() { const current = state(); current.leaseStarts++; if (!current.slotHeld) {current.leaseStarts--;return undefined;} return () => { current.leaseStops++; }; }
+    '@/lib/integrations/jobs': `export async function adoptLegacyTranscriptionExecution(){throw new Error('Unexpected legacy adoption');} export async function queueDeferredTranscriptionCompletion(){state().jobState='pending';delete state().recording.transcriptionCompletionPending;} export async function assertQueuedWebhookExecution() {}
         export async function settleQueuedTranscription() { const current = state(); current.settled++; current.slotHeld = false; current.jobState = current.recording.transcriptionStatus === 'completed' ? 'completed' : 'needs_review'; }
         export async function processTranscriptionJobs() { throw new Error('Background dispatcher must not execute in route unit tests'); }`,
     '@/lib/webhooks/transcription-events': `export async function claimTranscriptionWebhookEvent() { const current = state(); if (current.event === 'processed') return 'already_processed'; if (current.event === 'processing') return 'in_progress'; current.event = 'processing'; return 'claimed'; }
@@ -145,22 +145,19 @@ function callback(provider: Provider, state: CallbackState, attemptId = 'attempt
 }
 
 for (const provider of ['soniox', 'elevenlabs'] as const) {
-    test(`${provider}: a current early callback initializes correlation and enriches once`, async t => {
+    test(`${provider}: a current early callback initializes correlation and queues enrichment once`, async t => {
         const state = fixture(t, provider);
         const response = await callback(provider, state);
         assert.equal(response.status, 200);
-        assert.equal((await response.json()).status, 'completed');
+        assert.equal((await response.json()).status, 'queued');
         assert.equal(state.recording.externalTranscriptionId, 'external-fixture');
         assert.equal(state.recording.transcriptionResultAttemptId, 'attempt-fixture');
         assert.equal(state.recording.fullTranscript?.[0].text, 'Hello');
-        assert.equal(state.enrichCalls, 1);
-        assert.equal(state.leaseStarts, 1);
-        assert.equal(state.leaseStops, 1);
-        assert.equal(state.usageReports, 1);
-        assert.equal(state.jobState, 'completed');
+        assert.equal(state.enrichCalls, 0);
+        assert.equal(state.usageIncrements, 1);
+        assert.equal(state.jobState, 'pending');
         assert.equal((await (await callback(provider, state)).json()).status, 'already_processed');
-        assert.equal(state.enrichCalls, 1);
-        assert.equal(state.usageReports, 1);
+        assert.equal(state.usageIncrements, 1);
     });
 
     test(`${provider}: stale attempts cannot initialize correlation or start paid work`, async t => {
@@ -171,27 +168,20 @@ for (const provider of ['soniox', 'elevenlabs'] as const) {
         assert.equal(state.event, 'unseen');
     });
 
-    test(`${provider}: redelivery after a failed receipt retains the result without paid enrichment or slot reacquisition`, async t => {
+    test(`${provider}: redelivery after failed acknowledgment preserves the queued result`, async t => {
         const state = fixture(t, provider);
         state.failReceipt = true;
         assert.equal((await callback(provider, state)).status, 500);
         assert.equal(state.event, 'failed');
-        assert.equal(state.recording.transcriptionStatus, 'completed');
-        assert.equal(state.enrichCalls, 1);
-        // A cron reconciler may release a completed attempt before redelivery.
-        state.slotHeld = false;
+        assert.equal(state.recording.transcriptionStatus, 'pending');
+        assert.equal(state.enrichCalls, 0);
         const response = await callback(provider, state);
         assert.equal(response.status, 200);
-        assert.equal((await response.json()).status, 'completed');
-        assert.equal(state.enrichCalls, 1);
-        assert.equal(state.leaseStarts, 1);
+        assert.ok(state.recording.fullTranscript?.length);
         assert.equal(state.usageIncrements, 1);
-        assert.equal(state.usageReports, 1);
+        assert.equal(state.enrichCalls, 0);
         assert.equal(state.processedReceipts, 2);
         assert.equal(state.event, 'processed');
-        assert.equal(state.recording.summary, 'Saved summary');
-        assert.equal(state.notifications, 1, 'Receipt retry cannot repeat the completion notification');
-        assert.equal(state.jobState, 'completed');
     });
 
     test(`${provider}: a failed usage-ledger write is retried before the result is acknowledged`, async t => {
@@ -203,28 +193,11 @@ for (const provider of ['soniox', 'elevenlabs'] as const) {
         assert.equal(state.usageIds.size, 0);
         const response = await callback(provider, state);
         assert.equal(response.status, 200);
-        assert.equal(state.usageReports, 1);
         assert.equal(state.usageIncrements, 1);
-        assert.equal(state.enrichCalls, 1);
+        assert.equal(state.enrichCalls, 0);
         assert.equal(state.event, 'processed');
     });
-    test(`${provider}: enrichment failure retains the provider transcript and stops for review`, async t => {
-        const state = fixture(t, provider);
-        state.failEnrichment = true;
-        const response = await callback(provider, state);
-        assert.equal(response.status, 200);
-        assert.equal((await response.json()).status, 'needs_review');
-        assert.equal(state.recording.fullTranscript?.[0].text, 'Hello');
-        assert.equal(state.recording.transcriptionResultAttemptId, 'attempt-fixture');
-        assert.equal(state.recording.transcriptionEnrichmentPending, true);
-        assert.equal(state.recording.transcriptionStatus, 'failed');
-        assert.equal(state.jobState, 'needs_review');
-        assert.equal(state.leaseStops, 1);
-        assert.equal(state.usageReports, 1);
-        assert.deepEqual(state.notificationTypes, ['warning']);
-        assert.equal((await (await callback(provider, state)).json()).status, 'already_processed');
-        assert.equal(state.enrichCalls, 1, 'Provider redelivery cannot retry a failed AI step without review');
-    });
+
 }
 
 
@@ -233,7 +206,7 @@ for (const provider of ['soniox', 'elevenlabs'] as const) test(`${provider}: a l
     const response = await callback(provider, state);
     assert.equal(response.status, 200);assert.equal((await response.json()).status, 'queued');
     assert.equal(state.recording.fullTranscript?.[0].text, 'Hello');assert.equal(state.recording.transcriptionEnrichmentPending, true);
-    assert.equal(state.jobState, 'pending');assert.equal(state.enrichCalls, 0);assert.equal(state.usageReports, 1);
+    assert.equal(state.jobState, 'pending');assert.equal(state.enrichCalls, 0);assert.equal(state.usageIncrements, 1);
     assert.equal(state.leaseStarts, 0);assert.equal(state.settled, 0);assert.equal(state.slotHeld, false);
     assert.equal((await (await callback(provider, state)).json()).status, 'already_processed');
 });
@@ -243,6 +216,7 @@ for (const provider of ['soniox', 'elevenlabs'] as const) test(`${provider}: out
     const state = fixture(t, provider);await callback(provider, state);state.event = 'unseen';
     const response = await callback(provider, state, 'attempt-fixture', true);
     assert.equal(response.status, 200);assert.equal((await response.json()).status, 'ignored_obsolete_failure');
-    assert.equal(state.recording.transcriptionStatus, 'completed');assert.equal(state.recording.summary, 'Saved summary');
-    assert.equal(state.enrichCalls, 1);assert.equal(state.usageReports, 1);assert.deepEqual(state.notificationTypes, ['success']);
+    assert.equal(state.recording.transcriptionStatus, 'pending');
+    assert.equal(state.recording.fullTranscript?.[0].text, 'Hello');
+    assert.equal(state.enrichCalls, 0); assert.equal(state.usageIncrements, 1);
 });

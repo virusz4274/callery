@@ -123,13 +123,6 @@ indexes after an embedding-profile change.
 Keyword fallback can paginate the full matching archive. Search by meaning ranks
 up to 200 conversations per query; narrow the contact/date filters when needed.
 
-After upgrading an existing indexed archive, an administrator may need to update
-the passage vector index and run the metadata-only
-[`recording:backfill-metadata` migration](setup-guide.md#upgrade-existing-organization-filters)
-before older recordings appear in semantic star/tag filters. The preview is read
-only; applying it updates saved filter metadata without renaming tags or making
-paid AI requests. Existing recordings do not need retranscription.
-
 Recording detail state can include:
 
 - playback
@@ -332,11 +325,10 @@ When billing is enabled, users can:
 - review the active plan
 - see storage and transcription usage
 - enable or disable overage on an eligible recurring plan
-- start Stripe Checkout
-- open the Stripe customer portal
-- review invoice history
+- open checkout or the available Dodo customer portal
+- add prepaid credit and review payment and usage history
 
-If billing is disabled for the deployment, these controls are not shown. Free-trial users cannot enable pay-per-usage overage. Lifetime owners manage or cancel their separately billed usage through the customer portal; they do not have the recurring-plan overage switch.
+If billing is disabled for the deployment, these controls are not shown. Free-trial users cannot enable pay-per-usage overage. Lifetime usage draws on prepaid credit. Recurring customers can manage the subscription through Billing & Plans. [Managed billing and usage](billing.md)
 
 ## Company Archives
 

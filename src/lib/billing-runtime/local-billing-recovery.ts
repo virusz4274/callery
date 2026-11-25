@@ -5,7 +5,7 @@ import { Collections } from '@/lib/mongodb';
 import { deleteFromR2 } from '@/lib/r2';
 import { billingEnabled } from '@/lib/config';
 import { PrepaidFundingRequiredError } from '@/lib/billing/local-usage-errors';
-import { hasBlockingFinancialReview, hasBlockingBillingReview } from '@/lib/billing/financial-review';
+import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { localServiceCovers } from '@/lib/billing/local-account';
 import { findActiveProviderPurchase, findActiveReplacementPurchase } from '@/lib/billing/purchases';
 import { BillingBusyError, billingFence, withBillingLease } from './account-lock';
@@ -35,7 +35,7 @@ export async function processLocalBillingRecovery(db: Db, adapters?: BillingWork
         if (user.billingRecovery && user.billingRecovery.localContractId !== contract.contractId) continue;
         try {
             await users.updateOne({ _id: user._id }, { $set: { billingRecoveryCheckedAt: new Date() } });
-            if (hasBlockingBillingReview(user.billingReview) || hasBlockingFinancialReview(user.billingAccount) || user.billingAccount?.walletRefund
+            if (hasBlockingBillingReview(user.billingReview) || user.billingAccount?.walletRefund
                 || Object.keys(user.uploadReservations || {}).length || Object.keys(user.billingAccount?.localUsage?.uploads || {}).length) { result.deferred++; continue; }
             const now = new Date();
             let reason: NonNullable<User['billingRecovery']>['localReason'];

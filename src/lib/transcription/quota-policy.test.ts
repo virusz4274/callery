@@ -3,15 +3,14 @@ import assert from 'node:assert/strict';
 import { hasUnlimitedTranscription } from './quota-policy';
 import { checkTranscriptionAccess } from '@/lib/access-control-transcription';
 import { checkUserAccess } from '@/lib/access-control-common';
-import { userFixture } from '@/lib/stripe/test-support';
+import { userFixture } from '@/test/billing-fixtures';
 
 test('Internal has an explicit unlimited quota even after the former numeric sentinel', t => {
     const old = process.env.NEXT_PUBLIC_ENABLE_BILLING;
     process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
     t.after(() => { if (old === undefined) delete process.env.NEXT_PUBLIC_ENABLE_BILLING; else process.env.NEXT_PUBLIC_ENABLE_BILLING = old; });
     for (const allocation of [0, 99999 * 60]) {
-        const user = userFixture({ planKey: 'internal', billingEntitlement: undefined, stripeSubscriptionId: undefined,
-            stripeSubscriptionStatus: undefined, transcriptionAllocation: allocation, transcriptionUsed: 99999 * 60 + 1 });
+        const user = userFixture({ planKey: 'internal', billingEntitlement: { source: 'admin', grantedAt: new Date() }, transcriptionAllocation: allocation, transcriptionUsed: 99999 * 60 + 1 });
         const used = user.transcriptionUsed;
         assert.equal(hasUnlimitedTranscription(user, true), true);
         assert.equal(checkTranscriptionAccess(user, 3600).allowed, true);
@@ -20,11 +19,11 @@ test('Internal has an explicit unlimited quota even after the former numeric sen
     }
 });
 
-test('Custom grants, admin roles, and unverified Stripe-linked Internal accounts do not gain unlimited quota', () => {
+test('Custom grants, admin roles, and unverified Internal accounts do not gain unlimited quota', () => {
     for (const user of [
         userFixture({ planKey: 'custom', role: 'admin', billingEntitlement: { source: 'admin', grantedAt: new Date() } }),
         userFixture({ planKey: 'standard', role: 'admin' }),
-        userFixture({ planKey: 'internal', billingEntitlement: undefined, stripeSubscriptionId: 'sub_unknown' }),
+        userFixture({ planKey: 'internal', billingEntitlement: undefined }),
     ]) assert.equal(hasUnlimitedTranscription(user, true), false);
 });
 

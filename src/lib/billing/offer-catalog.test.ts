@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MemoryBillingDatabase } from '@/lib/stripe/test-support';
+import { MemoryBillingDatabase } from '@/test/billing-fixtures';
 import { findPublishedOffer, prepareOfferPublication, publishOfferCatalog, readOfferPublication } from './offer-catalog';
 
 const scope = { provider: 'fixture', merchantAccount: 'account-a', environment: 'test' } as const;

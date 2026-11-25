@@ -3,52 +3,47 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { toUserResponse } from '@/lib/db/converters';
-import { userFixture } from '@/lib/stripe/test-support';
+import { userFixture } from '@/test/billing-fixtures';
 import type { User } from '@/lib/db/types';
 import { CurrentPlanCard } from './current-plan-card';
 import { BillingSettings } from '../billing-settings';
 import { ToastProvider } from '@/components/toast-provider';
 
 function profile(patch: Partial<User> = {}) {
-    return toUserResponse(userFixture({ planKey: 'internal', billingEntitlement: undefined,
-        stripeCustomerId: undefined, stripeSubscriptionId: undefined, stripeSubscriptionStatus: undefined,
-        googleSync: { status: 'not_connected' },
-        notificationSettings: { activityDigest: 'weekly' },
+    return toUserResponse(userFixture({ planKey: 'internal', billingEntitlement: { source: 'admin', grantedAt: new Date() },
         ...patch }), 'Internal');
 }
 
 function renderPlan(user: ReturnType<typeof profile>) {
     const noop = () => {};
     return renderToStaticMarkup(createElement(CurrentPlanCard, {
-        planName: user.planName, isFree: false, isTrial: false,
+        planName: user.planName, isTrial: false,
         operatorFunded: user.billingStatus?.entitlement === 'admin',
-        canManageSubscription: Boolean(user.billingStatus?.canManageBilling),
         canChoosePlan: user.billingStatus?.entitlement !== 'admin',
+        canToggleOverage: user.billingStatus?.hasPaidAccount === true,
         needsBillingAttention: user.billingStatus?.needsAttention,
         allowOverage: false, storageUsed: 1, storageAlloc: 100, storagePercent: 1,
         transcribeUsed: 1, transcribeAlloc: 100, transcribePercent: 1,
         transcriptionUnlimited: user.transcriptionUnlimited,
-        isLoadingPortal: false, isLoadingPlans: false, isCheckingOut: false, isTogglingRules: false,
-        availablePlans: [], onPortal: noop, onUpgradeOpen: noop, onCheckout: noop, onToggleOverage: noop,
+        isLoadingPlans: false, isCheckingOut: false, isTogglingRules: false,
+        availablePlans: [], onUpgradeOpen: noop, onCheckout: noop, onToggleOverage: noop,
     }));
 }
 
-test('legacy Internal displays unlimited transcription without Stripe purchase controls', t => {
+test('administrator-funded Internal displays unlimited transcription and no purchase controls', t => {
     const before = process.env.NEXT_PUBLIC_ENABLE_BILLING;
     process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
     t.after(() => { if (before === undefined) delete process.env.NEXT_PUBLIC_ENABLE_BILLING; else process.env.NEXT_PUBLIC_ENABLE_BILLING = before; });
-    for (const stripeCustomerId of [undefined, 'cus_customer_only']) {
-        const user = profile({ stripeCustomerId });
-        assert.equal(user.billingStatus?.entitlement, 'admin');
-        assert.equal(user.billingStatus?.needsAttention, false);
-        assert.equal(user.billingStatus?.canManageBilling, false, 'A customer record alone is not an existing Stripe contract');
-        const markup = renderPlan(user);
-        assert.match(markup, /Administrator funded/);
-        assert.equal(user.transcriptionUnlimited, true);
-        assert.match(markup, /no minute quota/);
-        assert.match(markup, /Unlimited/);
-        assert.doesNotMatch(markup, /Pay per usage|Choose a plan|Payments &amp; invoices|Allow pay per usage/);
-    }
+    const user = profile();
+    assert.equal(user.billingStatus?.entitlement, 'admin');
+    assert.equal(user.billingStatus?.needsAttention, false);
+    assert.equal(user.billingStatus?.hasPaidAccount, false);
+    const markup = renderPlan(user);
+    assert.match(markup, /Administrator funded/);
+    assert.equal(user.transcriptionUnlimited, true);
+    assert.match(markup, /no minute quota/);
+    assert.match(markup, /Unlimited/);
+    assert.doesNotMatch(markup, /Pay per usage|Choose a plan|Allow pay per usage/);
 });
 
 test('Custom administrator grants retain finite quotas without a monetary processing budget', () => {
@@ -69,29 +64,37 @@ test('Internal financial review remains visible and blocks new work', t => {
     assert.match(renderPlan(user), /Billing needs attention/);
 });
 
-test('an explicit administrator grant retains management of its actual old Stripe contract without offering paid overage', () => {
-    const user = profile({ billingEntitlement: { source: 'admin', grantedAt: new Date() },
-        stripeCustomerId: 'cus_existing', stripeSubscriptionId: 'sub_existing', stripeSubscriptionStatus: 'active' });
-    assert.equal(user.billingStatus?.entitlement, 'admin');
-    assert.equal(user.billingStatus?.canManageBilling, true);
-    const markup = renderPlan(user);
-    assert.match(markup, /Payments &amp; invoices/);
-    assert.doesNotMatch(markup, /Pay per usage|Choose a plan|Allow pay per usage/);
+test('the billing screen for an administrator-funded user does not show customer wallet controls', () => {
     const settings = renderToStaticMarkup(createElement(ToastProvider, null,
-        createElement(BillingSettings, { userProfile: user })));
-    assert.match(settings, /Payments &amp; invoices/);
-    assert.doesNotMatch(settings, /Prepaid usage credit|Add usage credit|Automatic top-up settings/);
+        createElement(BillingSettings, { userProfile: profile(), billingAccountStatus: {
+            collection: 'ready', prepaid: { availableMicros: 0, reservedMicros: 0 },
+        } })));
+    assert.match(settings, /Administrator funded/);
+    assert.doesNotMatch(settings, /Prepaid usage credit|Add usage credit|Automatic top-up settings|Choose a plan/);
 });
 
-test('a Stripe-linked Internal account with no explicit entitlement remains in review', t => {
+test('a trial with no paid contract can choose an offer or continue its own checkout', () => {
+    const trial = toUserResponse(userFixture(), 'Free Trial');
+    const status = { paymentProvider: 'dodo' as const, collection: 'ready' as const, prepaid: { availableMicros: 0, reservedMicros: 0 } };
+    const purchase = { operationId: 'checkout-operation', status: 'checkout_ready' as const, url: 'https://checkout.example.test' };
+    const render = (operationId?: string) => renderToStaticMarkup(createElement(ToastProvider, null,
+        createElement(BillingSettings, { userProfile: trial, providerPurchase: operationId ? purchase : undefined,
+            billingAccountStatus: { ...status, ...(operationId ? { purchase: { operationId, status: purchase.status } } : {}) },
+        })));
+    assert.match(render(), /Choose a plan/);
+    const pending = render(purchase.operationId);
+    assert.match(pending, /Continue checkout/);
+    assert.doesNotMatch(pending, /Choose a plan|Prepaid usage credit/);
+    assert.doesNotMatch(render('other-operation'), /Continue checkout/);
+});
+
+test('an Internal plan key alone grants no entitlement', t => {
     const before = process.env.NEXT_PUBLIC_ENABLE_BILLING;
     process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
     t.after(() => { if (before === undefined) delete process.env.NEXT_PUBLIC_ENABLE_BILLING; else process.env.NEXT_PUBLIC_ENABLE_BILLING = before; });
-    for (const patch of [{ stripeSubscriptionId: 'sub_unknown' }, { stripeSubscriptionStatus: 'active' as const }]) {
-        const user = profile(patch);
-        assert.equal(user.billingStatus?.entitlement, 'review');
-        assert.equal(user.billingStatus?.needsAttention, true);
-        assert.match(renderPlan(user), /Billing needs attention/);
-        assert.doesNotMatch(renderPlan(user), /Administrator funded/);
-    }
+    const user = profile({ billingEntitlement: undefined });
+    assert.equal(user.billingStatus?.entitlement, 'review');
+    assert.equal(user.billingStatus?.needsAttention, true);
+    assert.match(renderPlan(user), /Billing needs attention/);
+    assert.doesNotMatch(renderPlan(user), /Administrator funded/);
 });

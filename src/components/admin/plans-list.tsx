@@ -9,7 +9,7 @@ import { ConfirmActionDialog } from './confirm-action-dialog';
 import { useToast } from '@/components/toast-provider';
 import { useRouter } from 'next/navigation';
 import { planIntervalLabel } from '@/lib/plans';
-export function PlansList({ initialPlans, managedBilling = false }: { initialPlans: PlanResponse[]; managedBilling?: boolean }) {
+export function PlansList({ initialPlans }: { initialPlans: PlanResponse[] }) {
     const [isFormOpen, setFormOpen] = useState(false);
     const [editingPlan, setEditingPlan] = useState<PlanResponse | null>(null);
     const [deletingPlan, setDeletingPlan] = useState<PlanResponse | null>(null);
@@ -27,7 +27,7 @@ export function PlansList({ initialPlans, managedBilling = false }: { initialPla
         finally { busy.current = false; setPending(false); }
     };
     return <div className="space-y-5">
-        {managedBilling && <div><h2 className="text-lg font-semibold">Draft plan definitions</h2><p className="mt-2 text-sm text-muted">These edits prepare plan metadata. Import and publish the complete Stripe catalog above to change offers for new purchases. Deleting a draft also pauses new sales for that plan.</p></div>}
+        <div><h2 className="text-lg font-semibold">Account plans</h2><p className="mt-2 text-sm text-muted">Manage the plans used for signup and administrator assignments. Set the signup default in Admin Settings.</p></div>
         <div className="flex justify-end"><Button className="min-h-11" onPress={create}><Plus className="size-4" />Create plan</Button></div>
         {!initialPlans.length && <Card className="items-center gap-3 py-10 text-center"><h2 className="text-lg font-semibold">No plans yet</h2><p className="text-sm text-muted">Create a plan to define pricing and usage allowances.</p><Button variant="secondary" onPress={create} className="min-h-11">Create your first plan</Button></Card>}
         <div className="grid min-w-0 gap-4 sm:grid-cols-2 2xl:grid-cols-3">
@@ -42,6 +42,6 @@ export function PlansList({ initialPlans, managedBilling = false }: { initialPla
             </Card>)}
         </div>
         <PlanFormDialog isOpen={isFormOpen} onClose={() => setFormOpen(false)} planToEdit={editingPlan} />
-        {deletingPlan && <ConfirmActionDialog title={`Delete ${deletingPlan.name}?`} description="Delete this pricing plan. Existing users assigned to this plan will not be updated." label="Delete plan" pending={pending} error={error} onConfirm={() => void remove()} onClose={() => setDeletingPlan(null)} />}
+        {deletingPlan && <ConfirmActionDialog title={`Delete ${deletingPlan.name}?`} description="Remove this plan from future assignments. Existing assignments keep their current allowances." label="Delete plan" pending={pending} error={error} onConfirm={() => void remove()} onClose={() => setDeletingPlan(null)} />}
     </div>;
 }

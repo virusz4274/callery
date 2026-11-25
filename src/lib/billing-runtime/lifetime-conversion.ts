@@ -2,7 +2,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import type { Db } from 'mongodb';
 import { storageMilliGiB } from '@/lib/billing/catalog';
-import { hasBlockingBillingReview, hasBlockingFinancialReview } from '@/lib/billing/financial-review';
+import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import {
     localServiceCovers, sameExternalReference, type LifetimeConversionCheckout, type LocalBillingAccount, type LocalBillingOffer,
 } from '@/lib/billing/local-account';
@@ -38,7 +38,7 @@ function eligibleSource(user: User, adapter: PaymentProviderAdapter) {
         || !account?.subscription || account.source !== 'subscription' || !account.paidThrough || account.lifetimeConversion
         || immediateUpgradeInProgress(user.billingImmediateUpgrade)
         || !localServiceCovers(account) || user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending
-        || user.billingRecovery || hasBlockingBillingReview(user.billingReview) || hasBlockingFinancialReview(user.billingAccount)
+        || user.billingRecovery || hasBlockingBillingReview(user.billingReview)
         || isPendingLocalPlanChange(account.planChange) || (account.renewalRecovery && account.renewalRecovery.state !== 'quoted')
         || !sameExternalReference(account.customer, { ...adapter.scope, kind: 'customer', id: account.customer.id })) return;
     return { account, subscription: account.subscription, coverage: account.paidThrough, recurring: adapter.recurring };
@@ -46,7 +46,7 @@ function eligibleSource(user: User, adapter: PaymentProviderAdapter) {
 
 function verifyLifetimeOffer(terms: LocalBillingOffer) {
     const { interval, price, tariffs, allowance } = terms;
-    if (interval !== 'lifetime' || terms.migration || price.currency !== 'USD'
+    if (interval !== 'lifetime' || price.currency !== 'USD'
         || !Number.isSafeInteger(price.amountMinor) || price.amountMinor <= 0
         || tariffs.storage.usageTier !== 'lifetime' || tariffs.storage.kind !== 'storage'
         || tariffs.transcription.usageTier !== 'lifetime' || tariffs.transcription.kind !== 'transcription'
@@ -179,7 +179,7 @@ export async function advanceLifetimeConversion(
         if (!account?.subscription || !conversion || conversion.state !== 'paid' || !coverage || !adapter.recurring
             || adapter.scope.provider !== 'dodo' || adapter.scope.environment !== 'test' || user.disabled || user.softDelete?.isDeleted
             || user.teamInvitationPending || user.billingRecovery?.purgingAt || account.state !== 'active'
-            || hasBlockingBillingReview(user.billingReview) || hasBlockingFinancialReview(user.billingAccount)
+            || hasBlockingBillingReview(user.billingReview)
             || immediateUpgradeInProgress(user.billingImmediateUpgrade)
             || Object.keys(account.reversalReviews ?? {}).length || !ownsSource(account, conversion.terms.conversion)
             || isPendingLocalPlanChange(account.planChange)) return;
@@ -219,7 +219,7 @@ export async function advanceLifetimeConversion(
             billingAccount: user.billingAccount ?? { $exists: false }, uploadReservations: user.uploadReservations ?? { $exists: false },
             localAutomaticTopup: user.localAutomaticTopup ?? { $exists: false },
         }, { $set: {
-            localBilling: next, planKey: terms.planKey, billingCatalogVersion: terms.catalogVersion,
+            localBilling: next, planKey: terms.planKey,
             billingEntitlement: { source: 'lifetime', reference: conversion.operationId, grantedAt: now },
             storageAllocation: 0, transcriptionAllocation: 0, transcriptionUsed: 0,
             ...(stoppedAuto ? { localAutomaticTopup: stoppedAuto } : {}), updatedAt: now,

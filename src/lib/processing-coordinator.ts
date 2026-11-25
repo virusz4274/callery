@@ -19,7 +19,7 @@ export interface ProcessingIdentity { jobId: string; attemptId: string; slotId?:
 export interface ProcessingSlot extends ProcessingIdentity {
     slotId: number; owner: string; recordingId: string; token: string; until: Date;
     state: 'reserved' | 'running' | 'quarantined'; paidStarted?: boolean; asyncProvider?: string;
-    localAudioPhase?: 'reserving' | 'submitting';
+    audioAdmissionPhase?: 'reserving' | 'submitting';
 }
 export interface ProviderWait extends ProcessingIdentity {
     owner: string; recordingId: string; provider: string; state: 'reserved' | 'submitted' | 'unknown'; until: Date;
@@ -80,12 +80,12 @@ export async function renewProcessingSlot(db: Db, execution: ProcessingIdentity,
     }));
 }
 /** Fence the retail hold before admission and the provider request before dispatch. */
-export async function advanceLocalAudioPhase(db: Db, execution: ProcessingIdentity, phase: NonNullable<ProcessingSlot['localAudioPhase']>): Promise<boolean> {
+export async function advanceAudioAdmissionPhase(db: Db, execution: ProcessingIdentity, phase: NonNullable<ProcessingSlot['audioAdmissionPhase']>): Promise<boolean> {
     return Boolean(await mutateProcessingCoordinator(db, current => {
         const slot = current.slots.find(item => same(item, execution));
         const previous = phase === 'reserving' ? undefined : 'reserving';
-        if (!slot || slot.state !== 'running' || slot.until <= new Date() || slot.localAudioPhase !== previous) return;
-        return { next: { ...current, slots: current.slots.map(item => same(item, execution) ? { ...item, localAudioPhase: phase } : item) }, result: true };
+        if (!slot || slot.state !== 'running' || slot.until <= new Date() || slot.audioAdmissionPhase !== previous) return;
+        return { next: { ...current, slots: current.slots.map(item => same(item, execution) ? { ...item, audioAdmissionPhase: phase } : item) }, result: true };
     }));
 }
 export async function releaseProcessingSlot(db: Db, execution: ProcessingIdentity, releaseWait = false): Promise<void> {
@@ -103,18 +103,14 @@ export async function settleRemovedProcessing(db: Db, owner: string, recordingId
 export async function markProviderWait(db: Db, execution: ProcessingIdentity, state: 'submitted' | 'unknown'): Promise<void> {
     await mutateProcessingCoordinator(db, current => ({ next: { ...current, waits: current.waits.map(item => same(item, execution) ? { ...item, state } : item) }, result: true }));
 }
-/** Adopt accepted pre-pool work without issuing another provider request. */
-export async function adoptProviderWait(db: Db, wait: ProviderWait): Promise<void> {
-    await mutateProcessingCoordinator(db, current => ({ next: { ...current, waits: current.waits.some(item => same(item, wait)) ? current.waits : [...current.waits, wait] }, result: true }));
-}
 export async function quarantineProcessingSlot(db: Db, execution: ProcessingIdentity): Promise<void> {
     await mutateProcessingCoordinator(db, current => ({ next: { ...current, slots: current.slots.map(item => same(item, execution) ? { ...item, state: 'quarantined' } : item) }, result: true }));
 }
 /** Fence an unsubmitted attempt even if the worker reported failure before its lease expired. */
-export async function quarantineUnsubmittedLocalAudio(db: Db, execution: ProcessingIdentity): Promise<ProcessingSlot | undefined> {
+export async function quarantineUnsubmittedAudio(db: Db, execution: ProcessingIdentity): Promise<ProcessingSlot | undefined> {
     return mutateProcessingCoordinator(db, current => {
         const slot = current.slots.find(item => same(item, execution));
-        if (slot?.localAudioPhase !== 'reserving') return;
+        if (slot?.audioAdmissionPhase !== 'reserving') return;
         const claimed: ProcessingSlot = { ...slot, state: 'quarantined' };
         return { next: { ...current, slots: current.slots.map(item => same(item, execution) ? claimed : item) }, result: claimed };
     });
@@ -124,16 +120,14 @@ export async function claimExpiredProcessingSlot(db: Db, observed: ProcessingSlo
     return mutateProcessingCoordinator(db, current => {
         const slot = current.slots.find(item => same(item, observed) && item.slotId === observed.slotId);
         if (!slot || slot.state === 'quarantined' || slot.until > new Date() || slot.until.getTime() !== observed.until.getTime()
-            || Boolean(slot.paidStarted) !== Boolean(observed.paidStarted) || slot.localAudioPhase !== observed.localAudioPhase) return;
+            || Boolean(slot.paidStarted) !== Boolean(observed.paidStarted) || slot.audioAdmissionPhase !== observed.audioAdmissionPhase) return;
         const claimed: ProcessingSlot = { ...slot, state: 'quarantined' };
         return { next: { ...current, slots: current.slots.map(item => same(item, slot) ? claimed : item) }, result: claimed };
     });
 }
 export async function ownsProcessingSlot(db: Db, execution: ProcessingIdentity): Promise<boolean> {
     const current = await readProcessingCoordinator(db);
-    if (current.slots.some(slot => same(slot, execution) && slot.state !== 'quarantined' && slot.until > new Date())) return true;
-    // Existing accepted workers are allowed to drain without rewriting their leases.
-    return Boolean(await db.collection<{ _id: string; jobId?: string; attemptId?: string }>('transcription_dispatch').findOne({ _id: 'transcription', jobId: execution.jobId, attemptId: execution.attemptId }));
+    return current.slots.some(slot => same(slot, execution) && slot.state !== 'quarantined' && slot.until > new Date());
 }
 export async function acquireRecordingProcessingLease(db: Db, owner: string, id: string, slot: ProcessingSlot, previousAttemptId?: string): Promise<boolean> {
     const rows = db.collection<Recording>(Collections.RECORDINGS), recording = await rows.findOne({ _id: new ObjectId(id), authSubject: owner });

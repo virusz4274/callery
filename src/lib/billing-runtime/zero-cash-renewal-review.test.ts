@@ -7,7 +7,7 @@ import { Collections } from '@/lib/mongodb';
 import { prepareOfferPublication } from '@/lib/billing/offer-catalog';
 import { externalReference } from '@/lib/billing/providers/contract';
 import { createDodoAdapter } from '@/lib/billing/providers/dodo';
-import { userFixture } from '@/lib/stripe/test-support';
+import { userFixture } from '@/test/billing-fixtures';
 import { reviewZeroCashRenewal } from './zero-cash-renewal-review';
 
 const mongo = process.env.VOSIFT_TEST_MONGODB_URI;
@@ -28,7 +28,7 @@ test('manual evidence follows the saved yearly boundary and leaves coverage, wal
             transcriptionCentsPerWeightedBlock: '0.25' }], bindings: [{ key: 'standard', productId: offer.id }] }, scope).offers[0];
         const start = new Date('2024-02-29T05:00:00Z'), end = new Date('2025-02-28T05:00:00Z');
         const newEnd = '2026-02-28T05:00:00.000Z', now = new Date('2025-03-01T00:00:00Z');
-        const user = userFixture({ billingProviderSelection: 'dodo', localBilling: { version: 1, contractId: 'existing', source: 'subscription',
+        const user = userFixture({ localBilling: { version: 1, contractId: 'existing', source: 'subscription',
             state: 'active', customer, offer, subscription, initialPayment: payment, terms: draft, tariffs: draft.tariffs, allowance: draft.allowance,
             activatedAt: start, paidThrough: { start, end, payment } } });
         await users.insertOne(user);

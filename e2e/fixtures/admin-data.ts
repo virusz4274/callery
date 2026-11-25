@@ -18,11 +18,11 @@ export const adminUsers: UserResponse[] = Array.from({ length: 25 }, (_, i) => (
 }));
 export const adminPlans: PlanResponse[] = [{
     id: 'bbbbbbbbbbbbbbbbbbbbbbbb', key: 'standard', name: 'Standard', price: 0, currency: 'USD', interval: 'monthly',
-    stripePriceId: '', features: [], isActive: false, isDefault: true,
+    features: [], isActive: false, isDefault: true,
     limits: { storage: 2.5 * 1024 ** 3, transcription: 600.5 }, createdAt: adminProfile.createdAt, updatedAt: adminProfile.createdAt,
 }, {
     id: 'cccccccccccccccccccccccc', key: 'pro', name: 'Professional plan with a long descriptive name', price: 19.5, currency: 'USD', interval: 'monthly',
-    stripePriceId: '', features: ['Search', 'Transcription'], isActive: true, isDefault: false,
+    features: ['Search', 'Transcription'], isActive: true, isDefault: false,
     limits: { storage: 5 * 1024 ** 3, transcription: 3600 }, createdAt: adminProfile.createdAt, updatedAt: adminProfile.createdAt,
 }];
 export const adminAnnouncements: AnnouncementResponse[] = ['Visible', 'Scheduled', 'Expired', 'Inactive'].map((state, i) => ({

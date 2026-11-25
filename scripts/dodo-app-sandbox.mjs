@@ -1405,7 +1405,6 @@ async function verify(config, db, state, token) {
     const profile = await profileFor(db, state);
     const local = profile.localBilling;
     assert.ok(local, 'Paid access is still waiting for provider confirmation.');
-    assert.equal(profile.stripeCustomerId, undefined);
     assert.equal(local.customer.merchantAccount, config.business);
     assert.equal(local.customer.environment, 'test');
     if (pending.stage === 'mandate') {

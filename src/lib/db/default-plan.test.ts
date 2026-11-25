@@ -2,10 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ObjectId } from 'mongodb';
 import { assertValidDefaultPlan } from './default-plan';
-import { INSTALLATION_PLANS, installationCatalogImportTemplate } from '@/lib/installation-defaults';
+import { INSTALLATION_PLANS } from '@/lib/installation-defaults';
 
-test('installation defaults and import template share exact starter allowances without financial evidence', () => {
-    const template = installationCatalogImportTemplate();
+test('installation defaults preserve exact starter allowances', () => {
     assert.deepEqual(INSTALLATION_PLANS.filter(plan => ['standard', 'pro', 'lifetime'].includes(plan.key)).map(plan => ({ key: plan.key, price: plan.price, interval: plan.interval, limits: plan.limits })), [
         { key: 'standard', price: 10, interval: 'monthly', limits: { storage: 2147483648, transcription: 3600 } },
         { key: 'pro', price: 20, interval: 'monthly', limits: { storage: 5368709120, transcription: 7200 } },
@@ -18,12 +17,6 @@ test('installation defaults and import template share exact starter allowances w
     assert.equal(trial.limits.storage, 104857600);
     assert.equal(INSTALLATION_PLANS.find(plan => plan.key === 'internal')!.limits.transcription, 0,
         'Internal uses a derived unlimited policy, never a disguised numeric cap');
-    for (const plan of INSTALLATION_PLANS) {
-        assert.equal(plan.stripePriceId, ''); assert.equal(plan.billingCatalogVersion, undefined); assert.equal(plan.usageTariffs, undefined);
-    }
-    for (const plan of template.plans) assert.deepEqual(plan.limits, INSTALLATION_PLANS.find(defaults => defaults.key === plan.key)!.limits);
-    template.plans[0].limits.storage = 1;
-    assert.equal(INSTALLATION_PLANS.find(plan => plan.key === 'standard')!.limits.storage, 2147483648);
 });
 
 test('managed onboarding only accepts an active Free Trial; self-host keeps active custom defaults', () => {

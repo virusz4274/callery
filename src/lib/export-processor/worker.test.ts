@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { ObjectId } from 'mongodb';
 import type { ExportJob } from '@/lib/db/types';
 import { claimExportJob, claimNextExportJob, heartbeatExportJob, assertExportWorkerOwned, updateActiveExportJob } from '@/lib/db/export-jobs';
-import { MemoryBillingDatabase, userFixture } from '@/lib/stripe/test-support';
+import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { beginExportObjectWrite, cleanupExportObjectWrites, completeExportObjectWrite, confirmExportJobAdmission, EXPORT_OBJECT_WRITES, verifyCheckpointParts, renewExportParts } from './object-lifecycle';
 import { cleanupExpiredExports } from './cleanup';
 
 function fixture(overrides: Partial<ExportJob> = {}) {
     const memory = new MemoryBillingDatabase();
     const job: ExportJob = {
-        _id: new ObjectId(), authSubject: 'owner', status: 'pending', progress: 0,
+        _id: new ObjectId(), authSubject: 'owner', status: 'pending', generationAttempts: 0, progress: 0,
         totalRecordings: 2, processedRecordings: 0, parts: [], checkpoint: { nextPartNumber: 1 },
         createdAt: new Date(), updatedAt: new Date(), archiveExpiresAt: new Date(Date.now() + 86_400_000),
         ...overrides,
@@ -100,12 +100,12 @@ test('expired workers lose heartbeat and publication rights after the single rec
     assert.equal(job.progress, 50);
 });
 
-test('legacy stale processing jobs use their recovery attempt while fresh jobs remain owned', async () => {
-    const stale = fixture({ status: 'processing', updatedAt: new Date(0) });
+test('expired workers can recover while a current lease remains owned', async () => {
+    const stale = fixture({ status: 'processing', updatedAt: new Date(0), workerLeaseUntil: new Date(0), generationAttempts: 1 });
     const claimed = await claimExportJob(stale.id, 'owner', 180, stale.db);
     assert.ok(claimed?.workerToken);
     assert.equal(claimed.generationAttempts, 2);
-    const fresh = fixture({ status: 'processing' });
+    const fresh = fixture({ status: 'processing', workerLeaseUntil: new Date(Date.now() + 60_000), generationAttempts: 1 });
     assert.equal(await claimExportJob(fresh.id, 'owner', 180, fresh.db), null);
     assert.equal(await claimNextExportJob(180, fresh.db), null);
 });
@@ -129,7 +129,7 @@ test('terminal and cleanup-fenced exports cannot issue workers or accept worker 
         const { db, id, job } = fixture(fence);
         assert.equal(await claimExportJob(id, 'owner', 180, db), null);
         assert.equal(await claimNextExportJob(180, db), null);
-        assert.equal(job.generationAttempts, undefined);
+        assert.equal(job.generationAttempts, 0);
     }
     const { db, id, job } = fixture();
     const claimed = await claimExportJob(id, 'owner', 180, db);
@@ -151,7 +151,7 @@ test('cleanup racing between a claim read and compare-and-set still prevents adm
         return candidate;
     } });
     assert.equal(await claimExportJob(id, 'owner', 180, db), null);
-    assert.equal(job.generationAttempts, undefined);
+    assert.equal(job.generationAttempts, 0);
     assert.equal(job.workerToken, undefined);
 });
 

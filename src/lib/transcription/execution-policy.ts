@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { FundingSource } from '@/lib/billing/funding-source';
 import type { AiPlannerVersion, AiStep, ProcessingAiModel, ProcessingTranscriptEnvelope } from './processing-policy';
-import { hasBlockingFinancialReview, hasBlockingBillingReview } from '@/lib/billing/financial-review';
+import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { assertProcessingAvailable } from '@/lib/processing-availability';
 
 /** Immutable request limits, deliberately independent of prices and expense funding. */
@@ -13,8 +13,7 @@ export interface ExecutionPolicySnapshot {
     version: 1; id: string; parentReceiptId: string; fundingSource: FundingSource;
     provider: string; model: string; aiModels: Record<AiStep, ProcessingAiModel>;
     transcriptEnvelope: ProcessingTranscriptEnvelope; promptVersion: string; maximumAttempts: 2;
-    /** Absent on accepted legacy policies, which must retain planner v1. */
-    plannerVersion?: AiPlannerVersion;
+    plannerVersion: AiPlannerVersion;
     acceptedAt: string; transcriptRevision?: string; recordingId?: string;
     audioDurationSeconds?: number; fileSize?: number;
 }
@@ -23,7 +22,6 @@ interface ProcessingAccount {
     disabled?: boolean;
     softDelete?: { isDeleted?: boolean };
     billingReview?: { reason: string };
-    billingAccount?: { costReview?: { reason: string } };
     billingRecovery?: { purgingAt?: Date };
 }
 
@@ -33,13 +31,12 @@ interface ExecutionRecord {
     createdAt: Date; updatedAt: Date;
 }
 export const EXECUTION_POLICIES = 'processing_execution_policies';
-// Preserve the original persisted policy and call keys for work accepted before extraction.
 const executionKey = (id: string) => createHash('sha256').update(id).digest('hex');
 const key = (subject: string, id: string) => executionKey(`${subject}:${id}`);
 function canonical<T>(value: T): T { return JSON.parse(JSON.stringify(value)); }
 export async function prepareExecutionPolicy(subject: string, snapshot: ExecutionPolicySnapshot, database?: Db): Promise<ExecutionPolicySnapshot> {
     if (snapshot.id !== snapshot.parentReceiptId || snapshot.maximumAttempts !== 2 || !Number.isFinite(Date.parse(snapshot.acceptedAt))
-        || snapshot.plannerVersion !== undefined && snapshot.plannerVersion !== 1 && snapshot.plannerVersion !== 2) throw new Error('Invalid immutable execution policy.');
+        || snapshot.plannerVersion !== 2) throw new Error('Invalid immutable execution policy.');
     const db = database || await getMongoDb(), rows = db.collection<ExecutionRecord>(EXECUTION_POLICIES);
     snapshot = canonical(snapshot);
     await rows.updateOne({ _id: key(subject, snapshot.id) }, { $setOnInsert: { subject, snapshot, state: 'active', calls: {}, createdAt: new Date(), updatedAt: new Date() } }, { upsert: true });
@@ -55,7 +52,7 @@ export async function acceptExecutionCall(subject: string, parentId: string, id:
     const db = database || await getMongoDb();
     await assertProcessingAvailable(db);
     const user = await db.collection<ProcessingAccount>(Collections.USERS).findOne({ authSubject: subject });
-    if (!user || user.disabled || user.softDelete?.isDeleted || hasBlockingBillingReview(user.billingReview) || hasBlockingFinancialReview(user.billingAccount) || user.billingRecovery?.purgingAt) throw new Error('The account cannot start another processing call.');
+    if (!user || user.disabled || user.softDelete?.isDeleted || hasBlockingBillingReview(user.billingReview) || user.billingRecovery?.purgingAt) throw new Error('The account cannot start another processing call.');
     const rows = db.collection<ExecutionRecord>(EXECUTION_POLICIES), record = await rows.findOne({ _id: key(subject, parentId), subject, state: 'active' });
     if (!record) throw new Error('The accepted execution policy is unavailable.');
     const callKey = executionKey(id), prior = record.calls[callKey];

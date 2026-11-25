@@ -15,7 +15,7 @@ test.afterEach(({ page }) => {
 test.use({ serviceWorkers: 'block', actionTimeout: 15_000 });
 test.setTimeout(120_000);
 const sections = [
-    ['/admin', 'Admin dashboard'], ['/admin/users', 'User management'], ['/admin/plans', 'Pricing plans'],
+    ['/admin', 'Admin dashboard'], ['/admin/users', 'User management'], ['/admin/plans', 'Plans and offers'],
     ['/admin/announcements', 'Announcements'], ['/admin/audit', 'Audit logs'], ['/admin/settings', 'System settings'],
 ] as const;
 

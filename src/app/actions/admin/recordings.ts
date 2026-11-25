@@ -9,6 +9,14 @@ import { deleteFromR2 } from '@/lib/r2';
 import { removeStoredObjects } from '@/lib/storage-cleanup';
 import { requireCurrentAdmin } from './auth';
 import { removeRecordingDerivedData } from '@/lib/db/recording-derived-data';
+import { recordingPreview } from '@/lib/recording-summary';
+
+export interface AdminRecordingSummary {
+    id: string;
+    recordedAt: string;
+    duration: number;
+    preview: string;
+}
 
 export interface OrphanCleanupResult {
     found: number;
@@ -37,23 +45,10 @@ function getOrphanedRecordingsPipeline() {
     ];
 }
 
-function serializeRecording(rec: Recording) {
-    return {
-        ...rec,
-        id: rec._id.toString(),
-        _id: undefined,
-        contactId: rec.contactId ? rec.contactId.toString() : null,
-        fullTranscript: rec.fullTranscript ? JSON.parse(JSON.stringify(rec.fullTranscript)) : undefined,
-        recordedAt: rec.recordedAt.toISOString(),
-        createdAt: rec.createdAt.toISOString(),
-        updatedAt: rec.updatedAt.toISOString(),
-    };
-}
-
 /**
  * Get all recordings for a specific user.
  */
-export async function getUserRecordings(userId: string) {
+export async function getUserRecordings(userId: string): Promise<AdminRecordingSummary[]> {
     await requireCurrentAdmin();
 
     const db = await getMongoDb();
@@ -72,7 +67,8 @@ export async function getUserRecordings(userId: string) {
         .sort({ recordedAt: -1 })
         .toArray();
 
-    return recordings.map(serializeRecording);
+    return recordings.map(recording => ({ id: recording._id.toString(), recordedAt: recording.recordedAt.toISOString(),
+        duration: recording.duration, preview: recordingPreview(recording) }));
 }
 
 /**

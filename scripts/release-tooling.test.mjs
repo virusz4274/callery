@@ -26,9 +26,9 @@ test('acceptance snapshots exclude deployment configuration and generated state'
     'service-account.json', 'tls.key', '.next/server.js', 'node_modules/a.js', '.git/config',
   ]) assert.equal(sourceFileAllowed(file), false, file);
   for (const file of ['package.json', 'Dockerfile', 'src/app/page.tsx', 'scripts/ci-smoke.mjs']) assert.equal(sourceFileAllowed(file), true, file);
-  const safe = isolatedEnvironment({ PATH: '/usr/bin', HOME: '/fixture', STRIPE_SECRET_KEY: 'private-value', MONGODB_URI: 'private-uri', NEXT_PUBLIC_APP_URL: 'https://shared.invalid' });
+  const safe = isolatedEnvironment({ PATH: '/usr/bin', HOME: '/fixture', DODO_PAYMENTS_API_KEY: 'private-value', MONGODB_URI: 'private-uri', NEXT_PUBLIC_APP_URL: 'https://shared.invalid' });
   assert.equal(safe.PATH, '/usr/bin');
-  assert.equal('STRIPE_SECRET_KEY' in safe, false);
+  assert.equal('DODO_PAYMENTS_API_KEY' in safe, false);
   assert.equal('MONGODB_URI' in safe, false);
   assert.equal('NEXT_PUBLIC_APP_URL' in safe, false);
 });

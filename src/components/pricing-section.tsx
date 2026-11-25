@@ -53,8 +53,7 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
         body: JSON.stringify({
           planKey: plan.key,
           catalogVersion: plan.checkout.catalogVersion,
-          successUrl: '/settings?tab=billing&success=true',
-          cancelUrl: '/pricing?canceled=true',
+          returnUrl: '/settings?tab=billing',
         }),
       });
       if (response.status === 401) {

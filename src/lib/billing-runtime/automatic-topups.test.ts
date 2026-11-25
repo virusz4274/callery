@@ -6,11 +6,13 @@ import { MongoClient, ObjectId, type CollectionOptions } from 'mongodb';
 import { automaticTopupDefaults, automaticTopupStatus } from '@/lib/billing/automatic-topup';
 import type { LocalBillingAccount } from '@/lib/billing/local-account';
 import { externalReference, PaymentProviderError, type PaymentProviderAdapter, type PaymentSnapshot, type ProviderEvent } from '@/lib/billing/providers/contract';
-import { fixtureUsageTariffs, MemoryBillingDatabase, userFixture } from '@/lib/stripe/test-support';
-import { creditPrepaidFunds, getPrepaidState } from '@/lib/stripe/ledger';
-import { createTranscriptionReceipt } from '@/lib/stripe/transcription-receipt';
+import { fixtureUsageTariffs, MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
+
+import { creditPrepaidFunds } from '@/test/billing-fixtures';
+import { getPrepaidState } from './account-ledger';
+import { createTranscriptionReceipt } from './transcription-receipt';
 import { processingFailure } from '@/lib/transcription/processing-errors';
-import { retainFinancialSettlement } from '@/lib/stripe/financial-settlement';
+import { retainFinancialSettlement } from './local-account-closeout';
 import { reconcileProviderPurchase, startProviderPurchase } from '@/lib/billing/purchases';
 import type { User } from '@/lib/db/types';
 import { reconcileAutomaticTopupEvent, sweepAutomaticTopups, updateLocalAutomaticTopup } from './automatic-topups';
@@ -45,7 +47,7 @@ function fixture() {
         tariffs: fixtureUsageTariffs('lifetime'),
     };
     memory.collection('users').values.push({ ...userFixture({
-        billingProviderSelection: 'dodo', localBilling, billingSettings: { allowOverage: true },
+        localBilling, billingSettings: { allowOverage: true },
     }) });
     const db = memory.asDb();
     let enrollmentId: string | undefined;
@@ -443,7 +445,7 @@ test('a stale reservation without the submission marker releases its UTC caps wi
 
 async function demandFixture(dailyCapMinor = 1000, coverRequestedUsage = true) {
     const f = fixture();
-    f.memory.user().localBilling!.tariffs = fixtureUsageTariffs('lifetime', undefined, 'demand-fixture', { transcription: '300' });
+    f.memory.user().localBilling!.tariffs = fixtureUsageTariffs('lifetime', 'demand-fixture', { transcription: '300' });
     f.memory.user().storageUsed = 0;
     await f.update({ ...defaults, dailyCapMinor, coverRequestedUsage });
     await reconcileAutomaticTopupEvent(f.db, f.adapter, f.event);
@@ -506,7 +508,7 @@ test('weighted audio admission funds a request larger than one block above the l
     f.paymentStatus('pending');
     const charged = f.adapter.automaticTopups!.charge;
     f.adapter.automaticTopups!.charge = input => {
-        assert.equal(f.memory.user().stripeBillingLease, undefined);
+        assert.equal(f.memory.user().billingLease, undefined);
         return charged(input);
     };
     await Promise.all([f.sweep(1), f.sweep(1)]);

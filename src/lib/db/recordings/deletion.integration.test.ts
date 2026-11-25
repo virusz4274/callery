@@ -6,9 +6,10 @@ import { repairErasedUsageDelivery } from '@/lib/billing-runtime/erased-usage-de
 import { prepareOfferPublication } from '@/lib/billing/offer-catalog';
 import { externalReference } from '@/lib/billing/providers/contract';
 import { Collections, getMongoClient, getMongoDb } from '@/lib/mongodb';
-import { creditPrepaidFunds, getPrepaidState, ledgerKey } from '@/lib/stripe/ledger';
-import { userFixture } from '@/lib/stripe/test-support';
-import { createTranscriptionReceipt } from '@/lib/stripe/transcription-receipt';
+import { creditPrepaidFunds } from '@/test/billing-fixtures';
+import { getPrepaidState, ledgerKey } from '@/lib/billing-runtime/account-ledger';
+import { userFixture } from '@/test/billing-fixtures';
+import { createTranscriptionReceipt } from '@/lib/billing-runtime/transcription-receipt';
 import type { User } from '../types';
 import { deleteRecording, deleteRecordings } from './write';
 
@@ -26,7 +27,7 @@ test('recording deletion preserves current delivery proof and counts each winnin
             storageBytes: 10_000, weightedSeconds: 0, storageCentsPerMilliGiB: '0.02', transcriptionCentsPerWeightedBlock: '0.25',
         }], bindings: [{ key: 'standard', productId: 'offer-fixture' }] }, scope);
         const payment = externalReference(scope, 'payment', 'payment-fixture');
-        const user = userFixture({ authSubject: 'deletion-owner', stripeCustomerId: undefined, planKey: 'standard',
+        const user = userFixture({ authSubject: 'deletion-owner', planKey: 'standard',
             storageUsed: 0, totalRecordings: 3, totalDuration: 45, billingSettings: { allowOverage: true }, localBilling: {
                 version: 1, source: 'subscription', contractId: 'deletion-contract', state: 'active',
                 customer: externalReference(scope, 'customer', 'customer-fixture'), offer: externalReference(scope, 'offer', 'offer-fixture'),

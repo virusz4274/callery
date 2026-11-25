@@ -6,8 +6,10 @@ import { automaticTopupDefaults } from '@/lib/billing/automatic-topup';
 import { externalReference, type PaymentProviderAdapter, type PaymentSnapshot } from '@/lib/billing/providers/contract';
 import { sweepAutomaticTopups } from '@/lib/billing-runtime/automatic-topups';
 import type { User } from '@/lib/db/types';
-import { creditPrepaidFunds, getPrepaidState, reserveLocalUploadUsage } from '@/lib/stripe/ledger';
-import { fixtureUsageTariffs, userFixture } from '@/lib/stripe/test-support';
+import { reserveLocalUploadUsage } from '@/lib/billing-runtime/local-usage-ledger';
+import { creditPrepaidFunds } from '@/test/billing-fixtures';
+import { getPrepaidState } from '@/lib/billing-runtime/account-ledger';
+import { fixtureUsageTariffs, userFixture } from '@/test/billing-fixtures';
 import { cancelUpload, ensureUploading, initializeUpload, uploadResponse, type UploadSession } from './uploads';
 import { ingestionStorage } from './storage';
 import { processIngestion } from './worker';
@@ -24,12 +26,12 @@ async function fixture(t: TestContext, db: Db, storageConsent: boolean) {
     const now = new Date(), tick = (minutes: number) => new Date(+now + minutes * 60_000);
     const users = db.collection<User>('users'), uploads = db.collection<UploadSession>('integration_uploads');
     const user = userFixture({
-        storageUsed: 0, billingProviderSelection: 'dodo', billingSettings: { allowOverage: true }, localBilling: {
+        storageUsed: 0, billingSettings: { allowOverage: true }, localBilling: {
             version: 1, source: 'lifetime', state: 'active', contractId: 'fixture-contract', customer, offer,
             initialPayment: externalReference(scope, 'payment', 'lifetime-payment'), activatedAt: new Date('2025-01-01'),
             allowance: { storageBytes: GiB, transcriptionSeconds: 0 },
             terms: { planKey: 'lifetime', catalogVersion: 'fixture', interval: 'lifetime', price: { currency: 'USD', amountMinor: 10_000 } },
-            tariffs: fixtureUsageTariffs('lifetime', undefined, 'fixture', { storage: '0.9' }),
+            tariffs: fixtureUsageTariffs('lifetime', 'fixture', { storage: '0.9' }),
         }, localAutomaticTopup: { ...automaticTopupDefaults, enabled: true, coverRequestedUsage: true, coverStorageUploads: storageConsent, authorization, revision: 1 },
     });
     await users.insertOne(user);

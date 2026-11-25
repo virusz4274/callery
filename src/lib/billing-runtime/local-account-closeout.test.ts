@@ -7,10 +7,10 @@ import { prepareOfferPublication } from '@/lib/billing/offer-catalog';
 import { providerPurchaseReceiptId } from '@/lib/billing/purchases';
 import type { User } from '@/lib/db/types';
 import { Collections } from '@/lib/mongodb';
-import { retainFinancialSettlement, type FinancialSettlement } from '@/lib/stripe/financial-settlement';
-import { getBillingAccount, ledgerKey } from '@/lib/stripe/ledger';
-import { MemoryBillingDatabase, userFixture } from '@/lib/stripe/test-support';
-import { createTranscriptionReceipt } from '@/lib/stripe/transcription-receipt';
+import { retainFinancialSettlement, type FinancialSettlement } from '@/lib/billing-runtime/local-account-closeout';
+import { getBillingAccount, ledgerKey } from '@/lib/billing-runtime/account-ledger';
+import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
+import { createTranscriptionReceipt } from '@/lib/billing-runtime/transcription-receipt';
 import { retainLocalContractClosure, reconcileLocalContractClosures } from './contract-closures';
 import { applyLocalPaymentChange, applyPurchasedBilling } from './fulfillment';
 import { processLocalAccountCloseouts } from './local-account-closeout';
@@ -35,12 +35,11 @@ const basePayment: PaymentSnapshot = { payment, customer, kind: 'subscription_st
     servicePeriods: [{ subscription, startsAt: before.toISOString(), endsAt: paidEnd.toISOString() }] };
 
 function owner() {
-    const user = userFixture({ billingProviderSelection: 'dodo', billingAccount: getBillingAccount({}), localBilling: {
+    const user = userFixture({ billingAccount: getBillingAccount({}), localBilling: {
         version: 1, source: 'subscription', contractId: 'owned', state: 'active', customer, offer: remoteOffer, subscription,
         terms: offer, tariffs: offer.tariffs, allowance: offer.allowance, initialPayment: payment, activatedAt: before,
         paidThrough: { start: before, end: paidEnd, payment },
     } });
-    delete user.stripeCustomerId;
     return user;
 }
 

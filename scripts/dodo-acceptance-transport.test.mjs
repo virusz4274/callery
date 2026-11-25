@@ -389,14 +389,14 @@ test('only loopback is forwarded and unknown, authenticated, and live requests f
 
 test('preload requires the exact synthetic app, merchant, and database', () => {
   const environment = {
-    NEXT_PUBLIC_APP_URL: dodoFixture.appOrigin, NEXT_PUBLIC_ENABLE_BILLING: 'true', BILLING_NEW_CHECKOUT_PROVIDER: 'dodo',
+    NEXT_PUBLIC_APP_URL: dodoFixture.appOrigin, NEXT_PUBLIC_ENABLE_BILLING: 'true',
     DODO_PAYMENTS_API_KEY: dodoFixture.apiKey, DODO_PAYMENTS_BUSINESS_ID: dodoFixture.businessId,
     DODO_PAYMENTS_BRAND_ID: dodoFixture.brandId, DODO_PAYMENTS_LIVE_ENABLED: 'false', DODO_PAYMENTS_LIVE_COLLECTION_ENABLED: 'false',
     MONGODB_URI: `mongodb://mongo:27017/vosift_api_${'0'.repeat(32)}`,
   };
   assert.doesNotThrow(() => assertDodoFixturePreloadEnvironment(environment));
   for (const override of [{ MONGODB_URI: 'mongodb://127.0.0.1:27017/shared' }, { NEXT_PUBLIC_APP_URL: 'https://app.getcallery.com' },
-    { DODO_PAYMENTS_API_KEY: 'different' }, { DODO_PAYMENTS_LIVE_ENABLED: 'true' }, { STRIPE_SECRET_KEY: 'different' }]) {
+    { DODO_PAYMENTS_API_KEY: 'different' }, { DODO_PAYMENTS_LIVE_ENABLED: 'true' }, { DODO_PAYMENTS_LIVE_COLLECTION_ENABLED: 'true' }]) {
     assert.throws(() => assertDodoFixturePreloadEnvironment({ ...environment, ...override }), /dedicated synthetic/);
   }
 });

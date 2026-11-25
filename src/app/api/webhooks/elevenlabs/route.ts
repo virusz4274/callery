@@ -7,10 +7,10 @@ import { env } from '@/lib/env';
 import { getMongoDb, Collections } from '@/lib/mongodb';
 import { Recording } from '@/lib/db/types';
 import { settleRemovedRecording, settleFailedTranscription } from '@/lib/billing-runtime/transcription-receipt';
-import { updateDeferredTranscriptionResult, updateLegacyTranscriptionResult, updateTranscriptionAttempt } from '@/lib/transcription/execution';
+import { updateDeferredTranscriptionResult } from '@/lib/transcription/execution';
 import { acceptTranscriptionResult, completeTranscriptionResult } from '@/lib/transcription/completion';
 import { ProcessingError, processingFailure } from '@/lib/transcription/processing-errors';
-import { settleQueuedTranscription, processTranscriptionJobs, beginQueuedWebhookExecution, queueDeferredTranscriptionCompletion, adoptLegacyTranscriptionExecution } from '@/lib/integrations/jobs';
+import { settleQueuedTranscription, processTranscriptionJobs, assertQueuedWebhookExecution, queueDeferredTranscriptionCompletion } from '@/lib/integrations/jobs';
 import { notifyProcessingOutcome } from '@/lib/transcription/notifications';
 import {
     claimTranscriptionWebhookEvent,
@@ -136,7 +136,6 @@ function verifyElevenLabsSignature(rawBody: string, signatureHeader: string, sec
 
 export async function POST(request: Request) {
     let claimedEventId: string | null = null;
-    let stopLease: (() => void) | undefined;
 
     try {
         const webhookSecret = env.ELEVENLABS_WEBHOOK_SECRET;
@@ -172,7 +171,7 @@ export async function POST(request: Request) {
         // Validate required metadata
         const { recordingId, authSubject, jobId, attemptId } = parseElevenLabsMetadata(payload.webhook_metadata);
 
-        if (!recordingId || !authSubject) {
+        if (!recordingId || !authSubject || !jobId || !attemptId) {
             logger.error('[ElevenLabs Webhook] Missing webhook_metadata (recordingId or authSubject)');
             return NextResponse.json(
                 { error: 'Missing webhook_metadata' },
@@ -199,8 +198,8 @@ export async function POST(request: Request) {
         });
 
         if (!recording) {
-            if (['success', 'failed'].includes(payload.status || '') && await settleRemovedRecording(authSubject, recordingId, 'elevenlabs', [payload.transcription_id, payload.request_id].filter((id): id is string => Boolean(id)), attemptId, payload.status === 'success', db)) {
-                await settleRemovedProcessing(db, authSubject, recordingId, attemptId || undefined);
+            if (['success', 'failed'].includes(payload.status || '') && await settleRemovedRecording(authSubject, recordingId, 'elevenlabs', attemptId, payload.status === 'success', db)) {
+                await settleRemovedProcessing(db, authSubject, recordingId, attemptId);
                 return NextResponse.json({ success: true, status: 'financial_receipt_retained' });
             }
             logger.error(`[ElevenLabs Webhook] Recording not found: ${recordingId}`);
@@ -214,9 +213,7 @@ export async function POST(request: Request) {
             (value): value is string => Boolean(value)
         );
 
-        if (recording.transcriptionAttemptId && (attemptId !== recording.transcriptionAttemptId || jobId !== recording.transcriptionJobId)
-            && !(!jobId && !attemptId && recording.transcriptionJobId?.startsWith('legacy-result:')
-                && recording.transcriptionAttemptId === `provider:${recording.externalTranscriptionId}`)) {
+        if (attemptId !== recording.transcriptionAttemptId || jobId !== recording.transcriptionJobId) {
             return NextResponse.json({ success: true, status: 'ignored_stale_attempt' });
         }
 
@@ -224,7 +221,7 @@ export async function POST(request: Request) {
         // attempt identity can initialize correlation without waiting for redelivery.
         if (!recording.externalTranscriptionId && recording.transcriptionAttemptId && attemptId === recording.transcriptionAttemptId && jobId === recording.transcriptionJobId && incomingCorrelationIds[0]) {
             const initialized = await db.collection<Recording>(Collections.RECORDINGS).findOneAndUpdate({
-                _id: recording._id, authSubject, transcriptionAttemptId: attemptId,
+                _id: recording._id, authSubject, transcriptionJobId: jobId, transcriptionAttemptId: attemptId,
                 externalTranscriptionId: { $exists: false },
             }, { $set: { externalTranscriptionId: incomingCorrelationIds[0] } }, { returnDocument: 'after' });
             const correlated = initialized || await db.collection<Recording>(Collections.RECORDINGS).findOne({ _id: recording._id, authSubject });
@@ -263,14 +260,12 @@ export async function POST(request: Request) {
         }
 
         claimedEventId = eventId;
-        const execution = jobId && attemptId ? { jobId, attemptId } : await adoptLegacyTranscriptionExecution(authSubject, recordingId, 'elevenlabs', recording.externalTranscriptionId, db);
-        const resultAttempt = execution?.attemptId || `provider:${recording.externalTranscriptionId}`;
+        const execution = { jobId, attemptId };
+        const resultAttempt = execution.attemptId;
         const alreadyEnriched = recording.transcriptionResultAttemptId === resultAttempt && recording.transcriptionStatus === 'completed' && !recording.transcriptionEnrichmentPending;
-        if (!alreadyEnriched) stopLease = await beginQueuedWebhookExecution(authSubject, recordingId, eventId, execution);
-        const save = (patch: import('@/lib/db/types').UpdateRecordingInput) => execution
-            ? stopLease ? updateTranscriptionAttempt(authSubject, recordingId, execution, patch)
-                : updateDeferredTranscriptionResult(authSubject, recordingId, recording, execution, patch)
-            : updateLegacyTranscriptionResult(authSubject, recordingId, recording, patch);
+        if (!alreadyEnriched) await assertQueuedWebhookExecution(authSubject, recordingId, execution, db);
+        const save = (patch: import('@/lib/db/types').UpdateRecordingInput) =>
+            updateDeferredTranscriptionResult(authSubject, recordingId, recording, execution, patch);
 
         // Handle failed transcription
         if (deliveryStatus === 'failed') {
@@ -304,7 +299,7 @@ export async function POST(request: Request) {
                 segments, languageCode, provider: 'elevenlabs', providerResultId: recording.externalTranscriptionId,
                 multiplier: recording.transcriptionCostMultiplier || 1, model: recording.transcriptionModel,
             } as const;
-            if (execution && !stopLease && !alreadyEnriched) {
+            if (!alreadyEnriched) {
                 const accepted = await acceptTranscriptionResult(authSubject, recordingId, normalizedResult, execution, true);
                 if (accepted.recording.transcriptionCompletionPending) {
                     await queueDeferredTranscriptionCompletion(authSubject, recordingId, execution, db);
@@ -339,7 +334,5 @@ export async function POST(request: Request) {
             { error: 'Internal server error' },
             { status: 500 }
         );
-    } finally {
-        stopLease?.();
     }
 }

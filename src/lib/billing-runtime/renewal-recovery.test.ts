@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { prepareOfferPublication } from '@/lib/billing/offer-catalog';
 import { externalReference, PaymentProviderError, type PaymentProviderAdapter, type PaymentSnapshot } from '@/lib/billing/providers/contract';
-import { MemoryBillingDatabase, userFixture } from '@/lib/stripe/test-support';
+import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { confirmRenewalRecovery, previewRenewalRecovery, publicRenewalRecovery, reconcileRenewalRecovery } from './renewal-recovery';
 import { applyLocalPaymentChange } from './fulfillment';
 
@@ -26,7 +26,7 @@ const draft = prepareOfferPublication({
 
 function fixture() {
     const memory = new MemoryBillingDatabase(), db = memory.asDb();
-    const user = userFixture({ planKey: 'standard', billingProviderSelection: 'dodo', localBilling: {
+    const user = userFixture({ planKey: 'standard', localBilling: {
         version: 1, contractId: 'contract', source: 'subscription', state: 'active', customer, subscription, offer,
         initialPayment: previousPayment, terms: draft, tariffs: draft.tariffs, allowance: draft.allowance,
         activatedAt: start, paidThrough: { start, end, payment: previousPayment },

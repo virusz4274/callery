@@ -41,7 +41,6 @@ export async function assertDodoTerminalSubscription({ db, request, subject, tok
       const response = await request('/api/cron/process-usage', undefined, process.env.CRON_SECRET);
       assert.equal(response.status, 200);
       const result = await response.json();
-      assert.equal(result.stripeReconciliation, 'unconfigured');
       assert.equal(result.provider.events.retried, 0);
       assert.equal(result.provider.events.review, 0);
       assert.equal((await inbox.findOne(match)).status, 'processed');

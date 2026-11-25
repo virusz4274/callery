@@ -28,7 +28,6 @@ function accountFence(user: User): Filter<User> {
         'softDelete.isDeleted': { $ne: true },
         teamInvitationPending: { $ne: true },
         'billingRecovery.purgingAt': { $exists: false },
-        billingProviderSelection: user.billingProviderSelection,
         localBilling: user.localBilling ?? { $exists: false },
         billingEntitlement: user.billingEntitlement ?? { $exists: false },
         billingReview: user.billingReview ?? { $exists: false },
@@ -103,17 +102,9 @@ async function activatePurchase(user: User, proof: Exclude<VerifiedProviderPurch
         cancelAtPeriodEnd = remote.cancelAtPeriodEnd;
         await retainReplacedSubscription(db, user.authSubject, prior, proof.operationId);
     }
-    const migration = !replacement && (user.billingMigration || proof.terms.migration) ? await import('./migration-handoff')
-        .then(({ verifyMigrationActivation }) => verifyMigrationActivation(db, user, owner, proof)).catch(async error => {
-            // A paid destination that cannot replace its source stays in review and must not renew in the meantime.
-            if (error instanceof PaymentProviderError && error.code === 'unsupported' && proof.purpose === 'subscription' && proof.terms.migration) {
-                await retainLocalContractClosure(db, proof.subscription, proof.customer);
-            }
-            throw error;
-        }) : undefined;
-    if (!migration && !replacement && (user.stripeCustomerId || user.stripeSubscriptionId || user.pendingCheckout || user.lifetimePurchase || user.billingOperation
-        || (user.billingEntitlement && user.billingEntitlement.source !== 'trial') || user.planKey !== 'free-trial')) {
-        throw new Error('This account requires a billing migration before activating another provider.');
+    if (!replacement && user.billingEntitlement?.source !== 'trial') {
+        if (proof.purpose === 'subscription') await retainLocalContractClosure(db, proof.subscription, proof.customer);
+        throw new Error('The account is no longer eligible to activate this purchase.');
     }
     const { planKey, displayName, catalogVersion, price, interval, tariffs, allowance } = proof.terms;
     const tier = proof.purpose === 'lifetime' ? 'lifetime' : 'recurring';
@@ -144,18 +135,14 @@ async function activatePurchase(user: User, proof: Exclude<VerifiedProviderPurch
         ...(owner ? billingFence(user, owner) : {}), ...accountFence(user), planKey: user.planKey,
         ...(replacement ? { billingRecovery: user.billingRecovery ?? { $exists: false },
             localAutomaticTopup: user.localAutomaticTopup ?? { $exists: false }, billingImmediateUpgrade: user.billingImmediateUpgrade ?? { $exists: false },
-        } : migration ? migration.filter : {
-            stripeCustomerId: { $exists: false }, stripeSubscriptionId: { $exists: false }, pendingCheckout: { $exists: false },
-            lifetimePurchase: { $exists: false }, billingOperation: { $exists: false }, billingMigration: { $exists: false },
-        }),
+        } : {}),
     }, {
-        $set: { localBilling, planKey, billingCatalogVersion: catalogVersion, storageAllocation: allowance.storageBytes,
+        $set: { localBilling, planKey, storageAllocation: allowance.storageBytes,
             transcriptionAllocation: allowance.transcriptionSeconds,
             billingEntitlement: { source: proof.purpose, reference: proof.operationId, grantedAt: now },
-            ...(migration ? { billingMigration: migration.applied } : {}),
             ...(!replacement ? { transcriptionUsed: 0, 'billingSettings.allowOverage': false } : {}),
             ...(replacement && user.localAutomaticTopup ? { 'localAutomaticTopup.enabled': false } : {}), updatedAt: now },
-        $unset: { billingRecovery: '', ...migration?.unset, ...(replacement && user.localAutomaticTopup ? { 'localAutomaticTopup.demand': '' } : {}) },
+        $unset: { billingRecovery: '', ...(replacement && user.localAutomaticTopup ? { 'localAutomaticTopup.demand': '' } : {}) },
         ...(replacement && user.localAutomaticTopup ? { $inc: { 'localAutomaticTopup.revision': 1 } } : {}),
     });
     return Boolean(activated.matchedCount);
@@ -166,7 +153,7 @@ export async function applyPurchasedBilling(proof: VerifiedProviderPurchase, db:
     if (proof.purpose === 'wallet_topup') return applyWithAccountFence(proof, db);
     const user = await db.collection<User>(Collections.USERS).findOne({ authSubject: proof.subject });
     if (!user || user.softDelete?.isDeleted) return applyWithAccountFence(proof, db);
-    // Keep initial fulfillment and the cross-provider checkout claim in the same account lease.
+    // Initial fulfillment, checkout and administrator grants share the account lease.
     return withBillingLease(db, proof.subject, (_user, owner) => applyWithAccountFence(proof, db, owner, adapter));
 }
 
@@ -193,8 +180,7 @@ async function applyWithAccountFence(proof: VerifiedProviderPurchase, db: Db, ow
             if (proof.purpose === 'subscription') await retainLocalContractClosure(db, proof.subscription, proof.customer);
             throw new Error('Payment arrived after account deletion and requires financial review.');
         }
-        if (user.disabled || user.teamInvitationPending || user.billingRecovery?.purgingAt
-            || user.billingProviderSelection !== proof.scope.provider) {
+        if (user.disabled || user.teamInvitationPending || user.billingRecovery?.purgingAt) {
             if (proof.purpose === 'subscription' && (!user.localBilling || proof.terms.replacement)) {
                 await retainLocalContractClosure(db, proof.subscription, proof.customer);
             }
@@ -546,7 +532,7 @@ export async function applyLocalPaymentChange(db: Db, adapter: PaymentProviderAd
     const extended = await users.updateOne(accountFence(user), {
         $set: {
             localBilling: nextAccount,
-            ...(change ? { planKey: change.target.planKey, billingCatalogVersion: change.target.catalogVersion,
+            ...(change ? { planKey: change.target.planKey,
                 storageAllocation: change.target.allowance.storageBytes, transcriptionAllocation: change.target.allowance.transcriptionSeconds } : {}),
             updatedAt: new Date(),
         },

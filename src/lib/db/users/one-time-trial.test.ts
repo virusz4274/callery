@@ -38,8 +38,7 @@ test('a trial grants ten weighted minutes and 100 MiB once, with a fixed 30-day 
     assert.equal(first.user.storageAllocation, ONE_TIME_TRIAL.storageBytes);
     assert.equal(first.user.trialEndsAt?.toISOString(), '2030-01-31T00:00:00.000Z');
     assert.equal(first.user.billingEntitlement?.source, 'trial');
-    assert.equal(first.user.stripeCustomerId, undefined);
-    assert.equal(first.user.lifetimePurchase, undefined);
+    assert.equal(first.user.localBilling, undefined);
     const deadline = first.user.trialEndsAt;
     state.user = { ...first.user, _id: new ObjectId(), transcriptionUsed: 555, storageUsed: 1234 };
     t.mock.timers.setTime(Date.parse('2030-03-01T00:00:00Z'));
@@ -58,11 +57,9 @@ test('login after upgrade or cancellation cannot recreate a trial or its consume
     const initial = await ensureUserProfile('owned-return', 'return@example.invalid');
     const deadline = initial.user.trialEndsAt;
     state.user = { ...initial.user, planKey: 'standard', transcriptionUsed: 600,
-        billingEntitlement: { source: 'subscription', grantedAt: new Date(), reference: 'sub_fixture' },
-        stripeSubscriptionId: 'sub_fixture', stripeSubscriptionStatus: 'canceled' };
+        billingEntitlement: { source: 'subscription', grantedAt: new Date(), reference: 'dodo_fixture' } };
     const result = await ensureUserProfile('owned-return', 'return@example.invalid', undefined, undefined, true);
     assert.equal(result.user.planKey, 'standard');
-    assert.equal(result.user.stripeSubscriptionStatus, 'canceled');
     assert.equal(result.user.trialEndsAt, deadline);
     assert.equal(result.user.transcriptionUsed, 600);
     assert.equal(result.user.billingEntitlement?.source, 'subscription');

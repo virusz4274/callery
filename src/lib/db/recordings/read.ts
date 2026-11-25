@@ -78,18 +78,6 @@ export async function getRecordingById(recordingId: string, authSubject: string)
 }
 
 /**
- * Get a single recording by its R2 key.
- */
-export async function getRecordingByR2Key(authSubject: string, r2Key: string): Promise<Recording | null> {
-    const db = await getMongoDb();
-
-    return db.collection<Recording>(Collections.RECORDINGS).findOne({
-        authSubject,
-        r2Key,
-    });
-}
-
-/**
  * Get multiple recordings by ID for a specific user.
  */
 export async function getRecordingsByIds(recordingIds: string[], authSubject: string): Promise<Recording[]> {

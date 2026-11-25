@@ -70,7 +70,7 @@ export function smtpConfig(): SmtpConfig {
 }
 
 /**
- * Whether Stripe billing is active. Default OFF: self-hosted instances run
+ * Whether managed billing is active. Default OFF: self-hosted instances run
  * without billing unless the operator opts in. Managed SaaS sets
  * NEXT_PUBLIC_ENABLE_BILLING=true.
  */
@@ -272,7 +272,7 @@ function smtpPort(): number {
 }
 
 // Existing env imports delegate to these getters. Optional services remain lazy:
-// reading the public origin never requires SMTP, object storage or Stripe keys.
+// reading the public origin never requires SMTP, object storage or Dodo credentials.
 export const serverEnv = {
     get S3_PUBLIC_ENDPOINT() { return process.env.S3_PUBLIC_ENDPOINT || ''; },
     get VERCEL_ENV() { return process.env.VERCEL_ENV || ''; },
@@ -304,8 +304,6 @@ export const serverEnv = {
     get ELEVENLABS_API_KEY() { return process.env.ELEVENLABS_API_KEY || ''; },
     get ELEVENLABS_API_BASE_URL() { return process.env.ELEVENLABS_API_BASE_URL || 'https://api.elevenlabs.io/v1'; },
     get ELEVENLABS_MODEL_ID() { return process.env.ELEVENLABS_MODEL_ID || 'scribe_v2'; },
-    get STRIPE_SECRET_KEY() { return process.env.STRIPE_SECRET_KEY || ''; },
-    get STRIPE_WEBHOOK_SECRET() { return process.env.STRIPE_WEBHOOK_SECRET || ''; },
     get NEXT_PUBLIC_VAPID_PUBLIC_KEY() { return publicEnv.NEXT_PUBLIC_VAPID_PUBLIC_KEY; },
     get VAPID_PRIVATE_KEY() { return process.env.VAPID_PRIVATE_KEY || ''; },
     get VAPID_CONTACT_EMAIL() { return process.env.VAPID_CONTACT_EMAIL || ''; },

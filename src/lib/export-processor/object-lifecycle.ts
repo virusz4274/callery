@@ -4,9 +4,8 @@ import { ObjectId, type Db, type Filter } from 'mongodb';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { ExportJob, User } from '@/lib/db/types';
 import { getStorageClient, storageBucket } from '@/lib/r2';
-import { ARCHIVE_TTL_MS } from './constants';
-import { finishExportBudget } from './policy';
 import { assertExportWorkerOwned, ExportWorkerOwnershipError } from '@/lib/db/export-jobs';
+import { ARCHIVE_TTL_MS } from './constants';
 import { ExportProcessingError } from './errors';
 import { getExportStorageClient } from './storage-client';
 import { isNotFoundError } from './retry';
@@ -35,7 +34,7 @@ export async function assertExportActive(subject: string, jobId: string, databas
     ]);
     if (!user || user.softDelete?.isDeleted || user.billingRecovery?.purgingAt || user.billingRecovery?.purgedAt ||
         !job || job.cleanupPending || job.cleanedAt || job.abortedAt ||
-        (job.archiveExpiresAt ? job.archiveExpiresAt <= new Date() : job.createdAt && job.createdAt.getTime() + ARCHIVE_TTL_MS <= Date.now())) {
+        job.archiveExpiresAt <= new Date()) {
         throw new ExportProcessingError('validation', 'cancelled');
     }
     if (workerToken) await assertExportWorkerOwned(jobId, subject, workerToken, db);
@@ -114,17 +113,7 @@ export async function revokeExportObjects(subject: string, db: Db): Promise<stri
     const now = new Date();
     await db.collection<ExportJob>(Collections.EXPORT_JOBS).updateMany({ authSubject: subject }, { $set: { cleanupPending: true, abortedAt: now, cacheEligible: false } });
     await db.collection<ExportObjectWrite>(EXPORT_OBJECT_WRITES).updateMany({ subject }, { $set: { state: 'pending' } });
-    for (const job of await db.collection<ExportJob>(Collections.EXPORT_JOBS).find({ authSubject: subject, costSettledAt: { $exists: false } }).toArray()) await settleRevokedExportBudget(job, db);
     return (await db.collection<ExportObjectWrite>(EXPORT_OBJECT_WRITES).find({ subject }).toArray()).map(row => row._id);
-}
-
-/** Revocation prevents future work; a crashed worker's bounded spend is retained. */
-export async function settleRevokedExportBudget(job: ExportJob, db: Db): Promise<void> {
-    if (!job.costReservationId || job.maximumCostMicros === undefined || job.costSettledAt) return;
-    await finishExportBudget(job.authSubject, { id: job.costReservationId, maximumCostMicros: job.maximumCostMicros,
-        source: job.costBudgetSource || 'customer', poolId: job.costBudgetPoolId, unpriced: job.costUnpriced,
-        estimateStale: job.costEstimateStale, costPolicyVersion: job.costPolicyVersion }, Boolean(job.costStartedAt), db);
-    await db.collection<ExportJob>(Collections.EXPORT_JOBS).updateOne({ _id: job._id }, { $set: { costSettledAt: new Date() } });
 }
 
 /** Close creation racing the account's irreversible cleanup claim. */
@@ -134,7 +123,6 @@ export async function confirmExportJobAdmission(job: ExportJob, db: Db): Promise
         // A transient database failure is not evidence of account erasure.
         if (!(error instanceof ExportProcessingError && error.code === 'cancelled')) throw error;
         await db.collection<ExportJob>(Collections.EXPORT_JOBS).updateOne({ _id: job._id }, { $set: { cleanupPending: true, abortedAt: new Date(), status: 'failed' } });
-        await settleRevokedExportBudget(job, db);
         throw error;
     }
 }

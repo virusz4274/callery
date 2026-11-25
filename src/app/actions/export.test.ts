@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { ObjectId } from 'mongodb';
 import type { ExportJob } from '@/lib/db/types';
-import { MemoryBillingDatabase, userFixture } from '@/lib/stripe/test-support';
-import { getBillingAccount, ledgerKey } from '@/lib/stripe/ledger';
+import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 
 type State = { memory: MemoryBillingDatabase; actor: string | null; team: boolean; verified: number; checkpointUnavailable: boolean; after: (() => Promise<void>)[]; processed: string[] };
 const key = Symbol.for('vosift.test.export-retry-actions');
@@ -54,7 +53,7 @@ async function setup(overrides: Partial<ExportJob> = {}) {
         progress: 0, totalRecordings: source.count, processedRecordings: 0, parts: [], checkpoint: { nextPartNumber: 1 },
         sourceRevision: source.revision, sourceBytes: source.bytes, estimatedArchiveBytes: source.estimatedArchiveBytes,
         createdAt: new Date(Date.now() - 60_000), updatedAt: new Date(Date.now() - 30_000),
-        archiveExpiresAt: new Date(Date.now() + 86400_000), generationAttempts: 1, error: 'fetch failed', ...overrides,
+        archiveExpiresAt: new Date(Date.now() + 86400_000), generationAttempts: 1, error: 'fetch failed', failure: { stage: 'source-download', code: 'transport', retryable: true, occurredAt: new Date() }, ...overrides,
     };
     memory.collection('export_jobs').values.push(job as unknown as Record<string, unknown>);
     return { memory, db, state, job, row: memory.collection('export_jobs').values[0] };
@@ -110,10 +109,10 @@ test('unsafe or exhausted failed jobs expose a reason and remain failed', async 
     const scenarios: [Partial<ExportJob>, RegExp][] = [
         [{ generationAttempts: 2 }, /single retry/], [{ cleanupPending: true }, /being removed/],
         [{ abortedAt: new Date() }, /being removed/], [{ cleanedAt: new Date() }, /being removed/],
-        [{ archiveExpiresAt: new Date(0) }, /expired/], [{ sourceRevision: undefined }, /older export/],
-        [{ error: 'unknown provider message' }, /cannot be retried/],
+        [{ archiveExpiresAt: new Date(0) }, /expired/], [{ sourceRevision: undefined }, /cannot be safely resumed/],
+        [{ failure: undefined, error: 'unknown provider message' }, /cannot be retried/],
         [{ failure: { stage: 'archive-upload', code: 'permission', retryable: false, occurredAt: new Date() } }, /cannot be retried/],
-        [{ checkpoint: { nextPartNumber: 2 } }, /older export/],
+        [{ checkpoint: { nextPartNumber: 2 } }, /cannot be safely resumed/],
     ];
     for (const [overrides, reason] of scenarios) {
         const { job, row } = await setup(overrides);
@@ -123,15 +122,6 @@ test('unsafe or exhausted failed jobs expose a reason and remain failed', async 
         assert.equal(result.success, false); assert.match('message' in result ? result.message : '', reason);
         assert.equal(row.status, 'failed');
     }
-});
-
-test('legacy fetch failures count one original attempt, while typed transient failures can retry', async () => {
-    const { job, row } = await setup({ generationAttempts: undefined });
-    assert.equal((await retryExport(job._id.toString())).success, true); assert.equal(row.generationAttempts, 1);
-    const next = await setup({ error: 'A recording could not be downloaded from storage.', failure: {
-        stage: 'source-download', code: 'storage', retryable: true, httpStatus: 503, occurredAt: new Date(),
-    } });
-    assert.equal((await retryExport(next.job._id.toString())).success, true);
 });
 
 test('source changes, missing checkpoint objects, old jobs and a lost cleanup CAS refuse recovery', async () => {
@@ -165,7 +155,7 @@ test('source changes, missing checkpoint objects, old jobs and a lost cleanup CA
 });
 
 test('manual retry preserves the single billing recovery identity and refuses ended or unrelated windows', async () => {
-    const { memory, job, row } = await setup({ exportAdmissionVersion: 2, exportAccessSource: 'recovery', recoveryClaimId: 'accepted-recovery' });
+    const { memory, job, row } = await setup({ exportAccessSource: 'recovery', recoveryClaimId: 'accepted-recovery' });
     memory.user().billingRecovery = { startedAt: new Date(Date.now() - 86400_000), purgeAt: new Date(Date.now() + 86400_000), warnings: [], exportJobId: job._id.toString() };
     assert.equal((await retryExport(job._id.toString())).success, true);
     assert.equal(row.recoveryClaimId, 'accepted-recovery'); assert.equal(row.exportAccessSource, 'recovery');
@@ -179,7 +169,7 @@ test('manual retry preserves the single billing recovery identity and refuses en
 });
 
 test('export status selects the current failed recovery identity ahead of unrelated later archives', async () => {
-    const { memory, job } = await setup({ exportAdmissionVersion: 2, exportAccessSource: 'recovery', recoveryClaimId: 'accepted-recovery' });
+    const { memory, job } = await setup({ exportAccessSource: 'recovery', recoveryClaimId: 'accepted-recovery' });
     memory.user().billingRecovery = { startedAt: new Date(Date.now() - 86400_000), purgeAt: new Date(Date.now() + 86400_000), warnings: [], exportJobId: job._id.toString() };
     memory.collection('export_jobs').values.unshift({ _id: new ObjectId(), authSubject: 'owner', status: 'pending' });
     const status = await getExportStatus();
@@ -198,21 +188,6 @@ test('idempotent retry responses still reject expired, revoked and unrelated que
         };
         assert.equal((await retryExport(job._id.toString())).success, false);
         assert.equal(row.status, 'pending'); assert.equal(row.generationAttempts, 1);
-    }
-});
-
-test('legacy retry retains an accepted started cost cap and never reopens a released hold', async () => {
-    for (const state of ['settled', 'released', 'partial-settlement'] as const) {
-        const { memory, job, row } = await setup({ costReservationId: 'accepted-export', maximumCostMicros: 42,
-            costBudgetSource: 'customer', costStartedAt: new Date(), costSettledAt: new Date() });
-        memory.user().billingAccount = getBillingAccount({});
-        memory.user().billingAccount!.reservations[ledgerKey('accepted-export')] = {
-            id: 'accepted-export', kind: 'export', maximumCostMicros: 42, retailMicros: 0, allocations: {},
-            state: state === 'released' ? 'released' : 'settled', actualCostMicros: state === 'partial-settlement' ? 1 : 42, createdAt: new Date(), expiresAt: new Date(),
-        };
-        assert.equal((await retryExport(job._id.toString())).success, state === 'settled');
-        assert.equal(row.maximumCostMicros, 42); assert.equal(row.costReservationId, 'accepted-export');
-        assert.equal(memory.user().billingAccount!.reservations[ledgerKey('accepted-export')].state, state === 'released' ? 'released' : 'settled');
     }
 });
 

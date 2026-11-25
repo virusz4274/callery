@@ -15,7 +15,6 @@ export function useBillingActions(toast: ToastFn, hasSubscription = false, immed
     const [isTogglingRules, setIsTogglingRules] = useState(false);
     const [isLoadingPortal, setIsLoadingPortal] = useState(false);
     const [isCheckingOut, setIsCheckingOut] = useState(false);
-    const [isResumingUsage, setIsResumingUsage] = useState(false);
     const [availablePlans, setAvailablePlans] = useState<PublicPlan[]>([]);
     const [isLoadingPlans, setIsLoadingPlans] = useState(false);
     const [preview, setPreview] = useState<PlanChangeQuote | null>(null);
@@ -155,10 +154,10 @@ export function useBillingActions(toast: ToastFn, hasSubscription = false, immed
         setStorageConsent(false);
     };
 
-    const handleCheckout = async (planKey: string, approvedOffer?: PublicPlan, purpose?: 'replacement') => {
+    const handleCheckout = async (planKey: string, purpose?: 'replacement') => {
         setIsCheckingOut(true);
         try {
-            const selectedPlan = approvedOffer ?? availablePlans.find(plan => plan.key === planKey);
+            const selectedPlan = availablePlans.find(plan => plan.key === planKey);
             if (!selectedPlan?.isPurchasable || !selectedPlan.catalogVersion) throw new Error('Reload the available plans and try again.');
             if (purpose === 'replacement' && (selectedPlan.interval !== 'monthly' && selectedPlan.interval !== 'yearly')) {
                 throw new Error('Choose a recurring subscription from the available plans.');
@@ -176,8 +175,6 @@ export function useBillingActions(toast: ToastFn, hasSubscription = false, immed
                     catalogVersion: selectedPlan.catalogVersion,
                     ...(purpose === 'replacement' ? { replacementSubscription: true } : {}),
                     returnUrl: '/settings?tab=billing',
-                    successUrl: '/settings?tab=billing&success=true',
-                    cancelUrl: '/settings?tab=billing&canceled=true',
                 }),
             });
 
@@ -203,7 +200,7 @@ export function useBillingActions(toast: ToastFn, hasSubscription = false, immed
             setIsCheckingOut(false);
         }
     };
-    const handleReplacementCheckout = (planKey: string) => handleCheckout(planKey, undefined, 'replacement');
+    const handleReplacementCheckout = (planKey: string) => handleCheckout(planKey, 'replacement');
 
     const handleConfirmPlanChange = async () => {
         if (!preview || preview.confirmable === false) return;
@@ -221,8 +218,7 @@ export function useBillingActions(toast: ToastFn, hasSubscription = false, immed
                 toast({ title: 'Plan change needs review', description: operation.error || 'Billing needs verification before the change can finish.', status: 'warning' });
                 return;
             }
-            if (operation.paymentUrl) window.location.href = operation.paymentUrl;
-            else window.location.reload();
+            window.location.reload();
         } catch (error) {
             toast({ title: 'Plan change needs attention', description: error instanceof Error ? error.message : 'Please try again.', status: 'danger' });
         } finally { setIsCheckingOut(false); }
@@ -267,34 +263,15 @@ export function useBillingActions(toast: ToastFn, hasSubscription = false, immed
         }
     };
 
-    const handleResumeUsage = async () => {
-        setIsResumingUsage(true);
-        try {
-            const response = await authFetch('/api/billing/lifetime/resume', { method: 'POST' });
-            if (!response.ok) {
-                const data = await response.json();
-                throw new Error(data.error || 'Usage billing could not be resumed.');
-            }
-            toast({ title: 'Usage billing setup requested', status: 'success' });
-            window.location.reload();
-        } catch (error) {
-            toast({ title: 'Usage billing needs attention', description: error instanceof Error ? error.message : 'Please try again.', status: 'danger' });
-        } finally {
-            setIsResumingUsage(false);
-        }
-    };
-
     return {
         availablePlans,
         isCheckingOut,
-        isResumingUsage,
         isLoadingPlans,
         isLoadingPortal,
         isTogglingRules,
         handleCheckout,
         handlePortal,
         handleToggleOverage,
-        handleResumeUsage,
         handleUpgradeModal,
         handleReplacementModal, handleReplacementCheckout,
         handleImmediateEstimate, handleRenewalFromEstimate, dismissPlanPreview,

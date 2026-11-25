@@ -15,14 +15,6 @@ export async function findUserByAuthSubject(authSubject: string): Promise<User |
 }
 
 /**
- * Find a user by their Stripe Customer ID.
- */
-export async function findUserByStripeCustomerId(customerId: string): Promise<User | null> {
-    const db = await getMongoDb();
-    return db.collection<User>(Collections.USERS).findOne({ stripeCustomerId: customerId });
-}
-
-/**
  * Create a new user profile.
  */
 export async function createUser(data: CreateUserInput): Promise<User> {

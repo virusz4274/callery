@@ -1,3 +1,4 @@
+import { contractFixture } from '@/test/billing-fixtures';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -102,10 +103,10 @@ test('Better Auth authentication, verification and permanent cleanup', {
             process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
             process.env.EMAIL_PROVIDER = 'smtp';
             try {
-                for (const status of ['past_due', 'unpaid', 'paused', 'incomplete', 'incomplete_expired', 'canceled'] as const) {
+                for (const status of ['ended', 'review'] as const) {
                     await db.collection(Collections.USERS).updateOne({ authSubject: subject }, { $set: {
                         billingEntitlement: { source: 'subscription', reference: 'sub_auth_test', grantedAt: new Date() },
-                        stripeSubscriptionId: 'sub_auth_test', stripeSubscriptionStatus: status,
+                        localBilling: contractFixture({ state: status }),
                     } });
                     const unpaid = (await findUserByAuthSubject(subject))!;
                     assert.equal(checkUserAccess(unpaid).allowed, true, status);
@@ -116,7 +117,7 @@ test('Better Auth authentication, verification and permanent cleanup', {
             } finally {
                 await db.collection(Collections.USERS).updateOne({ authSubject: subject }, {
                     $set: { billingEntitlement: profile.billingEntitlement },
-                    $unset: { stripeSubscriptionId: '', stripeSubscriptionStatus: '' },
+                    $unset: { localBilling: '' },
                 });
                 process.env.NEXT_PUBLIC_ENABLE_BILLING = 'false';
                 process.env.EMAIL_PROVIDER = 'none';
@@ -242,18 +243,14 @@ test('Better Auth authentication, verification and permanent cleanup', {
             assert.equal((await call(mailAuth, '/request-password-reset', { email: 'bootstrap@example.com' })).status, 200);
             assert.ok(await db.collection('verification').findOne({ value: subject }));
             await db.collection(Collections.RECORDINGS).insertOne({ authSubject: subject, r2Key: 'fixture/audio.wav' });
-            await db.collection(Collections.USERS).updateOne({ authSubject: subject }, { $set: { stripeSubscriptionId: 'fixture-subscription' } });
             process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
-            const failedBilling = await deleteUserData(subject, { db, cancelSubscription: async () => { throw new Error('Retry billing'); } });
-            assert.equal(failedBilling.cleanupPending, true);
-            assert.ok(await db.collection('user').findOne({ _id: new ObjectId(subject) }));
-            const failedStorage = await deleteUserData(subject, { db, cancelSubscription: async () => {}, removeObject: async () => { throw new Error('Retry storage'); } });
+            const failedStorage = await deleteUserData(subject, { db, removeObject: async () => { throw new Error('Retry storage'); } });
             assert.equal(failedStorage.cleanupPending, true);
             assert.deepEqual(failedStorage.r2Failures, ['fixture/audio.wav']);
             assert.ok(await db.collection('account').findOne({ userId: new ObjectId(subject) }));
             // Simulate an interrupted identity cleanup: removing sessions twice is harmless.
             await db.collection('session').deleteMany({ userId: new ObjectId(subject) });
-            const complete = await deleteUserData(subject, { db, cancelSubscription: async () => {}, removeObject: async () => {} });
+            const complete = await deleteUserData(subject, { db, removeObject: async () => {} });
             assert.equal(complete.cleanupPending, false);
             assert.equal(await db.collection('user').countDocuments({ _id: new ObjectId(subject) }), 0);
             assert.equal(await db.collection('account').countDocuments({ userId: new ObjectId(subject) }), 0);

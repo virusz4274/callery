@@ -151,6 +151,7 @@ test('upload completion reevaluates phone matches and handles a deleted contact'
 
 test('refreshing a signed upload changes its caller metadata without changing its object or timestamp', async () => {
     const payload = {
+        uploadId: 'fixture-upload',
         authSubject: 'user-1', contactId: 'contact-1', contactName: 'Achan', contactMatchSource: 'name' as const,
         phoneNumber: '+919446710273', fileName: 'Call achan_260627_053508.m4a',
         fileSize: 100, mimeType: 'audio/mp4', r2Key: 'user-1/contact-1/2026/06/original-object.m4a',

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ObjectId } from 'mongodb';
 
 import type { User } from '@/lib/db/types';
+import { contractFixture } from '@/test/billing-fixtures';
 
 async function getAccessControlTranscriptionModule() {
     process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
@@ -24,10 +25,7 @@ function createUser(overrides: Partial<User> = {}): User {
         role: 'user',
         planKey: 'pro',
         billingEntitlement: { source: 'subscription', reference: 'sub_test', grantedAt: new Date('2026-01-01') },
-        stripeCustomerId: 'cus_test',
-        stripeSubscriptionId: 'sub_test',
-        stripeSubscriptionStatus: 'active',
-        stripeMetering: { subscriptionId: 'sub_test', storagePriceId: 'price_storage', transcriptionPriceId: 'price_transcription', verifiedAt: new Date() },
+        localBilling: contractFixture({ allowance: { storageBytes: 1_000, transcriptionSeconds: 3600 } }),
         trialEndsAt: new Date('2100-01-01'),
         timezone: 'UTC',
         notificationSettings: {
@@ -56,7 +54,7 @@ function createUser(overrides: Partial<User> = {}): User {
 
 test('blocks paid users from exceeding transcription allocation when overage is disabled', async () => {
     const { checkTranscriptionAccess } = await getAccessControlTranscriptionModule();
-    const result = checkTranscriptionAccess(createUser(), 200);
+    const result = checkTranscriptionAccess(createUser(), 3601);
 
     assert.equal(result.allowed, false);
     assert.match(result.reason || '', /Transcription limit exceeded/);
@@ -68,7 +66,7 @@ test('allows paid users to exceed transcription allocation when overage is enabl
         billingSettings: {
             allowOverage: true,
         },
-    }), 200);
+    }), 3601);
 
     assert.deepEqual(result, { allowed: true });
 });
@@ -76,7 +74,8 @@ test('allows paid users to exceed transcription allocation when overage is enabl
 test('keeps free-tier transcription limits strict', async () => {
     const { checkTranscriptionAccess } = await getAccessControlTranscriptionModule();
     const result = checkTranscriptionAccess(createUser({
-        planKey: 'free-trial',
+        planKey: 'free-trial', localBilling: undefined,
+        billingEntitlement: { source: 'trial', grantedAt: new Date('2026-01-01') },
         transcriptionUsed: 3600,
         transcriptionAllocation: 3600,
     }), 1);
@@ -89,11 +88,9 @@ test('does not treat the legacy free alias as a canonical free-trial plan key', 
     const { checkTranscriptionAccess } = await getAccessControlTranscriptionModule();
     const result = checkTranscriptionAccess(createUser({
         planKey: 'free',
-        transcriptionUsed: 3600,
-        transcriptionAllocation: 3600,
-    }), 1);
+    }), 3601);
 
     assert.equal(result.allowed, false);
     assert.doesNotMatch(result.reason || '', /Free Trial/);
-    assert.match(result.reason || '', /Enable 'Pay Per Usage'/);
+    assert.match(result.reason || '', /Transcription limit exceeded/);
 });

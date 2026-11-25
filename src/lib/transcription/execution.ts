@@ -39,18 +39,6 @@ export async function updateEnrichmentCheckpoint(owner: string, id: string, prev
     return (previous.aiWorkRevision || 0) + 1;
 }
 
-/** A pre-dispatch callback can finish only its original provider correlation. */
-export async function updateLegacyTranscriptionResult(owner: string, id: string,
-    previous: Pick<Recording, 'externalTranscriptionId' | 'transcriptionResultAttemptId'>, patch: UpdateRecordingInput) {
-    const db = await getMongoDb();
-    const result = await db.collection<Recording>(Collections.RECORDINGS).updateOne({
-        _id: new ObjectId(id), authSubject: owner, transcriptionAttemptId: { $exists: false },
-        ...(previous.externalTranscriptionId ? { externalTranscriptionId: previous.externalTranscriptionId } : { externalTranscriptionId: { $exists: false } }),
-        ...(previous.transcriptionResultAttemptId ? { transcriptionResultAttemptId: previous.transcriptionResultAttemptId } : { transcriptionResultAttemptId: { $exists: false } }),
-    }, recordingPatch(patch));
-    if (!result.matchedCount) throw new Error('A newer transcription attempt owns this recording.');
-}
-
 /** Accept an authenticated late provider response without acquiring a paid-work slot.
  * The queue reacquires that slot before enrichment; no ASR is submitted here. */
 export async function updateDeferredTranscriptionResult(owner: string, id: string, previous: Pick<Recording, 'externalTranscriptionId' | 'transcriptionResultAttemptId'>,

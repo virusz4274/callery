@@ -5,7 +5,6 @@ import { ObjectId } from 'mongodb';
 import type { Recording, UpdateRecordingInput } from '@/lib/db/types';
 import type { TranscriptionReceipt } from '@/lib/billing-runtime/transcription-receipt';
 import { ProcessingError } from './processing-errors';
-import { OperatingFundingUnavailableError } from '@/lib/stripe/billing-errors';
 import type { TranscriptionResult, TranscribeOptions } from '@/services/transcription/types';
 
 type Fixture = {
@@ -103,7 +102,7 @@ const sources: Record<string, string> = {
     '@/lib/db/system-log': `export async function logSystemEvent() {}`,
     '@/lib/processing-availability': `export async function assertProcessingAvailable() {}`,
     '@/lib/team-policy': `export async function getTeamSettings() { return { enabled: false, transcriptionProvider: 'gemini' }; }`,
-    '@/lib/processing-coordinator': `export async function advanceLocalAudioPhase(db, execution, phase) {
+    '@/lib/processing-coordinator': `export async function advanceAudioAdmissionPhase(db, execution, phase) {
         state().phases.push(phase); return !(state().providerFenceLost && phase === 'submitting');
     }`,
     '@/lib/integrations/jobs': `export async function isTranscriptionExecutionAuthorized() { return true; }`,
@@ -123,16 +122,18 @@ function setup(): Fixture {
     return shared[stateKey] = {
         recording: { _id: new ObjectId(), authSubject: 'owner', transcriptionStatus: 'pending',
             standardizedDisplayName: 'Fictional demo', r2Key: 'owned/demo.mp3', duration: 60, fileSize: 1024 },
-        receipt: { version: 2, id: 'operator-reservation', sourceAttemptId: 'attempt', provider: 'gemini',
+        receipt: { version: 2, id: 'operator-reservation', authSubject: 'owner', sourceAttemptId: 'attempt', provider: 'gemini',
             model: 'approved-model', multiplier: 3, consumedSeconds: 180, allowanceSeconds: 3600, acceptedAt: new Date(),
-            billing: null, maximumCostMicros: 1000, tariffVersion: 'test', currency: 'usd', operatorReservationId: 'operator-reservation' },
+            tariffVersion: 'test', currency: 'usd', fileSize: 1024, usageTier: 'recurring', retailMicros: 0,
+            includedSeconds: 180, reservationId: 'operator-reservation',
+            executionPolicy: { id: 'operator-reservation' } as TranscriptionReceipt['executionPolicy'] },
         receiptCalls: 0, claims: 0, providerCalls: 0, releases: [], writes: [],
     };
 }
 
-async function run(state: Fixture) {
+async function run(state: Fixture, slotId?: number) {
     const result = await executeTranscription('owner', state.recording._id!.toHexString(), { provider: 'gemini' },
-        { jobId: 'owned-job', attemptId: 'attempt' });
+        { jobId: 'owned-job', attemptId: 'attempt', slotId });
     assert.ok('providerOutcomeUncertain' in result, 'The exercised failure must pass through the production error handler');
     return result;
 }
@@ -151,16 +152,6 @@ test('operator funding admission rejection stays a known failure before any prov
     assert.equal(state.recording.transcriptionStatus, 'pending');
     assert.deepEqual(state.releases, []);
     assert.deepEqual(state.writes, []);
-});
-
-test('unavailable operator cash gives a support remedy without claiming customer debt or provider uncertainty', async () => {
-    const state = setup();
-    state.admissionError = new OperatingFundingUnavailableError('Operating funding is temporarily unavailable. No provider request was started.');
-    const result = await run(state);
-    assert.deepEqual(result.processingStatus, { stage: 'transcription', state: 'blocked', code: 'operating_funds_unavailable', retryAction: 'contact_admin', providerOutcome: 'not_started' });
-    assert.equal(result.providerOutcomeUncertain, false);
-    assert.equal(state.providerCalls, 0); assert.equal(state.claims, 0);
-    assert.deepEqual(state.releases, []);
 });
 
 test('configuration and admission network errors cannot imply a provider submission', async t => {
@@ -247,9 +238,9 @@ test('an explicit reconciliation hold remains a review result even before provid
 
 test('a saved processing envelope reaches the provider and rejects oversized output before storing or charging successful audio', async () => {
     const state = setup();
-    state.receipt.processingBudget = {
+    state.receipt.executionPolicy = {
         version: 1, id: state.receipt.id, parentReceiptId: state.receipt.id, fundingSource: 'internal',
-        provider: 'gemini', model: 'approved-model', asrCostMicros: 100, aiCostMicros: 100, totalCostMicros: 200,
+        provider: 'gemini', model: 'approved-model', promptVersion: 'fixture', plannerVersion: 2, maximumAttempts: 2,
         aiModels: { summary: { provider: 'gemini', model: 'test' }, transliteration: { provider: 'gemini', model: 'test' }, embedding: { provider: 'gemini', model: 'test' } },
         transcriptEnvelope: { maxResponseBytes: 1024, maxSourceTextBytes: 4, maxWords: 10, maxSegments: 10,
             maxSummaryLeaves: 10, maxReduceLevels: 10, maxTransliterationChunks: 10 },
@@ -258,7 +249,7 @@ test('a saved processing envelope reaches the provider and rejects oversized out
     state.providerResult = { transcriptionId: 'transcript-fixture', provider: 'gemini', model: 'approved-model', text: 'Oversized transcript',
         segments: [{ speakerId: 'A', start: 0, end: 60, text: 'Oversized transcript', words: [] }], languageCode: 'en' };
     const result = await run(state);
-    assert.deepEqual(state.providerOptions?.processingEnvelope, state.receipt.processingBudget.transcriptEnvelope);
+    assert.deepEqual(state.providerOptions?.processingEnvelope, state.receipt.executionPolicy.transcriptEnvelope);
     assert.match(result.error!, /processing envelope/);
     assert.equal(state.recording.fullTranscript, undefined);
     assert.equal(state.recording.transcriptionReceipt?.readyAt, undefined);
@@ -267,31 +258,9 @@ test('a saved processing envelope reaches the provider and rejects oversized out
 });
 
 
-test('historical saved transcript resumes AI without fabricating an audio settlement or requiring a monetary receipt', async () => {
-    const state = setup();
-    Object.assign(state.recording, { transcriptionEnrichmentPending: true, fullTranscript: [{ speakerId: 'A', text: 'Owned historical source', words: [] }],
-        transcriptionReceipt: { id: 'historical-no-expense-proof', billing: null, maximumCostMicros: 0, version: 2 } });
-    const result = await executeTranscription('owner', state.recording._id!.toHexString(), undefined, { jobId: 'owned-job', attemptId: 'attempt' });
-    assert.equal(result.error, undefined);
-    assert.equal(state.providerCalls, 0); assert.equal(state.receiptCalls, 0); assert.equal(state.usageSettlements || 0, 0);
-    assert.equal(state.enrichmentCalls, 1);
-});
-
-
-test('historical delivered audio does not require an expired expense fingerprint for AI-only continuation', async () => {
-    const state = setup();
-    Object.assign(state.recording, { transcriptionEnrichmentPending: true, fullTranscript: [{ speakerId: 'A', text: 'Delivered source', words: [] }],
-        transcriptionUsageReportId: 'authoritative-original-audio-delivery', transcriptionUsageReportedAt: new Date(),
-        transcriptionReceipt: { ...state.receipt, operatorReservationId: undefined, reservationId: 'old-retail-claim', billing: { authSubject: 'owner' }, costPolicyVersion: undefined } });
-    const result = await executeTranscription('owner', state.recording._id!.toHexString(), undefined, { jobId: 'owned-job', attemptId: 'attempt' });
-    assert.equal(result.error, undefined); assert.equal(state.usageSettlements || 0, 0);
-    assert.equal(state.providerCalls, 0); assert.equal(state.enrichmentCalls, 1);
-});
-
-
 test('a separately requested new retail transcription settles despite delivery marks from older audio', async () => {
     const state = setup();
-    Object.assign(state.recording, { transcriptionEnrichmentPending: true, fullTranscript: [{ speakerId: 'A', text: 'New separately requested transcript', words: [] }],
+    Object.assign(state.recording, { transcriptionEnrichmentPending: true, transcriptionResultAttemptId: 'attempt', fullTranscript: [{ speakerId: 'A', text: 'New separately requested transcript', words: [] }],
         transcriptionUsageReportId: 'old-audio-delivery', transcriptionUsageReportedAt: new Date(0),
         transcriptionReceipt: { ...state.receipt, id: 'new-retail-audio', operatorReservationId: undefined, reservationId: 'new-retail-audio',
             accountingMode: 'retail_only', executionPolicy: { id: 'new-retail-audio' } } });
@@ -302,9 +271,9 @@ test('a separately requested new retail transcription settles despite delivery m
 
 test('a matching modern audio-delivery identity is reused without another settlement', async () => {
     const state = setup();
-    Object.assign(state.recording, { transcriptionEnrichmentPending: true, fullTranscript: [{ speakerId: 'A', text: 'Saved transcript', words: [] }],
+    Object.assign(state.recording, { transcriptionEnrichmentPending: true, transcriptionResultAttemptId: 'attempt', fullTranscript: [{ speakerId: 'A', text: 'Saved transcript', words: [] }],
         transcriptionUsageReportId: 'delivered-modern-audio', transcriptionUsageReportedAt: new Date(),
-        transcriptionReceipt: { ...state.receipt, id: 'delivered-modern-audio', operatorReservationId: undefined, reservationId: 'delivered-modern-audio',
+        transcriptionReceipt: { ...state.receipt, id: 'delivered-modern-audio', operatorReservationId: undefined, reservationId: 'delivered-modern-audio', queuedAt: new Date(),
             accountingMode: 'retail_only', executionPolicy: { id: 'delivered-modern-audio' } } });
     const result = await executeTranscription('owner', state.recording._id!.toHexString(), undefined, { jobId: 'owned-job', attemptId: 'attempt' });
     assert.equal(result.error, undefined); assert.equal(state.usageSettlements || 0, 0);
@@ -385,7 +354,7 @@ for (const providerFenceLost of [false, true]) test(`local transcription ${provi
     state.providerFenceLost = providerFenceLost;
     state.providerError = new Error('Connection lost during submission');
     state.receipt.localUsage = { authSubject: 'owner', contractId: 'fixture-contract', periodId: 'fixture-period' };
-    const result = await run(state);
+    const result = await run(state, 0);
     assert.deepEqual(state.phases, ['reserving', 'receipt', 'submitting', ...(providerFenceLost ? [] : ['provider'])]);
     assert.equal(result.providerOutcomeUncertain, !providerFenceLost);
     assert.equal(state.providerCalls, providerFenceLost ? 0 : 1);

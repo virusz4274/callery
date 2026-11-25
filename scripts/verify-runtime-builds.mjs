@@ -19,8 +19,9 @@ const targets = [
   { name: 'next-selfhost', script: 'build', billing: 'false' },
   { name: 'next-managed', script: 'build', billing: 'true' },
   { name: 'vinext', script: 'build:vinext', billing: 'false' },
+  { name: 'vinext-managed', script: 'build:vinext:production', billing: 'true', liveDodoBindings: true },
 ].filter(target => selected === 'all' || selected === target.name);
-if (!targets.length) throw new Error('Use --target=all, next-selfhost, next-managed or vinext.');
+if (!targets.length) throw new Error('Use --target=all, next-selfhost, next-managed, vinext or vinext-managed.');
 const files = [...new Set(execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' })
   .split('\0').filter(file => file && sourceFileAllowed(file)))];
 const temporary = await mkdtemp(path.join(tmpdir(), 'vosift-runtime-builds-'));
@@ -56,7 +57,9 @@ try {
       MONGODB_URI: 'mongodb://127.0.0.1:1/isolated_build', MONGODB_CONNECTION_MODE: 'default', EMAIL_PROVIDER: target.billing === 'true' ? 'smtp' : 'none',
       SMTP_HOST: '127.0.0.1', SMTP_PORT: '1', SMTP_SECURE: 'false', EMAIL_FROM: 'fixture@build.invalid',
       BETTER_AUTH_SECRET: randomBytes(32).toString('hex'), GOOGLE_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
-      SHARE_LINK_SECRET: randomBytes(32).toString('hex'), SENTRY_SUPPRESS_INSTRUMENTATION_FILE_WARNING: '1' };
+      SHARE_LINK_SECRET: randomBytes(32).toString('hex'), SENTRY_SUPPRESS_INSTRUMENTATION_FILE_WARNING: '1',
+      ...(target.liveDodoBindings ? { DODO_PAYMENTS_LIVE_ENABLED: 'true', DODO_PAYMENTS_LIVE_COLLECTION_ENABLED: 'true' } : {}),
+    };
     await new Promise((resolve, reject) => {
       const child = spawn('pnpm', ['run', target.script], { cwd: path.join(temporary, target.name), env: environment, stdio: 'inherit' });
       child.once('error', reject);

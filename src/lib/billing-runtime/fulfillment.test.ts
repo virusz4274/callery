@@ -9,8 +9,8 @@ import { createUsageTariffSnapshot } from '@/lib/billing/usage-tariff';
 import { acceptProviderEvent } from '@/lib/billing/provider-events';
 import { getProviderPurchaseStatus, providerPurchaseReceiptId, startProviderPurchase } from '@/lib/billing/purchases';
 import type { User } from '@/lib/db/types';
-import { getPrepaidState } from '@/lib/stripe/ledger';
-import { MemoryBillingDatabase, userFixture } from '@/lib/stripe/test-support';
+import { getPrepaidState } from '@/lib/billing-runtime/account-ledger';
+import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { applyLocalPaymentChange, applyPurchasedBilling } from './fulfillment';
 import { reconcilePaymentProvider } from './reconciliation';
 import { reconcileLocalContractClosures } from './contract-closures';
@@ -38,10 +38,10 @@ const proof = {
 
 const unexpectedProviderCall = async () => { throw new Error('Unexpected provider call'); };
 
-function fixture(provider = 'dodo') {
+function fixture() {
     const memory = new MemoryBillingDatabase();
-    const user = userFixture({ billingProviderSelection: provider });
-    delete user.stripeCustomerId;
+    const user = userFixture({ });
+
     memory.collection('users').values.push({ ...user });
     return { memory, db: memory.asDb() };
 }
@@ -64,7 +64,7 @@ test('initial payment grants the saved package once without creating wallet cred
 
 for (const provider of ['dodo', 'independent-fixture']) {
     test(`checkout and wallet funding settle through the same account worker for ${provider}`, async () => {
-        const { memory, db } = fixture(provider);
+        const { memory, db } = fixture();
         for (const name of ['billing_provider_purchases', 'billing_provider_event_inbox']) {
             Object.assign(memory.collection(name), { createIndexes: async () => [] });
         }
@@ -312,8 +312,8 @@ test('Mongo applies only the exact due annual renewal from a leap-day anchor and
         const db = client.db(`callery_due_renewal_${randomUUID().replaceAll('-', '')}`);
         try {
             const users = db.collection<User>('users');
-            const user = userFixture({ billingProviderSelection: scope.provider, transcriptionUsed: 900 });
-            delete user.stripeCustomerId;
+            const user = userFixture({ transcriptionUsed: 900 });
+
             await users.insertOne(user);
             const annual = { ...terms, interval: 'year' as const };
             const start = new Date('2024-02-29T07:10:00Z'), boundary = new Date('2025-02-28T07:10:00Z');

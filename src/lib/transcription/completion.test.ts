@@ -13,7 +13,7 @@ const prelude = `const s=()=>globalThis[Symbol.for('vosift.test.common-completio
 const modules: Record<string,string> = {
     '@/lib/db/recordings': `export async function getRecordingById(){if(s().takeoverOnRead&&s().events.includes('save')){s().takeoverOnRead=false;Object.assign(s().recording,{transcriptionResultAttemptId:'new-result',transcriptionAttemptId:'new-attempt',transcriptionJobId:'new-job',transcriptionReceipt:{id:'new-audio'}});}return structuredClone(s().recording);}
         export async function updateRecording(id,owner,patch){Object.assign(s().recording,patch);s().events.push('save');}
-        export async function markTranscriptionUsageReported(id,owner,receipt){s().recording.transcriptionUsageReportId=receipt;s().events.push('usage-mark');}`,
+        export async function markTranscriptionUsageReported(id,owner,attempt,report,receipt){s().recording.transcriptionUsageReportId=report;if(receipt)s().recording.transcriptionReceipt.queuedAt=new Date();s().events.push('usage-mark');}`,
     '@/lib/db/users': `export async function incrementTranscriptionUsed(){}`,
     '@/lib/config': `export function billingEnabled(){return true;}`,
     '@/lib/billing-runtime/historical-usage': `export async function drainHistoricalMeterOutbox(){} export async function reportHistoricalUsage(){throw new Error('Unexpected legacy audio');}`,
@@ -27,7 +27,7 @@ const { acceptTranscriptionResult, completeTranscriptionResult, continueSavedTra
 after(()=>hook.deregister());
 const execution={jobId:'owned-job',attemptId:'attempt-1'};
 function setup(){const f:Fixture={recording:{_id:new ObjectId(),authSubject:'owner',transcriptionStatus:'processing',transcriptionAttemptId:execution.attemptId,transcriptionJobId:execution.jobId,
-    duration:60,transcriptionReceipt:{id:'audio-1',accountingMode:'retail_only',consumedSeconds:60,acceptedAt:new Date()} as Recording['transcriptionReceipt']},
+    duration:60,transcriptionReceipt:{id:'audio-1',authSubject:'owner',consumedSeconds:60,acceptedAt:new Date()} as Recording['transcriptionReceipt']},
     events:[],plans:[],settlements:new Set(),enrichmentCalls:0};root[key]=f;return f;}
 function result(provider:'gemini'|'soniox'|'elevenlabs') {return {segments:[{speakerId:'A',text:'Owned fictional source',words:[]}],languageCode:'en',provider,providerResultId:'provider-1',multiplier:1};}
 

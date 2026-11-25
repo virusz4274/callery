@@ -3,7 +3,7 @@ import { aiProvider, geminiApiKey, compatTextConfig, geminiModel } from '@/lib/c
 import type { TranscriptionSegment } from '@/lib/db/types';
 import type { FundingSource } from '@/lib/billing/funding-source';
 import { CURRENT_AI_PLANNER_VERSION, type AiPlannerVersion, type ProcessingAiModel, type ProcessingTranscriptEnvelope } from './processing-policy';
-import { AI_LIMITS, AI_PROMPT_V1, AI_PROMPT_VERSION, buildSummaryPrompt, buildTransliterationPrompt, truncateUtf8 } from '@/services/ai/prompts';
+import { AI_LIMITS, AI_PROMPT_VERSION, buildSummaryPrompt, buildTransliterationPrompt, truncateUtf8 } from '@/services/ai/prompts';
 import type { AiStep, AiUsage, IAIService, PlannedAiRequest } from '@/services/ai/types';
 import { ProcessingError } from './processing-errors';
 import { embeddingProfile } from '@/lib/search/profile';
@@ -20,8 +20,6 @@ const SUMMARY_INTERMEDIATE_TOKENS = 192;
 
 export interface AiPlannedCall extends PlannedAiRequest {
     step: AiStep;
-    /** @deprecated Historical work-plan evidence only. */
-    maximumCostMicros?: number;
     sourceIndexes?: number[];
     inputCountBasis?: 'provider_tokenizer' | 'utf8_byte_bound';
 }
@@ -35,15 +33,12 @@ export interface AiCallCheckpoint {
     /** Embedding payload and response receipt live atomically in the passage row. */
     resultRef?: string;
     usage?: AiUsage;
-    actualCostMicros?: number;
     error?: string;
 }
 export interface AiWorkPlan {
     version: AiPlannerVersion; id: string; transcriptRevision: string; parentReceiptId: string;
     fundingSource: FundingSource; promptVersion: string; createdAt: string;
     aiModels: Record<AiStep, ProcessingAiModel>;
-    /** @deprecated Historical work-plan evidence only. */
-    maximumCostMicros?: number; unpriced?: boolean;
     summaryLeaves: { call: AiPlannedCall; source: string; sourceIndexes: number[] }[];
     transliterationChunks: { call: AiPlannedCall; segments: TranscriptionSegment[]; sources: { index: number; part: number }[] }[];
     passthroughIndexes: number[];
@@ -117,7 +112,7 @@ function splitText(text: string, maximum: number): string[] {
 export interface AiWorkPlanInput {
     segments: TranscriptionSegment[]; language: string; parentReceiptId: string; fundingSource: FundingSource;
     aiModels: Record<AiStep, ProcessingAiModel>; service: IAIService; managed: boolean;
-    envelope: ProcessingTranscriptEnvelope; plannerVersion?: AiPlannerVersion;
+    envelope: ProcessingTranscriptEnvelope;
 }
 
 /** Conservative ASCII expansion plus indexed JSON output overhead. */
@@ -125,7 +120,7 @@ function transliterationOutputBound(segments: TranscriptionSegment[]): number {
     return Math.max(128, bytes(JSON.stringify(segments.map((segment, index) => [index, segment.text]))) * 4 + 64);
 }
 
-async function planTransliterationV2(input: AiWorkPlanInput): Promise<Pick<AiWorkPlan, 'transliterationChunks' | 'passthroughIndexes'>> {
+async function planTransliteration(input: AiWorkPlanInput): Promise<Pick<AiWorkPlan, 'transliterationChunks' | 'passthroughIndexes'>> {
     const transliterationChunks: AiWorkPlan['transliterationChunks'] = [], passthroughIndexes: number[] = [];
     let segments: TranscriptionSegment[] = [], sources: { index: number; part: number }[] = [];
     const supported = (candidate: TranscriptionSegment[]) => {
@@ -167,15 +162,13 @@ async function planTransliterationV2(input: AiWorkPlanInput): Promise<Pick<AiWor
 export async function buildAiWorkPlan(input: AiWorkPlanInput): Promise<AiWorkPlan> {
     input = { ...input, segments: withoutCorrectionSources(input.segments) };
     assertTranscriptEnvelope(input.segments, input.envelope, 'summary');
-    const version = input.plannerVersion ?? CURRENT_AI_PLANNER_VERSION;
-    if (version !== 1 && version !== 2) throw configurationError('The accepted AI planner version is unsupported.');
-    const promptVersion = version === 1 ? AI_PROMPT_V1 : AI_PROMPT_VERSION;
+    const version = CURRENT_AI_PLANNER_VERSION, promptVersion = AI_PROMPT_VERSION;
     const profile = input.aiModels.embedding.embeddingProfile ?? embeddingProfile({ provider: input.aiModels.embedding.provider as EmbeddingProfile['provider'], model: input.aiModels.embedding.model,
         countBasis: input.service.countInputTokens ? 'provider_tokenizer' : 'utf8_byte_bound' });
     const revision = transcriptRevision(input.segments);
     // Chunking/model space is part of durable request identity.
     const identity = fingerprint({ revision, parent: input.parentReceiptId, models: input.aiModels, prompts: promptVersion,
-        ...(version === 1 ? {} : { plannerVersion: version }), embeddingProfile: profile.id });
+        plannerVersion: version, embeddingProfile: profile.id });
     const sourceParts: { source: string; sourceIndexes: number[] }[] = [];
     let source = '', indexes: number[] = [];
     const flush = () => { if (source.trim()) sourceParts.push({ source, sourceIndexes: indexes }); source = ''; indexes = []; };
@@ -191,25 +184,12 @@ export async function buildAiWorkPlan(input: AiWorkPlanInput): Promise<AiWorkPla
         const part = sourceParts[i];
         const maximumOutputTokens = sourceParts.length === 1 ? 512 : SUMMARY_INTERMEDIATE_TOKENS;
         const call = await planAiCall({ id: `summary-leaf-${i}`, step: 'summary', prompt: buildSummaryPrompt(part.source, input.language,
-            { complete: true, ...(version === 2 ? { maximumOutputTokens } : {}) }), model: input.aiModels.summary,
+            { complete: true, maximumOutputTokens }), model: input.aiModels.summary,
             service: input.service, managed: input.managed, allowPhysicalInputBound: ['internal', 'selfhost'].includes(input.fundingSource), maximumOutputTokens,
             sourceIndexes: part.sourceIndexes, promptVersion });
         summaryLeaves.push({ ...part, call });
     }
-    let transliterationChunks: AiWorkPlan['transliterationChunks'] = [], passthroughIndexes: number[] = [];
-    // Narrow compatibility adapter: never rewrite requests for accepted v1 work.
-    if (version === 1) for (let index = 0; index < input.segments.length; index++) {
-        const segment = input.segments[index];
-        if (/^[\x00-\x7f]*$/.test(segment.text)) { passthroughIndexes.push(index); continue; }
-        const parts = splitText(segment.text, TRANSLITERATION_SOURCE_BYTES);
-        for (let part = 0; part < parts.length; part++) {
-            const segments = [{ ...segment, text: parts[part], words: [] }];
-            const call = await planAiCall({ id: `transliteration-${index}-${part}`, step: 'transliteration', prompt: buildTransliterationPrompt(segments, input.language), model: input.aiModels.transliteration,
-                service: input.service, managed: input.managed, allowPhysicalInputBound: ['internal', 'selfhost'].includes(input.fundingSource), maximumOutputTokens: Math.min(4096, Math.max(128, bytes(parts[part]) * 4 + 64)), sourceIndexes: [index], promptVersion });
-            transliterationChunks.push({ call, segments, sources: [{ index, part }] });
-        }
-    }
-    else ({ transliterationChunks, passthroughIndexes } = await planTransliterationV2(input));
+    const { transliterationChunks, passthroughIndexes } = await planTransliteration(input);
     if (transliterationChunks.length > input.envelope.maxTransliterationChunks) throw configurationError('Transliteration coverage exceeds the accepted envelope.', 'transliteration');
     // Pairwise reduction needs at most leaves-1 calls; this is a request limit.
     const maximumReduceCalls = Math.max(0, summaryLeaves.length - 1);

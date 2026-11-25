@@ -1,7 +1,6 @@
 import type { TranscriptionSegment } from '@/lib/db/types';
 
 export const AI_LIMITS = { inputTokens: 2048, summaryOutputTokens: 512, transliterationOutputTokens: 4096, embeddingInputTokens: 512, attempts: 2 } as const;
-export const AI_PROMPT_V1 = 'bundled-full-coverage-v1';
 export const AI_PROMPT_VERSION = 'bundled-full-coverage-v2';
 
 /** Conservative tokenizer-independent input bound; never splits a Unicode character. */

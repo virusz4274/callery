@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { ObjectId } from 'mongodb';
-import { MemoryBillingDatabase, userFixture, planFixture } from '@/lib/stripe/test-support';
+import { MemoryBillingDatabase, userFixture, planFixture } from '@/test/billing-fixtures';
 
 const key = Symbol.for('vosift.test.admin-plan-assignment');
 type State = { memory: MemoryBillingDatabase; admin: ObjectId; audits: unknown[][]; authorized: boolean; parse: (id: string) => ObjectId };
@@ -32,10 +32,9 @@ function setup() {
     return { memory, id: user._id.toString(), state: shared[key] };
 }
 
-test('Internal assignment clears an unstarted recovery clock while preserving debt, review, history and usage', async () => {
+test('Internal assignment clears an unstarted recovery clock while preserving payment review and usage', async () => {
     const { memory, id, state } = setup(), user = memory.user();
-    user.billingReview = { reason: 'historical-payment-review', createdAt: new Date() };
-    user.stripePaymentIssues = { in_old: { state: 'failed', subscriptionId: 'sub_old', updatedAt: new Date() } };
+    user.billingReview = { reason: 'payment_dispute', createdAt: new Date() };
     user.billingRecovery = { startedAt: new Date(0), purgeAt: new Date(1), warnings: [] };
     const originalEnd = user.trialEndsAt!.getTime(), originalReview = structuredClone(user.billingReview);
     assert.deepEqual(await updateContactPlan(id, 'internal'), { success: true });
@@ -44,8 +43,6 @@ test('Internal assignment clears an unstarted recovery clock while preserving de
     assert.equal(updated.billingEntitlement?.source, 'admin');
     assert.equal(updated.billingEntitlement?.reference, state.admin.toString());
     assert.deepEqual(updated.billingReview, originalReview);
-    assert.ok(updated.stripePaymentIssues?.in_old);
-    assert.equal(updated.stripeCustomerId, 'cus_owner');
     assert.equal(updated.transcriptionUsed, 75);
     assert.equal(updated.storageUsed, 321);
     assert.equal(updated.trialEndsAt!.getTime(), originalEnd);
@@ -56,10 +53,10 @@ test('Internal assignment clears an unstarted recovery clock while preserving de
 
 test('admin plan assignment respects active billing leases and irreversible purge claims', async () => {
     const { memory, id } = setup();
-    memory.user().stripeBillingLease = { owner: 'payment-worker', until: new Date(Date.now() + 60_000) };
+    memory.user().billingLease = { owner: 'payment-worker', until: new Date(Date.now() + 60_000) };
     assert.equal((await updateContactPlan(id, 'internal')).success, false);
     assert.equal(memory.user().planKey, 'free-trial');
-    delete memory.user().stripeBillingLease;
+    delete memory.user().billingLease;
     memory.user().billingRecovery = { startedAt: new Date(), purgeAt: new Date(), purgingAt: new Date(), warnings: [] };
     const result = await updateContactPlan(id, 'internal');
     assert.equal(result.success, false);
@@ -89,17 +86,31 @@ test('an expired or unproven Trial cannot become a fresh administrator grant', a
     }
 });
 
-test('a changed customer identity loses the administrator grant CAS instead of overwriting billing', async () => {
+test('a changed entitlement loses the administrator grant compare-and-set', async () => {
     const { memory, id } = setup(), users = memory.collection('users'), update = users.updateOne.bind(users);
     Object.assign(users, { updateOne: async (filter: Record<string, unknown>, patch: Record<string, unknown>) => {
-        if ((patch.$set as Record<string, unknown>)?.billingEntitlement) memory.user().stripeCustomerId = 'cus_changed';
+        if ((patch.$set as Record<string, unknown>)?.billingEntitlement) {
+            memory.user().billingEntitlement = { source: 'admin', reference: 'other-admin', grantedAt: new Date() };
+        }
         return update(filter, patch);
     } });
     const result = await updateContactPlan(id, 'internal');
     assert.equal(result.success, false);
     assert.match(result.message!, /Billing changed/);
     assert.equal(memory.user().planKey, 'free-trial');
-    assert.equal(memory.user().stripeCustomerId, 'cus_changed');
+    assert.equal(memory.user().billingEntitlement?.reference, 'other-admin');
+});
+
+test('administrator grants cannot replace an unresolved hosted checkout', async () => {
+    const { memory, id, state } = setup();
+    memory.collection('billing_provider_purchases').values.push({
+        subject: memory.user().authSubject, activeSlot: 'base-operation', status: 'checkout_ready',
+    });
+    const result = await updateContactPlan(id, 'internal');
+    assert.equal(result.success, false);
+    assert.match(result.message!, /pending checkout/);
+    assert.equal(memory.user().billingEntitlement?.source, 'trial');
+    assert.equal(state.audits.length, 0);
 });
 
 test('plan assignment requires an administrator before looking up the target account', async () => {

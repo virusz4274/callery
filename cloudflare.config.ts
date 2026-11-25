@@ -4,6 +4,10 @@ import productionProfile from "./deployment/production.json" with { type: "json"
 // Opt in through the production scripts; shared local/self-host settings stay separate.
 const production = process.env.CALLERY_DEPLOYMENT === "production";
 const billingEnabled = process.env.NEXT_PUBLIC_ENABLE_BILLING !== "false";
+const liveBilling = process.env.DODO_PAYMENTS_LIVE_ENABLED === "true";
+const liveCollection = liveBilling && process.env.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED === "true";
+const manualTopups = liveCollection && process.env.DODO_PAYMENTS_LIVE_MANUAL_TOPUPS_ENABLED === "true";
+const automaticTopups = liveCollection && process.env.DODO_PAYMENTS_LIVE_AUTOMATIC_TOPUPS_ENABLED === "true";
 
 // Cloudflare Workers deployment for the vinext build of this app.
 // Secrets are NEVER committed here: set them with `cf workers secrets`
@@ -14,7 +18,7 @@ export default defineConfig({
   // Set via CLOUDFLARE_ACCOUNT_ID env var or uncomment:
   // accountId: "<your-account-id>",
   worker: defineWorker({
-    name: production ? "callery" : "vosift",
+    name: production ? "callery" : "callery-preview",
     ...(production ? { domains: [new URL(productionProfile.appOrigin).hostname], workersDev: false, previewUrls: false } : {}),
     entrypoint: "./worker/index.ts",
     compatibilityDate: "2026-10-04",
@@ -38,7 +42,25 @@ export default defineConfig({
         R2_BUCKET_NAME: bindings.secret(),
         RESEND_API_KEY: bindings.secret(),
         EMAIL_FROM: bindings.secret(),
-        ...(billingEnabled ? { STRIPE_SECRET_KEY: bindings.secret(), STRIPE_WEBHOOK_SECRET: bindings.secret() } : {}),
+        ...(billingEnabled ? {
+          DODO_PAYMENTS_LIVE_ENABLED: bindings.text(String(liveBilling)),
+          DODO_PAYMENTS_LIVE_COLLECTION_ENABLED: bindings.text(String(liveCollection)),
+          ...(liveBilling ? {
+            DODO_PAYMENTS_API_KEY: bindings.secret(),
+            DODO_PAYMENTS_WEBHOOK_KEY: bindings.secret(),
+            DODO_PAYMENTS_BUSINESS_ID: bindings.secret(),
+            DODO_PAYMENTS_BRAND_ID: bindings.secret(),
+          } : {}),
+          ...(liveCollection ? {
+            DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON: bindings.secret(),
+            DODO_PAYMENTS_LIVE_MANUAL_TOPUPS_ENABLED: bindings.text(String(manualTopups)),
+            DODO_PAYMENTS_LIVE_AUTOMATIC_TOPUPS_ENABLED: bindings.text(String(automaticTopups)),
+            DODO_PAYMENTS_LIVE_PORTAL_REVIEWED: bindings.text(String(process.env.DODO_PAYMENTS_LIVE_PORTAL_REVIEWED === "true")),
+            DODO_PAYMENTS_LIVE_PLAN_CHANGES_ENABLED: bindings.text(String(process.env.DODO_PAYMENTS_LIVE_PLAN_CHANGES_ENABLED === "true")),
+            ...(manualTopups ? { DODO_PAYMENTS_LIVE_WALLET_PRODUCT_ID: bindings.secret() } : {}),
+            ...(automaticTopups ? { DODO_PAYMENTS_LIVE_MANDATE_PRODUCT_ID: bindings.secret() } : {}),
+          } : {}),
+        } : {}),
         CRON_SECRET: bindings.secret(),
       } : {}),
       // --- Secrets (set via `cf workers secrets`, never commit values) ---

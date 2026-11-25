@@ -4,15 +4,11 @@ export type PlanFormValues = {
     key: string;
     name: string;
     description: string;
-    stripePriceId: string;
-    stripeStoragePriceId: string;
-    stripeTranscriptionPriceId: string;
     price: string;
     interval: BillingInterval;
     storageGB: string;
     transcriptionMinutes: string;
     featuresInput: string;
-    isDefault: boolean;
     isActive: boolean;
 };
 

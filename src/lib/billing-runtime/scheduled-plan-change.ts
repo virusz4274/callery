@@ -2,7 +2,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Db } from 'mongodb';
-import { hasBlockingBillingReview, hasBlockingFinancialReview } from '@/lib/billing/financial-review';
+import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { localServiceCovers, sameExternalReference, type LocalBillingAccount, type LocalBillingOffer, type LocalPlanChange } from '@/lib/billing/local-account';
 import { canScheduleAtRenewal, RENEWAL_SCHEDULE_MARGIN_MS } from '@/lib/billing/renewal-boundary';
 import { findPublishedOffer, readOfferPublication } from '@/lib/billing/offer-catalog';
@@ -80,7 +80,7 @@ export function publicLocalPlanChange(change: LocalPlanChange) {
 function ownedAccount(user: User) {
     const account = user.localBilling;
     if (!account?.subscription || user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending
-        || user.billingRecovery?.purgingAt || hasBlockingBillingReview(user.billingReview) || hasBlockingFinancialReview(user.billingAccount)) {
+        || user.billingRecovery?.purgingAt || hasBlockingBillingReview(user.billingReview)) {
         throw unavailable('This subscription needs review before changing plans.');
     }
     return { account, subscription: account.subscription };

@@ -25,6 +25,16 @@ The 2026-10-18 package update uses vinext 1.2.1, its Cloudflare adapter 1.1.1, V
 
 `vite.config.ts` strips Next's standalone setting and prebundles storage SDKs in development. Its brand-image plugin embeds the existing PNG as a data URL during the Vite build: static assets do not appear under `/bundle/public`, so the Node module's eager filesystem read previously prevented dynamic Worker routes from starting. The Next.js image module remains unchanged. The current bundler handles the MongoDB URL parser without local tr46 patches or punycode aliases; isolated dev checks cover the actual dependency graph and Unicode domain conversion. Keep the storage SDK prebundling and brand-image embedding, which address separate runtime requirements.
 
+## Managed Dodo settings
+
+The production wrapper selects `https://app.getcallery.com` for the app and `https://getcallery.com` for marketing. Use `NEXT_PUBLIC_ENABLE_BILLING=false` for an app build with billing disabled. Test Mode uses a separate HTTPS origin and its own scoped credentials.
+
+Set `DODO_PAYMENTS_LIVE_ENABLED=true` for the managed Worker configuration when its live account is ready. Set `DODO_PAYMENTS_API_KEY`, `DODO_PAYMENTS_WEBHOOK_KEY`, `DODO_PAYMENTS_BUSINESS_ID`, and `DODO_PAYMENTS_BRAND_ID` in the Worker secret store. Keep the account, brand, and webhook in the same Dodo mode. [Worker binding declarations](../cloudflare.config.ts)
+
+With the live connection established, settlement works while new collection is paused. To open new collection, verify the published offers, provide `DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON` through the Worker secret store, and pass `DODO_PAYMENTS_LIVE_COLLECTION_ENABLED=true` to the production build and deployment configuration. Provide the reviewed wallet and mandate product IDs through the secret store when enabling their corresponding features. The server rechecks the launch record before collecting payments. [Dodo live readiness](billing.md#live-dodo-readiness)
+
+Configure Dodo's signed webhook at `https://app.getcallery.com/api/billing/webhooks/dodo`. Configure a scheduler to call the app routes with its bearer `CRON_SECRET`. Verify the usage job consumes a signed delivery, records the correct paid state only once, and continues settlement while new checkout is paused. [Scheduled endpoints](cron-jobs.md)
+
 ## Local verification
 
 Verification used an isolated source/dependency installation without deployment `.env` files. Fixture bindings were applied only to its generated Worker configuration, with disposable MongoDB and memory-only S3 on loopback ports. No Worker was deployed and no account credentials were used.
@@ -55,7 +65,7 @@ pnpm build:runtimes
 The lifecycle test uses the already installed esbuild and Miniflare/workerd dependencies, creates
 only temporary fixture files and a local worker, and disposes them afterward.
 It calls no application database, email provider, transcription provider or
-payment endpoint. `build:runtimes` runs self-hosted Next.js, managed Next.js and vinext builds in separate temporary source snapshots. Use `pnpm build:runtimes --target=vinext` for only the Workers build. `after` is a request-lifetime mechanism, not a durable queue;
+payment endpoint. `build:runtimes` builds the self-host and managed Next.js profiles and both Worker profiles in temporary source snapshots. Use `--target=vinext` for the generic Worker or `--target=vinext-managed` to build the managed production configuration with Dodo binding declarations. `after` is a request-lifetime mechanism, not a durable queue;
 the existing MongoDB job state and recovery schedules remain necessary.
 
 ## Remaining verification gaps

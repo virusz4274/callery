@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { MongoServerError, ObjectId, type Db } from 'mongodb';
 import type { TranscriptionExecution } from '@/lib/transcription/manual';
-import { LEGACY_AI_BUDGET_REJECTION, ProcessingError } from '@/lib/transcription/processing-errors';
+import { ProcessingError } from '@/lib/transcription/processing-errors';
 import type { Recording } from '@/lib/db/types';
 import { recordingNeedsRefresh } from '@/lib/recording-refresh';
-import { acquireRecordingMutationLease, advanceLocalAudioPhase, acquireRecordingProcessingLease, claimExpiredProcessingSlot, quarantineProcessingSlot, readProcessingCoordinator, renewProcessingSlot, releaseProcessingSlot, releaseRecordingMutationLease,
+import { acquireRecordingMutationLease, advanceAudioAdmissionPhase, acquireRecordingProcessingLease, claimExpiredProcessingSlot, quarantineProcessingSlot, readProcessingCoordinator, renewProcessingSlot, releaseProcessingSlot, releaseRecordingMutationLease,
     reserveProcessingSlot, settleProviderWait, updateProcessingLimits } from '@/lib/processing-coordinator';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
 
@@ -142,7 +142,7 @@ const hook = registerHooks({
             shortCircuit: true,
         };
         if (context.parentURL?.endsWith('/integrations/jobs.ts') && specifier === '@/lib/billing-runtime/transcription-receipt') return {
-            url: `data:text/javascript,${encodeURIComponent(`export async function cancelUnsubmittedLocalAudio(owner, id, attempt) {
+            url: `data:text/javascript,${encodeURIComponent(`export async function cancelUnsubmittedAudio(owner, id, attempt) {
                 await globalThis[Symbol.for('vosift.test.queue-unit')].cancelLocal?.(owner, id, attempt);
             }`)}`, shortCircuit: true,
         };
@@ -159,7 +159,7 @@ const hook = registerHooks({
         return nextResolve(specifier, context);
     },
 });
-const { adoptLegacyTranscriptionExecution, batchJobId, beginQueuedWebhookExecution, enqueueSearchIndex, enqueueTranscriptRefresh, enqueueTranscription, isTranscriptionExecutionAuthorized, processTranscriptionJobs, queueDeferredTranscriptionCompletion, requestTranscription, resetBatchJobsForRetry, settleQueuedTranscription } = await import('./jobs');
+const { batchJobId, assertQueuedWebhookExecution, enqueueSearchIndex, enqueueTranscriptRefresh, enqueueTranscription, isTranscriptionExecutionAuthorized, processTranscriptionJobs, queueDeferredTranscriptionCompletion, requestTranscription, resetBatchJobsForRetry, settleQueuedTranscription } = await import('./jobs');
 after(() => hook.deregister());
 
 function setup(count: number) {
@@ -171,6 +171,14 @@ function setup(count: number) {
     const recordings = Array.from({ length: count }, () => ({ _id: new ObjectId(), authSubject: 'owner', duration: 600, transcriptionStatus: 'pending', updatedAt: new Date() }));
     database.collection('recordings').values.push(...recordings);
     return { state, database, db: database.asDb(), recordings };
+}
+
+function processingSlotFixture(database: MemoryDatabase, recordingId: string, jobId: string, attemptId: string, until = new Date(0)) {
+    const slot = { slotId: 0, token: 'fixture-worker', state: 'running', paidStarted: true,
+        owner: 'owner', recordingId, jobId, attemptId, until };
+    const pool = database.collection('processing_coordinator').values[0];
+    (pool.slots as Row[]).push(slot);
+    return slot;
 }
 
 test('a deterministic summary funding block is failed with a resume action, not an uncertain provider review', async () => {
@@ -185,26 +193,6 @@ test('a deterministic summary funding block is failed with a resume action, not 
     assert.deepEqual(job.processingStatus, details);
 });
 
-test('proved legacy local enrichment exhaustion resumes without unknown-provider acknowledgement and preserves its original attempt', async () => {
-    const { state, database, db, recordings } = setup(1);
-    const recording = recordings[0] as unknown as Recording;
-    Object.assign(recording, { transcriptionStatus: 'failed', transcriptionEnrichmentPending: true,
-        fullTranscript: [{ speakerId: 'A', text: 'Saved', words: [] }],
-        transcriptionReceipt: { readyAt: new Date() } });
-    const id = recording._id.toString(), jobId = `manual:${id}`;
-    await enqueueTranscription('owner', id, {}, jobId, false, db);
-    Object.assign(database.collection('integration_jobs').values[0], { state: 'needs_review', attemptId: 'old-budget-attempt', error: LEGACY_AI_BUDGET_REJECTION });
-    await requestTranscription('owner', recording, {});
-    const job = database.collection('integration_jobs').values[0];
-    assert.equal(job.state, 'pending');
-    assert.equal(job.attemptId, undefined);
-    assert.deepEqual((job.attemptHistory as Row[]).map(entry => [entry.attemptId, entry.state, entry.error]),
-        [['old-budget-attempt', 'needs_review', LEGACY_AI_BUDGET_REJECTION]]);
-    assert.equal(recording.transcriptionReceipt?.readyAt instanceof Date, true);
-    assert.equal(recording.fullTranscript?.[0].text, 'Saved');
-    assert.equal(state.calls.length, 0, 'Requeue admission does not call a provider');
-});
-
 test('saved audio and a local-looking message never hide another uncertain AI or audio attempt', async () => {
     const { database, db, recordings } = setup(1);
     const recording = recordings[0] as unknown as Recording;
@@ -212,7 +200,7 @@ test('saved audio and a local-looking message never hide another uncertain AI or
         fullTranscript: [{ speakerId: 'A', text: 'Saved', words: [] }], transcriptionReceipt: { readyAt: new Date() } });
     const id = recording._id.toString();
     await enqueueTranscription('owner', id, {}, `manual:${id}`, false, db);
-    Object.assign(database.collection('integration_jobs').values[0], { state: 'needs_review', attemptId: 'legacy-budget', error: LEGACY_AI_BUDGET_REJECTION });
+    Object.assign(database.collection('integration_jobs').values[0], { state: 'needs_review', attemptId: 'legacy-budget', error: 'Fixture provider outcome unknown' });
     await enqueueTranscription('owner', id, {}, `auto:${id}`, true, db);
     Object.assign(database.collection('integration_jobs').values[1], { state: 'needs_review', attemptId: 'uncertain', error: 'Provider connection lost' });
     await assert.rejects(requestTranscription('owner', recording, {}), /provider outcome is uncertain/);
@@ -306,7 +294,7 @@ test('interrupted unknown provider outcomes require review and preserve saved en
     await enqueueTranscription('owner', id, { provider: 'gemini', model: 'test' }, jobId, false, db, 'review');
     Object.assign(database.collection('integration_jobs').values[0], { state: 'running', attemptId: 'old', leaseUntil: new Date(0) });
     Object.assign(recordings[0], { transcriptionStatus: 'processing', transcriptionJobId: jobId, transcriptionAttemptId: 'old', transcriptionEnrichmentPending: true, fullTranscript: ['Saved transcript'], summary: 'Saved summary' });
-    database.collection('transcription_dispatch').values.push({ _id: 'transcription', jobId, attemptId: 'old', until: new Date(0) });
+    processingSlotFixture(database, id, jobId, 'old');
     assert.equal(await processTranscriptionJobs(10, db), 0);
     assert.equal(state.calls.length, 0);
     assert.equal(database.collection('integration_jobs').values[0].state, 'needs_review');
@@ -340,42 +328,13 @@ test('a persisted explicit retranscription approval can process an already compl
     assert.equal(state.calls.length, 1);
 });
 
-test('accepted legacy async work blocks new submissions until its recording becomes terminal', async () => {
-    const { state, database, db, recordings } = setup(2);
-    const [legacy, next] = recordings;
-    await enqueueTranscription('owner', legacy._id.toString(), {}, `legacy:${legacy._id}`, false, db);
-    const legacyJob = database.collection('integration_jobs').values[0];
-    Object.assign(legacyJob, { state: 'submitted', leaseUntil: new Date(0) });
-    Object.assign(legacy, { transcriptionStatus: 'processing', externalTranscriptionId: 'legacy-provider', updatedAt: new Date(0) });
-    await enqueueTranscription('owner', next._id.toString(), {}, `manual:${next._id}`, false, db);
-    assert.equal(await processTranscriptionJobs(10, db), 0);
-    assert.equal(state.calls.length, 0);
-    legacy.transcriptionStatus = 'completed';
-    assert.equal(await processTranscriptionJobs(10, db), 1);
-    assert.equal(legacyJob.state, 'completed');
-    assert.deepEqual(state.calls.map(call => call.recordingId), [next._id.toString()]);
-});
-
-test('expired legacy execution with an unknown outcome stops for review without resubmission', async () => {
-    const { state, database, db, recordings } = setup(1);
-    const id = recordings[0]._id.toString();
-    await enqueueTranscription('owner', id, {}, `legacy:${id}`, false, db);
-    Object.assign(database.collection('integration_jobs').values[0], { state: 'running', leaseUntil: new Date(0) });
-    Object.assign(recordings[0], { transcriptionStatus: 'processing', updatedAt: new Date(0) });
-    assert.equal(await processTranscriptionJobs(10, db), 0);
-    assert.equal(database.collection('integration_jobs').values[0].state, 'needs_review');
-    assert.equal(recordings[0].transcriptionStatus, 'failed');
-    assert.equal(await processTranscriptionJobs(10, db), 0);
-    assert.equal(state.calls.length, 0);
-});
-
 test('a current callback hands its saved result to the queue without acquiring an execution lease', async () => {
     const { state, database, db, recordings } = setup(2);
     state.complete = false;
     for (const recording of recordings) await enqueueTranscription('owner', recording._id.toString(), {}, `manual:${recording._id}`, false, db);
     assert.equal(await processTranscriptionJobs(10, db), 1);
     const current = state.calls[0];
-    assert.equal(await beginQueuedWebhookExecution('owner', current.recordingId, 'callback-current', current.execution, db), undefined);
+    assert.equal(await assertQueuedWebhookExecution('owner', current.recordingId, current.execution, db), undefined);
     assert.equal((database.collection('processing_coordinator').values[0].slots as Row[]).length, 0);
     assert.equal((database.collection('processing_coordinator').values[0].waits as Row[]).length, 1);
 });
@@ -392,7 +351,7 @@ test('a stale callback cannot renew or release a different execution attempt', a
     const current = state.calls[1];
     const slot = (database.collection('processing_coordinator').values[0].waits as Row[])[0];
     const until = (slot.until as Date).getTime();
-    await assert.rejects(beginQueuedWebhookExecution('owner', old.recordingId, 'callback-stale', old.execution, db), /no longer owns/);
+    await assert.rejects(assertQueuedWebhookExecution('owner', old.recordingId, old.execution, db), /no longer owns/);
     assert.equal(slot.jobId, current.execution.jobId);
     assert.equal(slot.attemptId, current.execution.attemptId);
     assert.equal((slot.until as Date).getTime(), until);
@@ -408,10 +367,10 @@ test('late saved completion requeues only enrichment while another account keeps
     Object.assign(database.collection('integration_jobs').values[0], { state: 'needs_review', attemptId: execution.attemptId, error: 'No callback within 24 hours' });
     Object.assign(recordings[0], { transcriptionStatus: 'pending', transcriptionJobId: execution.jobId, transcriptionAttemptId: execution.attemptId,
         transcriptionResultAttemptId: execution.attemptId, transcriptionEnrichmentPending: true, fullTranscript: ['Saved original source'], transcriptionCompletionPending: execution });
-    database.collection('transcription_dispatch').values.push({ _id: 'transcription', jobId: 'other-job', attemptId: 'other-attempt', until: new Date(Date.now() + 600_000) });
+    processingSlotFixture(database, new ObjectId().toString(), 'other-job', 'other-attempt', new Date(Date.now() + 600_000));
     await queueDeferredTranscriptionCompletion('owner', id, execution, db);
     assert.equal(database.collection('integration_jobs').values[0].state, 'pending');
-    assert.equal(database.collection('transcription_dispatch').values[0].jobId, 'other-job');
+    assert.equal((await readProcessingCoordinator(db)).slots[0].jobId, 'other-job');
     assert.equal((recordings[0] as Row).transcriptionCompletionPending, undefined);
     assert.equal(state.calls.length, 0);
     assert.equal(await processTranscriptionJobs(1, db), 0, 'Queued enrichment must wait for the existing slot');
@@ -482,7 +441,7 @@ test('a dispatcher crash before recording claim stops queued presentation for ex
     const id = recordings[0]._id.toString(), jobId = `manual:${id}`;
     await enqueueTranscription('owner', id, {}, jobId, false, db);
     Object.assign(database.collection('integration_jobs').values[0], { state: 'running', attemptId: 'interrupted-before-claim', leaseUntil: new Date(0) });
-    database.collection('transcription_dispatch').values.push({ _id: 'transcription', jobId, attemptId: 'interrupted-before-claim', until: new Date(0) });
+    processingSlotFixture(database, id, jobId, 'interrupted-before-claim');
     await processTranscriptionJobs(1, db);
     assert.equal(state.calls.length, 0);
     assert.equal((recordings[0] as Row).transcriptionQueuedJobId, undefined);
@@ -538,7 +497,7 @@ test('cron repairs an existing failed recording left running after its terminal 
     const job = previousTimeout(database, recording as unknown as Row);
     const snapshot = copy(recording);
     assert.equal(recording.transcriptionQueuedJobId, undefined);
-    assert.equal(database.collection('transcription_dispatch').values.length, 0);
+    assert.equal((await readProcessingCoordinator(db)).slots.length, 0);
     assert.equal(recordingNeedsRefresh(recording), true);
 
     await processTranscriptionJobs(0, db);
@@ -624,7 +583,7 @@ test('interrupted claimed enrichment publishes terminal status without losing th
         transcriptionEnrichmentPending: true, fullTranscript: ['Saved transcript'], summary: 'Saved summary',
         processingStatus: { stage: 'summary', state: 'running' }, updatedAt: new Date(0) });
     delete recording.transcriptionQueuedJobId;
-    database.collection('transcription_dispatch').values.push({ _id: 'transcription', jobId, attemptId: 'interrupted', until: new Date(0) });
+    processingSlotFixture(database, recording._id.toString(), jobId, 'interrupted');
 
     await processTranscriptionJobs(0, db);
 
@@ -648,7 +607,7 @@ test('a stale slot cannot fail a newer recording attempt', async () => {
         processingStatus: { stage: 'transcription', state: 'running' }, updatedAt: new Date(1234) });
     recording.transcriptionQueuedJobId = oldJobId;
     const snapshot = copy(recording);
-    database.collection('transcription_dispatch').values.push({ _id: 'transcription', jobId: oldJobId, attemptId: 'old-attempt', until: new Date(0) });
+    processingSlotFixture(database, recording._id.toString(), oldJobId, 'old-attempt');
 
     await processTranscriptionJobs(0, db);
 
@@ -668,8 +627,7 @@ for (const race of ['renewed', 'new_attempt', 'completed'] as const) test(`timeo
     Object.assign(recording, { transcriptionStatus: 'processing', transcriptionJobId: jobId, transcriptionAttemptId: 'initial-attempt',
         processingStatus: { stage: 'transcription', state: 'running' }, updatedAt: new Date(0) });
     delete recording.transcriptionQueuedJobId;
-    const slot = { _id: 'transcription', jobId, attemptId: 'initial-attempt', until: new Date(0) };
-    database.collection('transcription_dispatch').values.push(slot);
+    const slot = processingSlotFixture(database, recording._id.toString(), jobId, 'initial-attempt');
     const originalUpdate = jobs.updateOne.bind(jobs);
     let snapshot: Recording | undefined;
     jobs.updateOne = async (filter, update, options) => {
@@ -926,7 +884,7 @@ test('expired search-only work with no provider checkpoint permits explicit resu
     const request = await enqueueSearchIndex('owner', recordings[0]._id.toString(), 'profile', db);
     const job = database.collection('integration_jobs').values[0];
     Object.assign(job, { state: 'running', attemptId: 'expired-search', leaseUntil: new Date(0) });
-    database.collection('transcription_dispatch').values.push({ _id: 'transcription', jobId: request.jobId, attemptId: 'expired-search', until: new Date(0) });
+    processingSlotFixture(database, job.recordingId as string, request.jobId, 'expired-search');
 
     await processTranscriptionJobs(0, db);
 
@@ -935,7 +893,7 @@ test('expired search-only work with no provider checkpoint permits explicit resu
     assert.equal((job.processingStatus as Row).providerOutcome, 'not_started');
     assert.equal((job.processingStatus as Row).retryAction, 'resume_enrichment');
     assert.deepEqual(recordings[0], snapshot);
-    assert.equal(database.collection('transcription_dispatch').values[0].jobId, undefined);
+    assert.equal((await readProcessingCoordinator(db)).slots.length, 0);
     assert.equal(state.calls.length, 0);
     assert.equal(state.searchCalls.length, 0);
 });
@@ -955,7 +913,7 @@ for (const version of ['matching', 'new_profile', 'new_revision', 'new_generatio
     });
     if (version === 'new_revision') recording.fullTranscript![0].text = 'A newer source revision';
     const snapshot = copy(recording);
-    database.collection('transcription_dispatch').values.push({ _id: 'transcription', jobId: request.jobId, attemptId: 'expired-search', until: new Date(0) });
+    processingSlotFixture(database, job.recordingId as string, request.jobId, 'expired-search');
 
     await processTranscriptionJobs(0, db);
 
@@ -979,7 +937,7 @@ test('an expired search attempt with an unresolved provider response remains hel
         checkpoints: { passage: { state: 'unknown' } } } });
     const snapshot = copy(recordings[0]);
     Object.assign(job, { state: 'running', attemptId: 'expired-search', leaseUntil: new Date(0) });
-    database.collection('transcription_dispatch').values.push({ _id: 'transcription', jobId: request.jobId, attemptId: 'expired-search', until: new Date(0) });
+    processingSlotFixture(database, job.recordingId as string, request.jobId, 'expired-search');
 
     await processTranscriptionJobs(0, db);
 
@@ -1082,21 +1040,6 @@ test('editor and worker activation share a recording CAS, and corrected refresh 
     assert.equal(recording.transcriptRefresh?.id, 'corrected-source');
     assert.equal(recording.processingLease, undefined);
     await assert.rejects(acquireRecordingMutationLease('owner', id, revision, db), /processing before editing/);
-});
-
-test('legacy callback adoption is idempotent and cannot adopt an enrichment attempt as another ASR result', async () => {
-    const { state, database, db, recordings } = setup(1), recording = recordings[0] as Recording;
-    Object.assign(recording, { externalTranscriptionId: 'legacy-provider', transcriptionProvider: 'soniox', transcriptionStatus: 'processing' });
-    const id = recording._id.toString();
-    const execution = await adoptLegacyTranscriptionExecution('owner', id, 'soniox', 'legacy-provider', db);
-    assert.ok(execution.jobId.startsWith('legacy-result:'));
-    assert.equal(execution.attemptId, 'provider:legacy-provider');
-    assert.deepEqual(await adoptLegacyTranscriptionExecution('owner', id, 'soniox', 'legacy-provider', db), execution);
-    assert.equal(state.calls.length, 0);
-    assert.equal(database.collection('integration_jobs').values.length, 1);
-    assert.equal((await readProcessingCoordinator(db)).waits.length, 1);
-    recording.transcriptionAttemptId = 'new-enrichment-attempt';
-    await assert.rejects(adoptLegacyTranscriptionExecution('owner', id, 'soniox', 'legacy-provider', db), /newer provider attempt/);
 });
 
 test('pausing a batch holds new ASR while its already accepted result can finish queued enrichment', async () => {
@@ -1214,15 +1157,15 @@ for (const submitted of [false, true]) test(`expired local audio ${submitted ? '
     assert.ok(slot);
     await acquireRecordingProcessingLease(db, 'owner', id, slot);
     await renewProcessingSlot(db, slot, true);
-    assert.equal(await advanceLocalAudioPhase(db, slot, 'reserving'), true);
-    if (submitted) assert.equal(await advanceLocalAudioPhase(db, slot, 'submitting'), true);
+    assert.equal(await advanceAudioAdmissionPhase(db, slot, 'reserving'), true);
+    if (submitted) assert.equal(await advanceAudioAdmissionPhase(db, slot, 'submitting'), true);
     const job = database.collection('integration_jobs').values[0];
     Object.assign(job, { state: 'running', attemptId: slot.attemptId, leaseUntil: new Date(0) });
     (database.collection('processing_coordinator').values[0].slots as Row[])[0].until = new Date(0);
     let cancellations = 0;
     state.cancelLocal = async (subject, recordingId, attemptId) => {
         assert.deepEqual([subject, recordingId, attemptId], ['owner', id, slot.attemptId]);
-        assert.equal(await advanceLocalAudioPhase(db, slot, 'submitting'), false);
+        assert.equal(await advanceAudioAdmissionPhase(db, slot, 'submitting'), false);
         if (++cancellations === 1) throw new Error('Transient ledger outage');
     };
     if (!submitted) await assert.rejects(processTranscriptionJobs(0, db), /Transient ledger outage/);

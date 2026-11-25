@@ -6,8 +6,6 @@ export interface UsagePricePresentation {
     tier: UsagePricingTier;
     ready: boolean;
     currency: 'usd';
-    /** @deprecated Historical clients may retain this field; new responses omit profitability policy. */
-    minimumMarginBps?: number;
     minimumRecordingUsd: string;
     catalogVersion?: string;
     transcription?: { quantityUnit: 'weighted_15s_block'; unitAmountDecimal: string; usdPerUnit: string };

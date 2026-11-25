@@ -12,7 +12,7 @@ export function readTranscriptTarget(params: Pick<URLSearchParams, 'get'>): Tran
   return segmentIndex !== undefined || start !== undefined ? { segmentIndex, start, transcriptRevision } : undefined;
 }
 
-const HISTORY_KEY = 'vosiftRecordingWorkspace';
+const HISTORY_KEY = 'calleryRecordingWorkspace';
 
 /** Give pasted links an in-app Back destination, including their initial subview. */
 export function initializeRecordingWorkspaceNavigation(id: string) {

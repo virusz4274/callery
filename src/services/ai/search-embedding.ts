@@ -6,11 +6,11 @@ import { getAiService } from './index';
 import { AI_LIMITS, AI_PROMPT_VERSION } from './prompts';
 import type { AiUsage } from './types';
 import type { User } from '@/lib/db/types';
-import { resolveFundingSource } from '@/lib/stripe/funding-source';
+import { resolveFundingSource } from '@/lib/billing/funding-source';
 import { assertProcessingAvailable } from '@/lib/processing-availability';
 import { checkUserAccess } from '@/lib/access-control';
 import { hasBillingIssue, isTrialExpired } from '@/lib/access-control-common';
-import { ensurePaidBaseForNewWork } from '@/lib/stripe/ledger';
+import { ensurePaidServiceForNewWork } from '@/lib/billing-runtime/service-coverage';
 import { embeddingProfile, validateEmbedding } from '@/lib/search/profile';
 import type { EmbeddingProfile } from '@/lib/search/types';
 
@@ -29,7 +29,7 @@ export async function getSearchEmbedding(subject: string, query: string, selecte
         if (cached) { validateEmbedding(cached.values, profile); return { embedding: cached.values }; }
         const source = managed ? resolveFundingSource(user, true) : 'selfhost';
         if (!source || managed && (isTrialExpired(user) || hasBillingIssue(user))) return { embedding: [], fallbackReason: 'processing_unavailable' };
-        if (managed) await ensurePaidBaseForNewWork(user, db);
+        if (managed) ensurePaidServiceForNewWork(user);
         if (!(await consumeRateLimit({ key: `search-embedding:${subject}`, limit: 10, windowMs: 60_000 }, db)).allowed) return { embedding: [], fallbackReason: 'search_rate_limited' };
         await assertProcessingAvailable(db);
         const service = getAiService(profile.provider);

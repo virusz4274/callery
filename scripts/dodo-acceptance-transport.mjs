@@ -428,10 +428,10 @@ export function createDodoFixtureFetch({ stateDir, appOrigin = dodoFixture.appOr
 
 export function assertDodoFixturePreloadEnvironment(env) {
   const mongo = URL.parse(env.MONGODB_URI ?? '');
-  if (env.NEXT_PUBLIC_APP_URL !== dodoFixture.appOrigin || env.NEXT_PUBLIC_ENABLE_BILLING !== 'true' || env.BILLING_NEW_CHECKOUT_PROVIDER !== 'dodo'
+  if (env.NEXT_PUBLIC_APP_URL !== dodoFixture.appOrigin || env.NEXT_PUBLIC_ENABLE_BILLING !== 'true'
     || env.DODO_PAYMENTS_API_KEY !== dodoFixture.apiKey || env.DODO_PAYMENTS_BUSINESS_ID !== dodoFixture.businessId
     || env.DODO_PAYMENTS_BRAND_ID !== dodoFixture.brandId || env.DODO_PAYMENTS_LIVE_ENABLED !== 'false'
-    || env.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED !== 'false' || env.STRIPE_SECRET_KEY?.trim() || mongo?.protocol !== 'mongodb:'
+    || env.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED !== 'false' || mongo?.protocol !== 'mongodb:'
     || !(loopback.has(mongo.hostname) || mongo.hostname === 'mongo') || !/^\/vosift_api_[a-f0-9]{32}$/.test(mongo.pathname)) {
     throw new Error('Dodo acceptance preload requires the dedicated synthetic merchant, origin, and database.');
   }

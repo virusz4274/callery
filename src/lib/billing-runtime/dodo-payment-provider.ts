@@ -1,9 +1,8 @@
 import 'server-only';
 import { externalReference, type ExternalReference } from '@/lib/billing/providers/contract';
-import { releasePausedDodoSelection, startDodoPlanCheckout } from './customer-routing';
+import { startDodoPlanCheckout } from './customer-routing';
 import { assertConfiguredDodoScope, loadConfiguredDodoRuntime, type ConfiguredDodoRuntime } from './dodo-config';
 import { publicOffer } from './offer-views';
-import { createDodoSettlementAdapter } from './provider-resolver';
 import { startDodoReplacementCheckout } from './replacement-subscription';
 import type { LocalPaymentConnection } from './local-payment-connection';
 import type { LocalPaymentProvider } from './local-payment-providers';
@@ -24,7 +23,6 @@ export const dodoPaymentProvider: LocalPaymentProvider = {
         const db = await database();
         return startDodoReplacementCheckout(db, await loadConfiguredDodoRuntime(db), subject, body.planKey, body.catalogVersion, urls);
     },
-    releaseEnrollment: releasePausedDodoSelection,
     async readPublicPlans(db, strict) {
         const runtime = await loadConfiguredDodoRuntime(db);
         if (!runtime) {
@@ -34,18 +32,10 @@ export const dodoPaymentProvider: LocalPaymentProvider = {
         if (runtime.publication) return runtime.publication.offers.map(offer => ({
             ...publicOffer(offer), isPurchasable: runtime.collectionEnabled,
         })).sort((a, b) => a.price - b.price || a.name.localeCompare(b.name));
-        if (runtime.scope.environment !== 'test') {
-            if (strict) throw new Error('Published pricing requires a live offer catalog.');
-            return [];
-        }
-        const plans = (runtime.legacyTestOffers ?? []).map(offer => offer.view);
-        if (strict && plans.some(plan => !plan.isPurchasable)) {
-            throw new Error('The legacy catalog needs review before publishing mapped Dodo test offers.');
-        }
-        return plans;
+        if (strict) throw new Error('Published pricing requires a Dodo offer catalog.');
+        return [];
     },
     connect: async (db, customer) => dodoPaymentConnection(await loadConfiguredDodoRuntime(db), customer),
-    settlement: (scope, settings) => createDodoSettlementAdapter(settings, scope),
     async loadWorker(db) {
         const runtime = await loadConfiguredDodoRuntime(db);
         if (!runtime) return null;

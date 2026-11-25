@@ -66,8 +66,7 @@ webhook URLs with that public origin, and preserve the Contacts callback overrid
 ### What database initialization does
 
 `pnpm db:init` adds missing ordinary indexes, installation plan templates and
-one shared settings document. It preserves existing prices, allowances, Stripe
-IDs, settings, published catalogs and customer records. Its output distinguishes
+one shared settings document. It preserves configured plans, settings, published offers, and customer records. Its output distinguishes
 created records from preserved records and reports configuration differences.
 The starter paid templates are Standard USD 10/month with 60 weighted minutes
 and 2 GiB, Pro USD 20/month with 120 weighted minutes and 5 GiB, and Lifetime
@@ -80,7 +79,7 @@ differences are still reported and preserved.
 
 Use `pnpm db:init --dry-run` to inspect missing records/indexes, preserved
 differences, onboarding references and local catalog configuration without
-writing to MongoDB or contacting Stripe. Missing bootstrap records are reported
+writing to MongoDB or contacting the payment provider. Missing bootstrap records are reported
 as planned creation. Missing managed billing configuration is a setup warning;
 structural conflicts, including duplicate settings or conflicting indexes,
 produce a nonzero exit in either mode. Resolve those conflicts explicitly;
@@ -96,10 +95,7 @@ their environment defaults until an administrator saves an override. Managed
 signups require an active Free Trial default; self-hosted defaults must reference
 an existing active plan. Existing users and entitlements are not reassigned.
 
-Initialization does not seed Stripe IDs, paid ownership, prepaid balances,
-credit grants, published financial terms or acceptance evidence. A managed
-installation cannot sell a seeded plan until its real Stripe catalog has been
-imported, reviewed and published in `/admin/plans`.
+Initialization creates templates, with no paid ownership, wallet funding, or published offers. Managed checkout requires a reviewed Dodo offer catalog published in `/admin/plans`.
 
 For native production, build first, then start on the intended listening port:
 
@@ -174,9 +170,9 @@ Compose binds published app/storage/console ports to `127.0.0.1` by default. For
 | Concern | Self-host | Managed (SaaS) |
 |---|---|---|
 | Auth | Better Auth + MongoDB (email/password and optional Google) | Same |
-| Billing | Off by default (set nothing, or `NEXT_PUBLIC_ENABLE_BILLING=false`) | `NEXT_PUBLIC_ENABLE_BILLING=true` + reviewed Stripe catalog and release prerequisites |
+| Billing | Off by default (set nothing, or `NEXT_PUBLIC_ENABLE_BILLING=false`) | `NEXT_PUBLIC_ENABLE_BILLING=true` + reviewed Dodo offers and release prerequisites |
 | Email (`EMAIL_PROVIDER`) | `smtp` / `resend` (`none` for private testing) | `smtp` / `resend` |
-| Transcription | Your Soniox / ElevenLabs / Gemini key or compatible Whisper server | Approved Soniox / Gemini / ElevenLabs models, metered at 1× / 3× / 5× |
+| Transcription | Your Soniox / ElevenLabs / Gemini key or compatible Whisper server | Approved Soniox / Gemini / ElevenLabs models, weighted at 1× / 3× / 5× |
 | Storage | Any S3-compatible backend | Same |
 | Database | Your MongoDB (compose includes one) | Same (usually Atlas) |
 
@@ -221,29 +217,9 @@ account/device tests and public directory approval are not implied by a locally
 reachable endpoint. For native clients, direct resumable storage uploads must be
 advertised by capabilities; otherwise honor the bounded form-upload limit.
 
-Billing notes:
+Managed billing uses Dodo Payments. Set `NEXT_PUBLIC_ENABLE_BILLING=true` for the app build. Supply a server-side API key, webhook signing key, business ID, and brand ID for the same Dodo mode. Register `/api/billing/webhooks/dodo` on the public app origin and configure the authenticated usage scheduler. A self-host deployment can leave billing disabled and omit payment credentials. [Scheduled jobs](cron-jobs.md)
 
-*   Billing is **off unless** `NEXT_PUBLIC_ENABLE_BILLING=true`. When off,
-    quotas don't enforce, Stripe is never called, and pricing/billing UI hides.
-*   Managed billing requires a server-only `STRIPE_SECRET_KEY`, separate
-    `STRIPE_WEBHOOK_SECRET` and `STRIPE_METER_WEBHOOK_SECRET` destinations, and
-    a restricted `STRIPE_PORTAL_CONFIGURATION_ID`. The hosted payment-page flow
-    does not require a browser publishable key.
-*   Configure the three base prices and four physical-quantity meter prices,
-    approved provider credentials/models, verified private storage and upload
-    lifecycle rules, email delivery and
-    authenticated reconciliation jobs. Set cycle-invoice finalization grace to
-    72 hours. Import, review and publish the complete catalog; a successful seed
-    or pasted Stripe ID alone does not enable purchases.
-*   Included usage needs a valid paid plan and remaining allowance; overage and
-    Lifetime usage need prepaid retail credit. There is no required provider-cost
-    policy, profit target, expense-funding reserve or operator spending cap.
-*   Live collection requires reviewed real Stripe sandbox payment/metering,
-    accounting, processing-limit and storage/recovery acceptance. Follow the
-    setup and automatic price-change procedures in [billing](billing.md).
-*   Provider request limits, retry/concurrency limits and optional manual
-    processing pause remain enforced. Monitor costs/alerts in provider dashboards;
-    pricing and profitability are business decisions outside runtime billing.
+Test Mode uses an isolated HTTPS app origin. Live collection uses `https://app.getcallery.com` and requires reviewed offer publication, provider acceptance, and explicit configuration. Publish offers in **Admin → Plans** and verify hosted payments, reconciliation, and recovery using the billing runbook. [Dodo setup and live readiness](billing.md)
 
 The static website owns marketing, guides, developer documentation, changelog and
 legal pages. Set the optional `NEXT_PUBLIC_MARKETING_URL` to that website's public
@@ -288,7 +264,7 @@ preserve the `minio-data` volume. See
 **External MinIO** (if you run it yourself outside compose):
 
 Run your S3-compatible storage separately, listening on host port 9000, and
-create the private `vosift` bucket using its administration tools. For a service
+create the private `callery` bucket using its administration tools. For a service
 on the Docker host, use `R2_ENDPOINT=http://host.docker.internal:9000`,
 `S3_REGION=us-east-1`, `S3_FORCE_PATH_STYLE=true`, and
 `S3_PUBLIC_ENDPOINT=http://localhost:9000`. Compose adds the host gateway mapping
@@ -328,8 +304,8 @@ the Gemini key with optional `GEMINI_MODEL_TRANSCRIPTION`
 
 Managed processing uses the approved model policy and canonical weights:
 Soniox 1×, Gemini 3× and ElevenLabs 5×. Audio duration rounds up to 15 seconds
-before weighting; the app allocates included usage locally and reports only
-chargeable weighted blocks to Stripe. Self-hosted multiplier overrides cannot
+before weighting. Callery allocates included usage and charges any eligible
+overage against prepaid credit in its own ledger. Self-hosted multiplier overrides cannot
 change managed prices or weights, and compatible/local models are not managed
 billing offers. See [billing](billing.md) for the exact approved models and units.
 
@@ -338,7 +314,6 @@ Self-hosted deployments retain configurable provider/model choices.
 (`{"soniox":1,"elevenlabs":5,"gemini":0.5,"openai_compat":0.1}`); an explicit
 administrator override takes precedence. Fresh seeds omit those overrides, so
 changing an environment default takes effect until an override is saved.
-Billing-off deployments do not enqueue Stripe usage events.
 
 Provider tiers: Soniox and ElevenLabs provide word timestamps and speaker
 diarization. Set `GEMINI_MODEL_TRANSCRIPTION=gemini-3.5-transcribe` for Gemini's
@@ -473,38 +448,6 @@ Search by meaning ranks a bounded 200-conversation candidate window and labels
 that limit; narrow contact/date filters for a larger library. Readiness checks
 validate dimensions, cosine similarity and every required scope filter.
 
-### Upgrade existing organization filters
-
-For an archive with existing passage vectors, update the vector index definition
-above to include `isStarred` and `normalizedTags`, and wait for it to become
-queryable. Existing passage rows also need their current organization metadata.
-Review a read-only preview against the intended deployment first:
-
-```bash
-pnpm recording:backfill-metadata --limit=1000
-pnpm recording:backfill-metadata
-```
-
-Apply only after reviewing the aggregate counts:
-
-```bash
-pnpm recording:backfill-metadata --apply --batch-size=100
-```
-
-The command is a dry run unless `--apply` is present. It reads the saved
-deployment configuration without overriding environment values and never edits
-environment files. It updates only existing passage metadata for each recording's
-live owner and generation, rechecks concurrent organization changes, and never
-changes original tag spelling, transcript content, vectors, receipts or publication
-state. It makes no AI requests and does not consume processing usage. Repeating
-the command is safe; `failed` or `skippedChanged` counts call for another dry run
-after resolving connectivity or concurrent changes. Output contains counts only.
-Use `--help` for bounded batches, a recording limit or explicit ID-based resume.
-
-Without the updated index, semantic search reports keyword fallback. Without the
-metadata backfill, preexisting vectors can be absent from star/tag filtered
-semantic results. Keyword retrieval and newly indexed recordings remain available.
-
 ### Optional full-text index
 
 The API's fuzzy full-text search uses a separate **Search** index named
@@ -570,8 +513,7 @@ and use the existing ingestion cron for finalization and abandoned-part cleanup.
 `src/lib/config.ts` owns lazy server defaults and validation. Existing `env.ts`
 imports delegate to it; `public-env.ts` contains only explicit browser-safe
 settings. Optional integrations are validated when used, so a self-hosted
-installation without Stripe or SMTP does not need their credentials to build or
-read recordings. Public settings remain compiled at build time; configuration
+installation can build and read recordings with billing and SMTP disabled. Public settings remain compiled at build time; configuration
 cleanup does not change saved deployment values or the public HTTPS origin.
 
 ## Operations
@@ -663,12 +605,11 @@ All of these can be absent — the app stays fully usable:
 *   `pnpm run db:init`: Create ordinary indexes, seed plans/settings, and print
     Search index definitions; exits nonzero on failure. Does not create Search indexes.
 *   `pnpm run db:init --dry-run`: Report planned initialization, preserved
-    differences and local setup warnings without database writes or Stripe calls.
+    differences and local setup warnings without database writes or provider calls.
 *   `pnpm acceptance:selfhost` / `pnpm acceptance:managed`: Run Docker acceptance
-    against disposable loopback services and a temporary source copy. Managed
-    acceptance verifies that fresh seeds cannot sell unpublished offers; its
-    blank provider keys and isolated network deliberately prevent real Stripe
-    or paid provider calls. It does not certify live payment money movements.
+    against disposable services and a temporary source copy. Managed acceptance
+    uses a synthetic Dodo transport to verify unpublished checkout, offer
+    publication, paid access, wallet usage, and recovery without real payments.
 
 `pnpm check` runs typechecking, lint, tests, dependency checks, and the security
 audit. MongoDB integration tests are opt-in: set `VOSIFT_TEST_MONGODB_URI` to a

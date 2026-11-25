@@ -2,7 +2,6 @@ import type { Db } from 'mongodb';
 import type { Recording } from '@/lib/db/types';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import { billingEnabled } from '@/lib/config';
-import { incrementTranscriptionUsed } from '@/lib/db/users/usage';
 import { settleCanonicalTranscription } from './transcription-receipt';
 
 /** The recording result is the source outbox; recover a crash between saving successful audio and financial settlement. */
@@ -17,16 +16,9 @@ export async function repairTranscriptionReceipts(database?: Db, limit = 50): Pr
         const receipt = recording.transcriptionReceipt!;
         const fence = { _id: recording._id, 'transcriptionReceipt.id': receipt.id, 'transcriptionReceipt.queuedAt': { $exists: false } };
         try {
-            const retailOnly = receipt.accountingMode === 'retail_only' || Boolean(receipt.executionPolicy);
-            const deliveredThisReceipt = recording.transcriptionUsageReportId === receipt.id;
-            const deliveredLegacy = !retailOnly && Boolean(recording.transcriptionUsageReportedAt || recording.transcriptionUsageReportId);
-            if (!deliveredThisReceipt && !deliveredLegacy) {
-                await settleCanonicalTranscription(recording.authSubject, receipt, db);
-                await incrementTranscriptionUsed(recording.authSubject, receipt.consumedSeconds, receipt.id, db, receipt.acceptedAt);
-            }
+            await settleCanonicalTranscription(recording.authSubject, receipt, db);
             const saved = await db.collection<Recording>(Collections.RECORDINGS).updateOne(fence, {
-                $set: { 'transcriptionReceipt.queuedAt': new Date(),
-                    ...(!deliveredLegacy ? { transcriptionUsageReportId: receipt.id, transcriptionUsageReportedAt: new Date() } : {}) },
+                $set: { 'transcriptionReceipt.queuedAt': new Date(), transcriptionUsageReportId: receipt.id },
                 $unset: { transcriptionSettlementRepair: '' },
             });
             if (saved.matchedCount) count++;

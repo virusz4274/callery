@@ -82,7 +82,7 @@ services:
 
   # Self-hosted MongoDB. Only starts with the selfhost profile:
   #   docker compose --profile selfhost up -d
-  # then set MONGODB_URI=mongodb://mongo:27017/vosift in .env.
+  # then set MONGODB_URI=mongodb://mongo:27017/callery in .env.
   # Without the profile, the app uses whatever MONGODB_URI points at
   # (usually a MongoDB Atlas cluster) and this service stays down.
   #
@@ -158,7 +158,7 @@ services:
     environment:
       R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:?Set R2_ACCESS_KEY_ID for bundled MinIO}
       R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:?Set R2_SECRET_ACCESS_KEY for bundled MinIO}
-      R2_BUCKET_NAME: ${R2_BUCKET_NAME:-vosift}
+      R2_BUCKET_NAME: ${R2_BUCKET_NAME:-callery}
     entrypoint:
       - /bin/sh
       - -c

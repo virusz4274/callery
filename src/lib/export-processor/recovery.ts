@@ -16,7 +16,7 @@ export async function ensureRecoveryExport(subject: string, db: Db): Promise<{ j
             const previousId = await getRecoveryExport(subject, db);
             if (previousId) {
                 const previous = await getExportJob(previousId, subject, db);
-                return previous && !previous.cleanedAt && !previous.cleanupPending && !previous.abortedAt && previous.status !== 'failed' && (!previous.archiveExpiresAt || previous.archiveExpiresAt > new Date())
+                return previous && !previous.cleanedAt && !previous.cleanupPending && !previous.abortedAt && previous.status !== 'failed' && previous.archiveExpiresAt > new Date()
                     ? { jobId: previousId } : { warning: 'The recovery archive for this window is unavailable. Individual recording downloads remain available.' };
             }
             const snapshot = await getExportSourceSnapshot(subject, db);
@@ -37,7 +37,7 @@ export async function ensureRecoveryExport(subject: string, db: Db): Promise<{ j
                     ...exportBudgetFields(budget),
                 }, db, budget?.jobId ? new ObjectId(budget.jobId) : undefined);
                 await confirmExportJobAdmission(job, db);
-            } catch (error) { if (budget) await finishExportBudget(subject, budget, false, db); throw error; }
+            } catch (error) { if (budget) await finishExportBudget(subject, budget, db); throw error; }
             await linkRecoveryExportBudget(subject, budget, job._id.toString(), db);
             return { jobId: job._id.toString() };
         }, db);

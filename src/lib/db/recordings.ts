@@ -5,14 +5,13 @@ export {
     countRecordingsForExport,
     getRecordingById,
     getRecordingsByIds,
-    getRecordingByR2Key,
     getRecordingsByUser,
     getRecordingsForApi,
     getRecordingsPageForExport,
     getTotalDurationByUser,
 } from './recordings/read';
 
-export { claimRecordingForTranscription, createRecording, deleteRecording, deleteRecordings, markTranscriptionUsageReported, updateRecording } from './recordings/write';
+export { claimRecordingForTranscription, deleteRecording, deleteRecordings, markTranscriptionUsageReported, updateRecording } from './recordings/write';
 
 export { getDashboardStats } from './recordings/stats';
 

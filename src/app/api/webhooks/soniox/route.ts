@@ -4,10 +4,10 @@ import { logger } from '@/lib/logger';
 import { getMongoDb, Collections } from '@/lib/mongodb';
 import { Recording } from '@/lib/db/types';
 import { settleRemovedRecording, settleFailedTranscription } from '@/lib/billing-runtime/transcription-receipt';
-import { updateDeferredTranscriptionResult, updateLegacyTranscriptionResult, updateTranscriptionAttempt } from '@/lib/transcription/execution';
+import { updateDeferredTranscriptionResult } from '@/lib/transcription/execution';
 import { acceptTranscriptionResult, completeTranscriptionResult } from '@/lib/transcription/completion';
 import { ProcessingError, processingFailure } from '@/lib/transcription/processing-errors';
-import { settleQueuedTranscription, processTranscriptionJobs, beginQueuedWebhookExecution, queueDeferredTranscriptionCompletion, adoptLegacyTranscriptionExecution } from '@/lib/integrations/jobs';
+import { settleQueuedTranscription, processTranscriptionJobs, assertQueuedWebhookExecution, queueDeferredTranscriptionCompletion } from '@/lib/integrations/jobs';
 import { notifyProcessingOutcome } from '@/lib/transcription/notifications';
 import { ObjectId } from 'mongodb';
 import { settleRemovedProcessing } from '@/lib/processing-coordinator';
@@ -49,7 +49,6 @@ function timingSafeHeaderEquals(received: string | null, expected: string): bool
 
 export async function POST(request: Request) {
     let claimedEventId: string | null = null;
-    let stopLease: (() => void) | undefined;
 
     try {
         // Extract metadata from query params
@@ -83,8 +82,8 @@ export async function POST(request: Request) {
 
         logger.info(`[Soniox Webhook] Received for transcription_id: ${payload.id}, status: ${payload.status}`);
 
-        if (!recordingId || !authSubject) {
-            logger.error('[Soniox Webhook] Missing metadata (recordingId or authSubject)');
+        if (!recordingId || !authSubject || !jobId || !attemptId) {
+            logger.error('[Soniox Webhook] Missing transcription attempt metadata');
             return NextResponse.json({ success: true, status: 'ignored_missing_metadata' });
         }
 
@@ -106,17 +105,15 @@ export async function POST(request: Request) {
         });
 
         if (!recording) {
-            if (['completed', 'error'].includes(payload.status) && await settleRemovedRecording(authSubject, recordingId, 'soniox', [payload.id], attemptId || undefined, payload.status === 'completed', db)) {
-                await settleRemovedProcessing(db, authSubject, recordingId, attemptId || undefined);
+            if (['completed', 'error'].includes(payload.status) && await settleRemovedRecording(authSubject, recordingId, 'soniox', attemptId, payload.status === 'completed', db)) {
+                await settleRemovedProcessing(db, authSubject, recordingId, attemptId);
                 return NextResponse.json({ success: true, status: 'financial_receipt_retained' });
             }
             logger.error(`[Soniox Webhook] Recording not found: ${recordingId}`);
             return NextResponse.json({ success: true, status: 'ignored_recording_not_found' });
         }
 
-        if (recording.transcriptionAttemptId && (attemptId !== recording.transcriptionAttemptId || jobId !== recording.transcriptionJobId)
-            && !(!jobId && !attemptId && recording.transcriptionJobId?.startsWith('legacy-result:')
-                && recording.transcriptionAttemptId === `provider:${recording.externalTranscriptionId}`)) {
+        if (attemptId !== recording.transcriptionAttemptId || jobId !== recording.transcriptionJobId) {
             return NextResponse.json({ success: true, status: 'ignored_stale_attempt' });
         }
 
@@ -124,7 +121,7 @@ export async function POST(request: Request) {
         // attempt identity can initialize correlation without waiting for redelivery.
         if (!recording.externalTranscriptionId && recording.transcriptionAttemptId && attemptId === recording.transcriptionAttemptId && jobId === recording.transcriptionJobId && payload.id) {
             const initialized = await db.collection<Recording>(Collections.RECORDINGS).findOneAndUpdate({
-                _id: recording._id, authSubject, transcriptionAttemptId: attemptId,
+                _id: recording._id, authSubject, transcriptionJobId: jobId, transcriptionAttemptId: attemptId,
                 externalTranscriptionId: { $exists: false },
             }, { $set: { externalTranscriptionId: payload.id } }, { returnDocument: 'after' });
             const correlated = initialized || await db.collection<Recording>(Collections.RECORDINGS).findOne({ _id: recording._id, authSubject });
@@ -166,14 +163,12 @@ export async function POST(request: Request) {
         }
 
         claimedEventId = eventId;
-        const execution = jobId && attemptId ? { jobId, attemptId } : await adoptLegacyTranscriptionExecution(authSubject, recordingId, 'soniox', recording.externalTranscriptionId, db);
-        const resultAttempt = execution?.attemptId || `provider:${recording.externalTranscriptionId}`;
+        const execution = { jobId, attemptId };
+        const resultAttempt = execution.attemptId;
         const alreadyEnriched = recording.transcriptionResultAttemptId === resultAttempt && recording.transcriptionStatus === 'completed' && !recording.transcriptionEnrichmentPending;
-        if (!alreadyEnriched) stopLease = await beginQueuedWebhookExecution(authSubject, recordingId, eventId, execution);
-        const save = (patch: import('@/lib/db/types').UpdateRecordingInput) => execution
-            ? stopLease ? updateTranscriptionAttempt(authSubject, recordingId, execution, patch)
-                : updateDeferredTranscriptionResult(authSubject, recordingId, recording, execution, patch)
-            : updateLegacyTranscriptionResult(authSubject, recordingId, recording, patch);
+        if (!alreadyEnriched) await assertQueuedWebhookExecution(authSubject, recordingId, execution, db);
+        const save = (patch: import('@/lib/db/types').UpdateRecordingInput) =>
+            updateDeferredTranscriptionResult(authSubject, recordingId, recording, execution, patch);
 
         // Handle error status
         if (payload.status === 'error') {
@@ -191,7 +186,7 @@ export async function POST(request: Request) {
             await markTranscriptionWebhookProcessed(eventId);
             await settleQueuedTranscription(authSubject, recordingId, execution);
             after(async () => { await processTranscriptionJobs(); });
-            await notifyProcessingOutcome(authSubject, recordingId, 'failed', attemptId || undefined);
+            await notifyProcessingOutcome(authSubject, recordingId, 'failed', attemptId);
             return NextResponse.json({ success: true, status: 'error_recorded' });
         }
 
@@ -223,7 +218,7 @@ export async function POST(request: Request) {
             throw new Error(`Failed to fetch transcript (${transcriptResponse.status})`);
         }
 
-        const responseLimit = (recording.transcriptionReceipt?.executionPolicy?.transcriptEnvelope || recording.transcriptionReceipt?.processingBudget?.transcriptEnvelope || defaultTranscriptEnvelope(recording.duration || 60)).maxResponseBytes;
+        const responseLimit = (recording.transcriptionReceipt?.executionPolicy?.transcriptEnvelope || defaultTranscriptEnvelope(recording.duration || 60)).maxResponseBytes;
         let transcriptData;
         try { transcriptData = JSON.parse(await readBoundedTranscriptionText(transcriptResponse, responseLimit)); }
         catch (error) {
@@ -246,7 +241,7 @@ export async function POST(request: Request) {
                 segments, languageCode, provider: 'soniox', providerResultId: recording.externalTranscriptionId,
                 multiplier: recording.transcriptionCostMultiplier || 1, model: recording.transcriptionModel,
             } as const;
-            if (execution && !stopLease && !alreadyEnriched) {
+            if (!alreadyEnriched) {
                 const accepted = await acceptTranscriptionResult(authSubject, recordingId, normalizedResult, execution, true);
                 if (accepted.recording.transcriptionCompletionPending) {
                     await queueDeferredTranscriptionCompletion(authSubject, recordingId, execution, db);
@@ -278,7 +273,5 @@ export async function POST(request: Request) {
 
         logger.error('[Soniox Webhook] Error processing webhook:', error);
         return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
-    } finally {
-        stopLease?.();
     }
 }

@@ -1,5 +1,5 @@
 import { ObjectId } from 'mongodb';
-import type { BillingEntitlement, LifetimePurchase, LifetimeUsageSetup, StripeMetering, PendingCheckout, BillingLease, BillingReview, StripePaymentIssue, UsageBillingBootstrap, BillingOperationSummary, AutomaticTopupSettings } from '@/lib/stripe/billing-types';
+import type { BillingEntitlement } from '@/lib/billing/funding-source';
 
 /**
  * Push Subscription entry for storing in User document.
@@ -25,11 +25,6 @@ export interface GoogleSyncDuplicatePhoneIssue {
  * Links to Better Auth via authSubject.
  */
 export interface User {
-    /** A claimed checkout provider fences overlapping purchases across adapters. */
-    billingProviderSelection?: import('@/lib/billing/providers/contract').ProviderScope['provider'];
-    billingMigration?: import('@/lib/billing-runtime/migration-types').BillingMigration;
-    billingMigrationWalletRetirement?: import('@/lib/billing-runtime/migration-types').BillingMigrationWalletRetirement;
-    billingMigrationActiveCutover?: import('@/lib/billing-runtime/migration-types').BillingMigrationActiveCutover;
     billingAccount?: import('@/lib/billing-runtime/account-ledger').BillingAccount;
     localBilling?: import('@/lib/billing/local-account').LocalBillingAccount;
     billingImmediateUpgrade?: import('@/lib/billing/immediate-upgrade-state').ImmediateUpgradeRecord;
@@ -84,37 +79,9 @@ export interface User {
         allowOverage: boolean;
     };
 
-    // Stripe Subscription Fields
     billingEntitlement?: BillingEntitlement;
-    lifetimePurchase?: LifetimePurchase;
-    lifetimeUsageSetup?: LifetimeUsageSetup;
-    stripeMetering?: StripeMetering;
-    pendingCheckout?: PendingCheckout;
-    stripeBillingLease?: BillingLease;
-    billingReview?: BillingReview;
-    stripeCustomerId?: string;
-    stripeSubscriptionId?: string;
-    stripePriceId?: string;
-    stripeSubscriptionStatus?: 'active' | 'canceled' | 'past_due' | 'unpaid' | 'incomplete' | 'incomplete_expired' | 'trialing' | 'paused';
-    stripeCurrentPeriodEnd?: Date;
-    stripeCurrentPeriodStart?: Date;
-    stripeSyncedAt?: Date;
-    stripePaymentIssues?: Record<string, StripePaymentIssue>;
-    usageBillingBootstrap?: UsageBillingBootstrap;
-    billingOperation?: BillingOperationSummary;
-    billingLastAppliedOperationId?: string;
-    billingCatalogVersion?: string;
-    /** Current published usage terms; the original purchase catalog remains archived separately. */
-    billingUsageCatalogVersion?: string;
-    billingUsageTariffs?: import('@/lib/stripe/usage-tariff').UsageTariffPair;
-    billingGrantTransfer?: { operationId: string; startedAt: Date; reason: string };
-    billingUsagePriceRollout?: { id: string; state: string; effectiveAt?: Date; targetBundleId: string; noticedAt?: Date };
-    billingSchedule?: import('@/lib/stripe/billing-types').BillingScheduleSummary;
-    billingPaidBasePeriod?: import('@/lib/stripe/billing-types').PaidBasePeriod;
-    automaticTopup?: AutomaticTopupSettings;
-    stripeBasePeriodStart?: Date;
-    stripeBasePeriodEnd?: Date;
-    stripeCustomerGeneration?: number;
+    billingLease?: { owner: string; until: Date };
+    billingReview?: { reason: string; createdAt: Date };
 
     // Trial
     trialEndsAt?: Date;
@@ -199,17 +166,11 @@ export interface UserResponse {
         recoveryDeadline?: string;
         entitlement: BillingEntitlement['source'] | 'review';
         lifetimePurchased: boolean;
-        usageSetup?: LifetimeUsageSetup['state'];
         needsAttention: boolean;
-        canManageBilling: boolean;
-        canChangePlan: boolean;
+        hasPaidAccount: boolean;
         paymentPastDue: boolean;
-        checkoutStatusPending?: boolean;
-        migrationPending?: boolean;
         scheduledPlanChange?: { id: string; targetPlanKey: string; effectiveAt: string; state: 'scheduled' | 'needs_review'; canCancel: boolean };
         recoveryReason?: 'storage' | 'contract_ended';
-        canBuyUsageCredit?: boolean;
-        canResumeUsage?: boolean;
         canCancelSubscription?: boolean;
         cancelAtPeriodEnd?: boolean;
         paidThrough?: string;

@@ -28,7 +28,7 @@ export function ContactDetailsPage() {
     const navigate = (href: string) => {
         if (href === '/contacts') {
             try {
-                const saved = JSON.parse(sessionStorage.getItem('vosift:contacts-return') || 'null');
+                const saved = JSON.parse(sessionStorage.getItem('callery:contacts-return') || 'null');
                 if (saved?.id === id && /^\/contacts(?:\?|$)/.test(saved.href)) {
                     router.push(saved.href, { scroll: false });
                     return;

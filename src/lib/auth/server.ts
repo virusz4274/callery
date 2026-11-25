@@ -24,12 +24,12 @@ function escapeHtml(value: string): string {
 
 function verifyEmailTemplate(name: string, url: string): string {
     const safeName = escapeHtml(name);
-    return `<p>Hi ${safeName},</p><p>Thanks for signing up for Vosift. Please verify your email address:</p><p><a href="${url}">Verify email</a></p><p>If you didn't create this account, you can ignore this email.</p>`;
+    return `<p>Hi ${safeName},</p><p>Thanks for signing up for Callery. Please verify your email address:</p><p><a href="${url}">Verify email</a></p><p>If you didn't create this account, you can ignore this email.</p>`;
 }
 
 function resetPasswordTemplate(name: string, url: string): string {
     const safeName = escapeHtml(name);
-    return `<p>Hi ${safeName},</p><p>We received a request to reset your Vosift password:</p><p><a href="${url}">Reset password</a></p><p>If you didn't request this, you can ignore this email.</p>`;
+    return `<p>Hi ${safeName},</p><p>We received a request to reset your Callery password:</p><p><a href="${url}">Reset password</a></p><p>If you didn't request this, you can ignore this email.</p>`;
 }
 
 /**
@@ -59,7 +59,7 @@ export function createAuth(db: Db, sendEmail: typeof sendAuthEmail = sendAuthEma
             sendResetPassword: async ({ user, url }) => {
                 await sendEmail({
                     to: user.email,
-                    subject: 'Reset your Vosift password',
+                    subject: 'Reset your Callery password',
                     html: resetPasswordTemplate(user.name, url),
                 });
             },
@@ -70,7 +70,7 @@ export function createAuth(db: Db, sendEmail: typeof sendAuthEmail = sendAuthEma
             sendVerificationEmail: async ({ user, url }) => {
                 await sendEmail({
                     to: user.email,
-                    subject: 'Verify your Vosift email',
+                    subject: 'Verify your Callery email',
                     html: verifyEmailTemplate(user.name, url),
                 });
             },

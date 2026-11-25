@@ -241,7 +241,7 @@ export function HealthDashboard() {
                             <div>
                                 <h3 className="text-base font-semibold text-foreground">Service incidents</h3>
                                 <p className="text-sm text-muted">
-                                    Deduped runtime failures from Gemini, transcription providers, Stripe, and other external services.
+                                    Deduplicated runtime failures from Gemini, transcription providers, Dodo Payments, and other external services.
                                 </p>
                             </div>
                         </div>

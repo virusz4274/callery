@@ -113,11 +113,11 @@ export interface ExportJob {
     requestedByAuthSubject?: string;
     sourceRevision?: string;
     cacheEligible?: boolean;
-    archiveExpiresAt?: Date;
+    archiveExpiresAt: Date;
     cleanedAt?: Date;
     cleanupPending?: boolean;
     abortedAt?: Date;
-    generationAttempts?: number;
+    generationAttempts: number;
     /** The current worker alone may publish checkpoints and terminal outcomes. */
     workerToken?: string;
     workerLeaseUntil?: Date;
@@ -126,19 +126,8 @@ export interface ExportJob {
         generationAttempt?: number;
         partNumber?: number;
     };
-    exportAdmissionVersion?: 2;
-    exportAccessSource?: 'customer' | 'operator' | 'trial' | 'grant' | 'internal' | 'recovery';
+    exportAccessSource?: 'customer' | 'trial' | 'grant' | 'internal' | 'recovery';
     recoveryClaimId?: string;
-    costReservationId?: string;
-    maximumCostMicros?: number;
-    /** operator is the historical recovery-pool name. */
-    costBudgetSource?: 'customer' | 'operator' | 'trial' | 'grant' | 'internal' | 'recovery';
-    costBudgetPoolId?: string;
-    costSettledAt?: Date;
-    costStartedAt?: Date;
-    costUnpriced?: boolean;
-    costEstimateStale?: boolean;
-    costPolicyVersion?: string;
     sourceBytes?: number;
     estimatedArchiveBytes?: number;
     _id: ObjectId;
@@ -180,7 +169,7 @@ export type UpdateAnnouncementInput = Partial<Omit<Announcement, '_id' | 'create
 
 export type CreateNotificationInput = Omit<Notification, '_id' | 'createdAt'>;
 
-export type CreateExportJobInput = Omit<ExportJob, '_id' | 'createdAt' | 'updatedAt'>;
+export type CreateExportJobInput = { archiveExpiresAt?: Date } & Omit<ExportJob, 'archiveExpiresAt' | 'generationAttempts' | '_id' | 'createdAt' | 'updatedAt'>;
 
 export interface SystemSettingsResponse {
     id: string;

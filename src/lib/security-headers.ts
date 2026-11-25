@@ -12,7 +12,7 @@ const DEFAULT_CSP_DIRECTIVES: Record<string, string[]> = {
     objectSrc: ["'none'"],
     baseUri: ["'self'"],
     frameAncestors: ["'none'"],
-    scriptSrc: ["'self'", "'unsafe-inline'", 'https://js.stripe.com', 'https://www.gstatic.com', 'https://apis.google.com', 'https://static.cloudflareinsights.com'],
+    scriptSrc: ["'self'", "'unsafe-inline'", 'https://www.gstatic.com', 'https://apis.google.com', 'https://static.cloudflareinsights.com'],
     styleSrc: ["'self'", "'unsafe-inline'"],
     imgSrc: [
         "'self'",
@@ -23,14 +23,13 @@ const DEFAULT_CSP_DIRECTIVES: Record<string, string[]> = {
     ],
     connectSrc: [
         "'self'",
-        'https://api.stripe.com',
         'https://*.ingest.us.sentry.io',
         'https://www.googleapis.com',
         'https://api.soniox.com',
         'https://api.elevenlabs.io',
         'https://*.r2.cloudflarestorage.com',
     ],
-    frameSrc: ['https://js.stripe.com', 'https://hooks.stripe.com'],
+    frameSrc: ["'none'"],
     mediaSrc: ["'self'", 'blob:', 'https:'],
     workerSrc: ["'self'", 'blob:'],
 };

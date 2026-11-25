@@ -36,8 +36,7 @@ function expectCheckoutContract(request: Request, planKey: string) {
   expect(request.postDataJSON()).toEqual({
     planKey,
     catalogVersion: expect.any(String),
-    successUrl: '/settings?tab=billing&success=true',
-    cancelUrl: '/pricing?canceled=true',
+    returnUrl: '/settings?tab=billing',
   });
   expect(request.postDataJSON().catalogVersion).not.toBe('');
 }

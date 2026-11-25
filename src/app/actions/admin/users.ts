@@ -8,7 +8,7 @@ import {
     updateUserRoleMutation,
     updateUserUsageMutation,
 } from './users/mutations';
-import { getUserByIdQuery, getUserInvoicesQuery, getUsersQuery } from './users/queries';
+import { getUserByIdQuery, getUserPaymentsQuery, getUsersQuery } from './users/queries';
 
 /**
  * Get paginated list of users with optional search.
@@ -24,8 +24,8 @@ export async function getUserById(userId: string) {
     return getUserByIdQuery(userId);
 }
 
-export async function getUserInvoices(userId: string, limit: number = 20) {
-    return getUserInvoicesQuery(userId, limit);
+export async function getUserPayments(userId: string) {
+    return getUserPaymentsQuery(userId);
 }
 
 /**

@@ -63,6 +63,13 @@ async function exercisePaidDodoBilling({ db, request, subject, token, observerTo
     const pricing = await request('/pricing');
     assert.equal(pricing.status, 200);
     assert.match(await pricing.text(), /data-plan-key="standard"/, 'Published Dodo offers must appear through app pricing.');
+    const pricingExport = await request('/api/public/pricing');
+    assert.equal(pricingExport.status, 200, 'Published Dodo offers must appear in the public pricing export.');
+    const snapshot = await pricingExport.json();
+    assert.equal(snapshot.sourceAppOrigin, dodoFixture.appOrigin);
+    assert.deepEqual(snapshot.pricing.plans.map(({ key, price, available }) => ({ key, price, available })),
+      [{ key: 'standard', price: 10, available: true }]);
+    assert.equal(JSON.stringify(snapshot).includes(baseProductId), false, 'The website snapshot must contain only public terms.');
     const offer = publication.offers[0];
     const status = async () => {
       const response = await request(statusPath, undefined, token);
@@ -73,7 +80,6 @@ async function exercisePaidDodoBilling({ db, request, subject, token, observerTo
       const response = await request('/api/cron/process-usage', undefined, cronSecret);
       assert.equal(response.status, 200, 'The isolated billing worker must reconcile successfully.');
       const summary = await response.json();
-      assert.equal(summary.stripeReconciliation, 'unconfigured');
       assert.equal(summary.provider.collectionStatus, 'ready');
       assert.equal(summary.provider.reversalDiscovery.failed, 0);
       assert.equal(summary.provider.purchases.failed, 0);

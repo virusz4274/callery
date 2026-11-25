@@ -13,7 +13,7 @@ Its public website is an independent static Astro package in `website/`, served 
 - Storage: private S3-compatible storage, including Cloudflare R2, AWS S3, and MinIO
 - AI: Gemini or a compatible chat and embedding server
 - Transcription: Soniox, ElevenLabs, Gemini, or a compatible Whisper API server
-- Billing: Stripe subscriptions, one-time checkout, and metered usage
+- Billing: Dodo subscriptions, one-time checkout, and local prepaid usage
 - Notifications: MongoDB-backed in-app notifications plus optional browser push
 - Mobile: archived native wrapper; retained authenticated upload/sync APIs
 
@@ -28,7 +28,7 @@ graph TD
 
     SA --> Mongo["MongoDB"]
     SA --> Gemini["Gemini or compatible text AI"]
-    SA --> Stripe["Stripe"]
+    SA --> Dodo["Dodo Payments"]
     SA --> Providers["Transcription providers"]
 
     API --> Webhooks["Webhook handlers"]
@@ -179,14 +179,14 @@ src/
     integrations/       API tokens, durable uploads, transcription queue and dispatcher
     transcription/      Batch approval, processing policy and enrichment recovery
     auth/               Better Auth configuration, server and client hooks
-    stripe/             Customer, sync, and usage reporting logic
+    billing/            Offer, usage, and payment policies
+    billing-runtime/    Checkout, settlement, and ledger orchestration
   services/
     ai/                 Gemini and compatible text AI integration
     google/             Google Contacts sync and OAuth helpers
     transcription/      Provider abstraction and adapters
 docs/                   Maintained docs
 scripts/                Operational helper scripts
-src/scripts/            Backfill and repair scripts
 ```
 
 ## Security Boundaries
@@ -195,7 +195,7 @@ src/scripts/            Backfill and repair scripts
 - The versioned integration API uses named, scoped API tokens; token management requires an instance session. Company archive scopes also require current company administrator access.
 - Future sync clients use separately signed, limited sync tokens after instance-native login.
 - Public share pages use signed, time-limited tokens.
-- Stripe return URLs are forced to same-origin values.
+- Checkout return URLs use the configured app origin.
 - Provider webhooks require secrets or signature validation.
 - Cron routes require `Authorization: Bearer <CRON_SECRET>`.
 - Support submissions enforce origin checks, a honeypot field, and IP-based rate limiting.

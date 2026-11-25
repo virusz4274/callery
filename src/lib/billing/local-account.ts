@@ -1,11 +1,5 @@
 import type { ExternalReference, ImmediatePlanChangePreview, Money, RenewalRecoveryTarget, RenewalRetryQuote } from './providers/contract';
 import type { UsageTariffPair } from './usage-tariff';
-export interface BillingMigrationCheckout {
-    authorizationId: string;
-    reviewId: string;
-    initiatedAt: string;
-}
-
 export interface LifetimeConversionCheckout {
     sourceContractId: string;
     sourceSubscription: ExternalReference<'subscription'>;
@@ -32,7 +26,6 @@ export interface LocalBillingOffer {
     interval: 'month' | 'year' | 'lifetime';
     tariffs: UsageTariffPair;
     allowance: { storageBytes: number; transcriptionSeconds: number };
-    migration?: BillingMigrationCheckout;
     conversion?: LifetimeConversionCheckout;
     replacement?: ReplacementSubscriptionCheckout;
 }

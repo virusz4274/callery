@@ -158,7 +158,7 @@ test('fails closed on lost checkout responses without submitting a replacement',
 test('reads checkout and payment evidence without exposing sensitive provider payload fields', async () => {
     const transport = stub([
         { id: checkout.id, payment_id: payment.id, payment_status: 'processing' },
-        { ...paymentData, billing: { street: 'synthetic private address' }, payment_provider: 'stripe' },
+        { ...paymentData, billing: { street: 'synthetic private address' }, payment_provider: 'unrelated-provider' },
         { ...paymentData, refund_status: 'partial' },
         { ...paymentData, tax: null, disputes: [{ dispute_status: 'dispute_opened' }] },
     ]);

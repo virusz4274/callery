@@ -16,7 +16,7 @@ function paidPlan(key = 'standard', overrides: Partial<PublicPlan> = {}): Public
         catalogVersion: `catalog-${key}-v1`, isPurchasable: true, storageBytes: key === 'lifetime' ? 0 : 2 * 1024 ** 3,
         weightedMinutes: key === 'lifetime' ? 0 : 60,
         usagePricing: {
-            ready: true, tier: key === 'lifetime' ? 'lifetime' : 'recurring', currency: 'usd', minimumMarginBps: 5000,
+            ready: true, tier: key === 'lifetime' ? 'lifetime' : 'recurring', currency: 'usd',
             minimumRecordingUsd: '0', storageUsdPerGiB: '0.02', catalogVersion: 'internal-rate-version',
             transcription: { quantityUnit: 'weighted_15s_block', unitAmountDecimal: 'internal-unit', usdPerUnit: '0.25' },
             providers: [

@@ -160,9 +160,9 @@ async function archivedRows(db: Db, authSubject: string, count: number, after?: 
 
 /** Read the authenticated user's hot snapshot before querying archives written during ledger compaction. */
 export async function readUsageStatement(
-    db: Db, user: Pick<User, 'authSubject' | 'billingAccount' | 'billingMigration'>, cursor?: string, limit = 12,
+    db: Db, user: Pick<User, 'authSubject' | 'billingAccount'>, cursor?: string, limit = 12,
 ): Promise<UsageStatementResponse> {
-    const { authSubject, billingAccount: account, billingMigration } = user;
+    const { authSubject, billingAccount: account } = user;
     const after = cursor === undefined ? undefined : await readCursor(cursor, authSubject);
     const pageSize = Number.isSafeInteger(limit) ? Math.min(Math.max(limit, 1), 50) : 12;
     const local = account?.localUsage;
@@ -185,7 +185,6 @@ export async function readUsageStatement(
     const page = ordered.slice(0, pageSize);
     return {
         currency: 'USD', availableMicros, reservedMicros, entries: page.map(row => row.entry),
-        ...(billingMigration?.state === 'applied' ? { migratedWallet: true } : {}),
         ...(ordered.length > pageSize ? { nextCursor: await writeCursor(page[page.length - 1], authSubject) } : {}),
     };
 }

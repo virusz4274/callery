@@ -15,6 +15,8 @@ export async function createExportJob(data: CreateExportJobInput, database?: imp
 
     const job: ExportJob = {
         ...data,
+        generationAttempts: 0,
+        archiveExpiresAt: data.archiveExpiresAt ?? new Date(now.getTime() + ARCHIVE_TTL_MS),
         _id: deterministicId || new ObjectId(),
         createdAt: now,
         updatedAt: now,
@@ -24,7 +26,7 @@ export async function createExportJob(data: CreateExportJobInput, database?: imp
     catch (error) {
         if (!deterministicId || (error as { code?: number }).code !== 11000) throw error;
         const old = await db.collection<ExportJob>(COLLECTIONS.EXPORT_JOBS).findOne({ _id: deterministicId, authSubject: data.authSubject });
-        if (!old || old.costReservationId !== data.costReservationId || old.sourceRevision !== data.sourceRevision) throw new Error('Export admission identity changed.');
+        if (!old || old.recoveryClaimId !== data.recoveryClaimId || old.sourceRevision !== data.sourceRevision) throw new Error('Export admission identity changed.');
         return old;
     }
     return job;
@@ -94,29 +96,23 @@ function workerFilter(workerToken: string): Filter<ExportJob> {
     return { workerToken, status: 'processing', workerLeaseUntil: { $gt: new Date() } };
 }
 
-function claimableFilter(staleAfterMinutes: number, now: Date): Filter<ExportJob> {
-    return { ...activeFilter(), $and: [
-        { $or: [{ archiveExpiresAt: { $gt: now } }, { archiveExpiresAt: { $exists: false }, createdAt: { $gt: new Date(now.getTime() - ARCHIVE_TTL_MS) } }] },
-        { $or: [
-            { status: 'pending' },
-            { status: 'processing', workerLeaseUntil: { $lte: now } },
-            { status: 'processing', workerLeaseUntil: { $exists: false }, updatedAt: { $lte: new Date(now.getTime() - staleAfterMinutes * 60_000) } },
-        ] },
+function claimableFilter(now: Date): Filter<ExportJob> {
+    return { ...activeFilter(), archiveExpiresAt: { $gt: now }, $or: [
+        { status: 'pending' }, { status: 'processing', workerLeaseUntil: { $lte: now } },
     ] };
 }
 
 function snapshotFilter(job: ExportJob): Filter<ExportJob> {
     return { _id: job._id, authSubject: job.authSubject, status: job.status, updatedAt: job.updatedAt,
-        generationAttempts: job.generationAttempts === undefined ? { $exists: false } : job.generationAttempts,
+        generationAttempts: job.generationAttempts,
         workerToken: job.workerToken === undefined ? { $exists: false } : job.workerToken,
     };
 }
 
 async function claimCandidate(job: ExportJob, staleAfterMinutes: number, db: Db): Promise<ExportJob | null> {
     const now = new Date();
-    // Old processing jobs have already consumed their first generation.
-    const attempts = job.generationAttempts ?? (job.status === 'processing' ? 1 : 0);
-    const filter: Filter<ExportJob> = { ...snapshotFilter(job), ...claimableFilter(staleAfterMinutes, now) };
+    const attempts = job.generationAttempts;
+    const filter: Filter<ExportJob> = { ...snapshotFilter(job), ...claimableFilter(now) };
     if (attempts >= 2) {
         await db.collection<ExportJob>(COLLECTIONS.EXPORT_JOBS).updateOne(filter, { $set: {
             status: 'failed', updatedAt: now,
@@ -145,7 +141,7 @@ export async function claimNextExportJob(staleAfterMinutes = 180, database?: Db)
     const db = database || await getMongoDb();
     // Skip terminalized exhausted jobs without allowing an unbounded cron loop.
     for (let examined = 0; examined < 10; examined++) {
-        const [job] = await db.collection<ExportJob>(COLLECTIONS.EXPORT_JOBS).find(claimableFilter(staleAfterMinutes, new Date())).sort({ createdAt: 1 }).limit(1).toArray();
+        const [job] = await db.collection<ExportJob>(COLLECTIONS.EXPORT_JOBS).find(claimableFilter(new Date())).sort({ createdAt: 1 }).limit(1).toArray();
         if (!job) return null;
         const claimed = await claimCandidate(job, staleAfterMinutes, db);
         if (claimed) return claimed;

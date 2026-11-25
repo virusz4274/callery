@@ -3,10 +3,8 @@ import { getCurrentAdmin } from '@/app/actions/admin';
 import { getPlans } from '@/app/actions/admin-plans';
 import { PlansList } from '@/components/admin/plans-list';
 import { AdminPageShell } from '@/components/admin/admin-page-shell';
-import { getBillingCatalogReview } from '@/app/actions/admin-billing-catalog';
 import { getLocalOfferReview } from '@/app/actions/admin-local-offers';
 import { LocalOffersPanel } from '@/components/admin/local-offers-panel';
-import { BillingCatalogPanel } from '@/components/admin/billing-catalog-panel';
 
 export default async function PlansPage() {
     const admin = await getCurrentAdmin();
@@ -14,13 +12,12 @@ export default async function PlansPage() {
         redirect('/');
     }
 
-    const plans = await getPlans();
-    const [catalog, localOffers] = await Promise.all([getBillingCatalogReview(), getLocalOfferReview()]);
+    const [plans, localOffers] = await Promise.all([getPlans(), getLocalOfferReview()]);
 
     return (
         <AdminPageShell
-            eyebrow="Billing catalog"
-            title="Pricing plans"
+            eyebrow="Billing and access"
+            title="Plans and offers"
 
             stats={[
                 {
@@ -35,15 +32,9 @@ export default async function PlansPage() {
                     helper: 'Plan assigned to new signups by default',
                     iconName: 'ShieldCheck',
                 },
-                {
-                    label: 'Paid tiers',
-                    value: plans.filter((plan) => plan.price > 0).length,
-                    helper: 'Revenue-generating plans available today',
-                    iconName: 'BadgeDollarSign',
-                },
             ]}
         >
-            <div className="space-y-6">{localOffers && <LocalOffersPanel review={localOffers} />}<BillingCatalogPanel initial={catalog} /><PlansList initialPlans={plans} managedBilling={catalog.enabled} /></div>
+            <div className="space-y-6">{localOffers && <LocalOffersPanel review={localOffers} />}<PlansList initialPlans={plans} /></div>
         </AdminPageShell>
     );
 }

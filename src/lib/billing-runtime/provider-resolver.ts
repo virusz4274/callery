@@ -4,7 +4,6 @@ import { createDodoAdapter, DODO_TEST_HOSTED_INVOICE_ORIGINS } from '@/lib/billi
 import { PaymentProviderError, type PaymentProviderAdapter, type ProviderScope } from '@/lib/billing/providers/contract';
 import { assertLocalLaunchAccepted, type LocalLaunchTarget } from '@/lib/billing/launch-acceptance';
 import { DODO_LIVE_APP_ORIGIN, getDodoCatalogScope } from './dodo-settings';
-import { registeredLocalPaymentProviders } from './local-payment-providers';
 
 type Settings = Readonly<Record<string, string | undefined>>;
 type DodoConfig = Parameters<typeof createDodoAdapter>[0];
@@ -78,9 +77,7 @@ export function createDodoSettlementAdapter(settings: Settings = process.env, ex
 
 /** Existing obligations can be read and settled with new payment collection paused. */
 export async function resolveSettlementAdapter(scope: ProviderScope, settings: Settings = process.env): Promise<PaymentProviderAdapter> {
-    const provider = await registeredLocalPaymentProviders.get(scope.provider)?.();
-    const adapter = provider ? provider.settlement(scope, settings)
-        : scope.provider === 'stripe' ? await resolvePaymentAdapter(scope, { settings }) : null;
+    const adapter = scope.provider === 'dodo' ? createDodoSettlementAdapter(settings, scope) : null;
     if (!adapter || adapter.scope.provider !== scope.provider || adapter.scope.merchantAccount !== scope.merchantAccount
         || adapter.scope.environment !== scope.environment) {
         throw new PaymentProviderError('unsupported', 'The payment connection is unavailable for this account.');
@@ -120,30 +117,4 @@ export function initializeReviewedDodoAdapter(scope: ProviderScope, launch?: Rev
         manualWalletTopupsEnabled: Boolean(policy?.walletProductId), automaticTopupsEnabled: Boolean(policy?.mandateProductId),
         customerPortalEnabled: Boolean(policy && features?.customerPortal) });
     return { adapter, acceptance };
-}
-
-/** Resolve only the explicitly selected, authenticated scope. Legacy Stripe settlement owns its original runtime. */
-export async function resolvePaymentAdapter(scope: ProviderScope, options: {
-    settings?: Settings;
-    testFeatures?: TestFeatures;
-    liveDodo?: ReviewedLaunch;
-} = {}): Promise<PaymentProviderAdapter | null> {
-    const settings = options.settings ?? process.env;
-    if (scope.provider === 'dodo') {
-        return scope.environment === 'test' ? initializeTestDodoAdapter(scope, settings, options.testFeatures)
-            : initializeReviewedDodoAdapter(scope, options.liveDodo).adapter;
-    }
-    if (scope.provider !== 'stripe') return null;
-    const stripeKey = settings.STRIPE_SECRET_KEY?.trim();
-    const appOrigin = settings.NEXT_PUBLIC_APP_URL;
-    const webhookSecret = settings.STRIPE_WEBHOOK_SECRET;
-    if (settings.STRIPE_BILLING_ACCOUNT_ID?.trim() !== scope.merchantAccount || !stripeKey || !appOrigin || !webhookSecret
-        || !new RegExp(`^(sk|rk)_${scope.environment}_`).test(stripeKey)) {
-        throw new PaymentProviderError('unsupported', 'The configured Stripe credentials and mode do not match the selected merchant.');
-    }
-    const [{ createStripePaymentAdapter }, { createStripeClient }] = await Promise.all([
-        import('@/lib/billing/providers/stripe'), import('@/lib/stripe'),
-    ]);
-    return createStripePaymentAdapter({ merchantAccount: scope.merchantAccount, environment: scope.environment,
-        webhookSecret, appOrigin, allowNewCheckout: false }, { stripe: createStripeClient(stripeKey) });
 }

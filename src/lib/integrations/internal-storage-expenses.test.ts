@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MemoryBillingDatabase, userFixture } from '@/lib/stripe/test-support';
+import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { INTERNAL_STORAGE_EXPENSES, recordInternalStorageExpense } from './internal-storage-expenses';
 
 test('Internal storage observations preserve 1 TiB access without a cost policy or customer ledger', async t => {

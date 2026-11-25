@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MongoServerError } from 'mongodb';
-import { MemoryBillingDatabase } from '@/lib/stripe/test-support';
+import { MemoryBillingDatabase } from '@/test/billing-fixtures';
 import { acceptProviderEvent, processProviderEvents } from './provider-events';
 import {
     findActiveProviderPurchase, getProviderPurchaseStatus, providerPurchaseReceiptId, reconcilePendingProviderPurchases,

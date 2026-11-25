@@ -83,7 +83,7 @@ export async function sendDigestEmail(
 
         return await sendNotificationEmail({
             to: user.email,
-            subject: `VoSift: your ${period} digest — ${stats.recordings} recordings`,
+            subject: `Callery: your ${period} digest — ${stats.recordings} recordings`,
             html: [
                 `<p>Your call activity for the ${label}:</p>`,
                 `<p><strong>${stats.recordings}</strong> recordings · <strong>${minutes}</strong> minutes</p>`,

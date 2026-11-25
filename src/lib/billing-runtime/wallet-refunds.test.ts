@@ -8,9 +8,9 @@ import { externalReference, PaymentProviderError, type PaymentProviderAdapter, t
 import { providerPurchaseReceiptId } from '@/lib/billing/purchases';
 import { settleWalletReservation } from '@/lib/billing/retail-wallet';
 import { prepareOfferPublication } from '@/lib/billing/offer-catalog';
-import { getBillingAccount, getPrepaidState, ledgerKey, mutateBillingAccount } from '@/lib/stripe/ledger';
-import { MemoryBillingDatabase, userFixture } from '@/lib/stripe/test-support';
-import { financialAccountSnapshot } from '@/lib/stripe/financial-settlement';
+import { getBillingAccount, getPrepaidState, ledgerKey, mutateBillingAccount } from '@/lib/billing-runtime/account-ledger';
+import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
+import { financialAccountSnapshot } from './local-account-closeout';
 import { applyLocalPaymentChange, applyPurchasedBilling } from './fulfillment';
 import { BILLING_WALLET_ARCHIVE, compactSettledWalletHistory, readArchivedWalletFunding } from './account-ledger';
 import { readUsageStatement } from './usage-statement';
@@ -41,11 +41,11 @@ function sourceUser(ownerScope: ProviderScope = scope) {
     billingAccount.fundingLots.other = { id: 'other_receipt', source: 'dodo', reference: 'pay_other', kind: 'prepaid', amountMicros: 6_000_000,
         creditedMicros: 0, createdAt: now };
     const product = externalReference(ownerScope, 'offer', 'prod_fixture');
-    const user = userFixture({ billingProviderSelection: 'dodo', billingAccount, localBilling: {
+    const user = userFixture({ billingAccount, localBilling: {
         version: 1, contractId: 'base', source: 'subscription', state: 'active', customer: externalReference(ownerScope, 'customer', customer.id), offer: product,
         terms: offer, tariffs: offer.tariffs, allowance: offer.allowance, initialPayment: externalReference(ownerScope, 'payment', 'pay_initial'), activatedAt: now,
     } });
-    delete user.stripeCustomerId;
+
     return user;
 }
 
@@ -88,7 +88,7 @@ test('settled wallet archives conserve principal across refund and payment repla
         const old = new Date(Date.now() - 2 * 3_600_000), initial = sourceUser();
         initial.billingAccount!.prepaidReservedMicros = 0;
         initial.billingAccount!.fundingLots[lotKey].createdAt = old;
-        initial.billingAccount!.fundingLots.other.source = 'stripe';
+        initial.billingAccount!.fundingLots.other.source = 'other-merchant';
         await users.insertOne(initial);
         const { adapter, controls, snapshot, remote, user } = fixture(db);
         const spentPayment = externalReference(scope, 'payment', 'pay_spent_archive');
@@ -151,7 +151,7 @@ test('settled wallet archives conserve principal across refund and payment repla
     } finally { await db.dropDatabase(); await client.close(); }
 });
 
-test('wallet compaction caps each pass and preserves spendable and imported principal',
+test('wallet compaction caps each pass and preserves spendable and independently sourced principal',
     { skip: !process.env.VOSIFT_TEST_MONGODB_URI }, async () => {
     const client = await new MongoClient(process.env.VOSIFT_TEST_MONGODB_URI!).connect();
     const db = client.db(`vt_wallet_batch_${randomUUID().replaceAll('-', '')}`);
@@ -164,7 +164,7 @@ test('wallet compaction caps each pass and preserves spendable and imported prin
             account.fundingLots[ledgerKey(id)] = { id, source: scope.provider, reference: ref.id, kind: 'prepaid', amountMicros: amount,
                 spentMicros: i < count ? amount : 0, creditedMicros: 0, createdAt: at };
         }
-        account.fundingLots.legacy = { id: 'legacy-grant', source: 'stripe', reference: 'fixture_grant', kind: 'prepaid',
+        account.fundingLots.otherScope = { id: 'other-funding', source: 'other-merchant', reference: 'other-payment', kind: 'prepaid',
             amountMicros: amount, spentMicros: amount, creditedMicros: 0, createdAt: at };
         account.prepaidFundedMicros = amount * (count + 2);
         account.prepaidSpentMicros = amount * (count + 1);

@@ -88,7 +88,7 @@ export async function inviteTeamMember(rawEmail: string) {
     }, { upsert: true });
     const url = new URL('/signup', getConfiguredPublicAppOrigin());
     url.searchParams.set('email', email);
-    const sent = await sendNotificationEmail({ to: email, subject: `Join ${team.companyName} on Vosift`,
+    const sent = await sendNotificationEmail({ to: email, subject: `Join ${team.companyName} on Callery`,
         html: `<p>You have been invited to ${escapeHtml(team.companyName)}.</p><p><a href="${escapeHtml(url.toString())}">Create your account</a> and verify this email address within seven days.</p><p>Recordings you upload belong to this company archive and can be accessed by its administrator.</p>` });
     if (!sent) throw new Error('Email delivery is unavailable. Configure SMTP or Resend and resend the invitation.');
     await logAdminAction(admin._id.toString(), 'TEAM_INVITE', { email }, undefined, 'USER');

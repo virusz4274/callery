@@ -7,6 +7,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
 import { dodoFixture } from './dodo-acceptance-transport.mjs';
 
 export function sourceFileAllowed(file) {
@@ -18,11 +19,10 @@ export function isolatedEnvironment(parent) {
   return Object.fromEntries(['PATH', 'HOME', 'USER', 'TMPDIR', 'XDG_CACHE_HOME', 'PNPM_HOME', 'CI', 'PLAYWRIGHT_BROWSERS_PATH', 'GITHUB_ACTIONS'].filter(key => parent[key]).map(key => [key, parent[key]]));
 }
 
-export function dodoOnlyAcceptanceEnvironment() {
+export function dodoAcceptanceEnvironment() {
   return {
     NEXT_PUBLIC_APP_URL: dodoFixture.appOrigin,
     NEXT_PUBLIC_ENABLE_BILLING: 'true',
-    BILLING_NEW_CHECKOUT_PROVIDER: 'dodo',
     DODO_PAYMENTS_API_KEY: dodoFixture.apiKey,
     DODO_PAYMENTS_WEBHOOK_KEY: `whsec_${randomBytes(24).toString('base64')}`,
     DODO_PAYMENTS_BUSINESS_ID: dodoFixture.businessId,
@@ -58,10 +58,11 @@ export async function waitUntil(probe, label, timeout = 120_000) {
 }
 
 async function main() {
-  const billing = process.argv.find(arg => arg.startsWith('--billing='))?.split('=')[1];
+  const { values: { billing, checks } } = parseArgs({ options: {
+    billing: { type: 'string' }, checks: { type: 'boolean' },
+  } });
   if (!['false', 'true'].includes(billing)) throw new Error('Use --billing=false or --billing=true.');
-  const dodoOnly = process.argv.includes('--dodo-only');
-  if (dodoOnly && billing !== 'true') throw new Error('--dodo-only requires --billing=true.');
+  const managed = billing === 'true';
   const root = process.cwd();
   const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
   const requiredNode = (await readFile(path.join(root, '.nvmrc'), 'utf8')).trim();
@@ -113,7 +114,7 @@ async function main() {
       EMAIL_PROVIDER: 'smtp', EMAIL_FROM: 'Callery <noreply@acceptance.invalid>', SMTP_HOST: 'mailpit', SMTP_PORT: '1025', SMTP_SECURE: 'false',
       APP_PORT: String(appPort), MINIO_API_PORT: String(storagePort), MINIO_CONSOLE_PORT: String(await unusedPort(ports)),
       SONIOX_API_KEY: '', ELEVENLABS_API_KEY: '', GOOGLE_GENERATIVE_AI_API_KEY: '',
-      ...(dodoOnly ? dodoOnlyAcceptanceEnvironment() : { STRIPE_SECRET_KEY: '', STRIPE_WEBHOOK_SECRET: '' }),
+      ...(managed ? dodoAcceptanceEnvironment() : {}),
     };
     const envText = Object.entries(fixture).map(([key, value]) => `${key}=${value}`).join('\n');
     await writeFile(fixtureFile, envText, { mode: 0o600 });
@@ -127,7 +128,7 @@ async function main() {
       ports: [{ target: 8025, published: '0', host_ip: '127.0.0.1' }, { target: 1025, published: '0', host_ip: '127.0.0.1' }],
     };
     config.services.app.depends_on.mailpit = { condition: 'service_started', required: true };
-    if (dodoOnly) {
+    if (managed) {
       // The driver controls each worker run and simulated hosted payment. Only
       // the throwaway app gets the preload, with runtime egress still disabled.
       delete config.services.cron;
@@ -164,19 +165,19 @@ async function main() {
       TEST_BASE_URL: base, TEST_MAILPIT_URL: mailpit,
       VOSIFT_TEST_SHARE_SECRET: fixture.SHARE_LINK_SECRET,
     };
-    if (dodoOnly) {
-      await command(process.execPath, ['--import', 'tsx', 'scripts/ci-smoke.mjs', 'dodo-readiness'], {
-        env: { ...hostEnv, CALLERY_DODO_PAID_SMOKE_STATE_DIR: dodoStateDir },
-      });
-      console.log('Managed Dodo-only acceptance passed with admin catalog publication, synthetic checkout, paid billing UI, included storage upload, capped automatic top-ups, early renewal, refunds, period-end cancellation, and restart after expiry.');
-      return;
-    }
-    if (process.argv.includes('--checks')) {
+    if (checks) {
       const checksEnv = { ...hostEnv, NEXT_PUBLIC_ENABLE_BILLING: 'false' };
       await command('pnpm', ['check'], { env: checksEnv });
       await command('pnpm', ['peers', 'check'], { env: checksEnv });
       await command('pnpm', ['audit:prod'], { env: checksEnv });
       await command(process.execPath, ['--test', 'scripts/release-tooling.test.mjs'], { env: checksEnv });
+    }
+    if (managed) {
+      await command(process.execPath, ['--import', 'tsx', 'scripts/ci-smoke.mjs', 'dodo-readiness'], {
+        env: { ...hostEnv, CALLERY_DODO_PAID_SMOKE_STATE_DIR: dodoStateDir },
+      });
+      console.log('Managed Dodo acceptance passed with admin catalog publication, synthetic checkout, paid billing UI, included storage upload, capped automatic top-ups, early renewal, refunds, period-end cancellation, and restart after expiry.');
+      return;
     }
     await command(process.execPath, ['--import', 'tsx', 'scripts/ci-smoke.mjs', 'seed'], { env: hostEnv });
     // Export the manifest from this exact image so action fixtures match its IDs.

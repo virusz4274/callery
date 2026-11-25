@@ -4,7 +4,7 @@ import test from 'node:test';
 import { MongoClient, ObjectId } from 'mongodb';
 import type { Recording, User } from '@/lib/db/types';
 import { Collections } from '@/lib/mongodb';
-import { userFixture } from '@/lib/stripe/test-support';
+import { userFixture } from '@/test/billing-fixtures';
 import { deleteRecoveryArchive } from './archive-recovery';
 
 test('archive purge admits one worker and a stale attempt cannot erase restored service', {

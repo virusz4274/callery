@@ -49,9 +49,9 @@ The website build must watch `website/` (including its committed screenshot sour
 3. Review the changes to `website/src/data/pricing.json`. Confirm amounts, currency, allowances, public usage rates, and availability.
 4. After the managed app's production services and signup pass acceptance checks, set `SITE_LAUNCH_STAGE=open`. Commit the reviewed snapshot, run the website checks/build, and publish the website version.
 
-The sync endpoint is read-only. It does not modify Stripe or the database. It is unavailable for self-hosted billing-disabled deployments and fails on an unreadable managed catalog. Sync failures preserve the last good snapshot. Site builds use the saved snapshot without contacting the app. A real matching snapshot is required for indexable `open` builds; the `coming-soon` site can be indexed with a null snapshot. A present snapshot must match the app origin for an indexable build, and malformed snapshots fail in both stages.
+The sync endpoint reads the published Dodo offer catalog. It is unavailable for self-hosted billing-disabled deployments and fails on an unreadable managed catalog. Sync failures preserve the last good snapshot. Site builds use the saved snapshot without contacting the app. A real matching snapshot is required for indexable `open` builds; the `coming-soon` site can be indexed with a null snapshot. A present snapshot must match the app origin for an indexable build, and malformed snapshots fail in both stages.
 
-Repeat this workflow whenever public pricing changes. In `open`, the website's buttons open live app pricing, rather than sending saved Stripe IDs to checkout. Availability can change after a snapshot was published; the app remains authoritative for a purchase. Keep `coming-soon` until the app is ready rather than exposing unavailable signup routes.
+Repeat this workflow whenever public pricing changes. In `open`, the website's buttons open live app pricing. Availability can change after a snapshot was published; the app remains authoritative for a purchase. Keep `coming-soon` until the app is ready rather than exposing unavailable signup routes.
 
 ## Configure app links
 
@@ -73,7 +73,7 @@ The matching `pnpm deploy:vinext:production` command uses the same profile. Conf
 
 Run the production app commands from an isolated source checkout without `.env` or `.dev.vars` files and supply reviewed production settings explicitly. The wrapper refuses a checkout containing deployment files before starting the build or deployment; it does not read or change their contents. This prevents automatic loading of the shared self-host configuration into a production build.
 
-The Worker needs MongoDB, Better Auth, the S3/R2 endpoint, bucket and access keys, the Resend API key and verified sender, and cron authorization. Its default billing configuration also declares the Stripe secret slots. Supply values through Cloudflare's secret store. A test deployment can point at existing test MongoDB and R2 resources directly. Changing the app hostname does not require copying the database or bucket. Preserve the signing and encryption keys for any existing records you continue to use.
+The Worker needs MongoDB, Better Auth, private object storage, Resend, and an authenticated scheduler. The live Dodo profile declares payment bindings with `DODO_PAYMENTS_LIVE_ENABLED=true`. Supply payment credentials and any reviewed launch record through the Worker secret store. [Worker deployment settings](cloudflare-workers.md#managed-dodo-settings)
 
 Provider callback registrations use the app origin: Google sign-in `/api/auth/callback/google`, Google Contacts `/api/auth/google/callback`, and the configured webhook routes. Register exact URLs with the relevant provider before offering those integrations. Production database, storage, email, payment configuration, and authenticated Workers acceptance are required before routing real app traffic.
 

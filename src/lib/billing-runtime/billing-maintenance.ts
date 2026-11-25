@@ -5,7 +5,6 @@ import { ensureBillingIndexes } from './account-indexes';
 import { sweepAutomaticTopups } from './automatic-topups';
 import { processLocalBillingNotifications } from './customer-billing-alerts';
 import { repairErasedUsageDelivery } from './erased-usage-delivery';
-import { reconcileHistoricalUsage } from './historical-usage';
 import { processLocalAccountCloseouts } from './local-account-closeout';
 import { processLocalBillingRecovery } from './local-billing-recovery';
 import { processLocalUsageTariffRollouts } from './local-tariff-rollouts';
@@ -57,7 +56,6 @@ export async function processLocalBillingMaintenance(db: Db, loaders: readonly L
     await ensureBillingIndexes(db);
     const repaired = await repairTranscriptionReceipts(db);
     const erasedUsage = await repairErasedUsageDelivery(db);
-    const historicalUsage = await reconcileHistoricalUsage(db);
     const { connections, failed: configFailed } = await loadWorkerConnections(db, loaders);
     const runs = await Promise.all(connections.map(connection => reconcileConnection(db, connection)));
     const providerFailed = configFailed || runs.some(run => 'failed' in run);
@@ -84,8 +82,8 @@ export async function processLocalBillingMaintenance(db: Db, loaders: readonly L
         logger.error('Customer billing notifications failed');
         return { failed: 1 } as const;
     });
-    const local = { repaired, erasedUsage, ...historicalUsage, provider, tariffRollouts, automaticTopups, localRecovery, localCloseout, notifications };
+    const local = { repaired, erasedUsage, provider, tariffRollouts, automaticTopups, localRecovery, localCloseout, notifications };
     const status = providerFailed || tariffRollouts.failed || automaticTopups.failed || localRecovery.failed || localCloseout.failed
-        || erasedUsage.failed || notifications.failed || historicalUsage.outboxFailed ? 503 : 200;
+        || erasedUsage.failed || notifications.failed ? 503 : 200;
     return { local, status };
 }

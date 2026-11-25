@@ -10,8 +10,8 @@ import {
 } from '@/lib/billing/providers/contract';
 import { findActiveProviderPurchase, reconcileProviderPurchase, startProviderPurchase } from '@/lib/billing/purchases';
 import type { User } from '@/lib/db/types';
-import { getBillingAccount } from '@/lib/stripe/ledger';
-import { userFixture } from '@/lib/stripe/test-support';
+import { getBillingAccount } from '@/lib/billing-runtime/account-ledger';
+import { userFixture } from '@/test/billing-fixtures';
 import type { ConfiguredDodoRuntime } from './dodo-config';
 import { applyLocalPaymentChange, applyPurchasedBilling } from './fulfillment';
 import { advanceLifetimeConversion, readLifetimeConversion, startLifetimeConversion } from './lifetime-conversion';
@@ -53,7 +53,7 @@ test('verified one-time Lifetime checkout schedules the source once and preserve
         ledger.prepaidSpentMicros = 888;
         ledger.fundingLots.deposit = { id: 'deposit', kind: 'prepaid', createdAt: paidFrom, source: 'dodo', reference: 'deposit-payment',
             amountMicros: 2_000_000, spentMicros: 888, creditedMicros: 0 };
-        const user = userFixture({ localBilling, planKey: source.planKey, billingProviderSelection: 'dodo', billingAccount: ledger,
+        const user = userFixture({ localBilling, planKey: source.planKey, billingAccount: ledger,
             billingEntitlement: { source: 'subscription', grantedAt: paidFrom, reference: localBilling.contractId }, transcriptionUsed: 48,
             storageUsed: 1024 ** 3, billingSettings: { allowOverage: false },
             localAutomaticTopup: { enabled: true, revision: 2, thresholdMinor: 100, amountMinor: 500, dailyCapMinor: 1000, monthlyCapMinor: 3000 } });

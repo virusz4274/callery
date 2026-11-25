@@ -1,3 +1,4 @@
+import { contractFixture } from '@/test/billing-fixtures';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -105,7 +106,7 @@ test('API token isolation, atomic quota, retryable ingestion and standalone reco
             objects.set(session.stagingKey, wav);
             await db.collection(Collections.USERS).updateOne({ authSubject: owner }, { $set: {
                 billingEntitlement: { source: 'subscription', reference: 'sub_fixture', grantedAt: new Date() },
-                stripeSubscriptionId: 'sub_fixture', stripeSubscriptionStatus: 'past_due',
+                localBilling: contractFixture({ state: 'review' }),
             } });
             process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
             try {
@@ -116,7 +117,7 @@ test('API token isolation, atomic quota, retryable ingestion and standalone reco
                 process.env.NEXT_PUBLIC_ENABLE_BILLING = 'false';
                 await db.collection(Collections.USERS).updateOne({ authSubject: owner }, {
                     $set: { billingEntitlement: { source: 'admin', grantedAt: new Date() } },
-                    $unset: { stripeSubscriptionId: '', stripeSubscriptionStatus: '' },
+                    $unset: { localBilling: '' },
                 });
                 await cancelUpload(await ownedUpload(actor, session._id));
             }

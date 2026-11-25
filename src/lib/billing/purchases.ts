@@ -190,12 +190,12 @@ export async function startProviderPurchase(
     const customer = 'kind' in request.customer ? request.customer : undefined;
     if (customer) assertProviderReference(adapter.scope, 'customer', customer);
     verifyTerms(request, terms, offerVersion);
-    if (terms?.conversion && (purpose !== 'lifetime' || terms.migration || !customer
+    if (terms?.conversion && (purpose !== 'lifetime' || !customer
         || !isSameScope(terms.conversion.sourceSubscription, adapter.scope)
         || !isSameScope(terms.conversion.sourceOffer, adapter.scope))) throw invalidPurchase('Invalid Lifetime conversion source.');
     const replacement = terms?.replacement;
     if (replacement) {
-        if (purpose !== 'subscription' || terms.migration || terms.conversion || !customer || !replacement.sourceContractId) {
+        if (purpose !== 'subscription' || terms.conversion || !customer || !replacement.sourceContractId) {
             throw invalidPurchase('Invalid replacement subscription source.');
         }
         assertProviderReference(adapter.scope, 'subscription', replacement.sourceSubscription);
@@ -227,8 +227,6 @@ export async function startProviderPurchase(
         const other = await purchases(db).findOne({ activeSlot });
         if (other) return purchaseStatus(other, isSameScope(other.scope, adapter.scope) && other.purpose === purpose
             && other.offerVersion === offerVersion && isSameReference(other.offer, request.offer) && priceMatches(other.price, request.price)
-            && other.terms?.migration?.authorizationId === terms?.migration?.authorizationId
-            && other.terms?.migration?.reviewId === terms?.migration?.reviewId
             && other.terms?.conversion?.sourceContractId === terms?.conversion?.sourceContractId
             && other.terms?.replacement?.sourceCoverage.endsAt === replacement?.sourceCoverage.endsAt
             && other.terms?.replacement?.sourceCoverage.payment.id === replacement?.sourceCoverage.payment.id);
@@ -288,22 +286,6 @@ export async function findActiveProviderPurchase(subject: string, slot: Slot, db
 /** A paid base purchase may retain its slot for idempotency. Only unresolved purchases block closeout. */
 export async function hasUnresolvedProviderPurchase(db: Db, subject: string): Promise<boolean> {
     return Boolean(await purchases(db).findOne({ subject, activeSlot: { $exists: true }, status: COMPLETED }, { projection: { _id: 1 } }));
-}
-
-export async function findMigrationPurchase(subject: string, terms: LocalBillingOffer, authorizationId: string, reviewId: string, db: Db) {
-    const existing = await purchases(db).findOne({
-        subject, activeSlot: key([subject, 'base']), purpose: 'subscription', offerVersion: terms.catalogVersion,
-        'terms.migration.authorizationId': authorizationId, 'terms.migration.reviewId': reviewId,
-    });
-    return existing && isSameReference(terms.offer, existing.offer) && priceMatches(terms.price, existing.price)
-        ? purchaseStatus(existing) : null;
-}
-
-export async function findLatestProviderPurchase(subject: string, slot: Slot, db: Db): Promise<ProviderPurchaseStatus | null> {
-    const purposes: Purpose[] = slot === 'base' ? ['lifetime', 'subscription'] : ['wallet_topup'];
-    const purchase = await purchases(db).findOne({ subject, ...(slot === 'lifetime_conversion' ? { 'terms.conversion': { $exists: true } }
-        : { purpose: { $in: purposes }, 'terms.conversion': { $exists: false }, 'terms.replacement': { $exists: false } }) }, { sort: { createdAt: -1, _id: -1 } });
-    return purchase ? purchaseStatus(purchase) : null;
 }
 
 async function verifyPurchase(

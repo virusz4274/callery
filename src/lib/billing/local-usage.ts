@@ -40,7 +40,6 @@ export interface LocalAudioReservation {
 export interface LocalUsage {
     periods: Record<string, LocalUsagePeriod>;
     audio: Record<string, LocalAudioReservation>;
-    cancelledAudioAdmissions?: Record<string, Date>;
     uploads: Record<string, { bytes: number; acceptedPeriodId: string }>;
     storageHeldMicros: number;
     storageHoldPeriodId?: string;
@@ -160,7 +159,6 @@ export function reserveLocalAudio(ledger: LocalUsageLedger, period: LocalUsagePe
 }) {
     const usage = ledger.localUsage!;
     const key = localUsageKey(input.id);
-    if (usage.cancelledAudioAdmissions?.[key]) throw new Error('The unsubmitted transcription attempt has been cancelled.');
     if (usage.audio[key]) throw new Error('The original audio reservation must be resumed.');
     const { includedSeconds, quantity, heldMicros } = quoteLocalAudioHold(usage, period, input.consumedSeconds);
     if (includedSeconds < input.consumedSeconds && !input.allowOverage) throw new PrepaidFundingRequiredError('Included transcription allowance is exhausted. Enable prepaid usage to continue.');

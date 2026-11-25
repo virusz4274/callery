@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MongoServerError, type Db, type Document, type IndexDescription, type MongoClient } from 'mongodb';
 import { Collections, getCachedMongoDb } from '@/lib/mongodb';
-import { ensureBillingIndexes, BILLING_INDEX_GROUPS } from '@/lib/stripe/database';
+import { ensureBillingIndexes, BILLING_INDEX_GROUPS } from '@/lib/billing-runtime/account-indexes';
 import { createCoreIndexes, initializationIndexGroups, inspectInitializationIndexes } from './indexes';
 import { initializationIndexName } from '@/lib/db/index-definitions';
 import { ensureIntegrationIndexes } from '@/lib/integrations/database';
@@ -42,8 +42,6 @@ class IndexDatabase {
     asDb() { return this as unknown as Db; }
 }
 
-const legacyTtl = { key: { receivedAt: 1 }, name: 'receivedAt_ttl_90d', expireAfterSeconds: 90 * 24 * 60 * 60, v: 2 };
-
 test('initialization index inspection is read-only and shares all creation definitions', async () => {
     const database = new IndexDatabase();
     const missing = await inspectInitializationIndexes(database.asDb(), Collections);
@@ -52,44 +50,11 @@ test('initialization index inspection is read-only and shares all creation defin
     assert.equal(database.writes.length, 0);
     assert.equal(database.indexes.size, 0);
     await createCoreIndexes(database.asDb(), Collections);
-    assert.deepEqual(await inspectInitializationIndexes(database.asDb(), Collections), { missing: [], conflicts: [], replacements: [] });
+    assert.deepEqual(await inspectInitializationIndexes(database.asDb(), Collections), { missing: [], conflicts: [] });
     for (const group of BILLING_INDEX_GROUPS) assert.ok(group.indexes.every(index => index.expireAfterSeconds === undefined));
 });
 
-test('only exact legacy Stripe receipt TTL is replaced; processed TTL retains failed work', async () => {
-    const database = new IndexDatabase();
-    database.indexes.set(Collections.STRIPE_WEBHOOK_EVENTS, [legacyTtl]);
-    database.indexes.set(Collections.TRANSCRIPTION_WEBHOOK_EVENTS, [legacyTtl]);
-    const preview = await inspectInitializationIndexes(database.asDb(), Collections);
-    assert.deepEqual(preview.replacements, [{ collection: Collections.STRIPE_WEBHOOK_EVENTS, name: legacyTtl.name }]);
-    assert.equal(database.writes.length, 0);
-    await Promise.all([createCoreIndexes(database.asDb(), Collections), createCoreIndexes(database.asDb(), Collections)]);
-    const indexes = database.indexes.get(Collections.STRIPE_WEBHOOK_EVENTS)!;
-    assert.equal(indexes.some(index => index.name === legacyTtl.name), false);
-    assert.deepEqual(indexes.find(index => index.name === 'processedAt_ttl_90d'), {
-        key: { processedAt: 1 }, name: 'processedAt_ttl_90d', expireAfterSeconds: 90 * 24 * 60 * 60,
-        partialFilterExpression: { status: 'processed' }, v: 2,
-    });
-    assert.ok(database.indexes.get(Collections.TRANSCRIPTION_WEBHOOK_EVENTS)!.some(index => index.name === legacyTtl.name));
-    assert.ok(database.writes.filter(write => write.startsWith('drop:')).every(write => write === 'drop:stripe_webhook_events.receivedAt_ttl_90d'));
-});
-
-test('unknown Stripe TTL definitions and required-option conflicts stop before any writes', async () => {
-    for (const changed of [
-        { ...legacyTtl, expireAfterSeconds: 1 },
-        { ...legacyTtl, partialFilterExpression: { status: 'processed' } },
-        { ...legacyTtl, key: { updatedAt: 1 } },
-        { ...legacyTtl, name: 'custom_received_expiry' },
-        { key: { processedAt: 1 }, name: 'processedAt_ttl_90d', expireAfterSeconds: legacyTtl.expireAfterSeconds },
-    ]) {
-        const database = new IndexDatabase();
-        database.indexes.set(Collections.STRIPE_WEBHOOK_EVENTS, [changed]);
-        const preview = await inspectInitializationIndexes(database.asDb(), Collections);
-        assert.ok(preview.conflicts.length > 0);
-        await assert.rejects(createCoreIndexes(database.asDb(), Collections), /review|Review/);
-        assert.equal(database.writes.length, 0);
-        assert.deepEqual(database.indexes.get(Collections.STRIPE_WEBHOOK_EVENTS), [changed]);
-    }
+test('required-option and unsafe financial TTL conflicts stop before any writes', async () => {
     const database = new IndexDatabase();
     database.indexes.set(Collections.PLANS, [{ key: { key: 1 }, name: 'key_unique', unique: false }]);
     await assert.rejects(createCoreIndexes(database.asDb(), Collections), /plans.key_unique/);
@@ -126,7 +91,7 @@ test('financial collections outside the required manifest receive read-only TTL 
 
 test('billing index initialization shares one promise and retries after a failure', async () => {
     const database = new IndexDatabase();
-    database.failCollection = 'billing_catalog_versions';
+    database.failCollection = 'billing_provider_attempts';
     const outcomes = await Promise.allSettled([ensureBillingIndexes(database.asDb()), ensureBillingIndexes(database.asDb())]);
     assert.ok(outcomes.every(outcome => outcome.status === 'rejected'));
     assert.equal(database.writes.filter(write => write === 'create:billing_deleted_accounts').length, 1);
@@ -142,25 +107,25 @@ test('explicit initialization repairs missing billing and integration constraint
     await ensureBillingIndexes(database.asDb());
     await ensureIntegrationIndexes(database.asDb());
     await createCoreIndexes(database.asDb(), Collections);
-    database.indexes.set('billing_prepaid_topups', database.indexes.get('billing_prepaid_topups')!.filter(index => index.name !== 'paymentIntentId_1'));
+    database.indexes.set('billing_deleted_accounts', database.indexes.get('billing_deleted_accounts')!.filter(index => index.name !== 'authSubject_1'));
     database.indexes.set('integration_tokens', database.indexes.get('integration_tokens')!.filter(index => index.name !== 'token_hash_unique'));
     assert.deepEqual((await inspectInitializationIndexes(database.asDb(), Collections)).missing, [
         { collection: 'integration_tokens', name: 'token_hash_unique' },
-        { collection: 'billing_prepaid_topups', name: 'paymentIntentId_1' },
+        { collection: 'billing_deleted_accounts', name: 'authSubject_1' },
     ]);
     await createCoreIndexes(database.asDb(), Collections);
-    assert.deepEqual(await inspectInitializationIndexes(database.asDb(), Collections), { missing: [], conflicts: [], replacements: [] });
+    assert.deepEqual(await inspectInitializationIndexes(database.asDb(), Collections), { missing: [], conflicts: [] });
 });
 
 test('a failed explicit repair invalidates stale billing proof and permits a request retry', async () => {
     const database = new IndexDatabase();
     await createCoreIndexes(database.asDb(), Collections);
-    database.indexes.set('billing_prepaid_topups', database.indexes.get('billing_prepaid_topups')!.filter(index => index.name !== 'paymentIntentId_1'));
-    database.failCollection = 'billing_prepaid_topups';
+    database.indexes.set('billing_deleted_accounts', database.indexes.get('billing_deleted_accounts')!.filter(index => index.name !== 'authSubject_1'));
+    database.failCollection = 'billing_deleted_accounts';
     await assert.rejects(createCoreIndexes(database.asDb(), Collections), /temporary index failure/);
-    assert.ok((await inspectInitializationIndexes(database.asDb(), Collections)).missing.some(index => index.name === 'paymentIntentId_1'));
+    assert.ok((await inspectInitializationIndexes(database.asDb(), Collections)).missing.some(index => index.name === 'authSubject_1'));
     await ensureBillingIndexes(database.asDb());
-    assert.deepEqual(await inspectInitializationIndexes(database.asDb(), Collections), { missing: [], conflicts: [], replacements: [] });
+    assert.deepEqual(await inspectInitializationIndexes(database.asDb(), Collections), { missing: [], conflicts: [] });
 });
 
 test('integration cache reuses successful proof and retries after a failed explicit repair', async () => {
@@ -174,7 +139,7 @@ test('integration cache reuses successful proof and retries after a failed expli
     database.failCollection = 'integration_tokens';
     await assert.rejects(createCoreIndexes(database.asDb(), Collections), /temporary index failure/);
     await ensureIntegrationIndexes(database.asDb());
-    assert.deepEqual(await inspectInitializationIndexes(database.asDb(), Collections), { missing: [], conflicts: [], replacements: [] });
+    assert.deepEqual(await inspectInitializationIndexes(database.asDb(), Collections), { missing: [], conflicts: [] });
 });
 
 test('Mongo Db handles keep database and client identity for initializer caches', async () => {
@@ -196,7 +161,7 @@ test('Mongo Db handles keep database and client identity for initializer caches'
 test('processing and Internal expense indexes preserve unresolved records without TTL', async () => {
     const database = new IndexDatabase();
     await ensureBillingIndexes(database.asDb());
-    for (const name of ['billing_internal_cost_receipts', 'billing_processing_budgets', 'billing_internal_storage_expenses']) {
+    for (const name of ['billing_provider_attempts', 'billing_usage_receipts', 'billing_internal_storage_expenses']) {
         const indexes = database.indexes.get(name);
         assert.ok(indexes?.length, name);
         assert.ok(indexes.every(index => index.expireAfterSeconds === undefined), name);

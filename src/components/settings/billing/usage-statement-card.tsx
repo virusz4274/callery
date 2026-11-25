@@ -81,7 +81,6 @@ export function UsageStatementCard() {
                 </div>
                 : active.data && <>
                     <p className="text-sm tabular-nums"><span className="font-medium">{usd(active.data.availableMicros)}</span> available · <span className="font-medium">{usd(active.data.reservedMicros)}</span> reserved</p>
-                    {active.data.migratedWallet && <p className="text-sm text-muted">Recording and storage deductions start with your move to prepaid billing. Earlier provider documents are in Billing history.</p>}
                     {active.data.entries.length
                         ? <>
                             <p className="text-sm text-muted">Recording dates show when work was accepted. Storage is grouped by usage window.</p>

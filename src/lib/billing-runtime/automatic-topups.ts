@@ -14,7 +14,7 @@ import { findActiveProviderPurchase, providerPurchaseReceiptId } from '@/lib/bil
 import type { User } from '@/lib/db/types';
 import { Collections } from '@/lib/mongodb';
 import { BILLING_WALLET_ARCHIVE, getPrepaidState, ledgerKey, readArchivedWalletFunding } from './account-ledger';
-import { hasBlockingBillingReview, hasBlockingFinancialReview } from '@/lib/billing/financial-review';
+import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { billingFence, withBillingLease } from './account-lock';
 import { applyLocalPaymentChange, applyPurchasedBilling } from './fulfillment';
 import { automaticTopupDemandFence, checkAutomaticTopupDemand } from './automatic-topup-demand';
@@ -39,7 +39,7 @@ function canCharge(user: User, now: Date) {
         && user.billingSettings.allowOverage && !user.disabled && !user.softDelete?.isDeleted
         && !user.teamInvitationPending && !user.billingRecovery?.purgingAt
         && !user.billingAccount?.walletRefund
-        && !hasBlockingBillingReview(user.billingReview) && !hasBlockingFinancialReview(user.billingAccount));
+        && !hasBlockingBillingReview(user.billingReview));
 }
 
 async function save(db: Db, user: User, state: LocalAutomaticTopup, existing: Filter<User> = {}, erased = false) {
@@ -73,12 +73,10 @@ export async function updateLocalAutomaticTopup(
     }
     const { adapter, offer, returnUrl, cancelUrl } = enrollment;
     const customer = user.localBilling.customer;
-    if (user.billingProviderSelection && user.billingProviderSelection !== customer.provider) throw busy();
     assertProviderReference(adapter.scope, 'customer', customer);
     assertProviderReference(adapter.scope, 'offer', offer);
     const liveUser: Filter<User> = {
         localBilling: user.localBilling, disabled: { $ne: true }, 'softDelete.isDeleted': { $ne: true },
-        billingProviderSelection: user.billingProviderSelection ?? { $exists: false },
         'billingSettings.allowOverage': true, billingReview: user.billingReview ?? { $exists: false },
     };
     if (prior.enrollment) {

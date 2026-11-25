@@ -152,7 +152,7 @@ export function SettingsForm({ settings, plans }: SettingsFormProps) {
                 <div>
                     <h3 className="text-lg font-semibold mb-4">Transcription Billing</h3>
                     <p className="text-sm text-muted mb-4">
-                        {managed ? 'Managed allowance weights are fixed by the approved billing policy: Soniox 1×, Gemini 3× and ElevenLabs 5×. Stripe prices are managed through the billing catalog.' : 'Set the allowance weights for each transcription provider. A 10-minute file transcribed with a 6× multiplier will consume 60 minutes of quota.'}
+                        {managed ? 'Managed allowance weights are Soniox 1×, Gemini 3× and ElevenLabs 5×. Set usage prices when publishing Dodo offers.' : 'Set the allowance weights for each transcription provider. A 10-minute file transcribed with a 6× multiplier will consume 60 minutes of quota.'}
                     </p>
                     <div className="grid gap-4 sm:grid-cols-2 w-full">
                         {multiplierFields.filter(({ id }) => !managed || settings.transcriptionMultipliers[id] !== undefined).map(({ id, label }) => {

@@ -41,13 +41,3 @@ test('manual retry accepts transient storage failures and rejects source, access
     }
     assert.equal(isRetryableExportFailure(toExportFailure(new DOMException('private timeout reason', 'TimeoutError'))), true);
 });
-
-test('legacy retry compatibility is restricted to the known saved fetch failure', () => {
-    assert.equal(isRetryableExportFailure(undefined, 'fetch failed'), true);
-    assert.equal(isRetryableExportFailure(undefined, 'TypeError: fetch failed'), true);
-    for (const message of ['Unknown error', 'Recordings changed', 'private fetch failed object', undefined]) {
-        assert.equal(isRetryableExportFailure(undefined, message), false);
-    }
-    assert.equal(toExportFailure(new Error('An archive source exceeded its verified size and reserved cost budget.'), 'source-download').code, 'source-size');
-    assert.equal(wrapExportError(new Error('private filesystem error'), 'archive-build', 'archive').message, 'The archive could not be built.');
-});

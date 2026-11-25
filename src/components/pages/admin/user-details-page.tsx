@@ -6,7 +6,9 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Tabs } from '@heroui/react';
 import { ArrowLeft, CreditCard, FileAudio } from 'lucide-react';
 import { deleteUser, restoreUser } from '@/app/actions/admin';
-import type { Invoice, Recording, User } from '@/lib/types';
+import type { User } from '@/lib/types';
+import type { AdminRecordingSummary } from '@/app/actions/admin/recordings';
+import type { BillingHistoryResponse } from '@/lib/billing/public-types';
 import { UserDetailsHeader } from './user-details/user-details-header';
 import { UserInfoPanel } from './user-details/user-info-panel';
 import { UserPaymentHistoryPanel } from './user-details/user-payment-history-panel';
@@ -18,17 +20,17 @@ import { AdminPageShell } from '@/components/admin/admin-page-shell';
 
 type UserDetailsPageProps = {
     user: User;
-    recordings: Recording[];
-    invoices: Invoice[];
-    defaultTab?: string;
+    recordings: AdminRecordingSummary[];
+    paymentHistory?: BillingHistoryResponse;
     teamMode?: boolean;
 };
 
-export function UserDetailsPage({ user, recordings, invoices, teamMode = false }: UserDetailsPageProps) {
+export function UserDetailsPage({ user, recordings, paymentHistory, teamMode = false }: UserDetailsPageProps) {
     const router = useRouter();
     const params = useSearchParams();
     const pathname = usePathname();
-    const selectedTab = ['info', 'recordings', 'payment-history'].includes(params.get('tab') || '') ? params.get('tab') || 'info' : 'info';
+    const requestedTab = params.get('tab');
+    const selectedTab = requestedTab === 'recordings' || requestedTab === 'payment-history' && paymentHistory ? requestedTab : 'info';
     const returnHref = useSyncExternalStore(() => () => {}, () => usersReturnContext().href, () => '/admin/users');
     const [confirming, setConfirming] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -70,10 +72,10 @@ export function UserDetailsPage({ user, recordings, invoices, teamMode = false }
                     helper: 'Calls currently linked to this account',
                     icon: FileAudio,
                 },
-                ...(!teamMode ? [{
-                    label: 'Recent invoices',
-                    value: invoices.length,
-                    helper: 'Up to 20 most recent billing records',
+                ...(paymentHistory && !paymentHistory.unavailable ? [{
+                    label: 'Recent payments',
+                    value: paymentHistory.invoices.length,
+                    helper: 'Up to 20 most recent payments',
                     icon: CreditCard,
                 }] : []),
             ]}
@@ -99,7 +101,7 @@ export function UserDetailsPage({ user, recordings, invoices, teamMode = false }
                         <Tabs.List className="gap-2">
                             <Tabs.Tab className="min-h-11 whitespace-nowrap" id="info">User information</Tabs.Tab>
                             <Tabs.Tab className="min-h-11 whitespace-nowrap" id="recordings">Recordings ({recordings.length})</Tabs.Tab>
-                            {!teamMode && <Tabs.Tab className="min-h-11 whitespace-nowrap" id="payment-history">Payment history</Tabs.Tab>}
+                            {paymentHistory && <Tabs.Tab className="min-h-11 whitespace-nowrap" id="payment-history">Payment history</Tabs.Tab>}
                         </Tabs.List>
                     </Tabs.ListContainer>
 
@@ -111,8 +113,8 @@ export function UserDetailsPage({ user, recordings, invoices, teamMode = false }
                         <UserRecordingsPanel recordings={recordings} />
                     </Tabs.Panel>
 
-                    {!teamMode && <Tabs.Panel id="payment-history" className="pt-5">
-                        <UserPaymentHistoryPanel invoices={invoices} />
+                    {paymentHistory && <Tabs.Panel id="payment-history" className="pt-5">
+                        <UserPaymentHistoryPanel invoices={paymentHistory.invoices} unavailable={paymentHistory.unavailable} />
                     </Tabs.Panel>}
                 </Tabs>
             </div>

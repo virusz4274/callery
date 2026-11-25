@@ -102,7 +102,7 @@ The examples use placeholder credentials. Store real tokens in your client's
 secure credential store. `BASE_URL` is the instance origin without a trailing slash.
 
 ```sh
-BASE_URL=https://vosift.example.com
+BASE_URL=https://app.getcallery.com
 TOKEN=your-api-token
 curl "$BASE_URL/api/v1/capabilities"
 curl -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/v1/me"
@@ -161,8 +161,8 @@ Example for a trusted Node.js client (store session IDs locally for recovery):
 import { open, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 
-const origin = process.env.VOSIFT_URL.replace(/\/$/, '');
-const token = process.env.VOSIFT_TOKEN;
+const origin = process.env.CALLERY_URL.replace(/\/$/, '');
+const token = process.env.CALLERY_TOKEN;
 async function api(path, method = 'GET', body, key) {
   const response = await fetch(`${origin}/api/v1${path}`, {
     method,

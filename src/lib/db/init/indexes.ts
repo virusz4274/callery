@@ -11,7 +11,6 @@ import { PROCESSING_INDEX_GROUPS } from '@/lib/processing-coordinator';
 export type CollectionsMap = {
     TEAM_INVITATIONS: string;
     USERS: string;
-    USAGE_EVENTS: string;
     RECORDINGS: string;
     CONTACTS: string;
     PLANS: string;
@@ -21,7 +20,6 @@ export type CollectionsMap = {
     EXTERNAL_SERVICE_INCIDENTS: string;
     SUPPORT_MESSAGES: string;
     RATE_LIMIT_BUCKETS: string;
-    STRIPE_WEBHOOK_EVENTS: string;
     TRANSCRIPTION_WEBHOOK_EVENTS: string;
 };
 
@@ -63,11 +61,6 @@ function coreIndexTasks(collections: CollectionsMap): IndexTask[] {
             label: 'Team invitations', collection: collections.TEAM_INVITATIONS,
             indexes: [{ key: { email: 1 }, unique: true, name: 'invitation_email_unique' }],
             errorMessage: 'Team invitation index creation failed:',
-        },
-        {
-            label: 'Usage Events', collection: collections.USAGE_EVENTS,
-            indexes: [{ key: { pending: 1, retryAt: 1, leaseUntil: 1, createdAt: 1 }, name: 'pending_usage' }],
-            errorMessage: 'Usage event index creation failed:',
         },
         {
             label: 'Users',
@@ -159,19 +152,8 @@ function coreIndexTasks(collections: CollectionsMap): IndexTask[] {
                 { key: { authSubject: 1, createdAt: -1 }, name: 'authSubject_createdAt' },
                 { key: { status: 1, updatedAt: -1 }, name: 'status_updatedAt' },
                 { key: { archiveExpiresAt: 1, cleanedAt: 1 }, name: 'archive_cleanup_due' },
-                { key: { costReservationId: 1 }, unique: true, partialFilterExpression: { costReservationId: { $type: 'string' } }, name: 'export_cost_reservation_unique' },
             ],
             errorMessage: '⚠️ Export jobs index creation failed:',
-        },
-        {
-            label: 'Stripe Webhook Events',
-            collection: collections.STRIPE_WEBHOOK_EVENTS,
-            indexes: [
-                { key: { status: 1, updatedAt: -1 }, name: 'status_updatedAt' },
-                // Retain unresolved events; dedupe expires only after successful processing.
-                { key: { processedAt: 1 }, name: 'processedAt_ttl_90d', expireAfterSeconds: 90 * 24 * 60 * 60, partialFilterExpression: { status: 'processed' } },
-            ],
-            errorMessage: '⚠️ Stripe webhook events index creation failed:',
         },
         {
             label: 'Transcription Webhook Events',
@@ -198,7 +180,6 @@ function coreIndexTasks(collections: CollectionsMap): IndexTask[] {
 export interface InitializationIndexInspection {
     missing: Array<{ collection: string; name: string }>;
     conflicts: Array<{ collection: string; name: string; message: string }>;
-    replacements: Array<{ collection: string; name: string }>;
 }
 
 export function initializationIndexGroups(collections: CollectionsMap): InitializationIndexGroup[] {
@@ -226,11 +207,6 @@ function sameOptions(actual: Document, expected: IndexDescription): boolean {
     return ['expireAfterSeconds', 'partialFilterExpression', 'collation', 'wildcardProjection', 'weights', 'default_language', 'language_override', 'textIndexVersion', '2dsphereIndexVersion', 'bits', 'min', 'max', 'bucketSize'].every(option => sameValue(actual[option], (expected as unknown as Document)[option]));
 }
 
-function recognizedLegacyStripeTtl(index: Document): boolean {
-    return index.name === 'receivedAt_ttl_90d' && sameKey(index.key, { receivedAt: 1 })
-        && sameOptions(index, { key: { receivedAt: 1 }, expireAfterSeconds: 90 * 24 * 60 * 60 });
-}
-
 async function storedIndexes(db: Db, collection: string): Promise<Document[]> {
     try { return await db.collection(collection).listIndexes().toArray(); }
     catch (error) {
@@ -241,7 +217,7 @@ async function storedIndexes(db: Db, collection: string): Promise<Document[]> {
 
 /** Inspect without creating collections, indexes, or any other records. */
 export async function inspectInitializationIndexes(db: Db, collections: CollectionsMap): Promise<InitializationIndexInspection> {
-    const result: InitializationIndexInspection = { missing: [], conflicts: [], replacements: [] };
+    const result: InitializationIndexInspection = { missing: [], conflicts: [] };
     const groups = new Map<string, IndexDescription[]>();
     for (const group of initializationIndexGroups(collections)) groups.set(group.collection, [...(groups.get(group.collection) ?? []), ...group.indexes]);
     // Some durable financial records use only their built-in _id index. They
@@ -255,16 +231,8 @@ export async function inspectInitializationIndexes(db: Db, collections: Collecti
         const conflict = (name: string, message: string) => {
             if (!conflictNames.has(name)) { result.conflicts.push({ collection, name, message }); conflictNames.add(name); }
         };
-        if (collection.startsWith('billing_') || collection === collections.USAGE_EVENTS || collection === collections.USERS) {
+        if (collection.startsWith('billing_') || collection === collections.USERS) {
             for (const index of existing.filter(index => index.expireAfterSeconds !== undefined)) conflict(String(index.name), 'Financial records require explicit settlement before expiry. Review this TTL manually; initialization will not remove it.');
-        }
-        if (collection === collections.STRIPE_WEBHOOK_EVENTS) {
-            for (const index of existing.filter(index => index.expireAfterSeconds !== undefined)) {
-                if (recognizedLegacyStripeTtl(index)) result.replacements.push({ collection, name: String(index.name) });
-                else if (!(index.name === 'processedAt_ttl_90d' && sameKey(index.key, { processedAt: 1 }) && sameOptions(index, { key: { processedAt: 1 }, expireAfterSeconds: 90 * 24 * 60 * 60, partialFilterExpression: { status: 'processed' } }))) {
-                    conflict(String(index.name), 'Unrecognized Stripe webhook TTL could erase unresolved events. Review this index manually; initialization will not remove it.');
-                }
-            }
         }
         for (const expected of expectedIndexes) {
             const name = initializationIndexName(expected);
@@ -285,18 +253,6 @@ export async function inspectInitializationIndexes(db: Db, collections: Collecti
 export async function createCoreIndexes(db: Db, collections: CollectionsMap): Promise<void> {
     const inspection = await inspectInitializationIndexes(db, collections);
     if (inspection.conflicts.length) throw new Error(`Database index conflicts: ${inspection.conflicts.map(item => `${item.collection}.${item.name}: ${item.message}`).join(' ')}. No conflicting indexes were removed.`);
-    for (const replacement of inspection.replacements) {
-        // Re-read immediately before the one recognized destructive schema change.
-        const current = (await storedIndexes(db, replacement.collection)).find(index => index.name === replacement.name);
-        if (!current) continue;
-        if (!recognizedLegacyStripeTtl(current)) throw new Error(`Index ${replacement.collection}.${replacement.name} changed during initialization; review it manually.`);
-        try { await db.collection(replacement.collection).dropIndex(replacement.name); }
-        catch (error) {
-            // A concurrent initializer may have completed this same replacement.
-            if (!(error && typeof error === 'object' && 'code' in error && error.code === 27)
-                || (await storedIndexes(db, replacement.collection)).some(index => index.name === replacement.name)) throw error;
-        }
-    }
     for (const task of coreIndexTasks(collections)) {
         try {
             await db.collection(task.collection).createIndexes(task.indexes);

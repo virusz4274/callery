@@ -42,10 +42,9 @@ Important fields:
 - `storageUsed`, `storageAllocation`, `storagePeakUsed`, `storagePeakPeriodEnd`
 - `transcriptionUsed`, `transcriptionAllocation`
 - `totalContacts`, `totalRecordings`, `totalDuration`
-- `stripeCustomerId`, `stripeSubscriptionId`, `stripePriceId`, `stripeSubscriptionStatus`, `stripeCurrentPeriodEnd`
-- `stripeCustomerGeneration`, `stripeBillingLease`, `stripeMetering`
-- `billingEntitlement`, `lifetimePurchase`, `billingUsageTariffs`, `billingCatalogVersion`
-- `billingAccount`, `billingOperation`, `billingReview`, `billingRecovery`
+- `billingEntitlement`, `billingReview`, `billingRecovery`
+- `localBilling` for the scoped Dodo customer, paid service terms, and allowance
+- `billingAccount`, `billingLease`, `localAutomaticTopup`, `billingImmediateUpgrade`
 - `trialEndsAt`, `lastLoginAt`
 - `pushSubscriptions`
 - `googleSync`
@@ -63,7 +62,7 @@ Free Trial has a nonrenewing `trial` plan interval and one `trialEndsAt` deadlin
 deadline or consumption. `UserResponse.transcriptionUnlimited` is derived for
 the Internal plan in self-hosted mode and requires a verified Internal
 entitlement in managed mode. It does not overwrite usage counters or authorize
-customer Stripe billing.
+customer payments.
 
 `googleSync` starts with `status: 'not_connected'` and stores encrypted refresh-token material:
 
@@ -188,9 +187,7 @@ Important fields:
 
 ### `plans`
 
-Stores installation templates and editable draft plan definitions. Managed
-public offers and financial terms come from published catalog snapshots, not
-from a mutable plan document or a nonempty Stripe ID alone.
+Stores installation templates used for onboarding and administrator-assigned plans. Published Dodo catalog snapshots supply commercial offers and financial terms.
 
 Important fields:
 
@@ -199,17 +196,14 @@ Important fields:
 - `price`, `currency`, `interval`
 - `limits.storage`, `limits.transcription`
 - `features`
-- `stripePriceId`
-- `stripeStoragePriceId`
-- `stripeTranscriptionPriceId`
-- `isDefault`, `isActive`
+- `isActive`
+
+`system_settings.defaultPlanId` determines the onboarding default.
 
 ### `system_settings`
 
 Singleton collection for shared platform settings. A fresh initialization uses
-one fixed ObjectId so concurrent initializers cannot create multiple settings
-documents. An existing singleton retains its ID and values. Initialization
-reports duplicates as an error without choosing or deleting a document.
+one fixed ObjectId so concurrent initializers use the same settings document. Initialization preserves the configured settings and reports unexpected documents as structural conflicts.
 
 Important fields:
 
@@ -412,27 +406,6 @@ TTL. `processing_execution_policies` and `processing_provider_calls` retain acce
 execution limits and provider-call observations; `ai_cost_receipts` retains AI
 receipt evidence. These are distinct from the recording's user-visible transcript.
 
-### `stripe_webhook_events`
-
-Tracks Stripe webhook processing state.
-
-Fields include:
-
-- `_id` as the Stripe event ID
-- `type`
-- `status`
-- `attempts`
-- `receivedAt`
-- `processedAt`
-- `lastError`
-- `createdAt`, `updatedAt`
-
-Only successfully processed events expire, 90 days after `processedAt`, through
-a partial TTL index filtered to `status: 'processed'`. Failed and processing
-events remain available for recovery. Initialization replaces only the known
-legacy receipt-time TTL; an unrecognized conflicting index requires explicit
-operator correction.
-
 ### `transcription_webhook_events`
 
 Tracks Soniox and ElevenLabs callback processing state.
@@ -458,18 +431,16 @@ Fields include:
 The current init code creates:
 
 - unique indexes on `users.authSubject`, `recordings.r2Key`, and `plans.name`
-- unique `plans.key` and financial idempotency/payment/grant constraints
+- unique `plans.key` and financial idempotency and payment-claim constraints
 - contact uniqueness by `authSubject + googleContactId`
 - unique API token hashes, upload request keys by owner/integration, recording ingestion IDs, and recording source/external IDs by owner
 - unique team invitation emails; processing and batch work/owner indexes
 - sort/filter indexes for recordings, contacts, notifications, logs, export jobs, and incidents
-- payment state/update-time, usage-processing/account-drain, historical base-price/publication, and nonunique Stripe-customer lookup indexes
-- partial TTL on successfully processed Stripe events 90 days after completion; transcription callback history retains its separate receipt-time TTL
+- payment scope and operation indexes for renewal, wallet funding, and settlement recovery
+- a receipt-time TTL on transcription callback history
 - TTL on `rate_limit_buckets.expiresAt`
 
-Financial records have no blanket TTL. Unresolved money, usage, debt, grants and
-settlement journals remain retained. Explicit settlement cleanup may remove
-resolved financial records only after their 90-day retention deadline.
+Financial records have no blanket TTL. Unresolved payments, usage, and settlement records remain available for reconciliation.
 The safety inspection includes user profiles and every existing `billing_*`
 collection, including collections without secondary index definitions. Unsafe
 TTL or other index conflicts stop initialization without changing data or
@@ -477,8 +448,7 @@ indexes. Explicit `db:init` recreates missing required indexes despite a warm
 runtime initialization cache, then refreshes that cache after successful setup.
 
 `pnpm db:init --dry-run` inspects seeds, indexes, preserved differences,
-onboarding references and local catalog configuration without writes or Stripe
-calls. Missing bootstrap data is planned creation; missing managed prerequisites
+onboarding references and the local Dodo catalog without writes or provider calls. Missing bootstrap data is planned creation; missing managed prerequisites
 are warnings. Structural conflicts fail in both inspection and normal modes.
 
 ## Core And Integration Collection Summary
@@ -501,7 +471,6 @@ notifications
 external_service_incidents
 support_messages
 rate_limit_buckets
-stripe_webhook_events
 transcription_webhook_events
 integration_tokens
 integration_uploads
@@ -514,66 +483,21 @@ search_embedding_cache
 
 ## Managed financial records
 
-Installation seeds create no paid ownership, prepaid funds, Stripe grants,
-published tariffs or acceptance evidence. These records arise only from the
-corresponding reviewed publication or authoritative payment/accounting flow.
+Installation creates plan templates and indexes. Reviewed publication and authoritative payment flows create offers, paid entitlements, and funds. [Managed billing](billing.md)
 
-| Collection / field | Purpose |
+| Collection or field | Purpose |
 | --- | --- |
-| `billing_catalog_bundles`, `billing_catalog_versions` | Imported draft bundles and immutable published plan/tariff snapshots, including historical base-price mappings |
-| `billing_catalog_state` | Atomic active-version pointer and publication outbox; a fresh seed does not activate a catalog |
-| `billing_catalog_acceptance` | Reviewed catalog-scoped payment, metering, accounting, storage/recovery and processing-limit acceptance |
-| `billing_cost_schedules` | Historical expense-policy evidence; not required for new work or publication |
-| `users.billingPaidBasePeriod` | Cached authoritative paid-base service interval, fenced to customer generation, subscription and base Price; separate from prepaid funds or provider expenses |
-| `users.billingAccount` | Revision-fenced prepaid funding lots and retail-only reservations, original monthly periods, exact fractional amounts, receipts and durable outbox; atomically updated on standalone MongoDB |
-| `billing_usage_receipts`, `billing_financial_archive` | Canonical immutable usage receipts and archived settled accounting history |
-| `usage_events` | Frozen chargeable quantities, tariffs, original periods, delivery/processing/invoice proof and owned retry leases |
-| `billing_operations`, `billing_prepaid_topups` | Recoverable immediate paid upgrades/Lifetime conversion, renewal downgrades, hosted invoices and prepaid payment evidence |
-| `billing_subscription_schedules`, `users.billingSchedule`, `billing_usage_price_rollouts` | Owned Stripe schedule coordination and authoritative adoption of noticed usage-price replacements and renewal downgrades |
-| `billing_grant_transfers`, `billing_grant_scope_operations` | Legacy exact-price grant and interrupted-transfer recovery only; new grants cover metered usage broadly |
-| `billing_provider_attempts`, `processing_execution_policies` | Immutable accepted execution limits, canonical audio receipts and operational provider usage/attempt observations |
-| `billing_provider_cost_evidence`, `billing_provider_cost_scans`, `billing_provider_circuits` | Historical expense reconciliation; no new provider-dollar admission gates |
-| `billing_operator_cost_receipts` | Historical operator expense journals; no new trial, grant or Internal dollar caps |
-| `billing_credit_note_reviews` | Owned credit-note evidence requiring explicit principal-impact reconciliation |
-| `billing_deleted_accounts`, `billing_settlements` | Minimal financial tombstones and independent settlement after personal-content erasure |
+| `billing_offer_publications`, `billing_offer_pointers` | Versioned offer snapshots and the active publication scoped to the Dodo business and mode |
+| `users.localBilling` | Verified provider references, paid-through dates, allowance, tariffs, and contract lifecycle |
+| `users.billingAccount` | Revision-fenced prepaid funds, reservations, periods, receipts, and outbox entries |
+| `billing_provider_purchases`, `billing_provider_payment_claims` | Recoverable purchase requests and unique verified payment claims |
+| `billing_provider_event_inbox`, `billing_provider_reversal_cursors` | Durable signed deliveries, discovered reversals, and retry checkpoints |
+| `billing_usage_receipts`, `billing_financial_archive`, `billing_wallet_archive` | Usage evidence and compacted accounting history |
+| `billing_local_tariff_campaigns`, `billing_local_tariff_notices` | Customer notices and scheduled adoption of matching published usage rates |
+| `billing_deleted_accounts`, `billing_settlements`, `billing_local_contract_closures` | Minimal records for payment and contract closeout after account erasure |
 
-Audio uses integer weighted 15-second blocks with SUM aggregation. Storage uses
-integer milliGiB of the monthly chargeable peak with LAST aggregation. Generic
-immutable tariff snapshots pin the catalog, price/meter, unit, aggregation,
-exact decimal rate and minimum policy. Rates and exact amounts use decimal
-strings at 10^-12 cents; cash accounting uses integer USD microdollars; old expense journals retain their original amounts.
-Fractions accumulate per period and price before invoice-line reconciliation.
-Billing-off instances do not enqueue Stripe usage events.
+Verified audio usage uses integer weighted 15-second blocks. Storage measures the monthly chargeable peak above allowance in milliGiB. Accepted work pins its tariff and usage period. Payment and resource reservations are atomically fenced on the account. Deletion frees current capacity while the usage ledger preserves the period's peak. [Usage accounting](billing.md#customer-prices-and-usage)
 
-`storageUsed` is current capacity; the ledger keeps a monotonic chargeable peak
-above the current allowance. Deleting recordings cannot reduce that period's
-charge. Renewal persists the retained-storage baseline. Audio allowance is
-reserved at acceptance and consumed once on successful transcription; enrichment retries reuse the
-original transcript/receipt. Late callbacks settle against their original
-period. Immediate upgrades preserve consumed allowance and charge only
-additional storage units at the new tariff. Before a scheduled boundary opens
-a new period, authoritative plan/allowance/tariffs are adopted together and one
-retained-storage baseline is committed. Noncustomer included transcription
-settles against its cumulative counter without creating monthly reset windows.
-New reservations use `accountingMode: retail_only` and pin `includedSeconds` plus
-`meterQuantity`; period `includedConsumedSeconds` distinguishes consumed
-allowance from total `consumedSeconds`. Failed holds free allowance for future
-work without repricing accepted receipts. Execution-policy snapshots
-pin request limits without monetary provider-cost allocations. Financial
-reversals and unknown settlement remain blocking; known legacy expense-only
-reviews are preserved as evidence without suspending new retail usage.
+Processing policies and saved checkpoints preserve the limits and evidence of current jobs across retries. Notifications may include an `eventKey`. A partial unique index scopes those keys to `userId` for deduplicated delivery.
 
-`RetailUsageReservation` and `LegacyExpenseReservation` use the existing
-`accountingMode` discriminator; accepted historical documents are not rewritten.
-Legacy expense adapters retain settlement and archival readers but expose no new
-processing/operator expense admission APIs. Execution models and physical limits
-live with processing code rather than monetary-budget types.
-
-New execution policies pin `plannerVersion: 2`; absent versions preserve the v1
-planner for accepted work. Stored AI plans and response checkpoints remain the
-authority on replay. Public recording responses derive `processingProgress`
-(`transcriptAvailable` and `enrichmentState`) without another persisted status
-machine. Notifications may include an `eventKey`; a partial unique index on
-`userId` and string event keys leaves existing unkeyed notifications unchanged.
-
-Local Better Auth uses separate adapter collections (`user`, `session`, `account`); these are distinct from application `users` profiles.
+Better Auth stores its `user`, `session`, and `account` collections separately from application `users` profiles.

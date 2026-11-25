@@ -1,11 +1,10 @@
 import { Card, Table } from '@heroui/react';
 import { ClientFormattedDate } from '@/components/client-formatted-date';
-import type { Recording } from '@/lib/types';
-import { recordingPreview } from '@/lib/recording-summary';
+import type { AdminRecordingSummary } from '@/app/actions/admin/recordings';
 import { formatDuration } from '@/components/recordings-table/format-duration';
 
 type UserRecordingsPanelProps = {
-    recordings: Recording[];
+    recordings: AdminRecordingSummary[];
 };
 
 export function UserRecordingsPanel({ recordings }: UserRecordingsPanelProps) {
@@ -34,7 +33,7 @@ export function UserRecordingsPanel({ recordings }: UserRecordingsPanelProps) {
                                         </Table.Cell>
                                         <Table.Cell className="p-4 align-middle">{formatDuration(recording.duration)}</Table.Cell>
                                         <Table.Cell className="p-4 align-middle text-muted max-w-sm break-words">
-                                            <p className="line-clamp-3">{recordingPreview(recording) || 'No summary available'}</p>
+                                            <p className="line-clamp-3">{recording.preview || 'No summary available'}</p>
                                         </Table.Cell>
                                     </Table.Row>
                                 ))

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { ObjectId, type Db } from 'mongodb';
 import type { ExportJob, Recording } from '@/lib/db/types';
-import { MemoryBillingDatabase, userFixture } from '@/lib/stripe/test-support';
+import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { ExportProcessingError } from './errors';
 import type { ExportPartMeta } from './types';
 
@@ -32,8 +32,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
             : specifier === '@/lib/notifications' ? `export async function createNotification(){const state=${stateRef};state.notifications++;if(state.notificationError)throw state.notificationError;}`
             : specifier === '@/lib/logger' ? `const log=(...args)=>${stateRef}.logs.push(args);export const logger={info:log,warn:log,error:log};`
             : specifier === '@/lib/env' ? `export const env={EXPORT_JOB_STALE_MINUTES:90};`
-            : specifier === '@/lib/stripe/ledger' ? `export const ledgerKey=value=>value;`
-            : specifier === '@/lib/stripe/legacy-operator-costs' ? `export async function getOperatorCost(){throw new Error('Unexpected legacy funding read');}`
+            : specifier === '@/lib/billing-runtime/account-ledger' ? `export const ledgerKey=value=>value;`
             : undefined;
         if (source) return { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true };
     }
@@ -47,7 +46,7 @@ hook.deregister();
 function fixture(overrides: Partial<ExportJob> = {}): State {
     const memory = new MemoryBillingDatabase();
     const job: ExportJob = {
-        _id: new ObjectId(), authSubject: 'owner', requestedByAuthSubject: 'owner', status: 'pending', progress: 0,
+        _id: new ObjectId(), authSubject: 'owner', requestedByAuthSubject: 'owner', status: 'pending', progress: 0, generationAttempts: 0,
         totalRecordings: 1, processedRecordings: 0, parts: [], checkpoint: { nextPartNumber: 1 },
         sourceRevision: 'immutable-source', archiveExpiresAt: new Date(Date.now() + 86_400_000),
         createdAt: new Date(), updatedAt: new Date(), ...overrides,
@@ -142,7 +141,7 @@ test('cron can pass its claimed token without consuming another generation attem
 });
 
 test('upload failures persist safe stage, transport and attempt details before releasing the terminal token', async () => {
-    const state = fixture({ costReservationId: 'synthetic-reservation', maximumCostMicros: 100, costBudgetSource: 'customer' });
+    const state = fixture();
     state.upload = async () => { throw transportFailure(); };
     await processExport(state.job._id.toString(), 'owner');
     assert.equal(state.job.status, 'failed');
@@ -153,9 +152,6 @@ test('upload failures persist safe stage, transport and attempt details before r
     assert.equal(state.job.failure?.generationAttempt, 1);
     assert.equal(state.job.failure?.partNumber, 1);
     assert.ok(state.job.failure?.occurredAt instanceof Date);
-    assert.ok(state.job.costStartedAt instanceof Date);
-    assert.ok(state.job.costSettledAt instanceof Date);
-    assert.deepEqual(state.settlements, [true]);
     assert.equal(state.job.processedRecordings, 0);
     assert.deepEqual(state.job.parts, []);
     assert.equal(JSON.stringify([state.job.failure, state.job.error, state.logs]).includes('private-storage-endpoint-and-secret'), false);
@@ -244,8 +240,8 @@ test('email and in-app notification failures preserve a durably completed archiv
     assertTerminalLeaseReleased(state.job);
 });
 
-test('source revision failures are terminal and release an unused legacy hold without uploading', async () => {
-    const state = fixture({ costReservationId: 'unused-reservation', maximumCostMicros: 100 });
+test('source revision failures are terminal without uploading', async () => {
+    const state = fixture();
     state.revision = 'source-changed';
     await processExport(state.job._id.toString(), 'owner');
     assert.equal(state.job.status, 'failed');
@@ -253,13 +249,11 @@ test('source revision failures are terminal and release an unused legacy hold wi
     assert.equal(state.job.failure?.code, 'source-changed');
     assert.equal(state.job.failure?.retryable, false);
     assert.equal(state.uploadCalls, 0);
-    assert.equal(state.job.costStartedAt, undefined);
-    assert.deepEqual(state.settlements, [false]);
     assertTerminalLeaseReleased(state.job);
 });
 
 test('a recovered checkpoint verifies storage and finishes without regenerating acknowledged parts', async () => {
-    const state = fixture({ status: 'processing', updatedAt: new Date(0), generationAttempts: 1 });
+    const state = fixture({ status: 'processing', updatedAt: new Date(0), workerLeaseUntil: new Date(0), generationAttempts: 1 });
     const intent = addSavedCheckpoint(state);
     const originalExpiry = intent.expiresAt.getTime();
     await processExport(state.job._id.toString(), 'owner');

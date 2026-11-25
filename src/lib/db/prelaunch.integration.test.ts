@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { ObjectId } from 'mongodb';
 import { Collections, getMongoClient, getMongoDb } from '@/lib/mongodb';
 import { createCoreIndexes } from './init/indexes';
 import { seedPlans, seedSystemSettings } from './init/seed';
@@ -10,7 +11,7 @@ import { updateUserProfile } from './users/profile';
 import { incrementTranscriptionUsed } from './users/usage';
 import { updateSystemSettingsDocument } from './system-settings';
 import { toUserResponse } from './converters';
-import { createRecording } from './recordings/write';
+import { buildRecordingWriteData } from './recordings/write';
 import { getRecordingsPageForExport } from './recordings/read';
 import { upsertContacts } from './contacts/write/upsert-contacts';
 import { claimNextExportJob, createExportJob, getExportJob, toExportJobResponse } from './export-jobs';
@@ -105,16 +106,9 @@ test('fresh profiles, settings, contacts and export checkpoints use the current 
             assert.equal(await updateUserProfile('missing', patch), null);
         });
 
-        await t.test('transcription counter receipts survive concurrent retries and late callbacks do not consume a new period', async () => {
+        await t.test('self-host transcription counter receipts survive concurrent retries', async () => {
             await Promise.all(Array.from({ length: 8 }, () => incrementTranscriptionUsed('local', 15.1, 'stable-provider-receipt', db)));
             assert.equal((await findUserByAuthSubject('local'))?.transcriptionUsed, 16);
-            await db.collection(Collections.USERS).updateOne({ authSubject: 'local' }, {
-                $set: { stripeCurrentPeriodStart: new Date('2026-10-01'), transcriptionUsed: 0 },
-            });
-            await incrementTranscriptionUsed('local', 30, 'late-provider-receipt', db, new Date('2026-09-30'));
-            assert.equal((await findUserByAuthSubject('local'))?.transcriptionUsed, 0);
-            await incrementTranscriptionUsed('local', 30, 'current-provider-receipt', db, new Date('2026-10-02'));
-            assert.equal((await findUserByAuthSubject('local'))?.transcriptionUsed, 30);
         });
         await t.test('all four provider choices survive profile serialization and unrelated edits', async () => {
             const providers: TranscriptionProvider[] = ['soniox', 'elevenlabs', 'gemini', 'openai_compat'];
@@ -132,13 +126,14 @@ test('fresh profiles, settings, contacts and export checkpoints use the current 
         const recordingIds: string[] = [];
         await t.test('contact sync links normalized phone numbers within the owner and unlinks removed numbers', async () => {
             for (const [index, authSubject] of ['local', 'local', 'another-user'].entries()) {
-                const recording = await createRecording({
+                const recording = { ...buildRecordingWriteData({
                     authSubject, contactId: null, contactName: 'Caller', phoneNumber: '+91 93530 96358',
                     r2Key: `test-recording-${index}`, fileName: `call-${index}.mp3`, standardizedDisplayName: `Call ${index}`,
                     fileSize: 100, mimeType: 'audio/mpeg',
                     duration: 60, recordedAt: new Date('2026-10-01T00:00:00Z'), transcriptionStatus: 'pending',
                     tags: [], isStarred: false, isArchived: false,
-                });
+                }, new Date()), _id: new ObjectId() };
+                await db.collection<Recording>(Collections.RECORDINGS).insertOne(recording);
                 assert.equal(recording.normalizedPhoneNumber, '+919353096358');
                 if (authSubject === 'local') recordingIds.push(recording._id.toString());
             }

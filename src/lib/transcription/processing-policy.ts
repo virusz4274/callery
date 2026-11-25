@@ -19,5 +19,5 @@ export interface ProcessingAiModel {
 }
 
 export type AiStep = 'summary' | 'transliteration' | 'embedding';
-export type AiPlannerVersion = 1 | 2;
-export const CURRENT_AI_PLANNER_VERSION: AiPlannerVersion = 2;
+export const CURRENT_AI_PLANNER_VERSION = 2;
+export type AiPlannerVersion = typeof CURRENT_AI_PLANNER_VERSION;

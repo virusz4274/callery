@@ -99,7 +99,6 @@ export function exportFailureMessage(failure: Pick<ExportFailure, 'stage' | 'cod
     }
 }
 
-export function isRetryableExportFailure(failure?: ExportFailure, legacyError?: string): boolean {
-    if (failure) return failure.retryable && !terminalCodes.has(failure.code);
-    return legacyError === 'fetch failed' || legacyError === 'TypeError: fetch failed';
+export function isRetryableExportFailure(failure?: ExportFailure): boolean {
+    return Boolean(failure?.retryable && !terminalCodes.has(failure.code));
 }

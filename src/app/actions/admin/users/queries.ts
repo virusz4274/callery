@@ -1,11 +1,13 @@
 import { parseObjectId, requireCurrentAdmin } from '@/lib/admin-auth';
 import { Collections, getMongoDb } from '@/lib/mongodb';
-import { getStripe } from '@/lib/stripe';
 import type { User } from '@/lib/db/types';
-import { buildUserSearchQuery, serializeUser, toInvoiceStatus } from './shared';
-import { env } from '@/lib/env';
+import { buildUserSearchQuery, serializeUser } from './shared';
 import { getPlanNameMap } from '@/lib/db/users';
 import { logger } from '@/lib/logger';
+import { billingEnabled } from '@/lib/config';
+import type { BillingHistoryResponse } from '@/lib/billing/public-types';
+import { listCustomerPaymentHistory } from '@/lib/billing-runtime/customer-history';
+import { resolveSettlementAdapter } from '@/lib/billing-runtime/provider-resolver';
 
 export async function getUsersQuery(page: number = 1, limit: number = 10, search?: string) {
     await requireCurrentAdmin();
@@ -55,27 +57,20 @@ export async function getUserByIdQuery(userId: string) {
     }
 }
 
-export async function getUserInvoicesQuery(userId: string, limit: number = 20) {
+export async function getUserPaymentsQuery(userId: string): Promise<BillingHistoryResponse> {
     await requireCurrentAdmin();
+    if (!billingEnabled()) return { invoices: [] };
 
     const db = await getMongoDb();
     const user = await db.collection<User>(Collections.USERS).findOne({
         _id: parseObjectId(userId, 'userId'),
     });
 
-    if (!user?.stripeCustomerId || !env.STRIPE_SECRET_KEY) {
-        return [];
+    const customer = user?.localBilling?.customer;
+    if (!customer) return { invoices: [] };
+    try {
+        return await listCustomerPaymentHistory(await resolveSettlementAdapter(customer), customer, 20, 0);
+    } catch {
+        return { invoices: [], unavailable: true };
     }
-
-    const invoices = await getStripe().invoices.list({
-        customer: user.stripeCustomerId,
-        limit,
-    });
-
-    return invoices.data.map((invoice) => ({
-        id: invoice.id,
-        date: new Date(invoice.created * 1000).toISOString(),
-        amount: (invoice.amount_paid || invoice.amount_due || 0) / 100,
-        status: toInvoiceStatus(invoice.status),
-    }));
 }

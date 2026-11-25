@@ -2,7 +2,7 @@ import 'server-only';
 import { createHash } from 'node:crypto';
 import { MongoServerError, ObjectId, type Db } from 'mongodb';
 import { automaticTopupDefaults, demandAuthorized, validAutomaticTopupLimits } from '@/lib/billing/automatic-topup';
-import { hasBlockingBillingReview, hasBlockingFinancialReview } from '@/lib/billing/financial-review';
+import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { localServiceCovers } from '@/lib/billing/local-account';
 import { localUsageWindow } from '@/lib/billing/local-usage';
 import { walletBalance } from '@/lib/billing/retail-wallet';
@@ -20,8 +20,7 @@ type Context =
     | { kind: 'automatic_payment_method'; enrollmentId?: string }
     | { kind: 'automatic_limit'; contractId: string; window: string; demandId?: string }
     | { kind: 'low_balance'; contractId: string; windowId: string }
-    | { kind: 'renewal_unpaid'; contractId: string; paidThrough: Date }
-    | { kind: 'migration_authorized' | 'migration_expired' | 'migration_complete'; authorizationId: string };
+    | { kind: 'renewal_unpaid'; contractId: string; paidThrough: Date };
 type Alert = {
     _id: ObjectId;
     userId: ObjectId;
@@ -78,7 +77,7 @@ export async function queueAutomaticPaymentAlert(db: Db, owner: AlertOwner, oper
 function canUseWallet(user: User, now: Date) {
     return Boolean(user.localBilling && localServiceCovers(user.localBilling, now) && user.billingSettings.allowOverage
         && !user.billingRecovery?.purgingAt && !user.billingAccount?.walletRefund
-        && !hasBlockingBillingReview(user.billingReview) && !hasBlockingFinancialReview(user.billingAccount));
+        && !hasBlockingBillingReview(user.billingReview));
 }
 
 function balance(user: User) {
@@ -123,18 +122,9 @@ export async function queueAutomaticTopupLimitAlert(db: Db, owner: User, now: Da
     }
 }
 
-function migrationKind(migration: User['billingMigration'], now: Date) {
-    if (migration?.state === 'applied') return 'migration_complete';
-    if (migration?.state === 'authorized') return migration.checkoutUntil > now ? 'migration_authorized' : 'migration_expired';
-}
-
 async function queueSnapshotAlerts(db: Db, user: User, now: Date) {
     const windowId = lowBalanceWindow(user, now), contractId = user.localBilling?.contractId;
     if (windowId && contractId) await queueLocalBillingAlert(db, user, windowId, { kind: 'low_balance', contractId, windowId }, now);
-    const migration = user.billingMigration, kind = migrationKind(migration, now);
-    if (!migration || !kind) return;
-    const observedAt = migration.state === 'applied' ? migration.appliedAt : kind === 'migration_expired' ? migration.checkoutUntil : migration.authorizedAt;
-    await queueLocalBillingAlert(db, user, migration.authorizationId, { kind, authorizationId: migration.authorizationId }, observedAt);
 }
 
 function currentContext(user: User, context: Context, now: Date) {
@@ -155,8 +145,6 @@ function currentContext(user: User, context: Context, now: Date) {
         return user.localBilling?.contractId === context.contractId && user.localBilling.state === 'active'
             && !user.localBilling.cancelAtPeriodEnd && !user.localBilling.lifetimeConversion
             && user.localBilling.paidThrough?.end.valueOf() === context.paidThrough.valueOf() && context.paidThrough <= now;
-    default:
-        return user.billingMigration?.authorizationId === context.authorizationId && migrationKind(user.billingMigration, now) === context.kind;
     }
 }
 
@@ -178,12 +166,6 @@ function message(context: Context): Pick<Notification, 'type' | 'title' | 'messa
         return { type: 'info', title: 'Your usage credit is low', message: 'Check your prepaid balance and funding options in Billing & Plans.' };
     case 'renewal_unpaid':
         return { type: 'warning', title: 'Your renewal needs attention', message: 'Your previous paid period ended and the renewal payment remains outstanding. Review your subscription in Billing & Plans.' };
-    case 'migration_authorized':
-        return { type: 'info', title: 'Billing transfer approved', message: 'Review the current checkout steps and deadline in Billing & Plans.' };
-    case 'migration_expired':
-        return { type: 'warning', title: 'Billing transfer checkout window ended', message: 'Check Billing & Plans for a checkout you already started or contact support about the transfer.' };
-    case 'migration_complete':
-        return { type: 'success', title: 'Billing transfer complete', message: 'Your new billing setup and carried-forward payment history are available in Billing & Plans.' };
     }
 }
 
@@ -192,8 +174,7 @@ export async function processLocalBillingNotifications(db: Db, now = new Date(),
     const batch = Math.max(1, Math.min(100, Math.floor(limit)));
     const due = { $or: [{ billingAlertsCheckedAt: { $exists: false } }, { billingAlertsCheckedAt: { $lte: new Date(+now - intervalMs) } }] };
     const candidates = await users(db).find({ ...eligible,
-        $or: [{ localBilling: { $exists: true } }, { billingMigration: { $exists: true } }],
-        $and: [due],
+        localBilling: { $exists: true }, ...due,
     }).sort({ billingAlertsCheckedAt: 1, _id: 1 }).limit(batch).toArray();
     for (const user of candidates) {
         result.checked++;

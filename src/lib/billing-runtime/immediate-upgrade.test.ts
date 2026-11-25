@@ -8,9 +8,9 @@ import { findPublishedOffer, prepareOfferPublication, publishOfferCatalog } from
 import { externalReference, type PaymentProviderAdapter, type SubscriptionSnapshot } from '@/lib/billing/providers/contract';
 import type { UpgradeInvoiceObservation } from '@/lib/billing/upgrade-invoice';
 import type { User } from '@/lib/db/types/user';
-import { getBillingAccount } from '@/lib/stripe/ledger';
-import { financialAccountSnapshot } from '@/lib/stripe/financial-settlement';
-import { MemoryBillingDatabase, userFixture } from '@/lib/stripe/test-support';
+import { getBillingAccount } from '@/lib/billing-runtime/account-ledger';
+import { financialAccountSnapshot } from './local-account-closeout';
+import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { applyLocalPaymentChange } from './fulfillment';
 import {
     cancelImmediateUpgrade, checkImmediateUpgrade, confirmImmediateUpgrade, previewImmediateUpgrade, processImmediateUpgrades,
@@ -47,9 +47,9 @@ async function fixture(database?: Db) {
     syncLocalStorage(ledger, current, 3 * GiB, true);
     current.includedSeconds = 60;
     current.consumedSeconds = 75;
-    const user = userFixture({ billingProviderSelection: 'dodo', localBilling, planKey: 'standard', billingAccount: ledger,
+    const user = userFixture({ localBilling, planKey: 'standard', billingAccount: ledger,
         storageUsed: 3 * GiB, transcriptionUsed: 75, billingSettings: { allowOverage: true } });
-    delete user.stripeCustomerId;
+
     await db.collection<User>('users').insertOne(user);
     const saved = async () => (await db.collection<User>('users').findOne({ _id: user._id }))!;
     let remote: SubscriptionSnapshot = { subscription, customer, offer: source.offer, status: 'active', cancelAtPeriodEnd: false,

@@ -1,6 +1,6 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
-import type { ArchivedBillingHistory, BillingHistoryInvoice, BillingHistoryResponse } from '@/lib/billing/public-types';
+import type { BillingHistoryInvoice } from '@/lib/billing/public-types';
 import { sameExternalReference } from '@/lib/billing/local-account';
 import { assertProviderReference, PaymentProviderError, type ExternalReference, type PaymentProviderAdapter, type PaymentSnapshot } from '@/lib/billing/providers/contract';
 
@@ -47,23 +47,4 @@ export async function listCustomerPaymentHistory(adapter: PaymentProviderAdapter
         };
     }));
     return { invoices: invoices.filter(invoice => invoice !== null), nextPage };
-}
-
-
-export async function collectBillingHistory(
-    current: () => Promise<Pick<BillingHistoryResponse, 'invoices' | 'nextPage'>>,
-    archived?: () => Promise<ArchivedBillingHistory>,
-    archivedTopups?: () => Promise<ArchivedBillingHistory>,
-): Promise<BillingHistoryResponse> {
-    const [payments, invoices, topups] = await Promise.allSettled([
-        Promise.resolve().then(current),
-        archived ? Promise.resolve().then(archived) : undefined,
-        archivedTopups ? Promise.resolve().then(archivedTopups) : undefined,
-    ]);
-    const unavailable = { invoices: [], unavailable: true as const };
-    return {
-        ...(payments.status === 'fulfilled' ? payments.value : unavailable),
-        ...(archived ? { archived: invoices.status === 'fulfilled' ? invoices.value : unavailable } : {}),
-        ...(archivedTopups ? { archivedTopups: topups.status === 'fulfilled' ? topups.value : unavailable } : {}),
-    };
 }

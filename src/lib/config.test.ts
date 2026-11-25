@@ -99,7 +99,6 @@ async function withConfiguration(values: Record<string, string | undefined>, wor
 test('legacy env is the canonical lazy configuration and needs no unrelated integration', async () => {
     await withConfiguration({
         MONGODB_URI: undefined, SMTP_HOST: undefined, SMTP_PORT: 'invalid',
-        R2_ENDPOINT: undefined, STRIPE_SECRET_KEY: undefined,
         NEXT_PUBLIC_APP_URL: 'https://configured.invalid', NEXT_PUBLIC_ENABLE_BILLING: 'false',
         NEXT_PUBLIC_MARKETING_URL: 'https://website.invalid',
     }, async () => {
@@ -109,7 +108,6 @@ test('legacy env is the canonical lazy configuration and needs no unrelated inte
         assert.equal(env.NEXT_PUBLIC_APP_URL, 'https://configured.invalid');
         assert.equal(env.NEXT_PUBLIC_MARKETING_URL, 'https://website.invalid');
         assert.equal(billingEnabled(), false);
-        assert.equal(env.STRIPE_SECRET_KEY, '');
         assert.throws(mongoUri, /Missing MONGODB_URI/);
         assert.throws(smtpConfig, /Missing SMTP_HOST/);
         assert.throws(() => env.SMTP_PORT, /Invalid SMTP_PORT/);

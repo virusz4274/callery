@@ -1,6 +1,4 @@
 import { ObjectId } from 'mongodb';
-import type { TranscriptionBillingContext } from '@/lib/billing-runtime/transcription-receipt';
-import type { AiStep, AiUsage } from '@/services/ai/types';
 import type { ProcessingStatus } from '@/lib/transcription/processing-errors';
 import type { AiWorkPlan, AiCallCheckpoint } from '@/lib/transcription/ai-work-plan';
 
@@ -86,13 +84,6 @@ export interface Recording {
     transcriptionResultAttemptId?: string;
     /** Recover the accept-result → queue-enrichment handoff on standalone MongoDB. */
     transcriptionCompletionPending?: { jobId: string; attemptId: string };
-    transcriptionEnrichmentSteps?: { summary?: boolean; transliteration?: boolean; embedding?: boolean };
-    /** Server-only paid attempt/usage checkpoints, scoped to one saved STT result. */
-    transcriptionEnrichmentCosts?: { resultId: string; maximumCostMicros?: number; consumedCostMicros?: number; summaryInputTruncated?: boolean; completedChunks?: number[]; chunks?: Record<number, {
-        attempts: number; state: 'in_flight' | 'failed' | 'completed'; reservationId?: string; usage?: AiUsage; actualCostMicros?: number;
-    }>; steps: Partial<Record<AiStep, {
-        attempts: number; state: 'in_flight' | 'failed' | 'completed'; reservationId?: string; usage?: AiUsage; actualCostMicros?: number;
-    }>> };
     fullTranscript?: TranscriptionSegment[]; // Structured transcript with diarization
     languageCode?: string; // e.g. 'mal', 'eng'
 
@@ -102,12 +93,8 @@ export interface Recording {
     transcriptionCostMultiplier?: number;
     externalTranscriptionId?: string; // For webhook correlation with external providers
     transcriptionUsageReportId?: string;
-    transcriptionUsageReportedAt?: Date;
-    /** Server-only snapshot of the paid account that authorized this provider attempt. */
-    transcriptionBillingContext?: TranscriptionBillingContext | null;
     /** Immutable monetary/allowance receipt of the original audio submission. Never replaced by enrichment retries. */
     transcriptionReceipt?: import('@/lib/billing-runtime/transcription-receipt').TranscriptionReceipt;
-    transcriptionLegacyBilling?: { state: 'settled' | 'unmetered' | 'review'; reason?: string; receiptIds: string[]; reviewedAt: Date };
 
     // Summary & Embeddings
     summary?: string; // English summary for search

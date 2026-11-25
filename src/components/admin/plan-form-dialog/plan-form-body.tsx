@@ -108,56 +108,8 @@ export function PlanFormBody({ values, setField, errors }: PlanFormBodyProps) {
                                     </Checkbox.Content>
                                 </Checkbox>
 
-                                <Checkbox
-                                    aria-label="Plan default"
-                                    isSelected={values.isDefault}
-                                    onChange={() => setField('isDefault', !values.isDefault)}
-                                >
-                                    <Checkbox.Content className="min-h-11">
-                                        <Checkbox.Control>
-                                            <Checkbox.Indicator />
-                                        </Checkbox.Control>
-                                        <Label>Default plan for new users</Label>
-                                    </Checkbox.Content>
-                                </Checkbox>
                             </div>
                         </div>
-                    </div>
-
-                    <div className="flex flex-col gap-2">
-                        <Label htmlFor="plan-stripePriceId" className="text-sm font-medium">Stripe price ID (base)</Label>
-                        <Input
-                            aria-label="Stripe base price ID"
-                            placeholder="price_..."
-                            id="plan-stripePriceId" aria-invalid={!!errors.stripePriceId} aria-describedby={errors.stripePriceId ? "stripePriceId-error" : undefined} value={values.stripePriceId}
-                            onChange={(event) => setField('stripePriceId', event.target.value)}
-                            className="min-h-11 w-full"
-                        />
-                        <FieldError errors={errors} name="stripePriceId" />
-                    </div>
-
-                    <div className="flex flex-col gap-2">
-                        <Label htmlFor="plan-stripeStoragePriceId" className="text-sm font-medium">Stripe storage price ID</Label>
-                        <Input
-                            aria-label="Stripe storage price ID"
-                            placeholder="price_..."
-                            id="plan-stripeStoragePriceId" aria-invalid={!!errors.stripeStoragePriceId} aria-describedby={errors.stripeStoragePriceId ? "stripeStoragePriceId-error" : undefined} value={values.stripeStoragePriceId}
-                            onChange={(event) => setField('stripeStoragePriceId', event.target.value)}
-                            className="min-h-11 w-full"
-                        />
-                        <FieldError errors={errors} name="stripeStoragePriceId" />
-                    </div>
-
-                    <div className="md:col-span-2 flex flex-col gap-2">
-                        <Label htmlFor="plan-stripeTranscriptionPriceId" className="text-sm font-medium">Stripe transcription price ID</Label>
-                        <Input
-                            aria-label="Stripe transcription price ID"
-                            placeholder="price_..."
-                            id="plan-stripeTranscriptionPriceId" aria-invalid={!!errors.stripeTranscriptionPriceId} aria-describedby={errors.stripeTranscriptionPriceId ? "stripeTranscriptionPriceId-error" : undefined} value={values.stripeTranscriptionPriceId}
-                            onChange={(event) => setField('stripeTranscriptionPriceId', event.target.value)}
-                            className="min-h-11 w-full"
-                        />
-                        <FieldError errors={errors} name="stripeTranscriptionPriceId" />
                     </div>
                 </div>
             </Surface>

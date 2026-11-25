@@ -64,7 +64,6 @@ export async function assertEarlyDodoRenewal({ db, request, subject, token, stat
     const response = await request('/api/cron/process-usage', undefined, cron);
     assert.equal(response.status, 200, 'The isolated renewal worker must succeed.');
     const result = await response.json();
-    assert.equal(result.stripeReconciliation, 'unconfigured');
     assert.equal(result.provider.events.retried, 0);
     assert.equal(result.provider.events.review, 0);
     assert.equal(result.provider.renewals.failed, 0);

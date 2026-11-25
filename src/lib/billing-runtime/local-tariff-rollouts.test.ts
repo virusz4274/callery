@@ -5,8 +5,9 @@ import { MongoClient, type Db } from 'mongodb';
 import { localUsageNoticeLeadMs, localUsageTariffPresentation, reserveLocalAudio, settleLocalAudio } from '@/lib/billing/local-usage';
 import type { LocalBillingAccount } from '@/lib/billing/local-account';
 import { findPublishedOffer, prepareOfferPublication, publishOfferCatalog } from '@/lib/billing/offer-catalog';
-import { getBillingAccount, mutateBillingAccount, openLocalBillingPeriod, releaseLocalUploadUsage, reserveLocalUploadUsage } from '@/lib/stripe/ledger';
-import { userFixture } from '@/lib/stripe/test-support';
+import { getBillingAccount, mutateBillingAccount } from './account-ledger';
+import { openLocalBillingPeriod, releaseLocalUploadUsage, reserveLocalUploadUsage } from './local-usage-ledger';
+import { userFixture } from '@/test/billing-fixtures';
 import type { User } from '@/lib/db/types';
 import { processLocalUsageTariffRollouts, scheduleLocalUsageTariffRollout } from './local-tariff-rollouts';
 
@@ -35,7 +36,7 @@ async function fixture(db: Db, revisedPrice?: number) {
         kind: 'prepaid', creditedMicros: 0, amountMicros: 5_000_000, createdAt: starts };
     const user = userFixture({ localBilling: account, planKey, storageUsed: 0, billingAccount, billingSettings: { allowOverage: true },
         billingEntitlement: { source: 'subscription', grantedAt: starts } });
-    delete user.stripeCustomerId;
+
     await db.collection<User>('users').insertOne(user);
     return { user, original, revised };
 }

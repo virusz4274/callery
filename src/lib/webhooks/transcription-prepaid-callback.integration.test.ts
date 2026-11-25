@@ -16,7 +16,7 @@ import type { Recording, User } from '@/lib/db/types';
 import { IntegrationCollections } from '@/lib/integrations/database';
 import type { IngestionJob } from '@/lib/integrations/jobs';
 import { Collections, getMongoClient, getMongoDb } from '@/lib/mongodb';
-import { userFixture } from '@/lib/stripe/test-support';
+import { userFixture } from '@/test/billing-fixtures';
 
 const subject = 'prepaid-callback-fixture';
 const webhookSecret = 'synthetic-prepaid-transcription-callback';
@@ -53,9 +53,7 @@ test('signed ElevenLabs delivery settles weighted prepaid overage once after the
             const users = db.collection<User>(Collections.USERS);
             const recordings = db.collection<Recording>(Collections.RECORDINGS);
             const jobs = db.collection<IngestionJob>(IntegrationCollections.jobs);
-            const owner = userFixture({ authSubject: subject, storageUsed: 1024, billingProviderSelection: scope.provider });
-            delete owner.stripeCustomerId;
-            delete owner.billingUsageTariffs;
+            const owner = userFixture({ authSubject: subject, storageUsed: 1024 });
             await users.insertOne(owner);
             const readUser = async () => (await users.findOne({ _id: owner._id }))!;
 
@@ -85,7 +83,6 @@ test('signed ElevenLabs delivery settles weighted prepaid overage once after the
             assert.equal(receipt.includedSeconds, 60);
             assert.equal(receipt.retailMicros, 40_000);
             assert.ok(receipt.localUsage && receipt.acceptedAt < paidEnd);
-            assert.equal(receipt.billing, null);
             await rememberProviderReference(receipt, resultId, db);
             await recordings.insertOne({ _id, authSubject: subject, contactId: null, contactName: null, phoneNumber: '', normalizedPhoneNumber: '',
                 r2Key: 'synthetic/accepted.wav', fileName: 'accepted.wav', standardizedDisplayName: 'Accepted recording', fileSize: 1024,
@@ -139,7 +136,6 @@ test('signed ElevenLabs delivery settles weighted prepaid overage once after the
             assert.equal(ledger.receipts[ledgerKey(receipt.id)].periodId, receipt.localUsage.periodId);
             assert.equal(ledger.receipts[ledgerKey(receipt.id)].chargedMicros, 40_000);
             assert.equal(Object.keys(ledger.receipts).length, 1);
-            assert.deepEqual(ledger.outbox, {});
             const saved = await recordings.findOne({ _id });
             assert.equal(saved?.transcriptionResultAttemptId, attemptId);
             assert.equal(saved?.transcriptionUsageReportId, receipt.id);

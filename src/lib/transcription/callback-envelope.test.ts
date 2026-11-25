@@ -17,7 +17,7 @@ const stubs: Record<string, string> = {
     '@/lib/db/recordings': `export async function getRecordingById(){return structuredClone(state().recording);} export async function updateRecording(id,owner,patch){state().writes.push(patch);Object.assign(state().recording,patch);} export async function markTranscriptionUsageReported(){state().billed++;}`,
     '@/lib/transcription/execution': `export async function updateDeferredTranscriptionResult(owner,id,previous,execution,patch){state().writes.push(patch);Object.assign(state().recording,patch);} export async function updateLegacyTranscriptionResult(owner,id,previous,patch){state().writes.push(patch);Object.assign(state().recording,patch);} export async function updateTranscriptionAttempt(owner,id,execution,patch){state().writes.push(patch);Object.assign(state().recording,patch);}`,
     '@/lib/transcription/enrichment': `export async function finishTranscriptionEnrichment(){state().enriched++;}`,
-    '@/lib/integrations/jobs': `export async function adoptLegacyTranscriptionExecution(){const execution={jobId:'legacy-envelope',attemptId:'provider:owned-provider-result'};Object.assign(state().recording,{transcriptionJobId:execution.jobId,transcriptionAttemptId:execution.attemptId});return execution;} export async function queueDeferredTranscriptionCompletion(){} export async function settleQueuedTranscription(){state().settled++;} export async function processTranscriptionJobs(){} export async function beginQueuedWebhookExecution(){return ()=>{};}`,
+    '@/lib/integrations/jobs': `export async function adoptLegacyTranscriptionExecution(){const execution={jobId:'legacy-envelope',attemptId:'provider:owned-provider-result'};Object.assign(state().recording,{transcriptionJobId:execution.jobId,transcriptionAttemptId:execution.attemptId});return execution;} export async function queueDeferredTranscriptionCompletion(){} export async function settleQueuedTranscription(){state().settled++;} export async function processTranscriptionJobs(){} export async function assertQueuedWebhookExecution(){}`,
     '@/lib/billing-runtime/historical-usage': `export async function reportHistoricalUsage(){state().billed++;} export async function drainHistoricalMeterOutbox(){}`,
     '@/lib/billing-runtime/transcription-receipt': `export async function settleCanonicalTranscription(){state().billed++;} export async function settleRemovedRecording(){} export async function settleFailedTranscription(){state().billed++;}`,
     '@/lib/db/users': `export async function incrementTranscriptionUsed(){state().billed++;} export async function findUserByAuthSubject(){return null;}`,
@@ -35,8 +35,8 @@ after(() => hook.deregister());
 for (const provider of ['soniox', 'elevenlabs'] as const) test(`${provider} oversized callback is durably reviewed without successful audio billing or enrichment`, async t => {
     const id = new ObjectId();
     const state: Fixture = shared[stateKey] = { recording: { _id: id, authSubject: 'owned-fixture', transcriptionStatus: 'processing',
-        externalTranscriptionId: 'owned-provider-result',
-        transcriptionReceipt: { id: 'owned-receipt', processingBudget: { transcriptEnvelope: {
+        externalTranscriptionId: 'owned-provider-result', transcriptionJobId: 'cb-job', transcriptionAttemptId: 'cb-attempt',
+        transcriptionReceipt: { id: 'owned-receipt', executionPolicy: { transcriptEnvelope: {
             maxResponseBytes: 4096, maxSourceTextBytes: 4, maxSegments: 10, maxWords: 10,
         } } } as Recording['transcriptionReceipt'] }, writes: [], processed: 0, failed: 0, billed: 0, enriched: 0, settled: 0 };
     const originalFetch = globalThis.fetch;
@@ -44,12 +44,12 @@ for (const provider of ['soniox', 'elevenlabs'] as const) test(`${provider} over
     t.after(() => { globalThis.fetch = originalFetch; });
     let response: Response;
     if (provider === 'soniox') {
-        response = await sonioxCallback(new Request(`https://app.invalid/api/webhooks/soniox?recordingId=${id}&authSubject=owned-fixture`, {
+        response = await sonioxCallback(new Request(`https://app.invalid/api/webhooks/soniox?recordingId=${id}&authSubject=owned-fixture&jobId=cb-job&attemptId=cb-attempt`, {
             method: 'POST', headers: { 'X-Soniox-Secret': 'fixture-signature' }, body: JSON.stringify({ id: 'owned-provider-result', status: 'completed' }),
         }));
     } else {
         const body = JSON.stringify({ request_id: 'owned-provider-result', transcription_id: 'owned-provider-result', status: 'success',
-            words: [{ text: 'Oversized transcript', speaker_id: 'speaker_0', start: 0, end: 1 }], webhook_metadata: { recordingId: id.toString(), authSubject: 'owned-fixture' } });
+            words: [{ text: 'Oversized transcript', speaker_id: 'speaker_0', start: 0, end: 1 }], webhook_metadata: { recordingId: id.toString(), authSubject: 'owned-fixture', jobId: 'cb-job', attemptId: 'cb-attempt' } });
         const timestamp = Math.floor(Date.now() / 1000), signature = createHmac('sha256', 'fixture-signature').update(`${timestamp}.${body}`).digest('hex');
         response = await elevenlabsCallback(new Request('https://app.invalid/api/webhooks/elevenlabs', {
             method: 'POST', headers: { 'elevenlabs-signature': `t=${timestamp},v0=${signature}` }, body,
@@ -70,11 +70,11 @@ for (const provider of ['soniox', 'elevenlabs'] as const) test(`${provider} over
 
 test('Soniox stops an oversized streamed provider body before JSON parsing, billing or enrichment', async t => {
     const id = new ObjectId();
-    const state: Fixture = shared[stateKey] = { recording: { _id: id, authSubject: 'owned-fixture', transcriptionStatus: 'processing', externalTranscriptionId: 'owned-provider-result',
-        transcriptionReceipt: { id: 'owned-receipt', processingBudget: { transcriptEnvelope: { maxResponseBytes: 4096, maxSourceTextBytes: 1024, maxSegments: 10, maxWords: 10 } } } as Recording['transcriptionReceipt'] },
+    const state: Fixture = shared[stateKey] = { recording: { _id: id, authSubject: 'owned-fixture', transcriptionStatus: 'processing', externalTranscriptionId: 'owned-provider-result', transcriptionJobId: 'cb-job', transcriptionAttemptId: 'cb-attempt',
+        transcriptionReceipt: { id: 'owned-receipt', executionPolicy: { transcriptEnvelope: { maxResponseBytes: 4096, maxSourceTextBytes: 1024, maxSegments: 10, maxWords: 10 } } } as Recording['transcriptionReceipt'] },
         writes: [], processed: 0, failed: 0, billed: 0, enriched: 0, settled: 0 };
     const originalFetch = globalThis.fetch;globalThis.fetch = async () => new Response('x'.repeat(4097));t.after(() => { globalThis.fetch = originalFetch; });
-    const response = await sonioxCallback(new Request(`https://app.invalid/api/webhooks/soniox?recordingId=${id}&authSubject=owned-fixture`, {
+    const response = await sonioxCallback(new Request(`https://app.invalid/api/webhooks/soniox?recordingId=${id}&authSubject=owned-fixture&jobId=cb-job&attemptId=cb-attempt`, {
         method: 'POST', headers: { 'X-Soniox-Secret': 'fixture-signature' }, body: JSON.stringify({ id: 'owned-provider-result', status: 'completed' }),
     }));
     assert.equal(response.status, 200);assert.equal((await response.json()).status, 'needs_review');

@@ -11,20 +11,21 @@ const state = globalThis as typeof globalThis & { [stateKey]?: Db };
 // Only connection acquisition is replaced. Production MongoDB query/update
 // filters, atomic writes and revision fencing are exercised unchanged.
 const hook = registerHooks({ resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith('/transcription/execution.ts') && specifier === '@/lib/mongodb') return {
+    if ((/\/(transcription\/execution|processing-coordinator)\.ts$/.test(context.parentURL ?? '') && specifier === '@/lib/mongodb')) return {
         url: `data:text/javascript,${encodeURIComponent(`export const Collections={RECORDINGS:'recordings'};export async function getMongoDb(){const db=globalThis[Symbol.for('vosift.test.enrichment-execution-mongo')];if(!db)throw new Error('Disposable test database is unavailable');return db;}`)}`,
         shortCircuit: true,
     };
     return next(specifier, context);
 } });
-const { updateEnrichmentCheckpoint, updateTranscriptionAttempt, updateLegacyTranscriptionResult } = await import('./execution');
+const { reserveProcessingSlot, releaseProcessingSlot } = await import('@/lib/processing-coordinator');
+const { updateEnrichmentCheckpoint, updateTranscriptionAttempt } = await import('./execution');
 hook.deregister();
 
 function checkpoint(result: string): AiCallCheckpoint {
     return { attempts: 1, state: 'response_saved', reservationId: 'owned-ai-reservation', result,
         request: { version: 1, id: 'owned-summary-call', step: 'summary', provider: 'gemini', model: 'fixture-model',
             prompt: 'Fixture prompt', promptVersion: 'fixture-v1', inputTokens: 3, maxOutputTokens: 12,
-            thinking: 'off', maximumCostMicros: 10 } };
+            thinking: 'off' } };
 }
 
 async function recordingFixture(db: Db): Promise<Recording> {
@@ -85,7 +86,7 @@ test('real MongoDB enrichment checkpoints preserve payload atomicity and reject 
             await db.collection<Recording>('recordings').updateOne({ _id: previous._id }, {
                 $set: { transcriptionJobId: execution.jobId, transcriptionAttemptId: execution.attemptId },
             });
-            await db.collection<{ _id: string; jobId: string; attemptId: string }>('transcription_dispatch').updateOne({ _id: 'transcription' }, { $set: execution }, { upsert: true });
+            assert.ok(await reserveProcessingSlot(db, { ...execution, owner: previous.authSubject, recordingId: previous._id.toHexString() }));
             const transcript = sameText ? previous.fullTranscript! : [{ speakerId: 'A', start: 0, end: 60, text: 'New fictional transcript.', words: [] }];
             await updateTranscriptionAttempt(previous.authSubject, previous._id.toHexString(), execution, {
                 fullTranscript: transcript, transcriptionResultAttemptId: execution.attemptId, summary: '', aiWorkPlan: null, aiWorkCheckpoints: {},
@@ -96,6 +97,7 @@ test('real MongoDB enrichment checkpoints preserve payload atomicity and reject 
             assert.deepEqual(saved?.fullTranscript, transcript);
             assert.equal(saved?.transcriptionResultAttemptId, execution.attemptId);
             assert.equal(saved?.summary, ''); assert.deepEqual(saved?.aiWorkCheckpoints, {});
+            await releaseProcessingSlot(db, execution);
         });
 
         await t.test('a response after content deletion cannot resurrect the recording', async () => {
@@ -106,23 +108,11 @@ test('real MongoDB enrichment checkpoints preserve payload atomicity and reject 
             assert.equal(await db.collection('recordings').countDocuments({ _id: previous._id }), 0);
         });
 
-        await t.test('a legacy callback cannot overwrite an attempted or recorrelated recording', async () => {
-            const previous = await recordingFixture(db);
-            await updateLegacyTranscriptionResult(previous.authSubject, previous._id.toHexString(), previous, { summary: 'Accepted original result' });
-            await db.collection<Recording>('recordings').updateOne({ _id: previous._id }, { $set: { transcriptionAttemptId: 'new-attempt', transcriptionJobId: 'new-job' } });
-            await assert.rejects(updateLegacyTranscriptionResult(previous.authSubject, previous._id.toHexString(), previous, { summary: 'Late old callback' }), /newer transcription attempt/);
-            const saved = await db.collection<Recording>('recordings').findOne({ _id: previous._id });
-            assert.equal(saved?.summary, 'Accepted original result');
-        });
-
         await t.test('losing the shared dispatcher lease rejects an otherwise current response', async () => {
             const previous = await recordingFixture(db), execution = { jobId: 'owned-job', attemptId: 'owned-attempt' };
             await db.collection<Recording>('recordings').updateOne({ _id: previous._id }, { $set: {
                 transcriptionJobId: execution.jobId, transcriptionAttemptId: execution.attemptId,
             } });
-            await db.collection<{ _id: string; jobId: string; attemptId: string }>('transcription_dispatch').updateOne({ _id: 'transcription' }, {
-                $set: { jobId: 'replacement-job', attemptId: 'replacement-attempt' },
-            }, { upsert: true });
             updates.length = 0;
             await assert.rejects(updateEnrichmentCheckpoint(previous.authSubject, previous._id.toHexString(), previous,
                 { summary: 'Late response', aiWorkCheckpoints: { summary: checkpoint('Late response') } }, execution), /no longer owns an execution slot/);

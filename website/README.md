@@ -12,7 +12,7 @@ pnpm website:build
 pnpm website:test:browser
 ```
 
-The output is `website/dist`. The website does not read the app's root `.env` or need database, storage, Stripe, or email credentials. Existing `.env` files and running servers must be preserved.
+The output is `website/dist`. The website builds from static content and the saved public pricing snapshot. Existing `.env` files and running servers must be preserved.
 
 The browser suite reads the compiled output with isolated request fixtures; it does not start or reuse the app server, load deployment configuration, or contact external services. Install Chromium with `pnpm exec playwright install chromium` if it is not already available. Build before running the suite. It checks mobile and tablet layouts, short-screen navigation, keyboard behavior, guide contents and copy controls, and resource/script failures. These checks do not measure production Core Web Vitals.
 
@@ -64,7 +64,7 @@ pnpm website:check
 pnpm website:build
 ```
 
-Replace the example URL with the managed app origin. The command validates the response before replacing `src/data/pricing.json`. A failed response leaves the saved snapshot intact and fails the command. The exported data contains display prices, allowances, public usage rates, availability, source origin, and fetch time; it does not contain Stripe checkout identifiers.
+Use the managed app origin. The command validates the response before replacing `src/data/pricing.json`. A failed response leaves the saved snapshot intact and fails the command. The exported data contains display prices, allowances, public usage rates, availability, source origin, and fetch time. The app handles checkout.
 
 The snapshot is intended to be reviewed and committed with website content. Builds read that saved file offline. Publishing new app prices does not update an already deployed static website: synchronize, review, and republish it. Checkout always opens the app's live pricing flow, which resolves current terms.
 

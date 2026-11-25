@@ -66,21 +66,12 @@ export type BillingHistoryInvoice = {
     amount: number;
     currency?: string;
     status: 'Paid' | 'Pending' | 'Failed' | 'Refunded' | 'Partially refunded' | 'Disputed' | 'Under review';
-    url?: string | null;
-};
-
-export type ArchivedBillingHistory = {
-    invoices: BillingHistoryInvoice[];
-    nextCursor?: string;
-    unavailable?: true;
 };
 
 export type BillingHistoryResponse = {
     invoices: BillingHistoryInvoice[];
     nextPage?: number;
     unavailable?: true;
-    archived?: ArchivedBillingHistory;
-    archivedTopups?: ArchivedBillingHistory;
 };
 
 export type UsageStatementDetail = { amountMicros: number } & (
@@ -97,7 +88,6 @@ export type UsageStatementResponse = {
     availableMicros: number;
     reservedMicros: number;
     entries: UsageStatementEntry[];
-    migratedWallet?: true;
     nextCursor?: string;
 };
 
@@ -145,28 +135,19 @@ export type RenewalRecoveryStatus =
 export type BillingAccountStatus = {
     immediateUpgrade?: ImmediateUpgradeView;
     lifetimeConversion?: true;
+    paymentProvider?: 'dodo';
     collection?: 'ready' | 'paused';
     capabilities?: { manualTopUps: boolean; automaticTopUps: boolean; portal: boolean; planChanges: boolean };
-    purchase?: { operationId: string };
+    purchase?: Pick<ProviderPurchaseStatus, 'operationId' | 'status'>;
     replacementSubscription?: {
         available: boolean;
         purchase?: Pick<ProviderPurchaseStatus, 'operationId' | 'status'> & { canResume: boolean };
     };
     renewalRecovery?: RenewalRecoveryStatus;
-    migration?: {
-        state: 'ready' | 'pending' | 'paused' | 'expired' | 'review';
-        checkoutUntil: string;
-        offer: PublicPlan;
-        canResume: boolean;
-    };
     prepaid: { availableMicros: number; reservedMicros: number; autoTopup?: AutomaticTopUpStatus };
-    operation?: { id: string; state: string; targetPlanKey: string; paymentUrl?: string; error?: string; sourcePlanUsable?: boolean };
-    scheduledChange?: { id: string; targetPlanKey: string; effectiveAt?: string };
     processing?: { ready: boolean; code?: string };
     billingSyncPending?: boolean;
     usageReady?: boolean;
-    automaticTopupIssue?: string;
     usagePricing?: UsagePricePresentation;
     scheduledUsagePricing?: { effectiveAt: string; pricing: UsagePricePresentation };
-    fundingHeld?: boolean;
 };

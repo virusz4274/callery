@@ -68,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        billing: ['false', 'true', 'dodo']
+        profile: [selfhost, managed]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,13 +86,8 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: Production Docker acceptance with isolated fixture services
         env:
-          BILLING_PROFILE: ${{ matrix.billing }}
-        run: |
-          if [[ "$BILLING_PROFILE" == dodo ]]; then
-            node scripts/ci-acceptance.mjs --billing=true --dodo-only
-          else
-            node scripts/ci-acceptance.mjs --billing="$BILLING_PROFILE" --checks
-          fi
+          ACCEPTANCE_PROFILE: ${{ matrix.profile }}
+        run: pnpm "acceptance:$ACCEPTANCE_PROFILE"
 
   workers-compatibility:
     needs: secrets
@@ -113,6 +108,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm test:runtime
           pnpm build:runtimes --target=vinext
+          pnpm build:runtimes --target=vinext-managed
 
   source-release:
     if: startsWith(github.ref, 'refs/tags/v')

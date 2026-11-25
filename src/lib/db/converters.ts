@@ -12,11 +12,9 @@ import type { Recording, RecordingResponse, Contact, ContactResponse, User, User
 import { hasStoredGoogleRefreshToken } from '@/services/google/refresh-token-crypto';
 import { hasBillingIssue, isBillingEnabled, isTrialExpired } from '@/lib/access-control-common';
 import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
-import { effectiveBillingEntitlementSource } from '@/lib/billing/funding-source';
 import { getTranscriptionAllowanceUsed, hasUnlimitedTranscription } from '@/lib/transcription/quota-policy';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
 import { readerTranscript } from '@/lib/transcript-content';
-import { localServiceCovers } from '@/lib/billing/local-account';
 
 // ============================================================================
 // Recording Converters
@@ -125,7 +123,7 @@ export function toContactResponse(contact: Contact): ContactResponse {
  * @returns UserResponse suitable for JSON serialization
  */
 export function toUserResponse(user: User, planName: string): UserResponse {
-    const entitlement = effectiveBillingEntitlementSource(user);
+    const entitlement = user.billingEntitlement?.source;
     const local = user.localBilling;
     const planChange = local?.planChange;
     const visiblePlanChange = planChange && ['submitting', 'scheduled', 'canceling', 'needs_review'].includes(planChange.state);
@@ -137,9 +135,11 @@ export function toUserResponse(user: User, planName: string): UserResponse {
         lastName: user.lastName,
         name: user.name,
         phoneNumber: user.phoneNumber,
+        photoURL: user.photoURL,
         role: user.role,
         planKey: user.planKey,
         planName: local?.terms.displayName ?? planName,
+        disabled: user.disabled,
         timezone: user.timezone,
         createdAt: user.createdAt.toISOString(),
         notificationSettings: { activityDigest: user.notificationSettings.activityDigest },
@@ -154,33 +154,33 @@ export function toUserResponse(user: User, planName: string): UserResponse {
         billingSettings: user.billingSettings,
         billingStatus: {
             recoveryDeadline: user.billingRecovery?.purgeAt.toISOString(),
-            ...(user.billingProviderSelection && !user.localBilling ? { checkoutStatusPending: true } : {}),
-            ...(user.billingMigration?.state === 'authorized' ? { migrationPending: true } : {}),
             ...(user.billingRecovery?.localReason ? { recoveryReason: user.billingRecovery.localReason } : {}),
-            entitlement: hasBlockingBillingReview(user.billingReview) ? 'review' : entitlement || (user.planKey === 'free-trial' ? 'trial' : 'review'),
-            lifetimePurchased: Boolean(user.lifetimePurchase || user.localBilling?.source === 'lifetime'),
-            usageSetup: user.localBilling ? 'ready' : user.lifetimeUsageSetup?.state,
-            canManageBilling: !local && Boolean(user.stripeCustomerId && (entitlement !== 'admin' || user.stripeSubscriptionId)),
-            ...(user.localBilling ? {
-                canBuyUsageCredit: localServiceCovers(user.localBilling) && !hasBlockingBillingReview(user.billingReview),
-                canResumeUsage: false,
-                canCancelSubscription: user.localBilling.source === 'subscription' && user.localBilling.state !== 'ended',
-                cancelAtPeriodEnd: user.localBilling.cancelAtPeriodEnd,
-                paidThrough: user.localBilling.paidThrough?.end.toISOString(),
+            entitlement: hasBlockingBillingReview(user.billingReview) ? 'review' : entitlement ?? 'review',
+            hasPaidAccount: Boolean(local),
+            lifetimePurchased: local?.source === 'lifetime',
+            ...(local ? {
+                canCancelSubscription: local.source === 'subscription' && local.state !== 'ended',
+                cancelAtPeriodEnd: local.cancelAtPeriodEnd,
+                paidThrough: local.paidThrough?.end.toISOString(),
             } : {}),
             ...(visiblePlanChange ? { scheduledPlanChange: {
                 id: planChange.id, targetPlanKey: planChange.target.planKey, effectiveAt: planChange.effectiveAt.toISOString(),
                 state: planChange.state === 'scheduled' ? 'scheduled' as const : 'needs_review' as const,
                 canCancel: planChange.state !== 'canceling' && now < planChange.effectiveAt,
             } } : {}),
-            canChangePlan: !local && entitlement === 'subscription' && Boolean(user.stripeSubscriptionId)
-                && user.stripeSubscriptionStatus !== 'canceled' && user.stripeSubscriptionStatus !== 'incomplete_expired',
-            paymentPastDue: user.stripeSubscriptionStatus === 'past_due' || user.stripeSubscriptionStatus === 'unpaid',
+            paymentPastDue: Boolean(local?.renewalRecovery?.state === 'declined' && local.paidThrough && local.paidThrough.end <= now
+                && local.paidThrough.end.toISOString() === local.renewalRecovery.target.startsAt && local.state === 'active' && !local.cancelAtPeriodEnd),
             needsAttention: isBillingEnabled() && Boolean(hasBillingIssue(user) || isTrialExpired(user)),
         },
         trialEndsAt: user.trialEndsAt?.toISOString(),
         totalRecordings: user.totalRecordings,
         lastLoginAt: user.lastLoginAt?.toISOString(),
+        softDelete: user.softDelete && {
+            isDeleted: user.softDelete.isDeleted,
+            deletedAt: user.softDelete.deletedAt.toISOString(),
+            restoreUntil: user.softDelete.restoreUntil.toISOString(),
+            previousDisabled: user.softDelete.previousDisabled,
+        },
         googleSync: {
             status: user.googleSync.status,
             connectedAt: user.googleSync.connectedAt?.toISOString(),

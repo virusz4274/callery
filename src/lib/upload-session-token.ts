@@ -8,7 +8,7 @@ function getTokenSigningKey() {
 }
 
 export interface UploadSessionPayload extends JWTPayload {
-    uploadId?: string;
+    uploadId: string;
     authSubject: string;
     r2Key: string;
     fileName: string;
@@ -37,6 +37,7 @@ export async function verifyUploadSessionToken(token: string): Promise<UploadSes
         const { payload } = await jwtVerify(token, getTokenSigningKey(), { algorithms: ['HS256'], audience: 'vosift:upload' });
 
         if (
+            typeof payload.uploadId !== 'string' ||
             typeof payload.authSubject !== 'string' ||
             typeof payload.r2Key !== 'string' ||
             typeof payload.fileName !== 'string' ||
@@ -50,7 +51,7 @@ export async function verifyUploadSessionToken(token: string): Promise<UploadSes
         }
 
         return {
-            uploadId: typeof payload.uploadId === 'string' ? payload.uploadId : undefined,
+            uploadId: payload.uploadId,
             authSubject: payload.authSubject,
             iat: payload.iat,
             r2Key: payload.r2Key,

@@ -37,13 +37,13 @@ Pause the app and its cron/scheduler workers while taking the snapshot, so uploa
 MongoDB Database Tools preserve BSON data and index metadata. Supply the database URI securely from your deployment’s secret store. The following example backs up the named application database; `$backupUri` and `$backupDatabase` are operator-supplied values, not changes to the app’s `.env`. See the [MongoDB backup tool](https://www.mongodb.com/docs/database-tools/mongodump/) and [restore tool](https://www.mongodb.com/docs/database-tools/mongorestore/).
 
 ```powershell
-mongodump --uri="$backupUri" --db="$backupDatabase" --archive="vosift-mongo.archive.gz" --gzip
+mongodump --uri="$backupUri" --db="$backupDatabase" --archive="callery-mongo.archive.gz" --gzip
 ```
 
 Copy the full bucket, retaining its exact object keys. With an AWS CLI profile configured securely for the selected S3-compatible storage provider, an example is below. Replace the endpoint, bucket and backup directory with operator-supplied values. Verify copied object counts, sizes and SHA-256 hashes; do not assume an ETag is a file hash. See the [AWS CLI sync reference](https://docs.aws.amazon.com/cli/latest/reference/s3/sync.html).
 
 ```powershell
-aws --profile vosift-backup --endpoint-url "$storageEndpoint" s3 sync "s3://$backupBucket" "./vosift-audio-backup"
+aws --profile callery-backup --endpoint-url "$storageEndpoint" s3 sync "s3://$backupBucket" "./callery-audio-backup"
 ```
 
 The encrypted configuration backup must include the authentication secret, Google token encryption key and its version, signing keys for upload/share/sync tokens, database and storage credentials, bucket/endpoint settings, email credentials/sender, OAuth client credentials and callbacks, push keys, cron secret, selected transcription credentials/models, and the saved public HTTPS origin. Preserve any additional filled deployment fields. Never commit credentials or put their values in the manifest. Losing the Google encryption key makes stored Contacts tokens unreadable.
@@ -55,13 +55,13 @@ The encrypted configuration backup must include the authentication secret, Googl
 3. Restore the MongoDB archive into the new database. The example explicitly restricts and renames the source namespace; `$restoreUri` must point to the separate environment. Use an empty destination, without `--drop` against a live database.
 
 ```powershell
-mongorestore --uri="$restoreUri" --archive="vosift-mongo.archive.gz" --gzip --nsInclude="$backupDatabase.*" --nsFrom="$backupDatabase.*" --nsTo="$restoreDatabase.*" --stopOnError
+mongorestore --uri="$restoreUri" --archive="callery-mongo.archive.gz" --gzip --nsInclude="$backupDatabase.*" --nsFrom="$backupDatabase.*" --nsTo="$restoreDatabase.*" --stopOnError
 ```
 
 4. Upload the copied audio tree to the recovery bucket with the exact original object keys.
 
 ```powershell
-aws --profile vosift-restore --endpoint-url "$restoreStorageEndpoint" s3 sync "./vosift-audio-backup" "s3://$restoreBucket"
+aws --profile callery-restore --endpoint-url "$restoreStorageEndpoint" s3 sync "./callery-audio-backup" "s3://$restoreBucket"
 ```
 
 5. Compare collection counts/indexes, audio counts/sizes/hashes, company policy and per-employee usage with the manifest. Check retained former employees and their contacts. Clear restored login sessions before exposing a recovered deployment; employees should sign in again. Expired invitations need resending.

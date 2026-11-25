@@ -129,7 +129,7 @@ test('an opaque-ID provider runs the local paid billing lifecycle on standalone 
             phoneNumber: '', createdAt: initialStart, updatedAt: initialStart, planKey: 'free-trial', role: 'user', timezone: 'UTC',
             notificationSettings: { activityDigest: 'off' }, transcriptionSettings: { autoTranscribe: false }, storageSettings: { deletionPolicy: 'never' },
             storageUsed: 0, storageAllocation: 0, storagePeakUsed: 0, transcriptionUsed: 0, transcriptionAllocation: 0,
-            totalContacts: 0, totalRecordings: 0, totalDuration: 0, billingSettings: { allowOverage: false }, billingProviderSelection: scope.provider,
+            totalContacts: 0, totalRecordings: 0, totalDuration: 0, billingSettings: { allowOverage: false },
             googleSync: { status: 'not_connected' },
         });
         const owner = async () => (await users.findOne({ _id }))!;
@@ -260,13 +260,14 @@ test('an opaque-ID provider runs the local paid billing lifecycle on standalone 
         assert.deepEqual((await owner()).localBilling?.paidThrough, activated.localBilling?.paidThrough);
         assert.equal((await owner()).transcriptionAllocation, 60);
         assert.equal((await balance()).availableMicros, 0);
-        await ensurePaidServiceForNewWork(await owner(), db);
+        await ensurePaidServiceForNewWork(await owner());
 
         t.mock.timers.setTime(+renewalStart);
         renewal.status = 'pending';
         await deliver('renewal/waiting', { resource: renewed });
         assert.deepEqual((await owner()).localBilling?.paidThrough?.payment, first);
-        await assert.rejects(ensurePaidServiceForNewWork(await owner(), db), /Paid service/);
+        const current = await owner();
+        assert.throws(() => ensurePaidServiceForNewWork(current), /Paid service/);
         await assert.rejects(startLocalWalletCheckout(db, subject, 500, walletUrls, async () => walletConnection), { code: 'unsupported' });
         renewal.status = 'succeeded';
         remote.nextBillingAt = paidEnd.toISOString();
@@ -281,7 +282,7 @@ test('an opaque-ID provider runs the local paid billing lifecycle on standalone 
         assert.equal((await owner()).localBilling?.pendingRenewal, undefined);
         assert.deepEqual((await owner()).localBilling?.activatedAt, initialStart);
         assert.equal((await balance()).fundedMicros, 0);
-        await ensurePaidServiceForNewWork(await owner(), db);
+        await ensurePaidServiceForNewWork(await owner());
 
         t.mock.timers.setTime(+new Date('2026-12-11T00:00:00.000Z'));
         async function loadWallet(block: number) {
@@ -317,7 +318,7 @@ test('an opaque-ID provider runs the local paid billing lifecycle on standalone 
         assert.equal(audio.consumedSeconds, 180);
         assert.equal(audio.includedSeconds, 60);
         assert.equal(audio.retailMicros, 20_000);
-        assert.equal(audio.billing, null);
+        assert.ok(audio.localUsage);
         await reserveLocalUploadUsage(subject, 'storage-recording', 2 * GiB, new Date(), db);
         assert.deepEqual(await balance(), { fundedMicros: 5_000_000, reservedMicros: 220_000, spentMicros: 0, availableMicros: 4_780_000 });
         await settleCanonicalTranscription(subject, audio, db);
@@ -372,7 +373,8 @@ test('an opaque-ID provider runs the local paid billing lifecycle on standalone 
         remote.terminalForReplacement = true;
         assert.equal((await deliver('subscription/ended', { resource: subscription })).closures.ended, 1);
         assert.equal(await localContractClosureState(db, subscription, customer), 'ended');
-        await assert.rejects(ensurePaidServiceForNewWork(await owner(), db), /Paid service/);
+        const ended = await owner();
+        assert.throws(() => ensurePaidServiceForNewWork(ended), /Paid service/);
         const removeObject = async () => { assert.fail('The retained archive is still inside the recovery window.'); };
         assert.equal((await processLocalBillingRecovery(db, { ...adapter, paymentHistory: undefined }, 15, removeObject)).deferred, 1);
         assert.equal((await owner()).billingRecovery, undefined);
@@ -380,5 +382,4 @@ test('an opaque-ID provider runs the local paid billing lifecycle on standalone 
         assert.equal((await owner()).billingRecovery?.localReason, 'contract_ended');
         assert.deepEqual(counters, { checkout: 3, cancellation: 1, refund: 1 });
         assert.equal((await owner()).billingAccount?.prepaidSpentMicros, 220_000);
-        assert.deepEqual((await owner()).billingAccount?.outbox, {});
     });

@@ -4,7 +4,7 @@ import { localUsageWindow } from '@/lib/billing/local-usage';
 import type { LocalBillingAccount } from '@/lib/billing/local-account';
 import { findPublishedOffer, prepareOfferPublication, publishOfferCatalog } from '@/lib/billing/offer-catalog';
 import { externalReference, type PaymentProviderAdapter, type SubscriptionSnapshot } from '@/lib/billing/providers/contract';
-import { MemoryBillingDatabase, userFixture } from '@/lib/stripe/test-support';
+import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { cancelLocalPlanChange, isSupportedRenewalChange, previewLocalPlanChange, scheduleLocalPlanChange } from './scheduled-plan-change';
 
 const scope = { provider: 'dodo', merchantAccount: 'fixture', environment: 'test' } as const;
@@ -41,7 +41,7 @@ async function fixture(change: 'downgrade' | 'upgrade' | 'year-to-month' | 'mont
     const effectiveAt = source.interval === 'year' ? new Date(Date.UTC(sourceStart.getUTCFullYear() + 1, sourceStart.getUTCMonth(), 1))
         : localUsageWindow(initial, now)!.end;
     initial.paidThrough = { start: sourceStart, end: effectiveAt, payment };
-    const user = userFixture({ planKey: source.planKey, billingProviderSelection: 'dodo', localBilling: initial,
+    const user = userFixture({ planKey: source.planKey, localBilling: initial,
         storageUsed: 1200, billingSettings: { allowOverage: true } });
     memory.collection('users').values = [user as unknown as Record<string, unknown>];
     let remote: SubscriptionSnapshot = { subscription, customer, offer: source.offer, status: 'active',
@@ -119,7 +119,7 @@ test('a read-only immediate estimate keeps the saved renewal quote and cannot au
     adapter.previewImmediatePlanChange = async input => {
         assert.deepEqual(input.targetOffer, target.offer);
         assert.equal(input.paidPeriod.endsAt, effectiveAt.toISOString());
-        assert.equal(memory.user().stripeBillingLease, undefined, 'a provider estimate does not take the account lease');
+        assert.equal(memory.user().billingLease, undefined, 'a provider estimate does not take the account lease');
         return { due: { currency: 'USD', amountMinor: 490 }, taxMinor: 40, effectiveAt: now.toISOString() };
     };
     const quote = await previewLocalPlanChange(db, adapter, user.authSubject, target.planKey, target.catalogVersion, 'immediate');

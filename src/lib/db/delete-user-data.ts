@@ -7,7 +7,7 @@ import type { ExportJob, Recording, User } from './types';
 import { assertNotLastAdmin, getTeamSettings, revokeUserSessions, withTeamAccessLock } from '@/lib/team-policy';
 import { IntegrationCollections } from '@/lib/integrations/database';
 import { cleanupUpload, type UploadSession } from '@/lib/integrations/uploads';
-import { retainFinancialSettlement } from '@/lib/stripe/financial-settlement';
+import { retainFinancialSettlement } from '@/lib/billing-runtime/local-account-closeout';
 import { revokeExportObjects } from '@/lib/export-processor/object-lifecycle';
 import { AccountClosurePolicyError } from '@/lib/account-closure';
 import { logger } from '@/lib/logger';
@@ -19,8 +19,6 @@ export interface DeleteUserDataResult {
     email: string;
     recordingsDeleted: number;
     r2Failures: string[];
-    stripeSubscriptionCanceled: boolean | null;
-    stripeCancelError: string | null;
     cleanupPending: boolean;
 }
 
@@ -30,7 +28,6 @@ interface CleanupDependencies {
     accessLockHeld?: boolean;
     removeObject?: (key: string) => Promise<void>;
     removeIdentity?: (user: User) => Promise<void>;
-    cancelSubscription?: (id: string) => Promise<void>;
 }
 
 function storedIdentityIds(subject: string): (string | ObjectId)[] {
@@ -74,7 +71,7 @@ async function deleteUserDataUnlocked(subject: string, dependencies: CleanupDepe
     }
     const result: DeleteUserDataResult = {
         authSubject: subject, email: user.email, recordingsDeleted: 0, r2Failures: [],
-        stripeSubscriptionCanceled: null, stripeCancelError: null, cleanupPending: true,
+        cleanupPending: true,
     };
     const now = new Date();
     const disabled = await db.collection<User>(Collections.USERS).updateOne({ authSubject: subject }, { $set: {
@@ -106,7 +103,6 @@ async function deleteUserDataUnlocked(subject: string, dependencies: CleanupDepe
     if (result.r2Failures.length) return result;
     // Financial cancellation and final usage collection continue from the
     // tombstone. A failed card or delayed provider must not retain personal data.
-    if (user.stripeSubscriptionId && billingEnabled()) result.stripeSubscriptionCanceled = false;
     const pendingExportKeys = await revokeExportObjects(subject, db);
     const recordings = await db.collection<Recording>(Collections.RECORDINGS).find({ authSubject: subject }).toArray();
     const exports = await db.collection<ExportJob>(Collections.EXPORT_JOBS).find({ authSubject: subject }).toArray();
@@ -120,7 +116,7 @@ async function deleteUserDataUnlocked(subject: string, dependencies: CleanupDepe
     // External failures leave every key in MongoDB for the cleanup cron to retry.
     await (dependencies?.removeIdentity ? dependencies.removeIdentity(user) : removeIdentity(db, user));
     await removeAccountDerivedData(subject, db);
-    if (billingEnabled() && (user.localBilling || recordings.some(recording => recording.transcriptionReceipt?.localUsage))) {
+    if (billingEnabled() && (user.localBilling || recordings.some(recording => recording.transcriptionReceipt))) {
         const { eraseRecordingsWithBillingProof } = await import('@/lib/billing-runtime/erased-usage-delivery');
         const removed = await eraseRecordingsWithBillingProof(db, subject);
         result.recordingsDeleted = removed.deletedCount;
@@ -141,7 +137,7 @@ async function deleteUserDataUnlocked(subject: string, dependencies: CleanupDepe
     await db.collection('processing_execution_policies').deleteMany({ subject });
     await db.collection('processing_provider_calls').deleteMany({ subject });
     await db.collection<{ _id: string }>('transcription_batch_locks').deleteMany({ _id: subject });
-    // Upload cleanup records survive account deletion through legacy URL expiry.
+    // Upload cleanup records survive account deletion through signed URL expiry.
     await db.collection(Collections.NOTIFICATIONS).deleteMany({ userId: user._id });
     await db.collection('billing_customer_alerts').deleteMany({ authSubject: subject });
     await db.collection(Collections.TRANSCRIPTION_WEBHOOK_EVENTS).deleteMany({ recordingId: { $in: recordings.map(r => r._id.toString()) } });
@@ -158,9 +154,7 @@ async function deleteUserDataUnlocked(subject: string, dependencies: CleanupDepe
         const deleted = await db.collection(Collections.USERS).deleteOne({ authSubject: subject, billingAccount: account ?? { $exists: false },
             localBilling: latest.localBilling ?? { $exists: false }, localAutomaticTopup: latest.localAutomaticTopup ?? { $exists: false },
             billingImmediateUpgrade: latest.billingImmediateUpgrade ?? { $exists: false },
-            billingReview: latest.billingReview ?? { $exists: false }, stripePaymentIssues: latest.stripePaymentIssues ?? { $exists: false },
-            billingMigration: latest.billingMigration ?? { $exists: false },
-            billingMigrationActiveCutover: latest.billingMigrationActiveCutover ?? { $exists: false } });
+            billingReview: latest.billingReview ?? { $exists: false } });
         if (deleted.deletedCount) break;
         if (attempt === 9) return result;
     }

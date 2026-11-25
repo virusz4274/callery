@@ -93,6 +93,7 @@ test('filename recognition does not expand the audio upload allowlist', async ()
 
 test('completion reevaluates a Huawei number without falling back to its filename name', async () => {
     const payload = {
+        uploadId: 'fixture-upload',
         authSubject: 'owner', contactId: 'old-contact', contactName: 'Old name', contactMatchSource: 'phone' as const,
         phoneNumber: '+919446710273', fileName: 'John@+919446710273_20260627053508.m4a',
         fileSize: 100, mimeType: 'audio/mp4', r2Key: 'immutable/object.m4a',

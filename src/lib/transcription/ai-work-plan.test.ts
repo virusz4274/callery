@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildAiWorkPlan, buildPreflightExecutionLimits, defaultTranscriptEnvelope, fingerprint, planAiCall, processingModels, transcriptRevision } from './ai-work-plan';
-import { AI_PROMPT_V1 } from '@/services/ai/prompts';
+import { buildAiWorkPlan, buildPreflightExecutionLimits, defaultTranscriptEnvelope, planAiCall, processingModels, transcriptRevision } from './ai-work-plan';
 import type { IAIService } from '@/services/ai/types';
 import { ProcessingError } from './processing-errors';
 
@@ -29,7 +28,6 @@ test('token counting uses complete escaped instructions and indexed JSON rather 
     const call = await planAiCall({ id: 'escaped', step: 'transliteration', prompt: 'Instructions\\n[[0,"\\\"\\nമലയാളം"]]', model,
         service: { ...service, countInputTokens: async (_model, prompt) => { counted = prompt; return 127; } }, managed: true, maximumOutputTokens: 384 });
     assert.equal(counted, call.prompt); assert.equal(call.inputTokens, 127); assert.equal(call.maxOutputTokens, 384);
-    assert.equal(call.maximumCostMicros, undefined);
 });
 test('configured provider without a tokenizer uses a conservative byte bound', async () => {
     const noCounter = { ...service }; delete noCounter.countInputTokens;
@@ -63,7 +61,7 @@ test('preflight covers many tiny source segments as well as newline overhead', a
     const preflight = buildPreflightExecutionLimits({ fundingSource: 'internal', provider: 'gemini', model: 'test', durationSeconds: 60, fileSize: 1000 });
     const plan = await buildAiWorkPlan({ segments, language: 'ml', parentReceiptId: 'tiny', fundingSource: 'internal', aiModels: preflight.aiModels, service, managed: true, envelope });
     assert.equal(plan.version, 2);
-    assert.equal(plan.transliterationChunks.length, 1); assert.equal(plan.maximumCostMicros, undefined);
+    assert.equal(plan.transliterationChunks.length, 1);
     assert.deepEqual(plan.transliterationChunks.flatMap(chunk => chunk.sources.map(source => source.index)), segments.map((_, index) => index));
     assert.equal(new Set(plan.summaryLeaves.flatMap(l => l.sourceIndexes)).size, segments.length);
 });
@@ -72,37 +70,7 @@ test('Internal can use an explicit physical input estimate when a self-host prov
     const noCounter = { ...service }; delete noCounter.countInputTokens;
     const call = await planAiCall({ id: 'internal-physical', step: 'summary', prompt: 'bounded source', model: { provider: 'openai_compat', model: 'local-model' },
         service: noCounter, managed: true, maximumOutputTokens: 512, allowPhysicalInputBound: true });
-    assert.equal(call.inputCountBasis, 'utf8_byte_bound'); assert.equal(call.maximumCostMicros, undefined);
-});
-
-test('v1 prompt requests retain their per-part shape while indexing pins the embedding profile', async () => {
-    const segments = Array.from({ length: 8 }, (_, index) => ({ speakerId: String(index), text: 'അ', words: [] }));
-    const input = { segments, language: 'ml', parentReceiptId: 'accepted', fundingSource: 'internal' as const, aiModels: processingModels(), service, managed: true, envelope: defaultTranscriptEnvelope(60) };
-    const legacy = await buildAiWorkPlan({ ...input, plannerVersion: 1 });
-    assert.equal(legacy.version, 1);
-    assert.equal(legacy.id, fingerprint({ revision: transcriptRevision(segments), parent: input.parentReceiptId, models: input.aiModels, prompts: AI_PROMPT_V1, embeddingProfile: legacy.embeddingProfile.id }));
-    assert.deepEqual(legacy.transliterationChunks.map(chunk => chunk.call.id), segments.map((_, index) => `transliteration-${index}-0`));
-    const current = await buildAiWorkPlan(input);
-    assert.equal(current.transliterationChunks.length, 1);
-    assert.notEqual(current.id, legacy.id);
-});
-
-test('new summary prompts state the transmitted cap while accepted v1 prompts stay unchanged', async () => {
-    const segments = [{ speakerId: 'A', text: 'source '.repeat(400), words: [] }];
-    const input = { segments, language: 'en', parentReceiptId: 'summary-limits', fundingSource: 'internal' as const,
-        aiModels: processingModels(), service, managed: true, envelope: defaultTranscriptEnvelope(120) };
-    const current = await buildAiWorkPlan(input), legacy = await buildAiWorkPlan({ ...input, plannerVersion: 1 });
-    assert.ok(current.summaryLeaves.length > 1);
-    for (const leaf of current.summaryLeaves) {
-        assert.equal(leaf.call.maxOutputTokens, 192);
-        assert.ok(leaf.call.prompt.includes('at most 192 tokens.'));
-        assert.equal(leaf.call.promptVersion, current.promptVersion);
-    }
-    for (const leaf of legacy.summaryLeaves) {
-        assert.equal(leaf.call.maxOutputTokens, 192);
-        assert.ok(leaf.call.prompt.includes('at most 512 tokens.'));
-        assert.equal(leaf.call.promptVersion, AI_PROMPT_V1);
-    }
+    assert.equal(call.inputCountBasis, 'utf8_byte_bound');
 });
 
 test('packed multilingual chunks retain every escaped source part and bounded output', async () => {

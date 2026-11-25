@@ -1,16 +1,14 @@
 # Managed billing
 
-Managed billing serves individual accounts. Organizations remain self-hosted. Billing-disabled self-hosted deployments require no Stripe credentials. Preserve saved deployment configuration and running services; use disposable databases/storage and process-only overrides for acceptance tests.
+Managed billing serves individual accounts. Organizations remain self-hosted. Billing-disabled self-hosted deployments require no payment credentials. Preserve saved deployment configuration and running services; use disposable databases/storage and process-only overrides for acceptance tests.
 
 ## Dodo test-mode integration
 
-Stripe remains the default for customer checkout. An isolated managed test deployment can select `BILLING_NEW_CHECKOUT_PROVIDER=dodo` for eligible new accounts. Existing accounts with Stripe payment history stay on Stripe. The test integration rejects live Dodo keys and the production app and website origins.
+Dodo Payments handles managed checkout and payment settlement. Use an isolated HTTPS app with `NEXT_PUBLIC_ENABLE_BILLING=true` for Test Mode. Test Mode rejects live keys and both production origins. Pending and completed payments remain scoped to their original business and mode.
 
-For a pilot, keep `BILLING_NEW_CHECKOUT_PROVIDER=stripe` and set `DODO_PAYMENTS_PILOT_SUBJECTS_JSON` to a JSON array of authenticated account IDs. Eligible accounts in that list see Dodo offers after signing in. A pending or completed payment stays with its recorded provider when an account leaves the pilot. New Dodo collection still requires that environment’s published offers and launch settings.
+Provide `DODO_PAYMENTS_API_KEY`, `DODO_PAYMENTS_WEBHOOK_KEY`, `DODO_PAYMENTS_BUSINESS_ID`, and `DODO_PAYMENTS_BRAND_ID` through the test process. Create fixed USD test products in the configured brand. Use tax-exclusive amounts, with one recurring charge per month or year and a term extending past the first renewal. Lifetime uses a one-time product. In **Admin → Plans → Dodo test catalog**, enter Callery's retail amounts, allowances, and usage rates, then bind each plan key to its Dodo product ID. Review and publish. The app verifies products before publication and keeps the offer terms and bindings, with a stable version for checkout. Each publication is scoped to the configured business and mode.
 
-Provide `DODO_PAYMENTS_API_KEY`, `DODO_PAYMENTS_WEBHOOK_KEY`, `DODO_PAYMENTS_BUSINESS_ID`, and `DODO_PAYMENTS_BRAND_ID` through the test process. Create fixed USD test products in the configured brand. Use tax-exclusive amounts, with one recurring charge per month or year and a term extending past the first renewal. Lifetime uses a one-time product. In **Admin → Plans → Dodo test catalog**, enter Callery's retail amounts, allowances, and usage rates, then bind each plan key to its Dodo product ID. Review and publish. The app verifies products before publication and keeps the offer terms and bindings, with a stable version for checkout. These steps require no Stripe credentials or published Stripe catalog.
-
-Existing isolated testers may still bind a legacy published test catalog through `DODO_PAYMENTS_TEST_OFFER_BINDINGS_JSON`. Callery checks those mappings only when the setting contains valid entries and there is no standalone publication. A mapping must match a current, purchasable offer and its archived version. If there is no eligible offer, the usage job reports `publication_required` for new subscription checkout. Existing customers can still use the payment capabilities configured for their account. The production website pricing export continues to use its established publishing workflow.
+New subscription checkout requires a published offer for the configured business and mode. Until then, the usage job reports `publication_required`. Existing accounts can use their configured settlement and recovery capabilities.
 
 To change usage rates for existing prepaid accounts, publish the reviewed catalog, then choose **Schedule rollout of published usage rates**. The rollout applies only to accounts on the same base price, interval, allowances and payment product. Callery records an in-app notice and an accepted send from its configured email service. A failed or disabled email delays the rollout. The earliest change is a monthly usage boundary at least 30 days after both notices. Accepted recordings and staged uploads keep their original rate. A pending plan change or staged upload may defer the rate to a later window, and a verified change to a different plan uses the terms the customer accepted.
 
@@ -18,7 +16,7 @@ For customer receipts and payment-method updates, allow the test portal after re
 
 With an active recurring fixture that has passed checkout verification, run `node scripts/dodo-app-sandbox.mjs portal <state-file>`. The diagnostic checks the existing fixture session, paid subscription, and matching Dodo customer before opening a Test Mode portal session. It stores the temporary link in the private state file. In the browser, verify the fixture's subscription, receipt and payment methods, the return to Callery, and the cancellation controls and paid access through the renewal date. Record the browser review separately. [Sandbox diagnostic](../scripts/dodo-app-sandbox.mjs)
 
-Register `/api/billing/webhooks/dodo` against the same test account. A successful webhook response acknowledges verified delivery into the inbox. The authenticated `/api/cron/process-usage` job then reads provider payment evidence and applies paid coverage or a wallet deposit exactly once. Stripe and local usage settle through their original billing engine. Account closure retains references needed to finish provider cancellation after erasure.
+Register `/api/billing/webhooks/dodo` against the same test account. A successful webhook response acknowledges verified delivery into the inbox. The authenticated `/api/cron/process-usage` job then reads provider payment evidence and applies paid coverage or a wallet deposit exactly once. Account closure retains references needed to finish provider cancellation after erasure.
 
 Use `pnpm exec tsx scripts/billing-event-replay.ts report` with `--provider`, `--merchant`, `--environment`, and the intended `MONGODB_URI` in the command process to inspect stuck inbox deliveries. Review the reported row ID and token for a `needs_review` event. To approve another retry cycle, run the same command in `requeue` mode and pass `--row`, `--expected-review`, `--operator`, `--case` and `--confirm`. Use the same `--partition` for a discovered reversal. The inbox retains prior attempts and the operator decision, and the next normal worker run verifies payment evidence. [Inbox replay command](../scripts/billing-event-replay.ts)
 
@@ -38,7 +36,7 @@ For automatic top-ups, configure a separate test recurring product for Dodo's on
 
 When the provider verifies a complete return of an automatic purchase before Callery credits it, Callery records the refund against the original payment and releases the pending charge. That purchase still counts toward the original spending caps. Automatic funding pauses for review if it was enabled, and eligible customers can buy credit manually. If credit already posted, the refund follows the wallet reversal rules for unspent, spent and reserved value.
 
-The in-app inbox reports low credit, confirmed and failed automatic purchases, payment verification or method requests, reached automatic purchase limits, overdue renewals, and migration milestones. Notices link to Billing & Plans. Retrying delivery or clearing the inbox does not repeat a notice for the same event. Immediate funding failures shown to the customer before queuing continue to use the manual-funding prompt.
+The in-app inbox reports low credit, confirmed and failed automatic purchases, payment verification or method requests, reached automatic purchase limits, and overdue renewals. Notices link to Billing & Plans. Retrying delivery or clearing the inbox does not repeat a notice for the same event. Immediate funding failures shown to the customer before queuing continue to use the manual-funding prompt.
 
 If a renewal payment arrives before the existing paid-through date, Callery keeps the current allowance and coverage in effect. It saves the verified next-period payment and checks its current status again at the boundary before extending service. A refund for a future period leaves the current paid period usable.
 
@@ -89,7 +87,7 @@ For a verified fixture checkout, run `renewal <state-file>` to record the curren
 
 For a failed renewal on a separate fixture, record the original paid boundary with `renewal`. After the decline, run `verify-renewal-decline <state-file> <failed-payment-id>` and `preview-renewal-retry <state-file>`. When a manual retry is available, run `confirm-renewal-retry <state-file> <gross-cents>` once for the reviewed invoice amount. `verify-renewal-retry <state-file>` checks the attempt history, signed delivery and access after the retry. `resume <state-file>` checks an uncertain submission. Keep the original paid boundary for this scenario. A portal card update can settle the invoice automatically, so use `verify-renewal` to verify that path. [Sandbox diagnostic](../scripts/dodo-app-sandbox.mjs)
 
-`node scripts/ci-acceptance.mjs --billing=true --dodo-only` checks a fresh managed deployment with disposable MongoDB and object storage, a synthetic Dodo transport, and no Stripe credentials. It verifies unpublished checkout refusal. In Chromium, an admin reviews an offer, sees a mismatched amount rejected, and publishes the matching product and terms. The driver uses that publication for subscription checkout and a separate USD 5 deposit through authenticated HTTP, signed webhooks, and the billing worker. Before funding the wallet, the driver uploads a WAV through the recording API, retries with the same idempotency key, and verifies one final object and one included storage increment with a zero charge. A second signed-in customer receives a 404 for the owner's purchases and has no prepaid statement. Chromium verifies the paid plan, storage meter, included allowances, wallet statement, and separate overage and automatic funding consent. The driver verifies a refund, then two distinct USD 5 automatic purchases. Normal weighted transcription accounting uses the included allowance and consumes each wallet block before the next attempt. The USD 10 caps prevent a third charge. Disabling automatic funding revokes the mandate. An early renewal stays pending until settlement, stages the next term once after payment, and records a full refund without changing the current paid-through date, allowance, usage, or wallet. Replayed webhooks and later cancellation preserve the original paid-through date. A separate customer with expired coverage can review a restart after confirmed cancellation, with top-ups and overage unavailable. Opening the offer creates no purchase. Hosted Dodo payments and its customer portal still require the provider sandbox. [CI acceptance](../scripts/ci-acceptance.mjs)
+`pnpm acceptance:managed` checks a fresh managed deployment with disposable MongoDB and object storage, a synthetic Dodo transport, and process-only synthetic credentials. It verifies unpublished checkout refusal. In Chromium, an admin reviews an offer, sees a mismatched amount rejected, and publishes the matching product and terms. The driver uses that publication for subscription checkout and a separate USD 5 deposit through authenticated HTTP, signed webhooks, and the billing worker. Before funding the wallet, the driver uploads a WAV through the recording API, retries with the same idempotency key, and verifies one final object and one included storage increment with a zero charge. A second signed-in customer receives a 404 for the owner's purchases and has no prepaid statement. Chromium verifies the paid plan, storage meter, included allowances, wallet statement, and separate overage and automatic funding consent. The driver verifies a refund, then two distinct USD 5 automatic purchases. Normal weighted transcription accounting uses the included allowance and consumes each wallet block before the next attempt. The USD 10 caps prevent a third charge. Disabling automatic funding revokes the mandate. An early renewal stays pending until settlement, stages the next term once after payment, and records a full refund without changing the current paid-through date, allowance, usage, or wallet. Replayed webhooks and later cancellation preserve the original paid-through date. A separate customer with expired coverage can review a restart after confirmed cancellation, with top-ups and overage unavailable. Opening the offer creates no purchase. Hosted Dodo payments and its customer portal still require the provider sandbox. [CI acceptance](../scripts/ci-acceptance.mjs)
 
 For immediate upgrades, run `immediate <state-file> <plan>` to save the exact quote. Confirm the reviewed gross in cents with `confirm-immediate <state-file> <gross-cents>`, complete the hosted payment, then run `verify-immediate <state-file>`. The diagnostic verifies the linked invoice and card payment, the original renewal date, and the absence of a second charge for the switch. The prior section describes the Test Mode acceptance record needed to enable this flow. [Sandbox diagnostic](../scripts/dodo-app-sandbox.mjs)
 
@@ -103,9 +101,9 @@ In Test Mode, verify a terminal subscription with no collectible renewal, a fail
 
 ## Live Dodo readiness
 
-On the canonical app origin `https://app.getcallery.com`, `DODO_PAYMENTS_LIVE_ENABLED=true` activates the live connection for its configured Dodo business, brand, live API key, and live webhook signing key. Publish the commercial offers and verify each live product binding for that scope. A Dodo-only deployment can run this path without Stripe credentials.
+On the canonical app origin `https://app.getcallery.com`, `DODO_PAYMENTS_LIVE_ENABLED=true` activates the live connection for its configured Dodo business, brand, live API key, and live webhook signing key. Publish the commercial offers and verify each live product binding for that scope.
 
-Set `DODO_PAYMENTS_LIVE_COLLECTION_ENABLED=true` and provide the current reviewed launch record in `DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON` to open new app-initiated collection. Select `BILLING_NEW_CHECKOUT_PROVIDER=dodo` when ready to route eligible new accounts to Dodo. The launch record uses schema version `1` and engine `local_prepaid`, and identifies the live scope, app origin, brand, active publication ID, complete offer-version-to-product bindings, review time, expiry, evidence reference, and every required launch check. The app rechecks that approval against the active publication and matches each new checkout against the accepted product, interval, and principal. [Launch record schema](../src/lib/billing/launch-acceptance.ts)
+Set `DODO_PAYMENTS_LIVE_COLLECTION_ENABLED=true` and provide the current reviewed launch record in `DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON` to open new app-initiated collection. The launch record uses schema version `1` and engine `local_prepaid`, and identifies the live scope, app origin, brand, active publication ID, complete offer-version-to-product bindings, review time, expiry, evidence reference, and every required launch check. The app rechecks that approval against the active publication and matches each new checkout against the accepted product, interval, and principal. [Launch record schema](../src/lib/billing/launch-acceptance.ts)
 
 For each live capability, match the configured feature to the reviewed launch record.
 
@@ -115,336 +113,22 @@ For each live capability, match the configured feature to the reviewed launch re
 
 With the live connection configured, webhook receipt, payment and reversal reconciliation, invoice history, and subscription cancellation remain available while new collection is paused. Provider-scheduled renewals and already-submitted payments can still settle. The usage job reports the active environment and a collection status of `ready`, `paused`, `publication_required`, or `acceptance_required`.
 
-The [migration workflow](../scripts/billing-migration-baseline.ts) can read a source snapshot with `--subject` or `--cohort-file`. Use `--prepare` to record a reviewed snapshot and proposed cutover boundary. Use `--verify-source` with a scoped Stripe read key to see unresolved payment, grant, wallet, or usage obligations. It can also verify a direct paid Stripe Lifetime Checkout and its ended usage-only meter subscription for review. That Lifetime result is read-only.
-
-For a still-active recurring subscription, use `--check-active-cutover` with a review whose cutover timestamp matches the current paid-through date. This read-only report verifies the active Stripe contract, its captured invoice, and cancellation at that exact date. A period-end flag alone is sufficient only when all current billing items end together. After cancellation and final settlement, prepare a fresh source review and run `--verify-source` before authorizing Dodo checkout. [Stripe cancellation timing](https://docs.stripe.com/billing/subscriptions/cancel)
-
-Once Stripe already shows cancellation at the verified paid-through date, resolve open purchases and turn off Stripe automatic top-ups. Use `--stage-active-cutover` to record that boundary in Callery and pause new Stripe checkouts, top-ups, plan changes, and portal sessions. The customer keeps paid access through the boundary, and accepted Stripe work can settle. The staging report distinguishes outstanding meter and wallet settlement from conflicts that prevent staging. The command only writes to Callery. Stripe dashboard actions and previously issued portal sessions can still change the source, so final verification checks the same contract, original paid interval and any later invoices.
-
-Dodo also offers a support-assisted saved-card import with a processor-to-processor export. The import can schedule future Dodo collection and leaves Stripe subscriptions active until the merchant ends them. This runbook uses a fresh paid Dodo checkout after Stripe closure is verified. [Dodo assisted subscription migration](https://docs.dodopayments.com/miscellaneous/subscription-migration)
-
-For a cleared source, `--authorize` verifies the evidence again and pins one published Dodo offer. A new checkout must start within 30 minutes. An existing checkout can continue to settle from verified payment evidence after that window. Dodo takes over only after payment covers the destination period. The same database update retains Stripe’s historical contract and retires its checkout links and automatic collection settings. Late Stripe refunds, disputes, and financial events go to the `billing_retired_stripe_events` journal for review against the old Stripe account.
-
-For a positive Stripe wallet, review a cutover timestamp in the future after the old subscription and its paid service have ended. Run `--arm-wallet-retirement` for the current review and the exact Stripe account and mode. The command verifies the original captured payments, final usage invoices, local balance, and remaining Stripe credit before it records approval. It returns the specific grants to retire. Keep that output private.
-
-Retire only the listed grants in Stripe and wait for the Stripe ledger to reflect the retirement. After the reviewed cutover time, run `--verify-source` again. Authorization needs fresh proof that the retired grants have zero Stripe balance and the same local wallet credit is still available. The Dodo handoff reuses that balance without creating a second deposit. If grant retirement misses the boundary, review a later cutover against the same source snapshot. An account with unresolved usage or unproven source balances needs reconciliation before authorization. [Stripe credit grant lifecycle](https://docs.stripe.com/billing/subscriptions/usage-based/billing-credits)
-
-Rehearse interrupted cutover against a disposable MongoDB instance. The test uses synthetic Stripe and Dodo responses, takes a BSON backup after the paid handoff is recorded and before the payment and event workers acknowledge it, then restores into a separate database. Replay must recover the same payment and wallet, and a repeated renewal delivery must preserve consumed allowance. The test creates and removes its own temporary databases. Use the deployment's approved snapshot and restore procedure for a live cutover.
-
-```bash
-VOSIFT_TEST_MONGODB_URI=mongodb://127.0.0.1:33889/callery_cutover_rehearsal \
-  pnpm exec tsx --test --test-name-pattern 'interrupted Stripe' \
-    --import ./src/test/env-test-setup.ts src/lib/billing-runtime/stripe-source-clearance.test.ts
-```
-
-Use `--apply-lifetime` for a verified direct paid Stripe Lifetime Checkout or supported positive-cash invoice conversion after its usage-only contract and final usage window have ended. Provide an existing Dodo customer from the matching mode and merchant. The Dodo customer metadata must contain `callery_lifetime_owner` set to the reviewed snapshot's `accountKey`. The command verifies that mapping, the published Lifetime offer, the original Stripe payment, and any carried usage credit. Invoice conversions also require the original applied operation, an exact paid invoice allocation and a matching captured charge. The command transfers existing ownership and balance without a checkout, deposit, or recurring allowance. Keep zero-payment and ambiguous conversions in review. [Dodo customer details](https://docs.dodopayments.com/api-reference/customers/get-customers-1)
-
-Open **Settings → Billing & Plans** to start an authorized migration. The app shows the approved offer and its checkout deadline. Sign in and return to Billing & Plans to resume an existing checkout after closing the payment page. The new plan activates when the app verifies payment and the approved source handoff.
-
-Billing history shows current Dodo payments and, when the original Stripe connection can still be verified, archived Stripe invoices and usage-credit purchases. Those sections are paged independently. Keep a merchant-scoped Stripe read key available during migration. If an original deposit is later refunded, Callery reconciles the confirmed refund with the original wallet deposit, preserves credit reserved for accepted work, and records any disputed or already-spent amount for review. The usage job rechecks pending refunds and reserved amounts while Stripe reconciliation is configured.
-
-For a retired Stripe invoice in review, use the invoice settlement command in `preview` mode with `--subject`, `--authorization`, `--merchant`, `--environment`, and `--invoice`. Use a mode-matched restricted `STRIPE_MIGRATION_READ_KEY`. Review the outcome and amounts, then apply the same parameters with `--expected-proof` and `--confirm`. Apply rechecks the evidence and updates only the linked journal entries. Unsupported customer-balance or outside-provider entries and unresolved disputes stay in review. [Stripe invoice settlement command](../scripts/settle-retired-stripe-invoice.ts) [Invoice payments](https://docs.stripe.com/api/invoice-payment) [Stripe credit notes](https://docs.stripe.com/api/credit_notes/object)
-
-Prepaid accounts also have a **Usage statement** in Billing & Plans. It shows posted wallet deposits and reversals, settled weighted transcription, released transcription holds, and storage charged per usage window. Older reversals without a verified date stay on their original deposit row.
-
 ## Customer prices and usage
 
-The app measures usage, allocates included allowances, reserves prepaid retail credit and reports chargeable quantities. Stripe aggregates those quantities and applies its published Prices. Standard, Pro and Lifetime share the same accounting pipeline; Lifetime has a separate usage-price pair and permanent purchase proof.
+Dodo collects base subscriptions, Lifetime purchases, and wallet deposits. Callery applies the published allowances and settles chargeable usage in its prepaid ledger. Each accepted job keeps its original tariff, allowance reservation, and service period. A paid renewal opens the next eligible allowance window after its current boundary.
 
-The amounts and allowances below are [installation defaults](../src/lib/installation-defaults.ts), not proof of a deployed offer. Imported, published catalog snapshots determine the prices and allowances offered by an installation; initialization does not overwrite an existing catalog.
-
-| Plan | Base purchase | Monthly included resources |
+| Installation template | Base price | Monthly included usage |
 | --- | --- | --- |
-| Standard | USD 10/month, collected in advance | 60 weighted minutes and 2 GiB |
-| Pro | USD 20/month, collected in advance | 120 weighted minutes and 5 GiB |
-| Lifetime | USD 250 once | None |
+| Standard | USD 10/month | 60 weighted minutes and 2 GiB |
+| Pro | USD 20/month | 120 weighted minutes and 5 GiB |
+| Lifetime | USD 250 once | No recurring allowance |
 
-Lifetime has no monthly hosting minimum. All Lifetime usage and recurring overage require prepaid credit. Fully included processing requires entitlement, verified paid service and allowance, not a usage wallet or provider-expense reserve. An active subscription or draft renewal invoice alone cannot open a new included allowance. Annual paid service covers its monthly usage windows; if its base renewal falls inside a monthly usage window, new work pauses at the unpaid base expiry without resetting that usage window. Awaiting payment confirmation returns `billing_sync_pending`; accepted work can still finish and the pending state alone never starts media deletion. Published retail prices are business decisions: the application has no profit targets, provider-cost publication gates or monetary operator budgets.
+Installation templates illustrate terms. Publish and verify offers in **Admin → Plans** before selling them. Free Trial grants 10 weighted minutes and 100 MiB for one fixed 30-day period. Admin-funded plans use their assigned limits independently of purchased subscriptions. [Installation defaults](../src/lib/installation-defaults.ts)
 
-Round verified audio duration up to 15 seconds, then apply the provider weight:
+Audio duration rounds up to 15 seconds before applying the managed model weight. Soniox `stt-async-v5` uses 1×, Gemini `gemini-3.5-transcribe` uses 3×, and ElevenLabs `scribe_v2` uses 5×. Request limits also depend on the chosen model. Reusing a saved transcript for enrichment keeps its original audio receipt. [Managed processing catalog](../src/lib/billing/catalog.ts)
 
-| Provider/model | Weight | Initial recurring price per actual minute | Maximum recording duration |
-| --- | --- | --- | --- |
-| Soniox `stt-async-v5` | 1× | USD 0.01 | 300 minutes |
-| Gemini `gemini-3.5-transcribe` | 3× | USD 0.03 | 30 minutes |
-| ElevenLabs `scribe_v2` | 5× | USD 0.05 | 600 minutes |
+Storage uses the monthly peak above allowance, measured in milliGiB. Deletion frees current capacity. Retained excess storage contributes to the next eligible usage window. A paid recurring plan needs **Pay per usage** enabled and enough prepaid credit to process beyond included allowances. Lifetime usage draws on the wallet. [Dodo usage ledger](../src/lib/billing-runtime/local-usage-ledger.ts)
 
-These are the approved managed models and weights in the [application catalog](../src/lib/stripe/catalog.ts); other models and OpenAI-compatible transcription are unavailable under managed billing. Every managed provider has a 2 GiB file limit. Self-hosted provider and multiplier settings follow their separate installation policy.
+Customers can review wallet funding, usage, and reversals in **Billing & Plans → Usage statement**. Automatic purchases require separate consent and stay within the customer's configured limits. Replayed provider events and resumed jobs use the original operation and liability records. [Scheduled billing work](cron-jobs.md)
 
-A minute of ElevenLabs audio consumes five weighted minutes, or 20 weighted 15-second blocks. Included units produce no chargeable meter event. Summary, transliteration and embedding are bundled; enrichment retries reuse the saved transcript and receipt. Only a separately requested new transcription creates new audio usage.
-
-Recurring plans retain the positive-overage recording minimum, derived from the published Price in integer blocks. Initially it is four blocks, exactly one cent. Minimum blocks never consume additional allowance. Lifetime has no recording minimum.
-
-Storage is the monthly peak above allowance, measured in milliGiB (GiB = 2^30 bytes). Deletion does not reduce the period's chargeable peak. Renewal charges retained excess storage again. Initial recurring storage is USD 0.20/GiB. Conversion assigns only additional chargeable peak units to the new Price; it does not replay an already billed peak.
-
-Free Trial is one-time: 10 weighted minutes, 100 MiB and one fixed 30-day expiry. Login, calendar boundaries, reassignment, cancellation and upgrades do not replenish it. There is no hidden per-user dollar cap or shared subsidy budget. Internal may be assigned by an administrator to any user, without granting administrative permissions: it is free and Stripe-independent, with unlimited cumulative transcription/AI and 1 TiB storage. Custom retains its assigned quotas, features and expiry. Actual debt, disputes, account restrictions and an already-owned purge remain separate from plan assignment.
-
-## Set up and publish Stripe billing
-
-1. Run `pnpm db:init --dry-run`, inspect structural conflicts, then run `pnpm db:init` to add missing templates and indexes. Initialization preserves existing settings, custom plans, Stripe mappings, users and financial history. It creates no paid ownership, wallet funds, grants or published catalog.
-2. Configure the server-only Stripe secret key, separate payment/meter webhook signing secrets, a restricted portal configuration, working email, private storage, verified upload-size enforcement/lifecycle rules and authenticated reconciliation cron. Hosted Checkout/invoice/portal flows do not need a browser publishable key.
-3. Create Standard/Pro licensed monthly base Prices, a one-time Lifetime base Price and the four usage meters/Prices below. Initial recurring Checkout uses explicit flexible billing, collects the base price, then adds monthly meters through durable post-payment setup. Processing requires confirmed payment and verified meters.
-4. Import a complete catalog in the admin Plans area. Review authoritative amounts, units, provider weights, allowances and minimums. Structural validation checks Stripe account/mode, currency, intervals, raw ingestion, aggregation and exact immutable mappings. It does not require provider-cost policy, external cost contracts, profitability figures or expiring cost attestations.
-5. Publish through the atomic active-version pointer. Draft edits and webhooks never publish automatically. Live mode additionally requires reviewed payment, metering, accounting, upload/storage, processing-limit and recovery acceptance for the exact account/catalog/Prices.
-
-| Family | Event name | Aggregation | Unit |
-| --- | --- | --- | --- |
-| Recurring audio | `transcription_weighted_blocks_v2` | SUM | Integer weighted 15-second blocks |
-| Recurring storage | `storage_peak_milligib_v2` | LAST | Integer cumulative chargeable milliGiB |
-| Lifetime audio | `transcription_weighted_blocks_lifetime_v2` | SUM | Integer weighted 15-second blocks |
-| Lifetime storage | `storage_peak_milligib_lifetime_v2` | LAST | Integer cumulative chargeable milliGiB |
-
-Use customer key `stripe_customer_id`, value key `value`, no `event_time_window`, positive USD monthly per-unit Prices, and no free tiers or quantity transforms. Initial recurring rates are `0.25` cents/block and `0.02` cents/milliGiB. Choose Lifetime rates explicitly in Stripe; the app does not derive them from provider costs. Annual base offers retain twelve monthly allowance windows; publishing an annual offer remains an explicit business pricing decision.
-
-Pricing pages, estimates, settings and quotes read the same published snapshots. Accepted work pins its original tariff. Historical snapshots remain resolvable after a Stripe Price is archived. Changing a Product's default Price does not update existing subscriptions.
-
-## Prepaid credit and processing limits
-
-Top-ups accept USD 5–1,000 per payment. Only authoritative payment confirmation creates a paid Stripe Billing Credit Grant and local wallet credit, exactly once. New grants use `scope.price_type = 'metered'` on dedicated app-owned customers. They cover recurring usage, Lifetime usage and replacement usage Prices, while excluding licensed base purchases and the Lifetime purchase. The app validates that those customers contain only approved application subscriptions. Taxes can still require separate payment. [Stripe credit grants](https://docs.stripe.com/api/billing/credit-grant/create)
-
-Recurring customers must also enable **Pay per usage** in **Settings → Billing & Plans** before exceeding included allowances; adding wallet credit alone does not enable it. Free Trial cannot enable overage. Lifetime enables separately billed usage as part of setup and conversion; its usage billing is managed or canceled through the restricted portal rather than the recurring-plan overage switch.
-
-Auto-top-up is off until the customer explicitly enables an amount, threshold and daily/monthly limits. Cancellation preserves unused credit for a future return and stops further automatic top-ups. Plan-change credits never create usage-wallet credit. Unspent prepaid deposits remain customer liabilities, not new usage revenue.
-
-The atomic retail ledger subtracts reservations and earned, uninvoiced usage immediately. Concurrent recordings reserve included allowance in acceptance order and retain those assigned quantities on completion. A failed recording releases its reserved allowance for future jobs; it does not retroactively reprice another accepted recording. The allowance-consumed counter is separate from total processed weighted audio. Exact Stripe prices use BigInt decimal strings at 10^-12 cents; settled cash uses integer USD microdollars. Fractions accumulate per period and Price before invoice-line cent rounding. Temporary rounding holds are released idempotently; uploads and recordings are not individually rounded into extra charges.
-
-New processing records an immutable execution policy: approved models, prompt versions, transcript revision, input/output envelopes and permitted attempts. It does not reserve provider expenses or processor fees from the customer's account. The app preserves full-transcript summaries with a 512-token final output, indexed transliteration with source timing/speaker metadata retained locally, and bounded embedding text.
-
-Request size, duration, token, output, rate and concurrency limits still apply. Hidden SDK retries are disabled; each planned call permits one normal attempt and at most one additional attempt. Completed responses and checkpoints are saved together and reused after a crash. An uncertain submitted call requires reconciliation before another attempt. New enrichment-only continuation does not retranscribe audio or require historical cost-funding proof.
-
-Search and exports have no expense-budget admission. Exports reuse immutable content revisions, permit at most one fresh full archive per account per 24 hours, expire seven days after completion and use 15-minute download URLs. An eligible failed archive can be resumed once through **Retry export**, preserving its original fresh-export window; see [exports](user-guide.md#exports). Uploads retain quota, staging-byte, session, rate and actual-size checks. Direct uploads require verified signed-length enforcement; other paths use bounded streaming. Sessions last 24 hours and signed upload links 15 minutes; ingestion cron expires and cleans abandoned sessions. Separately configure bucket lifecycle rules to expire `_staging/` objects and abort incomplete multipart uploads after 48 hours. The application and bundled bucket initializer do not install those provider-side rules.
-
-The optional audited `processingPaused` setting defaults to false and pauses provider work manually. It is not a monetary limit. Provider configuration, provider quota, manual pause and insufficient customer credit have distinct remedies. Missing cost tables or expired legacy expense reviews do not block new processing, publication or checkout. No operational pause/configuration failure starts customer nonpayment recovery or media deletion.
-
-Operational records retain provider/model, duration, tokens, attempts, failures, latency and storage bytes. Unknown provider charges remain unknown. Review costs and available alerts in provider dashboards; there is no in-app profitability report or replacement spending-cap engine. Prepayment prevents unpaid retail consumption; it does not establish profitable prices.
-
-## Plan changes and scheduled price updates
-
-Upgrades and recurring-to-Lifetime conversion take effect immediately after authoritative payment. The hosted adjustment invoice uses normal Stripe unused-time proration, discounts and taxes. There is no new provider-expense credit cap or retention adjustment; new quotes use `stripe-proration-v1` and `retainedCreditMinor: 0`. A paid hosted service line replaces, rather than duplicates, the obsolete native unused-service credit on a later switch.
-
-The old paid plan remains usable during failed payment, abandoned Checkout or bank verification. After confirmed payment, fulfillment drains accepted accounting, verifies meter delivery and changes the target without a second proration. Preserve consumed allowance and the usage window. Payment races, duplicate-credit attempts, source-contract changes and erased accounts still require authoritative reconciliation. Older already-accepted operations retain their quoted terms; unaccepted stale quotes need refreshing.
-
-Downgrades take effect at renewal without an immediate refund. Customers may cancel a scheduled downgrade. A successful upgrade cancels its pending downgrade while preserving applicable notified usage-price changes; failed upgrades leave the existing schedule intact.
-
-For a routine price change:
-
-1. Create replacement immutable Stripe Prices and import a complete draft; keep physical units and provider weights unchanged for ordinary repricing.
-2. Review and publish. New customers use the published terms. Existing customers receive successful email and in-app notice before activation at the first monthly usage boundary at least 30 days later. Existing base contracts remain unchanged unless the customer requests a plan change.
-3. The app's single owned Stripe Subscription Schedule combines renewal downgrades and noticed usage-price changes at each boundary. Stripe executes the phase; signed webhooks and reconciliation verify the authoritative items, prices, dates and customer identity.
-4. Before opening a new usage period, adopt its plan, allowance and tariffs, then persist exactly one retained-storage baseline. Simultaneous downgrade/repricing uses the new allowance and rate together. Accepted callbacks retain their original period/tariff. [Stripe schedules](https://docs.stripe.com/billing/subscriptions/subscription-schedules)
-
-New broad metered grants need no routine expiry/reissue or scope rollover for replacement Prices. Legacy exact-price grants and interrupted old transfers retain narrow recovery only. An unproved transition returns retryable `billing_sync_pending`; never discard, duplicate or silently re-create credit.
-
-Existing public payment routes remain:
-
-- `POST /api/stripe/checkout`
-- `POST /api/stripe/plan-change/preview`, `POST /api/stripe/plan-change`, `GET /api/stripe/plan-change/:id` and `DELETE /api/stripe/plan-change`
-- `POST`, `PATCH` and `GET /api/stripe/usage-topup`
-- `GET /api/stripe/billing/status`
-- `GET /api/stripe/invoices` and `POST /api/stripe/portal`
-- `POST /api/stripe/lifetime/resume` to restore a Lifetime owner's usage billing
-
-Plan-change responses expose `timing: immediate | period_end`, scheduled status and authoritative effective dates. Processing availability is separate from billing eligibility. The dedicated portal allows payment methods, invoices and period-end cancellation with `proration_behavior=none`; disable portal subscription/customer-detail updates so it cannot bypass app plan-change coordination.
-
-## Recovery, webhooks and launch acceptance
-
-Authoritative payment failure, terminal cancellation or verified insufficient retained-storage credit stops new chargeable work and starts the existing 30-day recovery window. An expired Free Trial also enters recovery, with the deadline measured from its fixed trial expiry. Warn on days 0, 23 and 29; permit reads and one cached recovery export. Recovery archives still follow export expiry and availability rules; if that archive becomes unavailable, individual recording downloads remain available until purge. Login/export never extend retention. Authoritative funding may restore service before purge. Lifetime ownership survives media deletion. Provider expenses, manual pauses and configuration failures never authorize deletion.
-
-Account erasure removes personal content without waiting indefinitely for payment. Minimal financial tombstones retain late callbacks, usage, debt, disputes and idempotency. Settled financial records may be pruned after 90 days; unresolved operations remain retained. Preserve immutable old receipts and genuinely uncertain settlement. Known expense-only reviews are historical evidence, not new retail admission restrictions.
-
-Register HTTPS `/api/stripe/webhook` with `STRIPE_WEBHOOK_SECRET`, and `/api/stripe/meter-webhook` with its separate `STRIPE_METER_WEBHOOK_SECRET` for signed asynchronous meter errors. Reconciliation checks prior/current subscription debt, missed payments, refunds/disputes, invoice voids and credit notes. An optional unpaid upgrade invoice is not debt for previously delivered service.
-
-The payment endpoint accepts snapshot events; the separate meter endpoint accepts thin notifications for `v1.billing.meter.error_report_triggered` and `v1.billing.meter.no_meter_found`, then fetches their full events. Configure both destinations for the same Stripe account and mode. The payment handler's event families cover Checkout completion/failure/expiry, subscription lifecycle, invoice payment/finalization/voids, automatic top-up payment success, credit-grant updates, refunds/disputes, credit notes, customer deletion and catalog changes; use the event cases in the [handler](../src/app/api/stripe/webhook/route.ts) when configuring the destination. Unhandled event types have no event-specific fulfillment handler, so HTTP 200 alone does not prove that the required events are subscribed.
-
-Configure 72-hour cycle-invoice finalization grace in Stripe; the application does not set this account policy automatically. Verify meter processing, raw quantities, frozen rates, invoice rounding and per-line grant debits; HTTP acceptance alone is insufficient. Retry identical immutable meter events only within their safe retry window. Older ambiguous or finalized-period events require review, never retimestamping or synthetic catch-up charges.
-
-Schedule authenticated cron with `Authorization: Bearer <CRON_SECRET>`:
-
-- `/api/cron/process-usage`: payments, schedules/rollouts, receipt repair, meter/invoice reconciliation, recovery and financial erasure settlement.
-- `/api/cron/process-ingestion`: finalization recovery, staging expiry and multipart cleanup.
-- `/api/cron/process-exports`: archive generation, recovery and expiry.
-- `/api/cron/cleanup-recordings`: retention and requested erasure.
-
-Alert on failed webhooks, delayed boundaries, rejected/ambiguous meters, unpaid debt, provider quota/errors, orphan objects and pending financial recovery. Do not configure cost-attestation renewal or operator dollar caps.
-
-Live money collection requires reviewed schema-v2 acceptance covering the exact catalog, Stripe account/mode and Prices: invoices, grants, ordinary proration, signed meter errors, rounding, upload lengths, storage lifecycle, processing limits, concurrent accounting, plan switching, retention, scheduled price replacements and hosted plan payments. It has no provider-cost fingerprint or recurring cost-attestation expiry requirement. Never fabricate acceptance from unit mocks or illustrative provider rates.
-
-Run unit checks, types, lint, isolated production builds and disposable Mongo/storage integration tests. `pnpm acceptance:managed` verifies fresh seed safety with isolated services and blank external keys; it is not real Stripe payment certification. `pnpm acceptance:selfhost` verifies billing-disabled behavior. Real sandbox invoices must separately prove broad metered grants across both usage families/replacement Prices, base exclusion, partial/sub-cent rounding, SCA/failed upgrades, Lifetime conversion, renewal downgrade/repricing and exactly one storage baseline.
-
-The opt-in `src/lib/stripe/stripe-sandbox.integration.test.ts` uses process-only test credentials and isolated Stripe fixtures. The [application diagnostic](../scripts/stripe-app-sandbox.md) and [thin meter diagnostic](../scripts/stripe-thin-sandbox.md) verify deployed handlers. Keep private diagnostic state outside the checkout. Stripe CLI is optional. Distinguish automatic webhook delivery from a scoped signed replay of a real event; replay verifies recovery, not automatic delivery.
-
-## Simplified billing verification on 2026-10-23
-
-The shared-flow cleanup passed 840 default checks with 31 opt-in integrations skipped.
-TypeScript, lint, and isolated managed/self-hosted production builds with PWA
-verification also passed.
-The cleanup also verifies vinext/Workers bundling and three narrow runtime checks;
-full Workers deployment readiness remains tracked in [the Workers guide](cloudflare-workers.md).
-All 44 browser regressions passed, including contact loading and sync, independent
-settings saves, dirty-draft preservation and account/cache isolation.
-Separate disposable MongoDB runs passed 105 checks for initialization, indexes, concurrent
-retail/allowance reservations, unpaid-renewal admission, receipt repair and
-durable execution checkpoints. No shared application database was initialized.
-This run used disposable databases on a replica set; standalone Mongo acceptance
-remains covered by the isolated Docker workflow rather than a local mongod run.
-Real storage transport checks used temporary owned object keys and removed them
-after verifying signed upload lengths, multipart completion, validation and copy
-protection.
-
-The earlier Stripe sandbox fixtures separately verified the following; the
-shared-flow cleanup did not rerun real Stripe money movements:
-
-- One USD 5 broad metered grant paid 2 cents of recurring usage, 2 cents of
-  Lifetime usage and 3 cents under replacement Prices. The USD 10 base invoice
-  and USD 250 Lifetime purchase remained outside that grant.
-- Ordinary unused-time proration credited USD 10 of unused Standard service and
-  collected USD 10 for Pro, with zero retention adjustment.
-- A Stripe test clock executed a simultaneous Pro-to-Standard renewal downgrade
-  and replacement usage Prices. The application refused the unpaid renewal and
-  adopted the new allowance/tariffs after an actual USD 10 sandbox payment.
-
-The real-provider enrichment fixture completed summary, multilingual
-transliteration and embedding for a non-admin Internal user without a cost
-policy, wallet or historical audio receipt. Repeating completion issued no new
-provider calls, audio quantities or financial entries. Its disposable databases
-and the owned Stripe fixtures were cleaned up.
-
-These checks do not publish launch acceptance or certify the deployed webhook
-journey. The public test origin returned HTTP 502 during this verification;
-deployment configuration and shared services were preserved. Complete deployed
-signed-webhook and customer-flow acceptance before enabling live billing.
-
-Opt-in fixtures are `plan-credit-sandbox.integration.test.ts`,
-`simplified-billing-sandbox.integration.test.ts` and
-`enrichment-provider.integration.test.ts`. Supply test credentials only to their
-processes; never store fixture keys or acceptance evidence in deployment files.
-
-## Historical verification records
-
-The following dated results describe earlier policies and are retained as audit history. They do not certify this simplified implementation or reinstate old cost budgets, credit caps or grant-rollover requirements.
-
-### Sandbox verification on 2026-10-21
-
-The public managed test deployment completed real Standard Checkout (USD 10),
-a prepaid top-up (USD 5), duplicate signed payment delivery, a declined upgrade
-that retained Standard access, and a paid immediate Pro conversion (USD 11.66
-after the capped USD 8.34 credit) on the valid v3 fixture. Initial Checkout saved
-the billing address needed by this Stripe account's later USD invoices. These
-were sandbox payments.
-The quantity suite separately finalized 14 invoices across seven rounding
-boundaries and both tariff families:
-
-| Case | Recurring storage: milliGiB → cents | Lifetime storage: milliGiB → cents | Lifetime audio: weighted blocks → cents |
-| --- | --- | --- | --- |
-| 0 | 1 → 0 | 1 → 0 | 1 → 0 |
-| 1 | 24 → 0 | 114 → 0 | 2 → 0 |
-| 2 | 25 → 1 | 115 → 0 | 3 → 0 |
-| 3 | 26 → 1 | 116 → 1 | 4 → 1 |
-| 4 | 49 → 1 | 230 → 1 | 6 → 1 |
-| 5 | 50 → 1 | 231 → 1 | 7 → 1 |
-| 6 | 51 → 1 | 232 → 1 | 8 → 1 |
-
-Every recurring audio case used the four-block, one-cent recording minimum.
-Each usage line's grant debit matched the rounded amount; a USD 1 one-off
-control remained outside the usage grant. The primitive grant expiry/reissue
-test carried exactly USD 9.99 or USD 9.98 from its synthetic USD 10 grant into
-the four-price scope without creating new cash. This is distinct from testing
-the application's complete scheduled price rollout. All of those quantity
-fixtures were cleaned up and their unpaid control invoices voided.
-
-Both recognized thin meter-error types arrived automatically with Stripe
-signatures. Their intentionally unmatched samples changed no customer usage
-rows. Separate regression tests cover matched rejection/quarantine and a
-delayed sender acknowledgment. One app top-up run required a scoped signed
-retry after authoritative payment confirmation lagged the Checkout callback;
-another completed through automatic delivery. Neither produced duplicate
-funding.
-
-Two real unpaid upgrade invoices also verified source-plan budget recovery:
-each was voided, its PaymentIntent canceled with zero received, and USD 8.34 of
-held base credit released. The source Standard entitlement, allowance window,
-paid principal, revenue and wallet were preserved. The newly admitted test cost
-reservation was released before any provider call. Both uninterrupted
-cancellation and interrupted cleanup through the existing confirmation API
-passed without repairing financial records manually. Stripe kept the void
-invoice's default InvoicePayment link open; its canceled PaymentIntent supplied
-the terminal payment proof.
-
-The test uncovered and fixed a fresh-installation interaction: blank template
-Price IDs could match an unpriced retention line and classify Pro funding as
-Lifetime. Funding now requires valid nonempty original Price IDs and the frozen
-hosted line role, with each principal line counted once. The affected sandbox
-account and its USD 11.67/USD 8.33 result were retired rather than editing its
-funding history.
-
-Sequential hosted changes also exposed Stripe's native credit basis: the
-subscription still referenced the original Standard debit after the separately
-paid Pro invoice. Later quotes now use the verified paid service line, original
-dates and funding provenance, replacing that obsolete native credit rather
-than adding another credit. A real v3 Pro → Standard → Pro sequence verified a
-negative USD 8.14 downgrade invoice and the same USD 8.14 carried customer
-credit. The next upgrade totaled USD 9.99 and collected USD 1.85 after that
-credit. Only the USD 1.85 new cash created new paid principal; the prepaid usage
-wallet was unchanged throughout both switches.
-
-A subsequent Lifetime conversion paid USD 230.66, with a capped USD 19.34
-credit and USD 0.64 retention adjustment. After an initial browser timeout, the
-ordinary hosted payment resumed through Confirm Payment and Stripe's normal
-test-issuer approval. The documented 3220 card produced an authoritative
-authenticated 3DS challenge. While the PaymentIntent required action, Pro
-remained active and usable and Lifetime ownership was still ungranted. Confirmed
-payment then granted immediate Lifetime ownership through the invoice proof.
-The same usage subscription retained only the two Lifetime meters, removed the
-licensed base item and provided no recurring allowances. The application
-diagnostic completed successfully; abandoned verification remains a separate
-untested case.
-
-The conversion preserved the monthly period identity, dates, consumed quantity
-and storage peaks; this fixture had zero consumption and retained storage.
-Local prepaid funding and spending were unchanged. Stripe balance transactions
-confirmed the original USD 5 remained available in an active grant scoped to
-all four usage prices, including both Lifetime prices. The Lifetime
-`invoice.paid` handler required a scoped signed retry of the real event after
-another webhook had already activated the profile. This proves retry recovery
-and idempotent fulfillment; it does not establish successful automatic processing
-of that particular event.
-
-Four payment receipts that had failed during account-lease contention were
-retried sequentially using signed copies of this fixture's actual Stripe
-`invoice.paid` and `invoice.payment_succeeded` events. All returned HTTP 200 and
-reached processed state. Total cash principal, recognized revenue and cost,
-prepaid balance, Lifetime entitlement, usage period and meter IDs were unchanged;
-only the ordinary verification timestamp refreshed. The owned fixture cleanup
-then removed its Stripe customer and authentication credentials, canceled its
-subscriptions and expired its grants. Its disabled application profile and
-financial journals remain available for reconciliation.
-
-The latest local check completed with 578 tests passed and 24 skipped, followed
-by four dependency checks and twelve release checks passed. The isolated
-production build also passed. These results do not replace the outstanding
-external acceptance cases below.
-
-The published test cost policy and Lifetime rates were explicitly marked as
-unmeasured sandbox fixtures, with an expiring policy. They are not measured
-cost evidence or approved live offers. This record does not certify abandoned
-bank verification, full app renewals, taxes/discounts, refund/dispute and
-erasure settlement, price-rollout crash recovery, bucket enforcement or actual
-provider/enrichment costs. Complete those acceptance cases before enabling live
-billing; never copy this partial record into an all-passed launch declaration.
-
-Read-only lifecycle inspection of the configured bucket returned HTTP 403, so
-its cleanup rules were not verified. `BILLING_STORAGE_LENGTH_VERIFIED` remains
-unset and managed uploads use the bounded streaming fallback. No bucket rules
-were changed during this test.
-
-### Actual-cost credit verification on 2026-10-22
-
-The isolated real Stripe credit diagnostic paid a USD 10 source subscription,
-then received USD 10 of native unused-base proration. With exactly USD 2 of
-test-fixture incurred/committed costs, the production credit cap allowed USD 8
-and Stripe reproduced the USD 2 retention adjustment. The frozen hosted change
-invoice collected USD 12 against the USD 20 target charge. Owned sandbox
-resources were cleaned up. This proves the revised credit and invoice
-arithmetic, including normal hosted card verification; it does not establish
-measured provider costs, application fulfillment, webhook delivery or full live
-acceptance. The cost fixture is not financial evidence for a published offer.
+Keep the app's private storage, processing, email, and authenticated cron configured before opening paid service. Verify real hosted payments, signed delivery, and settlement in isolated Test Mode in addition to the disposable acceptance suite. [Deployment setup](setup-guide.md) · [Release checks](releases.md)

@@ -43,23 +43,22 @@ function AdminFixture() {
     let content: React.ReactNode;
     if (pathname === '/admin') content = <AdminDashboard stats={{ totalUsers: 25, totalRecordings: 42, totalStorageUsed: 1024 ** 3, totalTranscriptionUsed: 3600 }} orphanedCount={2} />;
     else if (pathname === '/admin/export-personal-fixture') content = <AdminPageShell eyebrow="" title="Export"><PersonalExportFixture /></AdminPageShell>;
-    else if (pathname.startsWith('/admin/users/')) content = <UserDetailsPage user={adminUsers.find(user => pathname.endsWith(user.id)) || adminProfile} recordings={[]} invoices={[]} />;
+    else if (pathname.startsWith('/admin/users/')) content = <UserDetailsPage user={adminUsers.find(user => pathname.endsWith(user.id)) || adminProfile} recordings={[]} />;
     else if (pathname === '/admin/users') content = <AdminPageShell eyebrow="" title={team ? 'Employees' : 'User management'}>{team && <TeamInvitationsPanel data={teamAdministration} />}<UserManagementTable teamMode={team} initialUsers={empty ? [] : users.slice((page - 1) * 10, page * 10)} totalUsers={empty ? 0 : users.length} currentPage={page} totalPages={Math.ceil(users.length / 10)} initialSearch={search} plans={adminPlans} /></AdminPageShell>;
     else if (pathname === '/admin/recordings') content = <AdminPageShell eyebrow="" title="Company recordings"><CompanyRecordings key={JSON.stringify([params.get('employeeId'), search, params.get('startDate'), params.get('endDate'), page])} administration={teamAdministration} data={{ recordings: [companyRecording], total: 26, page, totalPages: 2 }} /></AdminPageShell>;
     else if (pathname === '/admin/team-settings') content = <AdminPageShell eyebrow="" title="Company setup"><TeamSettingsForm initial={params.has('setup') ? undefined : teamSettings} providers={[]} /></AdminPageShell>;
     else if (pathname === '/admin/billing-fixture') {
-        const lifetime = params.has('lifetime');
-        const usageSetup = params.get('usage') === 'ready' ? 'ready' : 'needs_action';
+        const funded = params.get('usage') === 'ready';
         content = <AdminPageShell eyebrow="" title="Billing recovery"><BillingSettings userProfile={{
-            ...adminProfile, planKey: lifetime ? 'lifetime' : 'standard', planName: lifetime ? 'Lifetime' : 'Standard',
-            storageAllocation: lifetime ? 0 : adminProfile.storageAllocation,
-            transcriptionAllocation: lifetime ? 0 : adminProfile.transcriptionAllocation,
-            billingStatus: { entitlement: lifetime ? 'lifetime' : 'subscription', lifetimePurchased: lifetime,
-                usageSetup: lifetime ? usageSetup : undefined, needsAttention: usageSetup !== 'ready', canManageBilling: true,
-                canChangePlan: !lifetime, paymentPastDue: usageSetup !== 'ready' },
+            ...adminProfile, planKey: 'lifetime', planName: 'Lifetime', storageAllocation: 0, transcriptionAllocation: 0,
+            billingStatus: { entitlement: 'lifetime', lifetimePurchased: true, hasPaidAccount: true,
+                needsAttention: !funded, paymentPastDue: false, ...(funded ? {} : { recoveryReason: 'storage' }) },
+        }} billingAccountStatus={{ paymentProvider: 'dodo', collection: 'ready',
+            prepaid: { availableMicros: funded ? 5_000_000 : 0, reservedMicros: 0 },
+            capabilities: { manualTopUps: true, automaticTopUps: false, portal: true, planChanges: false },
         }} /></AdminPageShell>;
     }
-    else if (pathname === '/admin/plans') content = <AdminPageShell eyebrow="" title="Pricing plans"><PlansList initialPlans={empty ? [] : adminPlans} /></AdminPageShell>;
+    else if (pathname === '/admin/plans') content = <AdminPageShell eyebrow="" title="Plans and offers"><PlansList initialPlans={empty ? [] : adminPlans} /></AdminPageShell>;
     else if (pathname === '/admin/announcements') content = <AdminPageShell eyebrow="" title="Announcements"><AnnouncementsList announcements={empty ? [] : adminAnnouncements} /></AdminPageShell>;
     else if (pathname === '/admin/support') content = <AdminPageShell eyebrow="" title="Support requests"><SupportInbox status={params.get('status') || 'all'} data={params.has('fail') ? null : { messages: empty ? [] : [{
         id: '000000000000000000000002', name: 'Synthetic Support User', email: 'user@example.test', subject: 'Synthetic delivery question',

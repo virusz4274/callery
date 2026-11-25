@@ -3,7 +3,7 @@ import test from 'node:test';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { registerHooks } from 'node:module';
 import { ObjectId } from 'mongodb';
-import { MemoryBillingDatabase, userFixture } from '@/lib/stripe/test-support';
+import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { oauthAccountActive } from '@/lib/integrations/oauth-state';
 import { credentialSurvivesRevocation } from '@/lib/account-access';
 import type { User } from '@/lib/db/types';

@@ -6,14 +6,14 @@ import { writeFileSync } from 'node:fs';
 import { MongoClient, ObjectId, type Db } from 'mongodb';
 import type { Recording, User } from '@/lib/db/types';
 import type { AiStep, AiStepContext, AiUsage, IAIService } from '@/services/ai/types';
-import { userFixture } from '@/lib/stripe/test-support';
+import { userFixture } from '@/test/billing-fixtures';
 import { Collections } from '@/lib/mongodb';
 
 const fixtureKey = Symbol.for('vosift.test.real-bundled-enrichment');
 const fixture = globalThis as typeof globalThis & { [fixtureKey]?: { db: Db; service: IAIService } };
 
 /** Explicitly opted-in paid-provider acceptance. It never reads deployment
- * credentials itself, uploads audio, contacts Stripe, or uses a shared database. */
+ * credentials itself, uploads audio, contacts payment providers, or uses a shared database. */
 test('real Gemini completes bundled multilingual enrichment without expense funding and reuses all completed checkpoints', {
     skip: process.env.VOSIFT_TEST_REAL_AI !== '1' || !process.env.VOSIFT_TEST_MONGODB_URI || !process.env.VOSIFT_TEST_GEMINI_API_KEY,
     timeout: 180_000,
@@ -23,7 +23,7 @@ test('real Gemini completes bundled multilingual enrichment without expense fund
     const names = ['NEXT_PUBLIC_ENABLE_BILLING', 'GOOGLE_GENERATIVE_AI_API_KEY', 'AI_PROVIDER', 'GEMINI_MODEL_SUMMARY', 'GEMINI_MODEL_TRANSLITERATION', 'GEMINI_MODEL_EMBEDDING', 'SEARCH_EMBEDDING_DIMENSIONS', 'MANAGED_COST_POLICY_JSON'];
     const previous = names.map(name => [name, process.env[name]] as const);
     const calls: { step: AiStep; inputTokens: number; maxOutputTokens: number; usage?: AiUsage }[] = [];
-    const evidence: Record<string, unknown> = { kind: 'isolated_real_provider_acceptance', asrRequests: 0, stripeRequests: 0, calls, maximumRunUsd: 0.05,
+    const evidence: Record<string, unknown> = { kind: 'isolated_real_provider_acceptance', asrRequests: 0, calls, maximumRunUsd: 0.05,
         pricingSource: 'https://ai.google.dev/gemini-api/docs/pricing', pricingObservedOn: '2026-10-23', databaseDropped: false };
     let connected = false;
     let hook: ReturnType<typeof registerHooks> | undefined;
@@ -67,7 +67,7 @@ test('real Gemini completes bundled multilingual enrichment without expense fund
         fixture[fixtureKey] = { db, service };
         const subject = `owned-fictional-${randomUUID()}`;
         const user = userFixture({ authSubject: subject, role: 'user', planKey: 'internal', transcriptionAllocation: 0, transcriptionUsed: 12345, storageAllocation: 1024 ** 4,
-            billingEntitlement: { source: 'admin', grantedAt: new Date(), reference: 'isolated-provider-fixture' }, stripeCustomerId: undefined });
+            billingEntitlement: { source: 'admin', grantedAt: new Date(), reference: 'isolated-provider-fixture' } });
         await db.collection<User>(Collections.USERS).insertOne(user);
         const now = new Date(), id = new ObjectId();
         const recording: Recording = { _id: id, authSubject: subject, contactId: null, contactName: null, phoneNumber: '', normalizedPhoneNumber: '',
@@ -95,7 +95,7 @@ test('real Gemini completes bundled multilingual enrichment without expense fund
         await finishTranscriptionEnrichment(subject, id.toHexString());
         assert.equal(calls.length, count, 'Re-running completed enrichment must issue zero paid calls');
         const updated = await db.collection<User>(Collections.USERS).findOne({ authSubject: subject });
-        assert.equal(updated?.transcriptionUsed, 12345); assert.equal(updated?.billingAccount ?? null, null); assert.equal(updated?.stripeCustomerId ?? null, null);
+        assert.equal(updated?.transcriptionUsed, 12345); assert.equal(updated?.billingAccount ?? null, null);
         for (const name of ['billing_provider_attempts', 'billing_usage_receipts', 'billing_processing_budgets', 'billing_operator_budget', 'billing_internal_costs', 'usage_events']) {
             assert.equal(await db.collection(name).countDocuments({}), 0, `${name} must contain no fabricated accounting`);
         }

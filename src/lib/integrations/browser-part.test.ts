@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readBrowserUploadPart, assertBrowserUploadOrigin } from './browser-part';
 import { PART_BYTES } from './contracts';
 import { assertUploadAccess, type UploadSession } from './uploads';
-import { userFixture } from '@/lib/stripe/test-support';
+import { userFixture } from '@/test/billing-fixtures';
 import type { Db } from 'mongodb';
 
 const body = (size: number, declared?: number) => new Request('https://app.example.com/api/uploads/id/parts/1', {

@@ -79,7 +79,7 @@ test('Dodo preflight independently checks the fixture catalog and exact enabled 
     const fetcher = fixture.read(cursor => {
         seen.push(cursor);
         if (!cursor) return { done: false, iterator: privateCursor, data: [
-            { id: 'wrong_stripe_route', url: `${fixture.app}/api/billing/webhooks/stripe` },
+            { id: 'wrong_webhook_route', url: `${fixture.app}/api/webhooks/other` },
             { id: 'private_query', url: `${fixture.route}?token=private_value` },
             { id: 'disabled_fixture', url: fixture.route, disabled: true },
         ] };

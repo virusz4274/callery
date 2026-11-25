@@ -57,22 +57,3 @@ export function enrichmentNeedsResume(status?: ProcessingStatus): boolean {
     return Boolean(status && status.stage !== 'transcription' && status.stage !== 'completed'
         && status.state !== 'completed' && status.retryAction === 'resume_enrichment');
 }
-
-export const LEGACY_AI_BUDGET_REJECTION = 'The funded AI bundle is exhausted. The saved transcript and completed chunks are retained; review before retrying.';
-
-/** Recognize only the old local pre-call budget rejection, never a provider error. */
-export function legacyEnrichmentBlock(recording: {
-    fullTranscript?: unknown[]; transcriptionEnrichmentPending?: boolean;
-    transcriptionReceipt?: { readyAt?: Date; processingBudget?: unknown };
-    transcriptionEnrichmentCosts?: { steps: Partial<Record<string, { state: string }>>; chunks?: Record<number, { state: string }> };
-    aiWorkPlan?: unknown; aiWorkCheckpoints?: Record<string, { state: string }>;
-    processingStatus?: ProcessingStatus;
-}, error?: string): ProcessingStatus | undefined {
-    if (error !== LEGACY_AI_BUDGET_REJECTION || !recording.transcriptionEnrichmentPending || !recording.fullTranscript?.length
-        || !(recording.transcriptionReceipt?.readyAt instanceof Date) || !Number.isFinite(recording.transcriptionReceipt.readyAt.getTime())
-        || recording.transcriptionReceipt.processingBudget || recording.processingStatus || recording.aiWorkPlan
-        || Object.keys(recording.aiWorkCheckpoints || {}).length) return undefined;
-    const checkpoints = [...Object.values(recording.transcriptionEnrichmentCosts?.steps || {}), ...Object.values(recording.transcriptionEnrichmentCosts?.chunks || {})];
-    if (checkpoints.some(checkpoint => checkpoint?.state !== 'completed')) return undefined;
-    return { stage: 'summary', state: 'blocked', code: 'legacy_ai_budget_exhausted', retryAction: 'resume_enrichment', providerOutcome: 'not_started' };
-}

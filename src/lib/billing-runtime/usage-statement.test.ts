@@ -6,9 +6,9 @@ import { providerPurchaseReceiptId } from '@/lib/billing/purchases';
 import type { ExternalReference } from '@/lib/billing/providers/contract';
 import type { UsageStatementEntry } from '@/lib/billing/public-types';
 import { createUsageAmountAccumulator } from '@/lib/billing/usage-tariff';
-import { BILLING_INDEX_GROUPS } from '@/lib/stripe/database';
-import { getBillingAccount, ledgerKey, type UsageSettlement } from '@/lib/stripe/ledger';
-import { fixtureUsageTariffs, MemoryBillingDatabase } from '@/lib/stripe/test-support';
+import { BILLING_INDEX_GROUPS } from '@/lib/billing-runtime/account-indexes';
+import { getBillingAccount, ledgerKey, type UsageSettlement } from '@/lib/billing-runtime/account-ledger';
+import { fixtureUsageTariffs, MemoryBillingDatabase } from '@/test/billing-fixtures';
 import { InvalidUsageStatementCursor, readUsageStatement } from './usage-statement';
 
 const subject = 'statement-owner';
@@ -38,7 +38,7 @@ function walletFixture() {
 
 function audioReceipt(id: string, amountMicros: number, acceptedAt = date): UsageSettlement {
     return { id, acceptedAt, chargedMicros: amountMicros, consumedSeconds: 75, includedSeconds: 15,
-        meterBlocks: 0, periodId: 'period', localContractId: 'contract' };
+        periodId: 'period', localContractId: 'contract' };
 }
 
 test('statement projects customer principal and wallet balances in exact micros', async () => {
@@ -91,7 +91,7 @@ test('Mongo statement pages merge dated archives and survive hot ledger compacti
         await receipts.insertMany([
             ...[receipt, ...sameTime, older].map(value => ({ ...value, _id: ledgerKey(value.id), authSubject: subject })),
             { ...otherOwner, _id: ledgerKey(otherOwner.id), authSubject: 'other-owner' },
-            { ...audioReceipt('stripe-legacy', 14_621), _id: ledgerKey('stripe-legacy'), authSubject: subject, localContractId: undefined },
+            { ...audioReceipt('included-quota', 14_621), _id: ledgerKey('included-quota'), authSubject: subject, localContractId: undefined },
         ]);
         await archive.insertMany([
             { _id: ledgerKey(`${subject}:local-period:${period.id}`), authSubject: subject, kind: 'local-period', data: period },

@@ -2,8 +2,6 @@ import 'server-only';
 import { z } from 'zod';
 import type { Db } from 'mongodb';
 import { readOfferPublication, findPublishedOffer } from '@/lib/billing/offer-catalog';
-import type { LocalBillingOffer } from '@/lib/billing/local-account';
-import type { PublicPlan } from '@/lib/billing/public-types';
 import { PaymentProviderError, type PaymentProviderAdapter, type ProviderScope } from '@/lib/billing/providers/contract';
 import { createDodoAdapter } from '@/lib/billing/providers/dodo';
 import { assertLocalWalletRefundsAccepted, type LocalLaunchFeatures } from '@/lib/billing/launch-acceptance';
@@ -13,22 +11,12 @@ export { createDodoSettlementAdapter } from './provider-resolver';
 export { dodoCustomerPortalEnabled, getDodoCatalogScope } from './dodo-settings';
 
 const RemoteId = z.string().regex(/^[\w-]{1,200}$/);
-const Binding = z.object({
-    planKey: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
-    catalogVersion: z.string().min(1).max(200),
-    productId: RemoteId,
-    amountMinor: z.number().int().positive().max(2_147_483_647),
-}).strict();
-const Bindings = z.array(Binding).max(40);
-export type TestDodoOfferBinding = z.infer<typeof Binding>;
-
 type Publication = Awaited<ReturnType<typeof readOfferPublication>>;
 
 export interface ConfiguredDodoRuntime {
     adapter: PaymentProviderAdapter;
     scope: ProviderScope;
     publication: Publication;
-    legacyTestOffers?: { terms: LocalBillingOffer; view: PublicPlan }[];
     collectionEnabled: boolean;
     /** Readiness for new base checkout. Owned wallet and recovery operations have their own gates. */
     collectionStatus: 'ready' | 'paused' | 'publication_required' | 'acceptance_required';
@@ -69,25 +57,12 @@ export async function loadConfiguredDodoRuntime(db: Db, settings: DodoSettings =
         const manualWalletProduct = productWhenEnabled(settings.DODO_PAYMENTS_TEST_MANUAL_TOPUPS_ENABLED, settings.DODO_PAYMENTS_TEST_WALLET_PRODUCT_ID);
         const automaticTopupProduct = productWhenEnabled(settings.DODO_PAYMENTS_TEST_AUTOMATIC_TOPUPS_ENABLED, settings.DODO_PAYMENTS_TEST_MANDATE_PRODUCT_ID);
         const portalEnabled = dodoCustomerPortalEnabled(settings);
-        let legacyTestOffers: ConfiguredDodoRuntime['legacyTestOffers'];
-        if (!runtime.publication) {
-            try {
-                const bindings = readTestDodoBindings(settings);
-                if (bindings.length) {
-                    const { readLegacyDodoOffers } = await import('./legacy-public-plans');
-                    legacyTestOffers = await readLegacyDodoOffers(db, scope, bindings);
-                }
-            } catch {
-                // Unavailable compatibility terms cannot authorize new checkout.
-            }
-        }
-        const ready = runtime.publication?.offers.length || legacyTestOffers?.some(offer => offer.view.isPurchasable);
+        const ready = Boolean(runtime.publication?.offers.length);
         return {
             ...runtime, adapter: initializeTestDodoAdapter(scope, settings, {
                 manualWalletTopupsEnabled: Boolean(manualWalletProduct), automaticTopupsEnabled: Boolean(automaticTopupProduct),
                 customerPortalEnabled: portalEnabled,
             }), collectionEnabled: true, collectionStatus: ready ? 'ready' : 'publication_required',
-            legacyTestOffers,
             manualWalletProduct, automaticTopupProduct, planChangesEnabled: dodoScheduledPlanChangesEnabled(settings), portalEnabled,
         };
     }
@@ -142,17 +117,4 @@ export async function createConfiguredDodoAdapter(db: Db, options: { scope?: Pro
     assertConfiguredDodoScope(runtime, options.scope);
     if (options.requireCollection && !runtime.collectionEnabled) throw new PaymentProviderError('unsupported', 'New Dodo Payments collection is paused.');
     return runtime.adapter;
-}
-
-function readTestDodoBindings(settings: DodoSettings): TestDodoOfferBinding[] {
-    let value: unknown;
-    try { value = JSON.parse(settings.DODO_PAYMENTS_TEST_OFFER_BINDINGS_JSON || '[]'); }
-    catch { throw new PaymentProviderError('invalid_request', 'Dodo test offer bindings are invalid.'); }
-    const parsed = Bindings.safeParse(value);
-    if (!parsed.success) throw new PaymentProviderError('invalid_request', 'Dodo test offer bindings are invalid.');
-    const bindings = parsed.data;
-    if (new Set(bindings.map(binding => JSON.stringify([binding.planKey, binding.catalogVersion]))).size !== bindings.length) {
-        throw new PaymentProviderError('invalid_request', 'Dodo test offer bindings contain a duplicate offer version.');
-    }
-    return bindings;
 }

@@ -24,7 +24,7 @@ export async function startExport(targetUserId?: string) {
         const recoveryId = await getRecoveryExport(authSubject, db);
         if (recoveryId) {
             const recovery = await getExportJob(recoveryId, authSubject);
-            if (recovery && !recovery.cleanedAt && !recovery.cleanupPending && !recovery.abortedAt && (!recovery.archiveExpiresAt || recovery.archiveExpiresAt > new Date()) && recovery.status !== 'failed') {
+            if (recovery && !recovery.cleanedAt && !recovery.cleanupPending && !recovery.abortedAt && recovery.archiveExpiresAt > new Date() && recovery.status !== 'failed') {
                 return { success: true as const, jobId: recoveryId, cached: true };
             }
             return { success: false as const, message: 'The recovery archive for this billing window is unavailable. Individual recording downloads remain available.' };
@@ -54,7 +54,7 @@ export async function startExport(targetUserId?: string) {
         sourceRevision: source.revision, sourceBytes: source.bytes, estimatedArchiveBytes: source.estimatedArchiveBytes,
         archiveExpiresAt: new Date(Date.now() + ARCHIVE_TTL_MS),
         ...exportBudgetFields(budget),
-    }, db, budget?.jobId ? new ObjectId(budget.jobId) : undefined); await confirmExportJobAdmission(job, db); } catch (error) { if (budget) await finishExportBudget(authSubject, budget, false, db); throw error; }
+    }, db, budget?.jobId ? new ObjectId(budget.jobId) : undefined); await confirmExportJobAdmission(job, db); } catch (error) { if (budget) await finishExportBudget(authSubject, budget, db); throw error; }
     await linkRecoveryExportBudget(authSubject, budget, job._id.toString(), db);
 
     // Local/dev fallback so exports still run without a scheduler.

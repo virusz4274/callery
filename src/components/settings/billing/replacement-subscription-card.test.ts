@@ -4,7 +4,7 @@ import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ToastProvider } from '@/components/toast-provider';
 import { toUserResponse } from '@/lib/db/converters';
-import { userFixture } from '@/lib/stripe/test-support';
+import { userFixture } from '@/test/billing-fixtures';
 import { BillingSettings } from '../billing-settings';
 import { ReplacementSubscriptionCard } from './replacement-subscription-card';
 
@@ -39,7 +39,7 @@ test('ended recovery in Billing & Plans requires server checkout availability', 
     const user = toUserResponse(userFixture({ planKey: 'standard', notificationSettings: { activityDigest: 'weekly' },
         googleSync: { status: 'not_connected' } }), 'Standard');
     user.billingStatus = { ...user.billingStatus!, entitlement: 'subscription', needsAttention: true, recoveryReason: 'contract_ended',
-        canBuyUsageCredit: false, canCancelSubscription: true, paidThrough: '2026-11-01T00:00:00Z' };
+        hasPaidAccount: true, canCancelSubscription: true, paidThrough: '2026-11-01T00:00:00Z' };
     const settings = (available: boolean) => renderToStaticMarkup(createElement(ToastProvider, null, createElement(BillingSettings, {
         userProfile: user,
         billingAccountStatus: { collection: 'ready', prepaid: { availableMicros: 1_000_000, reservedMicros: 0 },

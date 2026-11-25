@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ObjectId } from 'mongodb';
-import { MemoryBillingDatabase, userFixture } from '@/lib/stripe/test-support';
-import { getBillingAccount, ledgerKey } from '@/lib/stripe/ledger';
+import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { claimExportJob, updateActiveExportJob } from '@/lib/db/export-jobs';
 import { beginExportObjectWrite, cleanupExportObjectWrites, completeExportObjectWrite, confirmExportJobAdmission, EXPORT_OBJECT_WRITES, revokeExportObjects } from './object-lifecycle';
 
@@ -10,7 +9,7 @@ function fixture() {
     const memory = new MemoryBillingDatabase();
     const jobId = new ObjectId();
     memory.collection('users').values.push(userFixture() as unknown as Record<string, unknown>);
-    memory.collection('export_jobs').values.push({ _id: jobId, authSubject: 'owner', status: 'processing' });
+    memory.collection('export_jobs').values.push({ _id: jobId, authSubject: 'owner', status: 'processing', generationAttempts: 0, archiveExpiresAt: new Date(Date.now() + 86_400_000) });
     for (const name of ['export_jobs', EXPORT_OBJECT_WRITES]) {
         const rows = memory.collection(name);
         Object.assign(rows, {
@@ -67,28 +66,7 @@ test('failed storage cleanup preserves the receipt for retry and active writes c
     assert.equal(await cleanupExportObjectWrites(db, 10, async () => {}), 1);
 });
 
-test('revocation releases queued archive budgets and settles started/crashed archives before erasure', async () => {
-    const { memory, db } = fixture();
-    const account = getBillingAccount({});
-    const lot = ledgerKey('base');
-    account.recognizedRevenueMicros = 1000; account.reservedCostMicros = 200;
-    account.fundingLots[lot] = { id: 'base', reference: 'invoice', source: 'stripe', kind: 'base', amountMicros: 1000, creditedMicros: 0, costMicros: 0, reservedCostMicros: 200, createdAt: new Date() };
-    for (const id of ['queued', 'started']) account.reservations[ledgerKey(id)] = { id, kind: 'export', maximumCostMicros: 100, retailMicros: 0,
-        allocations: { [lot]: 100 }, state: 'reserved', createdAt: new Date(), expiresAt: new Date() };
-    memory.user().billingAccount = account;
-    const jobs = memory.collection('export_jobs').values;
-    Object.assign(jobs[0], { costReservationId: 'queued', maximumCostMicros: 100 });
-    jobs.push({ _id: new ObjectId(), authSubject: 'owner', status: 'processing', costReservationId: 'started', maximumCostMicros: 100, costStartedAt: new Date() });
-    await revokeExportObjects('owner', db);
-    const result = getBillingAccount(memory.user());
-    assert.equal(result.reservations[ledgerKey('queued')].state, 'released');
-    assert.equal(result.reservations[ledgerKey('started')].state, 'settled');
-    assert.equal(result.recognizedCostMicros, 100);
-    assert.equal(result.reservedCostMicros, 0);
-    assert.ok(jobs.every(job => job.costSettledAt instanceof Date));
-});
-
-test('a crashed archive cannot trigger unlimited generation attempts under one cost reservation', async () => {
+test('a crashed archive cannot trigger unlimited generation attempts', async () => {
     const { memory, db, jobId } = fixture();
     const job = memory.collection('export_jobs').values[0];
     Object.assign(job, { status: 'pending', createdAt: new Date(), updatedAt: new Date() });

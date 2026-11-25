@@ -1,7 +1,6 @@
 export {
     createUser,
     findUserByAuthSubject,
-    findUserByStripeCustomerId,
     getPlanById,
     getPlanByKey,
     getPlanNameMap,
@@ -16,9 +15,7 @@ export { updateUserProfile } from './users/profile';
 
 export {
     decrementStorageUsed,
-    incrementStorageUsed,
     incrementTranscriptionUsed,
     setContactCount,
-    setStoragePeakUsed,
     updateUserRecordingStats,
 } from './users/usage';

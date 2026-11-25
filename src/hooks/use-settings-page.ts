@@ -67,10 +67,8 @@ export function useSettingsPage() {
     const validCallback = callbackOperation && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(callbackOperation) ? callbackOperation : undefined;
     const pendingOperation = currentBilling?.status?.purchase?.operationId;
     const replacementOperation = currentBilling?.status?.replacementSubscription?.purchase?.operationId;
-    const paymentOperation = replacementOperation
-        ?? (currentBilling?.status?.migration && pendingOperation ? pendingOperation : validCallback ?? pendingOperation);
+    const paymentOperation = replacementOperation ?? validCallback ?? pendingOperation;
     const refetchBillingProfile = useEffectEvent(() => refetchUserProfile());
-    const handledBillingStateRef = useRef<string | null>(null);
     const { form: passwordForm } = useSettingsForm<z.infer<typeof passwordFormSchema>>(user?.id, {
         currentPassword: '', newPassword: '', confirmPassword: '',
     }, {
@@ -140,48 +138,6 @@ export function useSettingsPage() {
         return () => { controller.abort(); clearTimeout(timer); };
     }, [showBilling, activeTab, user?.id, paymentOperation, billingRefresh]);
 
-    useEffect(() => {
-        const success = searchParams.get('success');
-        const canceled = searchParams.get('canceled');
-
-        if (!success && !canceled) {
-            handledBillingStateRef.current = null;
-            return;
-        }
-
-        const flashKey = `${success || ''}|${canceled || ''}`;
-        if (handledBillingStateRef.current === flashKey) {
-            return;
-        }
-        handledBillingStateRef.current = flashKey;
-
-        const newParams = new URLSearchParams(searchParams.toString());
-        newParams.delete('success');
-        newParams.delete('canceled');
-
-        if (showBilling) {
-            newParams.set('tab', 'billing');
-        }
-
-        if (success) {
-            toast({
-                title: 'Returned from checkout',
-                description: 'Billing updates after payment is verified.',
-                status: 'default',
-            });
-        }
-
-        if (canceled) {
-            toast({
-                title: 'Checkout Canceled',
-                description: 'No changes were made to your subscription.',
-                status: 'warning',
-            });
-        }
-
-        router.replace(buildSettingsPath(newParams));
-    }, [router, searchParams, showBilling, toast]);
-
     const handleChangePassword = async (values: z.infer<typeof passwordFormSchema>) => {
         if (!user || !user.email || isSavingPassword) {
             return;
@@ -206,7 +162,7 @@ export function useSettingsPage() {
     const handleTabSelect = (tabId: string) => {
         const params = new URLSearchParams(searchParams.toString());
         params.set('tab', tabId);
-        window.history.pushState({ vosiftSettingsSection: true }, '', buildSettingsPath(params));
+        window.history.pushState({ callerySettingsSection: true }, '', buildSettingsPath(params));
     };
 
     const tabs = useMemo<SettingsTab[]>(
@@ -260,7 +216,7 @@ export function useSettingsPage() {
         onDialogConfirm,
         handleTabSelect,
         handleBack: () => {
-            if (window.history.state?.vosiftSettingsSection) { window.history.back(); return; }
+            if (window.history.state?.callerySettingsSection) { window.history.back(); return; }
             const params = new URLSearchParams(searchParams.toString());
             params.delete('tab');
             window.history.replaceState(null, '', buildSettingsPath(params));

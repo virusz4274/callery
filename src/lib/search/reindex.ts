@@ -62,7 +62,7 @@ export async function assertSearchIndexingAccess(owner: string, db: Db): Promise
     if (!user || !checkUserAccess(user).allowed) throw blocked('This account cannot start search indexing.');
     const managed = billingEnabled(), funding = resolveFundingSource(user, managed);
     if (!funding || managed && (isTrialExpired(user) || hasBillingIssue(user))) throw blocked('Resolve the account’s processing access before indexing saved transcripts.');
-    if (managed) await ensurePaidServiceForNewWork(user, db);
+    if (managed) ensurePaidServiceForNewWork(user);
     await assertProcessingAvailable(db);
     return funding;
 }

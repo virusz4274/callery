@@ -21,7 +21,7 @@ export async function initializeDatabase(options: InitializationOptions = {}): P
     const report = await inspectInitialization(db, Collections, managed);
     logger.info(options.dryRun ? 'Database initialization dry-run (read-only):' : 'Database initialization preflight:');
     logger.info(JSON.stringify(options.dryRun ? report : { ...report,
-        indexes: { missing: report.indexes.missing.length, replacements: report.indexes.replacements, conflicts: report.indexes.conflicts } }, null, 2));
+        indexes: { missing: report.indexes.missing.length, conflicts: report.indexes.conflicts } }, null, 2));
     if (report.errors.length) throw new Error(`Database initialization has structural conflicts: ${report.errors.join(' ')}`);
     if (options.dryRun) return report;
 

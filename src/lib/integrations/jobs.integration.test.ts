@@ -8,13 +8,14 @@ import type { ManualTranscriptionOptions, TranscriptionExecution } from '@/lib/t
 import type { TranscriptionBatch } from '@/lib/transcription/batch-types';
 import type { IngestionJob } from './jobs';
 import { createTranscriptionBatch, updateTranscriptionBatch } from '@/lib/transcription/batches';
-import { advanceLocalAudioPhase, readProcessingCoordinator, updateProcessingLimits } from '@/lib/processing-coordinator';
+import { advanceAudioAdmissionPhase, readProcessingCoordinator, releaseProcessingSlot, reserveProcessingSlot, updateProcessingLimits } from '@/lib/processing-coordinator';
 import { automaticTopupDefaults } from '@/lib/billing/automatic-topup';
 import { externalReference, type PaymentProviderAdapter, type PaymentSnapshot } from '@/lib/billing/providers/contract';
 import { sweepAutomaticTopups } from '@/lib/billing-runtime/automatic-topups';
-import { creditPrepaidFunds, getPrepaidState } from '@/lib/stripe/ledger';
-import { createTranscriptionReceipt, settleCanonicalTranscription } from '@/lib/stripe/transcription-receipt';
-import { fixtureUsageTariffs } from '@/lib/stripe/test-support';
+import { creditPrepaidFunds } from '@/test/billing-fixtures';
+import { getPrepaidState } from '@/lib/billing-runtime/account-ledger';
+import { createTranscriptionReceipt, settleCanonicalTranscription } from '@/lib/billing-runtime/transcription-receipt';
+import { fixtureUsageTariffs } from '@/test/billing-fixtures';
 import { processingFailure, type ProcessingStatus } from '@/lib/transcription/processing-errors';
 
 type RunnerResult = { success: true } | { error: string; processingStatus?: ProcessingStatus };
@@ -109,12 +110,12 @@ test('the durable transcription dispatcher serializes approved work and reconcil
             const batches = db.collection<TranscriptionBatch>('transcription_batches');
             const now = new Date(), tick = (minutes: number) => new Date(+now + minutes * 60_000);
             await users.updateOne({ authSubject: owner }, { $set: {
-                billingProviderSelection: 'dodo', storageUsed: 0, billingSettings: { allowOverage: true },
+                storageUsed: 0, billingSettings: { allowOverage: true },
                 localBilling: { version: 1, state: 'active', source: 'lifetime', contractId: 'contract', customer, offer,
                     initialPayment: externalReference(scope, 'payment', 'initial'), activatedAt: new Date('2025-01-01'),
                     allowance: { storageBytes: 0, transcriptionSeconds: 0 },
                     terms: { planKey: 'lifetime', catalogVersion: 'fixture', interval: 'lifetime', price: { currency: 'USD', amountMinor: 10_000 } },
-                    tariffs: fixtureUsageTariffs('lifetime', undefined, 'fixture', { transcription: '75' }) },
+                    tariffs: fixtureUsageTariffs('lifetime', 'fixture', { transcription: '75' }) },
                 localAutomaticTopup: { ...automaticTopupDefaults, enabled: true, coverRequestedUsage: true, authorization, revision: 1 },
             } });
             await creditPrepaidFunds(owner, { id: 'confirmed-opening', amountMicros: 2_000_000, source: 'fixture', reference: 'opening' }, db);
@@ -130,7 +131,7 @@ test('the durable transcription dispatcher serializes approved work and reconcil
                 assert.equal(options.provider, 'gemini');
                 assert.equal(options.model, 'gemini-3.5-transcribe');
                 fixture.calls.push({ owner: subject, recordingId: id, execution });
-                assert.equal(await advanceLocalAudioPhase(db, execution, 'reserving'), true);
+                assert.equal(await advanceAudioAdmissionPhase(db, execution, 'reserving'), true);
                 let receipt;
                 try {
                     receipt = await createTranscriptionReceipt((await users.findOne({ authSubject: owner }))!, id, execution.attemptId,
@@ -140,7 +141,7 @@ test('the durable transcription dispatcher serializes approved work and reconcil
                 }
                 assert.equal(execution.fundingResumption, true);
                 assert.equal(receipt.retailMicros, 9_000_000);
-                assert.equal(await advanceLocalAudioPhase(db, execution, 'submitting'), true);
+                assert.equal(await advanceAudioAdmissionPhase(db, execution, 'submitting'), true);
                 audioSubmissions++;
                 await settleCanonicalTranscription(owner, receipt, db);
                 await recordings.updateOne({ _id: recording._id, authSubject: owner }, { $set: {
@@ -219,7 +220,6 @@ test('the durable transcription dispatcher serializes approved work and reconcil
             const fixture = await reset(db);
             const [recording] = await recordingFixture(db, 'late-fixture', 1);
             const jobs = db.collection<IngestionJob>('integration_jobs');
-            const slot = db.collection<{ _id: string; jobId: string; attemptId: string; until: Date }>('transcription_dispatch');
             const execution = { jobId: `manual:${recording._id}`, attemptId: 'original-provider-attempt' };
             await enqueueTranscription(recording.authSubject, recording._id.toHexString(), {}, execution.jobId, false, db);
             await jobs.updateOne({ _id: execution.jobId }, { $set: { state: 'needs_review', attemptId: execution.attemptId, error: 'Original timeout' } });
@@ -228,10 +228,11 @@ test('the durable transcription dispatcher serializes approved work and reconcil
                 transcriptionStatus: 'pending', transcriptionJobId: execution.jobId, transcriptionAttemptId: execution.attemptId,
                 transcriptionResultAttemptId: execution.attemptId, transcriptionEnrichmentPending: true, fullTranscript: source, transcriptionCompletionPending: execution,
             } });
-            await slot.insertOne({ _id: 'transcription', jobId: 'another-account-job', attemptId: 'other-attempt', until: new Date(Date.now() + 600_000) });
+            const other = { jobId: 'another-account-job', attemptId: 'other-attempt', owner: 'other', recordingId: new ObjectId().toString() };
+            assert.ok(await reserveProcessingSlot(db, other));
             await queueDeferredTranscriptionCompletion(recording.authSubject, recording._id.toHexString(), execution, db);
             assert.equal((await jobs.findOne({ _id: execution.jobId }))?.state, 'pending');
-            assert.equal((await slot.findOne({ _id: 'transcription' }))?.jobId, 'another-account-job');
+            assert.equal((await readProcessingCoordinator(db)).slots[0].jobId, 'another-account-job');
             assert.equal(await processTranscriptionJobs(1, db), 0);assert.equal(fixture.calls.length, 0);
             const saved = await db.collection<Recording>('recordings').findOne({ _id: recording._id });
             assert.deepEqual(saved?.fullTranscript, source);assert.equal(saved?.transcriptionCompletionPending, undefined);
@@ -239,7 +240,7 @@ test('the durable transcription dispatcher serializes approved work and reconcil
             assert.equal(job?.attemptHistory?.[0].error, 'Original timeout');
             // Model a crash immediately after transcript acceptance, before the
             // handoff above could finish. Cron repairs it without another ASR call.
-            await slot.deleteMany({});
+            await releaseProcessingSlot(db, other);
             await jobs.updateOne({ _id: execution.jobId }, { $set: { state: 'needs_review' } });
             await db.collection<Recording>('recordings').updateOne({ _id: recording._id }, { $set: { transcriptionCompletionPending: execution } });
             fixture.handler = async (owner, id) => {
@@ -344,7 +345,11 @@ test('the durable transcription dispatcher serializes approved work and reconcil
             await enqueueTranscription('uncertain', recording._id.toHexString(), { provider: 'gemini', model: batch.model }, jobId, false, db, batch.id);
             await db.collection<IngestionJob>('integration_jobs').updateOne({ _id: jobId }, { $set: { state: 'running', attemptId: 'old-attempt', leaseUntil: new Date(0) } });
             await db.collection<Recording>('recordings').updateOne({ _id: recording._id }, { $set: { transcriptionStatus: 'processing', transcriptionJobId: jobId, transcriptionAttemptId: 'old-attempt' } });
-            await db.collection<{ _id: string; jobId: string; attemptId: string; until: Date }>('transcription_dispatch').insertOne({ _id: 'transcription', jobId, attemptId: 'old-attempt', until: new Date(0) });
+            const attemptId = 'old-attempt';
+            assert.ok(await reserveProcessingSlot(db, { owner: 'uncertain', recordingId: recording._id.toHexString(), jobId, attemptId }));
+            await db.collection<{ _id: string }>('processing_coordinator').updateOne({ _id: 'pool' }, {
+                $set: { 'slots.0.until': new Date(0), 'slots.0.paidStarted': true },
+            });
             assert.equal(await processTranscriptionJobs(10, db), 0);
             assert.equal(state.calls.length, 0);
             assert.equal((await db.collection<IngestionJob>('integration_jobs').findOne({ _id: jobId }))?.state, 'needs_review');
@@ -363,7 +368,7 @@ test('the durable transcription dispatcher serializes approved work and reconcil
                 await db.collection<IngestionJob>('integration_jobs').updateOne({ _id: jobId }, { $set: { state: 'needs_review', attemptId: 'old-attempt' } });
                 await db.collection<Recording>('recordings').updateOne({ _id: recording._id }, { $set: {
                     transcriptionStatus: 'failed', transcriptionJobId: jobId, transcriptionAttemptId: 'old-attempt',
-                    transcriptionEnrichmentPending: true, transcriptionEnrichmentSteps: { summary: true },
+                    transcriptionEnrichmentPending: true,
                     fullTranscript: [{ speakerId: 'Speaker 1', text: 'Saved transcript', words: [] }], summary: 'Saved summary',
                 } });
             }
@@ -378,7 +383,6 @@ test('the durable transcription dispatcher serializes approved work and reconcil
                 const saved = await db.collection<Recording>('recordings').findOne({ _id: recording._id });
                 assert.equal(saved?.fullTranscript?.[0].text, 'Saved transcript');
                 assert.equal(saved?.summary, 'Saved summary');
-                assert.deepEqual(saved?.transcriptionEnrichmentSteps, { summary: true });
                 assert.equal(saved?.transcriptionEnrichmentPending, true);
             }
             assert.equal(state.calls.length, 0);

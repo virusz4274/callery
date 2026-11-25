@@ -51,7 +51,7 @@ export function ContactList({
                                         <Link href={`/contacts/${contact.id}`} aria-label={`Open ${contact.name}`}
                                             onClick={() => {
                                                 void mutate(['contact-detail', contact.authSubject, contact.id], contact, false);
-                                                sessionStorage.setItem('vosift:contacts-return', JSON.stringify({ href: window.location.pathname + window.location.search, scroll: window.scrollY, id: contact.id }));
+                                                sessionStorage.setItem('callery:contacts-return', JSON.stringify({ href: window.location.pathname + window.location.search, scroll: window.scrollY, id: contact.id }));
                                             }}
                                             className={`no-underline text-foreground w-full col-span-full row-start-1 grid grid-cols-[minmax(0,1fr)_2.75rem] items-start gap-x-4 ${columns} ${focusStyle}`}>
                                             <div className="flex min-w-0 items-center gap-3" data-testid="contact-identity">

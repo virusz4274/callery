@@ -11,7 +11,7 @@ import {
 } from '@/lib/billing/providers/contract';
 import { getProviderPurchaseForOwner, providerPurchaseReceiptId, reconcileProviderPurchase, type VerifiedProviderPurchase } from '@/lib/billing/purchases';
 import type { User } from '@/lib/db/types';
-import { userFixture } from '@/lib/stripe/test-support';
+import { userFixture } from '@/test/billing-fixtures';
 import { getBillingAccount } from './account-ledger';
 import type { ConfiguredDodoRuntime } from './dodo-config';
 import { applyLocalPaymentChange, applyPurchasedBilling } from './fulfillment';
@@ -131,7 +131,7 @@ test('Mongo replacement after a verified early refund preserves usage, wallet an
         ledger.prepaidReservedMicros = 10_000;
         ledger.fundingLots.deposit = { id: 'deposit', kind: 'prepaid', createdAt: paidFrom, source: 'dodo', reference: 'wallet-topup',
             amountMicros: 5_000_000, creditedMicros: 0, spentMicros: 1_000_000 };
-        const user = userFixture({ localBilling: { ...source, cancelAtPeriodEnd: true }, planKey: 'standard', billingProviderSelection: 'dodo', billingAccount: ledger,
+        const user = userFixture({ localBilling: { ...source, cancelAtPeriodEnd: true }, planKey: 'standard', billingAccount: ledger,
             billingEntitlement: { source: 'subscription', grantedAt: paidFrom, reference: source.contractId }, transcriptionUsed: 431,
             storageUsed: 1024, billingSettings: { allowOverage: true },
             localAutomaticTopup: { enabled: true, revision: 2, thresholdMinor: 100, amountMinor: 500, dailyCapMinor: 1000, monthlyCapMinor: 3000 } });
@@ -239,7 +239,7 @@ test('late conflicting old payment keeps paid replacement in review and closes o
     try {
         const { adapter, state, history, source } = fixture();
         const publication = await publishOfferCatalog(db, catalog, null, 'fixture-operator', async () => {});
-        const user = userFixture({ localBilling: source, planKey: 'standard', billingProviderSelection: 'dodo',
+        const user = userFixture({ localBilling: source, planKey: 'standard',
             billingEntitlement: { source: 'subscription', grantedAt: paidFrom, reference: source.contractId } });
         const users = db.collection<User>('users');
         await users.insertOne(user);

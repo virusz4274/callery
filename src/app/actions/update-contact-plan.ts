@@ -7,7 +7,8 @@ import type { Plan, User } from '@/lib/db/types';
 import { requireCurrentAdmin, parseObjectId } from '@/lib/admin-auth';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import { revalidatePath } from 'next/cache';
-import { billingFence, BillingBusyError, withBillingLease } from '@/lib/stripe/billing-lock';
+import { billingFence, BillingBusyError, withBillingLease } from '@/lib/billing-runtime/account-lock';
+import { hasUnresolvedProviderPurchase } from '@/lib/billing/purchases';
 
 class PlanAssignmentError extends Error {}
 
@@ -33,15 +34,16 @@ export async function updateContactPlan(
     try {
         await withBillingLease(db, oldUser.authSubject, async (current, owner) => {
             if (!current._id.equals(userObjectId) || current.disabled || current.softDelete?.isDeleted) throw new PlanAssignmentError('This account cannot receive a plan assignment.');
-            if (current.localBilling || current.billingProviderSelection) throw new PlanAssignmentError('This account uses local billing. Resolve the paid contract before assigning another plan.');
+            if (current.localBilling || await hasUnresolvedProviderPurchase(db, current.authSubject)) {
+                throw new PlanAssignmentError('Resolve this account’s paid contract or pending checkout before assigning another plan.');
+            }
             if (current.billingRecovery?.purgingAt || current.billingRecovery?.purgedAt) throw new PlanAssignmentError('Archive cleanup has already started. Restore the account separately before assigning Internal access.');
-            if (current.billingOperation && !['quoted', 'applied', 'canceled'].includes(current.billingOperation.state)) throw new PlanAssignmentError('Finish the pending plan change before assigning an administrator plan.');
             if (plan.key === 'free-trial' && (current.planKey !== 'free-trial' || current.billingEntitlement?.source !== 'trial'
                 || !(current.trialEndsAt instanceof Date) || current.trialEndsAt <= new Date())) {
                 throw new PlanAssignmentError('The one-time Free Trial cannot be restarted through administrator plan assignment.');
             }
             const updated = await db.collection<User>(Collections.USERS).updateOne(
-                billingFence(current, owner),
+                { ...billingFence(current, owner), localBilling: { $exists: false } },
                 {
                     $set: {
                         planKey: plan.key,
@@ -51,8 +53,6 @@ export async function updateContactPlan(
                         'billingSettings.allowOverage': false,
                         updatedAt: new Date(),
                     },
-                    // Customer debt, financial review and historical purchase proof
-                    // remain independent of this administrator-funded entitlement.
                     ...(plan.key === 'internal' ? { $unset: { billingRecovery: '' } } : {}),
                 }
             );
@@ -66,7 +66,6 @@ export async function updateContactPlan(
                 action: 'PLAN_ASSIGNMENT',
                 oldPlanKey: oldUser?.planKey,
                 newPlanKey: plan.key,
-                stripeSubscriptionPreserved: Boolean(oldUser.stripeSubscriptionId),
                 newLimits: {
                     storageAllocation: plan.limits.storage,
                     transcriptionAllocation: plan.limits.transcription,

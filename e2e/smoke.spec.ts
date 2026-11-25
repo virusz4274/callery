@@ -207,21 +207,19 @@ test('authenticated user journey works', async ({ page }) => {
 
   await test.step('exercise billing endpoints for the signed-in user', async () => {
     if (process.env.NEXT_PUBLIC_ENABLE_BILLING !== 'true') {
-      const portal = await page.request.post('/api/stripe/portal');
+      const portal = await page.request.post('/api/billing/portal');
       expect(portal.status()).toBe(403);
       return;
     }
 
     const result = await page.evaluate(async () => {
-      const origin = window.location.origin;
-
-      const invoicesResponse = await fetch('/api/stripe/invoices?limit=3');
+      const invoicesResponse = await fetch('/api/billing/invoices?limit=3');
       const invoices = await invoicesResponse.json().catch(() => null);
 
-      const portalResponse = await fetch('/api/stripe/portal', {
+      const portalResponse = await fetch('/api/billing/portal', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ returnUrl: `${origin}/settings` }),
+        body: JSON.stringify({ returnUrl: '/settings?tab=billing' }),
       });
       const portal = await portalResponse.json().catch(() => null);
 
@@ -238,11 +236,9 @@ test('authenticated user journey works', async ({ page }) => {
     });
 
     expect(result.invoices.status).toBe(200);
-    expect(Array.isArray(result.invoices.body?.invoices)).toBeTruthy();
-
-    expect(result.portal.status).toBe(200);
-    expect(typeof result.portal.body?.url).toBe('string');
-    expect(result.portal.body.url).toContain('stripe.com');
+    expect(result.invoices.body?.invoices).toEqual([]);
+    expect(result.portal.status).toBe(409);
+    expect(result.portal.body?.url).toBeUndefined();
 
     await page.goto('/pricing');
     await expect(page.locator('body')).toContainText('Pricing');

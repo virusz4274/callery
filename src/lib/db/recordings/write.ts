@@ -17,31 +17,6 @@ export function buildRecordingWriteData(data: CreateRecordingInput, timestamp: D
 }
 
 /**
- * Create a new recording.
- */
-export async function createRecording(data: CreateRecordingInput): Promise<Recording> {
-    const db = await getMongoDb();
-    const now = new Date();
-    const recordingDoc = buildRecordingWriteData(data, now);
-
-    const result = await db.collection<Recording>(Collections.RECORDINGS).insertOne(recordingDoc as Recording);
-
-    await updateUserRecordingStats(data.authSubject, {
-        count: 1,
-        duration: data.duration,
-    });
-
-    if (data.contactId) {
-        await incrementContactRecordings(data.contactId.toString(), data.authSubject, data.recordedAt, 1);
-    }
-
-    return {
-        ...recordingDoc,
-        _id: result.insertedId,
-    } as Recording;
-}
-
-/**
  * Update an existing recording.
  */
 export async function updateRecording(
@@ -77,7 +52,9 @@ export async function updateRecording(
 export async function markTranscriptionUsageReported(
     recordingId: string,
     authSubject: string,
-    reportId: string
+    attemptId: string,
+    reportId: string,
+    receiptId?: string,
 ): Promise<boolean> {
     const db = await getMongoDb();
 
@@ -85,12 +62,13 @@ export async function markTranscriptionUsageReported(
         {
             _id: new ObjectId(recordingId),
             authSubject,
-            transcriptionUsageReportId: { $ne: reportId },
+            transcriptionResultAttemptId: attemptId,
+            ...(receiptId ? { 'transcriptionReceipt.id': receiptId, 'transcriptionReceipt.queuedAt': { $exists: false } } : { transcriptionUsageReportId: { $ne: reportId } }),
         },
         {
             $set: {
                 transcriptionUsageReportId: reportId,
-                transcriptionUsageReportedAt: new Date(),
+                ...(receiptId ? { 'transcriptionReceipt.queuedAt': new Date() } : {}),
                 updatedAt: new Date(),
             },
         }

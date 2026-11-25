@@ -5,7 +5,7 @@ import { localServiceCovers } from '@/lib/billing/local-account';
 import { localUsageWindow, quoteLocalAudioHold } from '@/lib/billing/local-usage';
 import { PrepaidFundingRequiredError } from '@/lib/billing/local-usage-errors';
 import { assertWalletAmount, walletBalance } from '@/lib/billing/retail-wallet';
-import { hasBlockingBillingReview, hasBlockingFinancialReview } from '@/lib/billing/financial-review';
+import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import type { Recording, User } from '@/lib/db/types';
 import { Collections } from '@/lib/mongodb';
 import { processingAvailability } from '@/lib/processing-availability';
@@ -67,7 +67,7 @@ function canAwaitFunding(user: User, demand: AutomaticTopupDemandIntent, now: Da
     return Boolean(contract?.contractId === demand.contractId && localServiceCovers(contract, now)
         && localUsageWindow(contract, now)?.id === demand.periodId && user.billingSettings.allowOverage
         && !user.disabled && !user.softDelete?.isDeleted && !user.teamInvitationPending && !user.billingRecovery
-        && !hasBlockingBillingReview(user.billingReview) && !hasBlockingFinancialReview(user.billingAccount));
+        && !hasBlockingBillingReview(user.billingReview));
 }
 
 async function recordingStillEligible(db: Db, user: User, demand: AudioDemand, job?: DispatchJob) {

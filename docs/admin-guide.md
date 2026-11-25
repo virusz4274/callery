@@ -13,7 +13,7 @@ access product APIs through existing cookies, bearer sessions or limited sync to
 - `/admin`: dashboard, health checks, incidents, and cleanup actions
 - `/admin/users`: user search and account mutations; **Employees** and invitations in company mode
 - `/admin/users/[id]`: detailed user view with recordings and billing context
-- `/admin/plans`: installation/draft plan definitions and Stripe catalog import, review and publication
+- `/admin/plans`: installation plans and verified Dodo offer publication
 - `/admin/announcements`: system announcement management
 - `/admin/settings`: shared platform settings
 - `/admin/audit`: admin action log
@@ -88,7 +88,7 @@ The last active administrator cannot be removed or demoted.
 - profile details
 - plan and usage information
 - recording history
-- invoice history when Stripe is configured
+- payment history when Dodo billing is available
 
 Use it when the table view is not enough to diagnose a customer issue.
 Company mode shows employee usage and retained-access controls, with billing panels
@@ -106,45 +106,11 @@ adoption or retention changes.
 
 ## Plans
 
-Installation and draft plans are stored in MongoDB and managed through
-`/admin/plans`. They are separate from the immutable published Stripe catalog
-that controls managed purchases and customer usage tariffs.
+**Admin → Plans** manages installation templates and the published Dodo offer catalog separately. Templates define names, plan keys, allowances, features, and active status. Choose the onboarding default under **Admin → Settings**. Initialization inserts missing templates and preserves configured settings.
 
-Each plan document can define:
+For managed sales, create the matching Dodo products. In the **Dodo catalog** panel, review the amounts, term lengths, allowances, usage rates, and product bindings before publishing. The app verifies the products against the configured business and mode. The current publication supplies public pricing and checkout. Paid accounts and accepted work keep their agreed terms.
 
-- stable internal key and display name
-- name and description
-- price, currency, and interval
-- included storage and transcription limits
-- feature list
-- Stripe base price ID (`stripePriceId`)
-- Stripe metered storage price ID (`stripeStoragePriceId`)
-- Stripe metered transcription price ID (`stripeTranscriptionPriceId`)
-- active/default state
-
-`pnpm db:init` inserts missing templates with empty Stripe IDs. Starter offers
-are Standard USD 10/month with 60 weighted minutes and 2 GiB, Pro USD 20/month
-with 120 minutes and 5 GiB, and Lifetime USD 250 once with no recurring allowance.
-Reruns preserve existing definitions, IDs, settings and financial records.
-Changing a draft or pasting a Price ID does not publish an offer.
-
-For managed sales, create the Stripe products, base prices and four usage meter
-prices, then use the **Stripe catalog** panel to import a complete draft,
-review authoritative amounts and structural validation, and publish it. The import
-template and installation seeds share the same allowance defaults. Published
-snapshots supply public pricing, checkout and billing settings; historical
-snapshots remain available for existing receipts and subscriptions.
-
-A fresh installation shows an unpublished-pricing warning and rejects paid
-checkout. Publication requires valid Stripe structure and mappings; live
-collection additionally requires reviewed sandbox payment, metering, accounting,
-processing-limit and storage/recovery acceptance. Profitability reports,
-provider-cost attestations and monetary operator budgets are not required.
-Included resources use the paid entitlement and allowance; extra usage needs
-prepaid retail credit. See
-[billing](billing.md) for first setup and later price changes. Catalog actions
-and acceptance refreshes are audited. Webhooks refresh discovery without
-automatically publishing prices.
+Archiving a template affects its availability for plan assignment. Configure Dodo offers through the catalog to change what new purchases can select. Live collection also requires a reviewed launch record for the active publication. [Managed billing setup](billing.md)
 
 ## Global Settings
 
@@ -170,17 +136,14 @@ when saving settings and creating a profile; existing entitlements are preserved
 Free Trial is granted once for 30 days with 10 weighted minutes and 100 MiB;
 it does not renew with a calendar month or another login. Internal has no minute
 quota and includes 1 TiB storage. Internal can be assigned to any user without
-granting administrator permissions. It is free and Stripe-independent; provider
-request/retry/concurrency limits and account restrictions remain enforced.
+granting administrator permissions. Provider request, retry, and concurrency limits still apply to Internal grants.
 Custom keeps assigned quotas, features and expiry. Trial, Internal and Custom
 have no hidden provider-dollar budgets. Administrative assignment does not
 resolve debt, disputes or uncertain financial settlement.
 
 Use `processingPaused` to pause provider calls manually without marking customers
 unpaid or starting media deletion. Check provider dashboards for cost/usage
-alerts. Routine price changes use noticed Stripe Subscription Schedule phases;
-upgrades apply after payment, and downgrades at renewal. New prepaid grants cover
-all approved metered usage and do not require expiry/reissue for new Prices.
+alerts. Managed usage-rate changes use a scheduled Dodo catalog rollout with customer notice. Paid plan changes follow the supported checkout and renewal flow.
 
 These settings apply to every workspace on the instance.
 If `system_settings` is missing, the page fails with an initialization message
@@ -256,4 +219,4 @@ When something is wrong:
 2. Check `/admin/audit` for recent platform-side changes.
 3. Inspect the affected user in `/admin/users` or `/admin/users/[id]`.
 4. Clear incidents only after you understand the root cause.
-5. Verify Stripe, transcription provider, webhook, or email configuration if the issue crosses an external boundary.
+5. Verify Dodo, transcription provider, webhook, or email configuration if the issue crosses an external boundary.

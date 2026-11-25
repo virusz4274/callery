@@ -29,10 +29,3 @@ export type FileSystemNode = {
   /** Set on file nodes: the recording to open on click. */
   recordingId?: string;
 };
-
-export type Invoice = {
-  id: string;
-  date: string;
-  amount: number;
-  status: 'Paid' | 'Pending' | 'Failed';
-};

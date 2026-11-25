@@ -3,9 +3,9 @@ import type { Db, Filter, ObjectId } from 'mongodb';
 import type { Recording } from '@/lib/db/types';
 import { Collections } from '@/lib/mongodb';
 import { ledgerKey } from './account-ledger';
-import { settleCanonicalLocalTranscription, type LocalTranscriptionDelivery } from './local-audio-settlement';
+import { settleCanonicalTranscription, type TranscriptionUsageDelivery } from './transcription-receipt';
 
-interface ErasedUsageDelivery extends LocalTranscriptionDelivery {
+interface ErasedUsageDelivery extends TranscriptionUsageDelivery {
     _id: string;
     subject: string;
     nextCheckAt: Date;
@@ -16,14 +16,13 @@ const deliveries = (db: Db) => db.collection<ErasedUsageDelivery>('billing_local
 
 /** Preserve the existing billing outbox before deleting the recording that proves delivery. */
 async function retainErasedUsageDelivery(db: Db, subject: string, receipt: Recording['transcriptionReceipt']) {
-    if (!receipt?.localUsage || !receipt.readyAt || receipt.queuedAt) return;
-    if (receipt.localUsage.authSubject !== subject || receipt.reservationId !== receipt.id) throw new Error('Transcription billing owner mismatch.');
-    const { id, reservationId, localUsage, consumedSeconds, includedSeconds, acceptedAt } = receipt;
+    if (!receipt?.readyAt || receipt.queuedAt) return;
+    if (receipt.authSubject !== subject || receipt.reservationId !== receipt.id) throw new Error('Transcription billing owner mismatch.');
+    const { authSubject, id, reservationId, localUsage, consumedSeconds, includedSeconds, acceptedAt } = receipt;
     const _id = ledgerKey(id), rows = deliveries(db);
-    const proof = { subject, id, reservationId, localUsage, consumedSeconds, acceptedAt };
-    await rows.updateOne({ _id }, { $setOnInsert: { ...proof,
-        ...(includedSeconds === undefined ? {} : { includedSeconds }), nextCheckAt: new Date() } }, { upsert: true });
-    if (!await rows.findOne({ _id, ...proof, includedSeconds: includedSeconds ?? { $exists: false } }, { projection: { _id: 1 } })) {
+    const proof = { subject, authSubject, id, reservationId, consumedSeconds, includedSeconds, acceptedAt };
+    await rows.updateOne({ _id }, { $setOnInsert: { ...proof, ...(localUsage ? { localUsage } : {}), nextCheckAt: new Date() } }, { upsert: true });
+    if (!await rows.findOne({ _id, ...proof, localUsage: localUsage ?? { $exists: false } }, { projection: { _id: 1 } })) {
         throw new Error('The saved transcription delivery does not match this receipt.');
     }
 }
@@ -74,7 +73,7 @@ export async function repairErasedUsageDelivery(db: Db, now = new Date(), limit 
         const claimed = await rows.updateOne({ ...fence, nextCheckAt: row.nextCheckAt }, { $set: { nextCheckAt: new Date(+now + 5 * 60_000) } });
         if (!claimed.matchedCount) continue;
         try {
-            await settleCanonicalLocalTranscription(row.subject, row, db);
+            await settleCanonicalTranscription(row.subject, row, db);
             if ((await rows.updateOne(fence, { $set: { settledAt: now } })).matchedCount) result.settled++;
         } catch { result.failed++; }
     }

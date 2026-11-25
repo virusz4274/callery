@@ -1,3 +1,4 @@
+import { ledgerKey } from '@/lib/billing-runtime/account-ledger';
 import { randomUUID } from 'node:crypto';
 import { ObjectId, MongoServerError, type Db } from 'mongodb';
 import { Collections } from '@/lib/mongodb';
@@ -7,7 +8,6 @@ import { findContactById, findContactByName, findContactByPhone } from '@/lib/db
 import { buildRecordingDisplayName } from '@/lib/recording-label';
 import { generateRecordingKey } from '@/lib/r2';
 import { buildRecordingWriteData } from '@/lib/db/recordings/write';
-import { reportHistoricalUsage } from '@/lib/billing-runtime/historical-usage';
 import { getTeamSettings } from '@/lib/team-policy';
 import { IntegrationCollections, integrationDb } from './database';
 import { ApiError, PART_BYTES, SESSION_MS, fingerprint, type UploadInput } from './contracts';
@@ -18,7 +18,6 @@ import { enqueueTranscription } from './jobs';
 import { parseRecordingFilename } from '@/lib/utils/filename-parser';
 import { checkStorageAccess } from '@/lib/access-control';
 import { billingEnabled } from '@/lib/config';
-import { ledgerKey } from '@/lib/billing-runtime/account-ledger';
 import { hasAcceptedTrialUpload } from '@/lib/billing-runtime/local-usage-ledger';
 import { directUploadLengthsVerified } from './upload-policy';
 import { clearStorageFundingDemand, findStorageFundingDemand, rememberAutomaticTopupDemand, storageFundingReadiness } from '@/lib/billing-runtime/automatic-topup-demand';
@@ -28,7 +27,7 @@ import { logger } from '@/lib/logger';
 export interface UploadSession {
     _id: string; owner: string; integrationId: string; requestKey?: string; fingerprint: string;
     input: UploadInput; prepared: PreparedUploadContext;
-    mode: 'direct' | 'simple' | 'legacy' | 'browser'; state: 'initializing' | 'waiting_for_funding' | 'uploading' | 'finalizing' | 'completed' | 'cancelled' | 'expired';
+    mode: 'direct' | 'simple' | 'mobile' | 'browser'; state: 'initializing' | 'waiting_for_funding' | 'uploading' | 'finalizing' | 'completed' | 'cancelled' | 'expired';
     stagingKey: string; finalKey: string; storageUploadId?: string; recordingId?: string;
     createdAt: Date; expiresAt: Date; leaseUntil: Date; leaseOwner?: string;
     cleanupPending: boolean; errorCode?: string; autoQueued?: boolean;
@@ -119,7 +118,7 @@ async function duplicateReceipt(principal: UploadPrincipal, input: UploadInput, 
     catch (error) { if (!(error instanceof MongoServerError) || error.code !== 11000) throw error; return createPrincipalUpload(principal, input, key, principal.kind === 'browser' ? 'browser' : 'direct'); }
 }
 async function deferUploadForFunding(db: Db, session: UploadSession, lease: string) {
-    if (session.mode === 'legacy' || session.fundingWait) return;
+    if (session.mode === 'mobile' || session.fundingWait) return;
     const user = await db.collection<User>(Collections.USERS).findOne({ authSubject: session.owner });
     const contract = user?.localBilling, now = new Date();
     const period = contract && localUsageWindow(contract, now);
@@ -153,7 +152,7 @@ export async function initializeUpload(session: UploadSession, database?: Db) {
     try {
         if (claimed.fundingWait) await assertUploadAccess(claimed, db, false);
         await reserveUpload(claimed.owner, claimed._id, claimed.input.fileSize, db);
-        if (claimed.mode !== 'legacy' && !storageUploadId) {
+        if (claimed.mode !== 'mobile' && !storageUploadId) {
             createdUploadId = storageUploadId = await ingestionStorage.create(claimed.stagingKey, claimed.prepared.mimeType);
             // Persist the cleanup reference even if access was revoked while
             // the storage provider was creating the multipart upload.
@@ -282,11 +281,6 @@ export async function completeUpload(session: UploadSession, database?: Db) {
             if (!await uploads.findOne({ _id: session._id, state: 'finalizing', leaseOwner: lease })) throw new ApiError(409, 'upload_busy', 'Completion lease was lost.', 5);
             const user = await accountUpload(session.owner, session._id, recording.fileSize, recording.duration, db);
             if (!user) throw new ApiError(403, 'account_unavailable', 'Account unavailable.');
-            if (!user.localBilling && billingEnabled() && ['subscription', 'lifetime'].includes(user.billingEntitlement?.source || '')) {
-                const { completeStorageUsage } = await import('@/lib/stripe/ledger');
-                await completeStorageUsage(session.owner, { id: session._id, storedBytes: user.storageUsed }, db);
-                await reportHistoricalUsage(session.owner, 'storage', user.storagePeakUsed);
-            }
             await reconcileContact(recording, db);
             const team = await getTeamSettings(db);
             if (!session.bulkImportId && !recording.bulkImportId && !user.disabled && !user.softDelete?.isDeleted && (team.enabled ? team.transcriptionMode === 'automatic' : user.transcriptionSettings.autoTranscribe)) await enqueueTranscription(session.owner, recording._id.toString(), {}, `auto:${session._id}`, true, db);
@@ -304,7 +298,7 @@ export async function completeUpload(session: UploadSession, database?: Db) {
     } finally { clearInterval(heartbeat); }
 }
 export async function assertUploadAccess(session: UploadSession, db: Db, requireStorage = true) {
-    const sessionAuthenticated = session.mode === 'legacy' || session.mode === 'browser';
+    const sessionAuthenticated = session.mode === 'mobile' || session.mode === 'browser';
     const user = sessionAuthenticated ? await db.collection<User>(Collections.USERS).findOne({ authSubject: session.owner }) : await activeIntegration(session.owner, session.integrationId, db);
     if (!user || user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending ||
         (sessionAuthenticated && user.accessRevokedAt && session.createdAt <= user.accessRevokedAt)) throw new ApiError(403, 'account_unavailable', 'Upload access was revoked.');
@@ -336,15 +330,15 @@ export async function cleanupUpload(session: UploadSession, database?: Db) {
         if (!await db.collection<Recording>(Collections.RECORDINGS).findOne({ r2Key: session.finalKey })) await ingestionStorage.remove(session.finalKey);
         await releaseUpload(session.owner, session._id, db);
     }
-    // Legacy PUT URLs can recreate a staging object until their signed lifetime
+    // Signed mobile PUT URLs can recreate a staging object until their signed lifetime
     // ends. Continue sweeping those keys through the expiry window.
-    const sweepAgain = session.mode === 'legacy' && Date.now() < session.createdAt.getTime() + 16 * 60_000;
+    const sweepAgain = session.mode === 'mobile' && Date.now() < session.createdAt.getTime() + 16 * 60_000;
     await db.collection<UploadSession>(IntegrationCollections.uploads).updateOne({ _id: session._id }, { $set: { cleanupPending: sweepAgain } });
 }
 
-/** Adapt the browser/mobile single-PUT contract to durable ingestion without
+/** Bind a mobile single-PUT upload to durable ingestion without
  * changing its response shape or requiring a new credential. */
-export async function registerLegacyUpload(owner: string, prepared: PreparedUploadContext, input: { fileName: string; fileSize: number; mimeType?: string; bulkImportId?: string }, existingStagingKey?: string, expiresAt?: Date): Promise<UploadSession> {
+export async function registerMobileUpload(owner: string, prepared: PreparedUploadContext, input: { fileName: string; fileSize: number; mimeType?: string; bulkImportId?: string }): Promise<UploadSession> {
     const db = await integrationDb(); const uploads = db.collection<UploadSession>(IntegrationCollections.uploads);
     if (input.bulkImportId !== undefined) {
         if (typeof input.bulkImportId !== 'string' || !input.bulkImportId || input.bulkImportId.length > 128 ||
@@ -352,12 +346,12 @@ export async function registerLegacyUpload(owner: string, prepared: PreparedUplo
             throw new ApiError(404, 'import_not_found', 'Bulk import not found for this account.');
         }
     }
-    const id = randomUUID(); const key = fingerprint(existingStagingKey || id);
-    const existing = await uploads.findOne({ owner, integrationId: 'legacy', requestKey: key });
+    const id = randomUUID(); const key = fingerprint(id);
+    const existing = await uploads.findOne({ owner, integrationId: 'mobile', requestKey: key });
     if (existing) return existing;
     const now = new Date(); const metadata: UploadInput = { fileName: input.fileName, fileSize: input.fileSize, mimeType: input.mimeType, tags: [] };
-    const session: UploadSession = { _id: id, owner, integrationId: 'legacy', requestKey: key, fingerprint: fingerprint(metadata), input: metadata, prepared, ...(input.bulkImportId ? { bulkImportId: input.bulkImportId } : {}), mode: 'legacy', state: 'initializing', stagingKey: existingStagingKey || `_staging/${owner}/${id}`, finalKey: prepared.r2Key, createdAt: now, expiresAt: expiresAt || new Date(now.getTime() + SESSION_MS), leaseUntil: new Date(0), cleanupPending: false };
+    const session: UploadSession = { _id: id, owner, integrationId: 'mobile', requestKey: key, fingerprint: fingerprint(metadata), input: metadata, prepared, ...(input.bulkImportId ? { bulkImportId: input.bulkImportId } : {}), mode: 'mobile', state: 'initializing', stagingKey: `_staging/${owner}/${id}`, finalKey: prepared.r2Key, createdAt: now, expiresAt: new Date(now.getTime() + SESSION_MS), leaseUntil: new Date(0), cleanupPending: false };
     try { await uploads.insertOne(session); }
-    catch (error) { if (!(error instanceof MongoServerError) || error.code !== 11000) throw error; return registerLegacyUpload(owner, prepared, input, existingStagingKey, expiresAt); }
+    catch (error) { if (!(error instanceof MongoServerError) || error.code !== 11000) throw error; return registerMobileUpload(owner, prepared, input); }
     return initializeUpload(session, db);
 }

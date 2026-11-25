@@ -1,23 +1,23 @@
 import type { Db } from 'mongodb';
 import type { User } from '@/lib/db/types';
-import { hasBlockingBillingReview, hasBlockingFinancialReview } from '@/lib/billing/financial-review';
+import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { localServiceCovers } from '@/lib/billing/local-account';
 import { currentLocalUsagePeriod, ensureLocalPeriod, quoteLocalStorageHold, reduceLocalStorageHold, releaseLocalStorageHold, syncLocalStorage } from '@/lib/billing/local-usage';
 import { BillingSyncPendingError, PrepaidFundingRequiredError } from '@/lib/billing/local-usage-errors';
 import { assertWalletAmount, walletBalance } from '@/lib/billing/retail-wallet';
-import { getBillingAccount, ledgerKey, mutateBillingAccount, type BillingAccount } from './account-ledger';
+import { getBillingAccount, mutateBillingAccount, type BillingAccount } from './account-ledger';
 
-export function assertLocalBillingAdmission(account: BillingAccount, user: User, at: Date, storageRecovery = false) {
+export function assertLocalBillingAdmission(user: User, at: Date, storageRecovery = false) {
     const contract = user.localBilling;
     if (!contract || !localServiceCovers(contract, at)) throw new BillingSyncPendingError('Paid service for this usage window is being confirmed.');
     if (user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending || user.billingRecovery?.purgingAt
-        || user.billingRecovery && !storageRecovery || hasBlockingBillingReview(user.billingReview) || hasBlockingFinancialReview(account)) throw new Error('New usage is paused while billing is reviewed.');
+        || user.billingRecovery && !storageRecovery || hasBlockingBillingReview(user.billingReview)) throw new Error('New usage is paused while billing is reviewed.');
     return contract;
 }
 
 /** Current retained storage is funded before work opens a new local window. */
 export function openLocalBillingPeriod(account: BillingAccount, user: User, at: Date, storageRecovery = false) {
-    const contract = assertLocalBillingAdmission(account, user, at, storageRecovery);
+    const contract = assertLocalBillingAdmission(user, at, storageRecovery);
     const period = ensureLocalPeriod(account, contract, at);
     syncLocalStorage(account, period, user.storageUsed || 0, user.billingSettings.allowOverage);
     user.transcriptionUsed = period.consumedSeconds;
@@ -36,14 +36,14 @@ export async function fundRetainedLocalStorageForRecovery(subject: string, at: D
 }
 
 function attachLocalUploadIntent(account: BillingAccount, user: User, id: string, bytes: number, at: Date) {
-    const contract = assertLocalBillingAdmission(account, user, at);
+    const contract = assertLocalBillingAdmission(user, at);
     const period = ensureLocalPeriod(account, contract, at);
     const local = account.localUsage!;
     const previous = local.uploads[id];
     if (user.uploadReceipts?.[id]) return;
     if (previous && previous.bytes !== bytes) throw new Error('The upload reservation has a different verified size.');
     const reservations = user.uploadReservations ??= {};
-    if (!previous && reservations[id] !== undefined) throw new Error('An accepted upload belongs to its original billing engine.');
+    if (!previous && reservations[id] !== undefined) throw new Error('An accepted upload belongs to its original entitlement.');
     if (!previous && Object.keys(reservations).length >= 10) throw new Error('The ten active upload limit was reached.');
     if (!previous && Object.values(reservations).reduce((sum, size) => sum + size, bytes) > 5 * 1024 ** 3) throw new Error('The staging byte limit was reached.');
     local.uploads[id] = { bytes, acceptedPeriodId: previous?.acceptedPeriodId || period.id };
@@ -99,11 +99,11 @@ export async function releaseLocalUploadUsage(subject: string, id: string, db?: 
     }, db);
 }
 
-/** Initial local activation only accepts Free Trial accounts without Stripe history. */
+/** An upload accepted before paid activation retains its original trial quota. */
 export function hasAcceptedTrialUpload(user: User, id: string, bytes: number) {
-    return Boolean(user.localBilling && !user.stripeCustomerId && !user.stripeSubscriptionId && !user.stripeMetering
+    return Boolean(user.localBilling
         && !user.billingRecovery?.purgingAt && user.uploadReservations?.[id] === bytes
-        && !user.billingAccount?.localUsage?.uploads[id] && !user.billingAccount?.reservations[ledgerKey(`storage-upload:${id}`)]);
+        && !user.billingAccount?.localUsage?.uploads[id]);
 }
 
 /** Finish the frozen trial reservation. Current retained storage is assessed separately in the local window. */

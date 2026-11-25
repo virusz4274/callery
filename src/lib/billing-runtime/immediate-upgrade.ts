@@ -1,7 +1,7 @@
 import 'server-only';
 import { isDeepStrictEqual } from 'node:util';
 import type { Db, Filter } from 'mongodb';
-import { hasBlockingBillingReview, hasBlockingFinancialReview } from '@/lib/billing/financial-review';
+import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { immediateUpgradeInProgress, type ImmediateUpgradeRecord } from '@/lib/billing/immediate-upgrade-state';
 import { localServiceCovers, sameExternalReference, type LocalBillingAccount } from '@/lib/billing/local-account';
 import { currentLocalUsagePeriod, increaseLocalPeriodAllowance } from '@/lib/billing/local-usage';
@@ -71,7 +71,7 @@ function canApplyToSource(user: User, operation: ImmediateUpgradeRecord) {
     const source = user.localBilling;
     return Boolean(source?.state === 'active' && ownsOriginalTerms(user, operation)
         && !user.disabled && !user.softDelete?.isDeleted && !user.teamInvitationPending && !user.billingRecovery?.purgingAt
-        && !hasBlockingBillingReview(user.billingReview) && !hasBlockingFinancialReview(user.billingAccount)
+        && !hasBlockingBillingReview(user.billingReview)
         && !source.lifetimeConversion && !isPendingLocalPlanChange(source.planChange) && (!source.renewalRecovery || source.renewalRecovery.state === 'quoted')
         && isSupportedImmediateUpgrade(source, operation.target));
 }
@@ -193,7 +193,7 @@ async function applyUpgrade(db: Db, user: User, owner: string, operation: Immedi
         billingAccount: user.billingAccount ?? { $exists: false }, uploadReservations: user.uploadReservations ?? { $exists: false },
         billingReview: user.billingReview ?? { $exists: false }, teamInvitationPending: { $ne: true },
     }, { $set: { localBilling: next, billingImmediateUpgrade: { ...retained, phase: 'applied' },
-        planKey: target.planKey, billingCatalogVersion: target.catalogVersion, storageAllocation: target.allowance.storageBytes,
+        planKey: target.planKey, storageAllocation: target.allowance.storageBytes,
         transcriptionAllocation: target.allowance.transcriptionSeconds,
         ...(period ? { billingAccount: { ...ledger, revision: ledger.revision + 1 } } : {}), updatedAt: now } });
     if (!saved.matchedCount) throw new BillingBusyError();

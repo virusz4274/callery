@@ -1,4 +1,4 @@
-export const ADMIN_USERS_RETURN_KEY = 'vosift:admin-users-return';
+export const ADMIN_USERS_RETURN_KEY = 'callery:admin-users-return';
 export function safeUsersReturnHref(value: unknown): string {
     if (typeof value !== 'string' || !value.startsWith('/admin/users') || value.startsWith('//')) return '/admin/users';
     try {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MemoryBillingDatabase } from '@/lib/stripe/test-support';
+import { MemoryBillingDatabase } from '@/test/billing-fixtures';
 import { discoverProviderReversals } from './provider-reversal-discovery';
 import { externalReference, type PaymentProviderAdapter } from './providers/contract';
 

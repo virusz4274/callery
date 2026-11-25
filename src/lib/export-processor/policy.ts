@@ -3,7 +3,7 @@ import { ObjectId, type Db } from 'mongodb';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { Recording, User } from '@/lib/db/types';
 import { billingEnabled } from '@/lib/config';
-import { resolveFundingSource, sourcePlanUsableWhileAwaitingPayment } from '@/lib/billing/funding-source';
+import { resolveFundingSource } from '@/lib/billing/funding-source';
 import { ensurePaidServiceForNewWork } from '@/lib/billing-runtime/service-coverage';
 import { EXPORT_CACHE_MS } from './constants';
 
@@ -56,13 +56,19 @@ export async function withExportRequestLease<T>(subject: string, work: (db: Db, 
 }
 
 export interface ExportBudget {
-    version?: 2; id: string; maximumCostMicros?: number; source: 'customer' | 'operator' | 'trial' | 'grant' | 'internal' | 'recovery';
-    poolId?: string; recoveryWindow?: Date; jobId?: string; unpriced?: boolean; estimateStale?: boolean; costPolicyVersion?: string;
+    id: string;
+    source: 'customer' | 'trial' | 'grant' | 'internal' | 'recovery';
+    recoveryWindow?: Date;
+    jobId?: string;
 }
-interface RecoveryPool { _id: string; limitMicros: number; committedMicros: number; count: number; createdAt: Date; receipts?: Record<string, { subject: string; maximumCostMicros: number; state: string; finishedAt?: Date }> }
 interface RecoveryClaim {
-    _id: string; subject: string; version?: 2; poolId?: string; maximumCostMicros?: number; reservationId: string; createdAt: Date;
-    state?: 'prepared' | 'funded' | 'linked' | 'released'; jobId?: string; sourceRevision?: string;
+    _id: string;
+    subject: string;
+    reservationId: string;
+    createdAt: Date;
+    state: 'prepared' | 'linked';
+    jobId: string;
+    sourceRevision: string;
 }
 
 /** Call under withExportRequestLease. Content edits do not replenish generation. */
@@ -71,7 +77,7 @@ export async function assertFreshExportWindow(subject: string, db: Db, now = new
     if (user?.billingRecovery && resolveFundingSource(user, true) !== 'internal') return;
     const recent = await db.collection<import('@/lib/db/types').ExportJob>(Collections.EXPORT_JOBS).findOne({
         authSubject: subject, createdAt: { $gt: new Date(now.getTime() - EXPORT_CACHE_MS) },
-        costBudgetSource: { $nin: ['operator', 'recovery'] }, exportAccessSource: { $ne: 'recovery' },
+        exportAccessSource: { $ne: 'recovery' },
     });
     if (recent) throw new Error('One fresh full archive is available per 24 hours. Use the existing archive or individual recording downloads until the next window.');
 }
@@ -86,22 +92,16 @@ export async function reserveExportBudget(subject: string, snapshot: ExportSourc
     if (!source) throw new Error('Verify the account entitlement before generating an archive.');
     if (source === 'selfhost') return undefined;
     const trialEnded = source === 'trial' && (!(account.trialEndsAt instanceof Date) || account.trialEndsAt <= new Date());
-    const unpaid = source === 'customer' && (Object.keys(account.stripePaymentIssues || {}).length > 0
-        || ['past_due', 'unpaid', 'canceled', 'incomplete_expired'].includes(account.stripeSubscriptionStatus || '')
-        || account.billingOperation?.state === 'awaiting_payment' && !sourcePlanUsableWhileAwaitingPayment(account));
-    if (source !== 'internal' && !account.billingRecovery && (trialEnded || unpaid)) {
+    if (source !== 'internal' && !account.billingRecovery && trialEnded) {
         throw new Error('Billing recovery is being synchronized. Retry the recovery archive shortly; individual recording downloads remain available.');
     }
     if (source !== 'internal' && account.billingRecovery) return reserveRecoveryExport(subject, snapshot, db);
-    await ensurePaidServiceForNewWork(account, db);
-    return { version: 2, id: `export:${subject}:${randomUUID()}`, source };
+    ensurePaidServiceForNewWork(account);
+    return { id: `export:${subject}:${randomUUID()}`, source };
 }
 
 export function exportBudgetFields(budget: ExportBudget | undefined) {
-    if (budget?.version === 2) return { exportAdmissionVersion: 2 as const, exportAccessSource: budget.source,
-        ...(budget.source === 'recovery' ? { recoveryClaimId: budget.id } : {}) };
-    return budget ? { costReservationId: budget.id, maximumCostMicros: budget.maximumCostMicros, costBudgetSource: budget.source,
-        costBudgetPoolId: budget.poolId, costUnpriced: budget.unpriced, costEstimateStale: budget.estimateStale, costPolicyVersion: budget.costPolicyVersion } : {};
+    return budget ? { exportAccessSource: budget.source, ...(budget.source === 'recovery' ? { recoveryClaimId: budget.id } : {}) } : {};
 }
 
 export async function linkRecoveryExportBudget(subject: string, budget: ExportBudget | undefined, jobId: string, db: Db): Promise<void> {
@@ -117,50 +117,22 @@ async function reserveRecoveryExport(subject: string, snapshot: ExportSourceSnap
     if (!window || user?.billingRecovery?.purgingAt || user?.billingRecovery?.purgedAt || user!.billingRecovery!.purgeAt <= new Date()) throw new Error('The recovery archive window has ended.');
     const key = createHash('sha256').update(`${subject}:${window.toISOString()}`).digest('hex'), recoveryId = `recovery-export:${key}`;
     const claims = db.collection<RecoveryClaim>('export_recovery_claims'), jobId = new ObjectId(key.slice(0, 24)).toString();
-    try { await claims.updateOne({ _id: key }, { $setOnInsert: { version: 2, subject, reservationId: recoveryId,
+    try { await claims.updateOne({ _id: key }, { $setOnInsert: { subject, reservationId: recoveryId,
         jobId, sourceRevision: snapshot.revision, state: 'prepared', createdAt: new Date() } }, { upsert: true }); }
     catch (error) { if ((error as { code?: number }).code !== 11000) throw error; }
     const claim = await claims.findOne({ _id: key });
-    if (!claim || claim.subject !== subject || claim.reservationId !== recoveryId || claim.state === 'released'
-        || claim.sourceRevision && claim.sourceRevision !== snapshot.revision) throw new Error('The accepted recovery archive source changed. Existing downloads remain available.');
-    if (claim.version !== 2) {
-        // Existing funded claims keep their accepted evidence and deterministic job.
-        return { id: recoveryId, maximumCostMicros: claim.maximumCostMicros, source: 'recovery', poolId: claim.poolId, recoveryWindow: window, jobId: claim.jobId || jobId };
+    if (!claim || claim.subject !== subject || claim.reservationId !== recoveryId || claim.sourceRevision !== snapshot.revision) {
+        throw new Error('The accepted recovery archive source changed. Existing downloads remain available.');
     }
-    return { version: 2, id: recoveryId, source: 'recovery', recoveryWindow: window, jobId: claim.jobId || jobId };
+    return { id: recoveryId, source: 'recovery', recoveryWindow: window, jobId: claim.jobId };
 }
 
-export async function finishExportBudget(subject: string, budget: ExportBudget, spent: boolean, db: Db) {
-    if (budget.version === 2) {
-        if (budget.source !== 'recovery') return;
-        const job = await db.collection<import('@/lib/db/types').ExportJob>(Collections.EXPORT_JOBS).findOne({ authSubject: subject, recoveryClaimId: budget.id });
-        await db.collection<RecoveryClaim>('export_recovery_claims').updateOne({ subject, reservationId: budget.id },
-            { $set: { state: job ? 'linked' : 'prepared', ...(job ? { jobId: job._id.toString() } : {}) } });
-        return;
-    }
-    if (budget.maximumCostMicros === undefined) throw new Error('Legacy export expense evidence is unavailable.');
-    if (budget.source === 'customer') {
-        const { releasePrepaidReservation, settlePrepaidReservation } = await import('@/lib/stripe/ledger');
-        if (spent) await settlePrepaidReservation(subject, budget.id, { actualCostMicros: budget.maximumCostMicros, chargedMicros: 0, outcome: 'completed', costBasis: 'committed_cap' }, db);
-        else await releasePrepaidReservation(subject, budget.id, db);
-        return;
-    }
-    if (budget.source === 'trial' || budget.source === 'grant' || budget.source === 'internal') {
-        const { releaseOperatorCost, settleOperatorCost } = await import('@/lib/stripe/legacy-operator-costs');
-        if (spent) await settleOperatorCost(subject, budget.id, { actualCostMicros: budget.maximumCostMicros, outcome: 'completed', costBasis: budget.unpriced ? 'unpriced' : budget.estimateStale ? 'stale_estimate' : 'committed_cap',
-            evidence: { provider: 'storage', model: 'archive', source: budget.unpriced ? 'unknown_cost' : 'committed_cap', measured: false } }, db);
-        else await releaseOperatorCost(subject, budget.id, db);
-        return;
-    }
-    const key = budget.id.replace(/^recovery-export:/, '');
-    const pools = db.collection<RecoveryPool>('export_recovery_pools');
-    if (spent) await pools.updateOne({ _id: budget.poolId }, { $set: { [`receipts.${key}.state`]: 'spent', [`receipts.${key}.finishedAt`]: new Date() } });
-    else {
-        const released = await pools.updateOne({ _id: budget.poolId, [`receipts.${key}.state`]: 'reserved' }, { $inc: { committedMicros: -budget.maximumCostMicros, count: -1 }, $unset: { [`receipts.${key}`]: '' } });
-        if (released.matchedCount) {
-            const job = await db.collection<import('@/lib/db/types').ExportJob>(Collections.EXPORT_JOBS).findOne({ authSubject: subject, costReservationId: budget.id });
-            await db.collection<RecoveryClaim>('export_recovery_claims').updateOne({ _id: key }, { $set: { state: job ? 'released' : 'prepared' } });
-        }
+export async function finishExportBudget(subject: string, budget: ExportBudget, db: Db) {
+    if (budget.source !== 'recovery') return;
+    const job = await db.collection<import('@/lib/db/types').ExportJob>(Collections.EXPORT_JOBS).findOne({ authSubject: subject, recoveryClaimId: budget.id });
+    if (job) {
+        await db.collection<RecoveryClaim>('export_recovery_claims').updateOne(
+            { subject, reservationId: budget.id }, { $set: { state: 'linked', jobId: job._id.toString() } });
     }
 }
 
@@ -170,6 +142,6 @@ export async function getRecoveryExport(subject: string, db: Db): Promise<string
     const window = user?.billingRecovery?.startedAt;
     if (!window) return;
     const key = createHash('sha256').update(`${subject}:${window.toISOString()}`).digest('hex');
-    const job = await db.collection<import('@/lib/db/types').ExportJob>(Collections.EXPORT_JOBS).findOne({ authSubject: subject, $or: [{ recoveryClaimId: `recovery-export:${key}` }, { costReservationId: `recovery-export:${key}` }] });
+    const job = await db.collection<import('@/lib/db/types').ExportJob>(Collections.EXPORT_JOBS).findOne({ authSubject: subject, recoveryClaimId: `recovery-export:${key}` });
     return job?._id.toString();
 }

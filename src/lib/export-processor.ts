@@ -13,12 +13,11 @@ import { toStorageParts, upsertPart } from '@/lib/export-processor/part-metadata
 import type { ExportPartMeta } from '@/lib/export-processor/types';
 import { logger } from '@/lib/logger';
 import { resolveExportSubject } from '@/lib/team-policy';
-import { finishExportBudget, getExportSourceSnapshot } from '@/lib/export-processor/policy';
+import { getExportSourceSnapshot } from '@/lib/export-processor/policy';
 import { getMongoDb } from '@/lib/mongodb';
 import { assertExportActive, verifyCheckpointParts } from '@/lib/export-processor/object-lifecycle';
 import { ExportProcessingError, exportFailureMessage, toExportFailure, type ExportFailureStage } from '@/lib/export-processor/errors';
 import { env } from '@/lib/env';
-import type { Filter } from 'mongodb';
 
 export async function processExport(jobId: string, authSubject: string, claimedWorkerToken?: string) {
     const claimed = claimedWorkerToken
@@ -27,8 +26,6 @@ export async function processExport(jobId: string, authSubject: string, claimedW
     if (!claimed?.workerToken || (claimedWorkerToken && claimed.workerToken !== claimedWorkerToken)) return;
     const workerToken = claimed.workerToken;
     logger.info('[Export] Starting archive generation', { generationAttempt: claimed.generationAttempts });
-    let costJob: ExportJob | undefined;
-    let costStarted = false;
     let stage: ExportFailureStage = 'validation';
     let partNumber: number | undefined;
     let renewing = false;
@@ -42,22 +39,6 @@ export async function processExport(jobId: string, authSubject: string, claimedW
             .finally(() => { renewing = false; });
     }, 30_000);
     heartbeat.unref();
-    const beginCost = async () => {
-        if (!costStarted) { await update({ costStartedAt: new Date() }); costStarted = true; }
-    };
-    const settleCost = async () => {
-        if (!costJob?.costReservationId || costJob.maximumCostMicros === undefined || costJob.costSettledAt) return;
-        const db = await getMongoDb();
-        const filter: Filter<ExportJob> = { _id: costJob._id, authSubject, workerToken, workerLeaseUntil: { $gt: new Date() },
-            status: { $in: ['processing', 'completed', 'failed'] }, cleanupPending: { $ne: true },
-            abortedAt: { $exists: false }, cleanedAt: { $exists: false }, costSettledAt: { $exists: false } };
-        if (!await db.collection<ExportJob>('export_jobs').findOne(filter)) return;
-        await finishExportBudget(authSubject, { id: costJob.costReservationId, maximumCostMicros: costJob.maximumCostMicros,
-            source: costJob.costBudgetSource || 'customer', poolId: costJob.costBudgetPoolId, unpriced: costJob.costUnpriced,
-            estimateStale: costJob.costEstimateStale, costPolicyVersion: costJob.costPolicyVersion }, costStarted, db);
-        const result = await db.collection<ExportJob>('export_jobs').updateOne(filter, { $set: { costSettledAt: new Date() } });
-        if (result.matchedCount) costJob.costSettledAt = new Date();
-    };
     try {
         await active();
         const user = await findUserByAuthSubject(authSubject);
@@ -66,8 +47,6 @@ export async function processExport(jobId: string, authSubject: string, claimedW
         }
 
         const existingJob = claimed;
-        costJob = existingJob;
-        costStarted = Boolean(existingJob.costStartedAt);
         if (existingJob.sourceRevision && (await getExportSourceSnapshot(authSubject)).revision !== existingJob.sourceRevision) {
             throw new ExportProcessingError('validation', 'source-changed');
         }
@@ -147,7 +126,6 @@ export async function processExport(jobId: string, authSubject: string, claimedW
                 };
 
                 if (pendingChunkBytes >= PART_SIZE_LIMIT) {
-                    await beginCost();
                     stage = 'archive-build';
                     partNumber = nextPartNumber;
                     const part = await ensurePartUploaded(authSubject, jobId, nextPartNumber, pendingChunk, existingJob.estimatedArchiveBytes, workerToken);
@@ -174,7 +152,6 @@ export async function processExport(jobId: string, authSubject: string, claimedW
         }
 
         if (pendingChunk.length > 0) {
-            await beginCost();
             stage = 'archive-build';
             partNumber = nextPartNumber;
             const part = await ensurePartUploaded(authSubject, jobId, nextPartNumber, pendingChunk, existingJob.estimatedArchiveBytes, workerToken);
@@ -202,9 +179,6 @@ export async function processExport(jobId: string, authSubject: string, claimedW
             generationAttempt: claimed.generationAttempts, ...(partNumber === undefined ? {} : { partNumber }) };
         try {
             await active();
-            // Finish the accepted expense before exposing a manually retryable
-            // failure. The settlement itself remains idempotent by reservation.
-            await settleCost().catch(settlementError => logger.warn('[Export] Budget settlement remains pending', toExportFailure(settlementError, 'finalize')));
             await update({ status: 'failed', error: exportFailureMessage(failure), failure });
             logger.error('[Export] Archive generation failed', failure);
         } catch (ownershipError) {
@@ -216,7 +190,6 @@ export async function processExport(jobId: string, authSubject: string, claimedW
         }
     } finally {
         clearInterval(heartbeat);
-        await settleCost().catch(error => logger.error('[Export] Budget settlement remains pending', toExportFailure(error, 'finalize')));
         // A terminal worker releases its token; a stale worker cannot clear a
         // newer worker's lease or change its timestamps.
         try {

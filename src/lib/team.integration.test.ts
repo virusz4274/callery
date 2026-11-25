@@ -76,7 +76,7 @@ test('small team admission, archive permissions, removal, processing and recover
         const { getExportStorageClient } = await import('./export-processor/storage-client');
         const { initializeDirectUploadForUser, completeDirectUploadForUser } = await import('./direct-upload-service');
         const { startManualTranscription } = await import('./transcription/manual');
-        const { startAutoTranscriptionForRecording } = await import('@/app/actions/upload/transcription');
+        const { enqueueTranscription, processTranscriptionJobs } = await import('@/lib/integrations/jobs');
         const sendStorageFixture = async (command: { constructor: { name: string }; input: { Key: string; CopySource?: string; Body?: AsyncIterable<Uint8Array> } }) => {
             const { Key, Body } = command.input;
             if (command.constructor.name === 'PutObjectCommand') {
@@ -164,7 +164,7 @@ test('small team admission, archive permissions, removal, processing and recover
         const simultaneous = await Promise.all(Array.from({ length: 2 }, () => completeDirectUploadForUser(member.authSubject, { uploadToken: upload.uploadToken! })));
         const completion = simultaneous[0];
         assert.equal(simultaneous[1].recordingId, completion.recordingId);
-        assert.equal(completion.success, true); assert.equal(completion.shouldStartAutoTranscription, false);
+        assert.equal(completion.success, true);
         const recordingId = completion.recordingId!;
         const recording = (await getRecordingForActor(recordingId, member.authSubject))!;
 
@@ -215,20 +215,19 @@ test('small team admission, archive permissions, removal, processing and recover
             await db.collection(Collections.RECORDINGS).updateOne({ _id: recording._id }, { $set: { transcriptionStatus: 'pending' } });
             await db.collection(Collections.USERS).updateOne({ _id: member._id }, { $set: { 'transcriptionSettings.autoTranscribe': false, 'transcriptionSettings.defaultProvider': 'gemini' } });
             await inActionContext(adminToken, () => saveTeamSettings({ ...processing, transcriptionMode: 'automatic' }));
-            assert.equal((await startAutoTranscriptionForRecording(member.authSubject, recordingId)).outcome, 'completed');
+            await enqueueTranscription(member.authSubject, recordingId, {}, `auto:${recordingId}`, true, db);
+            assert.equal(await processTranscriptionJobs(1, db), 1);
             assert.deepEqual(requests, [{ provider: 'soniox', model: 'company-model' }, { provider: 'soniox', model: 'company-model' }]);
             await inActionContext(adminToken, () => saveTeamSettings(team));
         });
 
         await t.test('off/manual policy protects backup and rejects member overrides and public sharing', async () => {
             assert.match((await startManualTranscription(member.authSubject, recordingId)).error!, /disabled/);
-            assert.equal((await startAutoTranscriptionForRecording(member.authSubject, recordingId)).outcome, 'skipped');
             await assert.rejects(updateUserProfile(member.authSubject, { storageSettings: { deletionPolicy: '3m' } }), /administrator/);
             await assert.rejects(updateUserProfile(member.authSubject, { transcriptionSettings: { autoTranscribe: true } }), /administrator/);
             await assert.rejects(inActionContext(adminToken, () => createShareLink(recordingId, '7d')), /Public sharing/);
             await inActionContext(adminToken, () => saveTeamSettings({ ...team, transcriptionMode: 'manual', transcriptionProvider: 'soniox', transcriptionModel: 'company-model' }));
             assert.match((await startManualTranscription(member.authSubject, recordingId, { provider: 'gemini' })).error!, /administrator/);
-            assert.equal((await startAutoTranscriptionForRecording(member.authSubject, recordingId)).outcome, 'skipped');
             await inActionContext(adminToken, () => saveTeamSettings(team));
         });
 

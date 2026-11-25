@@ -105,15 +105,15 @@ export function ContactsPage({
 
     useEffect(() => {
         if (isLoading) return;
-        const raw = sessionStorage.getItem('vosift:contacts-return');
+        const raw = sessionStorage.getItem('callery:contacts-return');
         if (!raw) return;
         try {
             const saved = JSON.parse(raw);
             if (saved.href === window.location.pathname + window.location.search) {
-                const frame = requestAnimationFrame(() => { window.scrollTo({ top: saved.scroll, behavior: 'instant' }); sessionStorage.removeItem('vosift:contacts-return'); });
+                const frame = requestAnimationFrame(() => { window.scrollTo({ top: saved.scroll, behavior: 'instant' }); sessionStorage.removeItem('callery:contacts-return'); });
                 return () => cancelAnimationFrame(frame);
             }
-        } catch { sessionStorage.removeItem('vosift:contacts-return'); }
+        } catch { sessionStorage.removeItem('callery:contacts-return'); }
     }, [isLoading, searchQuery]);
 
     if (isUserLoading || !user) {
@@ -160,7 +160,7 @@ export function ContactsPage({
                                 <Alert.Content>
                                     <Alert.Title>Review duplicate numbers in Google Contacts</Alert.Title>
                                     <Alert.Description>
-                                        {userProfile?.googleSync?.duplicatePhoneIssueCount} phone number{userProfile?.googleSync?.duplicatePhoneIssueCount === 1 ? '' : 's'} currently appear on multiple Google contacts. Vosift keeps them separate until you fix them in Google Contacts.
+                                        {userProfile?.googleSync?.duplicatePhoneIssueCount} phone number{userProfile?.googleSync?.duplicatePhoneIssueCount === 1 ? '' : 's'} currently appear on multiple Google contacts. Callery keeps them separate until you fix them in Google Contacts.
                                     </Alert.Description>
                                     <Link href="/settings?tab=sources" className="mt-2 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-medium text-accent focus-visible:outline-2 focus-visible:outline-accent">Review sync issues</Link>
                                 </Alert.Content>

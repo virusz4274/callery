@@ -5,10 +5,11 @@ import { ObjectId, type Db } from 'mongodb';
 import type { Recording } from '@/lib/db/types';
 import type { IAIService, AiStepContext } from '@/services/ai/types';
 import type { ExecutionPolicySnapshot } from '@/lib/transcription/execution-policy';
-import { MemoryBillingDatabase, clone, userFixture } from '@/lib/stripe/test-support';
+import { MemoryBillingDatabase, clone, userFixture } from '@/test/billing-fixtures';
 import { ProcessingError } from '@/lib/transcription/processing-errors';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
 import type { EmbeddingProfile } from './types';
+import { DEFAULT_PROCESSING_LIMITS, PROCESSING_COORDINATOR } from '@/lib/processing-coordinator';
 
 type Row = Record<string, unknown>;
 type Update = { $set?: Row; $unset?: Row; $inc?: Row; $setOnInsert?: Row };
@@ -93,7 +94,11 @@ async function fixture(text = 'The delivery arrives Friday afternoon.'): Promise
     await memory.collection('recordings').insertOne(recording as unknown as Row);
     await memory.collection('users').insertOne(userFixture({ authSubject: owner, planKey: 'internal', billingEntitlement: { source: 'admin', grantedAt: new Date() } }) as unknown as Row);
     await memory.collection('integration_jobs').insertOne({ _id: jobId, owner, recordingId: id.toString(), kind: 'search_index', state: 'running', attemptId });
-    await memory.collection('transcription_dispatch').insertOne({ _id: 'transcription', jobId, attemptId });
+    await memory.collection(PROCESSING_COORDINATOR).insertOne({
+        _id: 'pool', version: 2, revision: 0, limits: DEFAULT_PROCESSING_LIMITS, waits: [],
+        slots: [{ jobId, attemptId, owner, recordingId: id.toString(), slotId: 0, token: 'fixture-slot',
+            state: 'running', until: new Date(Date.now() + 600_000) }],
+    });
     const rows = memory.collection('recordings'), update = rows.updateOne.bind(rows);
     rows.updateOne = async (filter, patch, options) => {
         const values = !Array.isArray(patch) ? patch.$set as Partial<Recording> | undefined : undefined;
@@ -209,7 +214,7 @@ test('profile, transcript revision, ownership and queue slot are checked before 
     for (const change of ['profile', 'revision', 'owner', 'slot', 'job', 'account', 'paused']) await t.test(change, async () => {
         const state = await fixture();
         if (change === 'owner') recording(state).authSubject = 'other-owner';
-        if (change === 'slot') state.memory.collection('transcription_dispatch').values[0].attemptId = 'new-attempt';
+        if (change === 'slot') state.memory.collection(PROCESSING_COORDINATOR).values[0].slots = [];
         if (change === 'job') state.memory.collection('integration_jobs').values[0].state = 'completed';
         if (change === 'account') state.memory.user().disabled = true;
         if (change === 'paused') state.paused = true;
@@ -310,7 +315,7 @@ test('recording deletion, newer transcripts and lost queue ownership fence late 
             if (change === 'delete') {
                 state.memory.collection('recordings').values = [];
                 state.memory.collection('recording_passages').values = [];
-            } else if (change === 'slot') state.memory.collection('transcription_dispatch').values[0].attemptId = 'new-attempt';
+            } else if (change === 'slot') state.memory.collection(PROCESSING_COORDINATOR).values[0].slots = [];
             else await state.memory.collection('recordings').updateOne({ _id: id }, {
                 $set: { fullTranscript: [{ speakerId: 'B', text: 'The newer provider result.', words: [] }] }, $inc: { aiWorkRevision: 1 },
             });

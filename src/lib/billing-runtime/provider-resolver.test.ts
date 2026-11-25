@@ -3,9 +3,9 @@ import test from 'node:test';
 import { LOCAL_LAUNCH_CHECKS } from '@/lib/billing/launch-acceptance';
 import { prepareOfferPublication, publishOfferCatalog } from '@/lib/billing/offer-catalog';
 import { externalReference } from '@/lib/billing/providers/contract';
-import { MemoryBillingDatabase, planFixture, seedPublishedCatalogFixture } from '@/lib/stripe/test-support';
+import { MemoryBillingDatabase } from '@/test/billing-fixtures';
 import { createConfiguredDodoAdapter, createDodoSettlementAdapter, createDodoWalletRefundAdapter, loadConfiguredDodoRuntime } from './dodo-config';
-import { resolvePaymentAdapter, resolveSettlementAdapter } from './provider-resolver';
+import { initializeReviewedDodoAdapter, initializeTestDodoAdapter, resolveSettlementAdapter } from './provider-resolver';
 
 const testScope = { provider: 'dodo', merchantAccount: 'test-merchant', environment: 'test' } as const;
 const testSettings = {
@@ -17,12 +17,12 @@ const testSettings = {
 };
 
 test('redirects remain scoped and test billing cannot initialize from a live or mismatched configuration', async () => {
-    const adapter = await resolvePaymentAdapter(testScope, { settings: testSettings });
+    const adapter = initializeTestDodoAdapter(testScope, testSettings);
     assert.deepEqual(adapter?.scope, testScope);
-    await assert.rejects(resolvePaymentAdapter(testScope, { settings: { ...testSettings, NEXT_PUBLIC_APP_URL: 'https://app.getcallery.com' } }), /isolated app/);
-    await assert.rejects(resolvePaymentAdapter({ ...testScope, merchantAccount: 'different-merchant' }, { settings: testSettings }), /matching merchant/);
-    await assert.rejects(resolvePaymentAdapter(testScope, { settings: { ...testSettings, DODO_PAYMENTS_API_KEY: 'dodo_live_fixture' } }), /test key/);
-    assert.equal(await resolvePaymentAdapter({ ...testScope, provider: 'unregistered' }), null);
+    assert.throws(() => initializeTestDodoAdapter(testScope, { ...testSettings, NEXT_PUBLIC_APP_URL: 'https://app.getcallery.com' }), /isolated app/);
+    assert.throws(() => initializeTestDodoAdapter({ ...testScope, merchantAccount: 'different-merchant' }, testSettings), /matching merchant/);
+    assert.throws(() => initializeTestDodoAdapter(testScope, { ...testSettings, DODO_PAYMENTS_API_KEY: 'dodo_live_fixture' }), /test key/);
+    await assert.rejects(resolveSettlementAdapter({ ...testScope, provider: 'unregistered' }, testSettings), /unavailable/);
 });
 
 test('immediate invoice acceptance is specific to the reviewed test merchant, brand, app and hosted origin', async () => {
@@ -40,7 +40,7 @@ test('immediate invoice acceptance is specific to the reviewed test merchant, br
         { ...evidence, hostedInvoiceOrigin: 'https://checkout.dodopayments.com' }, { ...evidence, hostedInvoiceOrigin: 'https://test.checkout.dodopayments.com@untrusted.example.test' },
         { ...evidence, hostedInvoiceOrigin: 'https://test.checkout.dodopayments.com/invoice' }, { ...evidence, reviewedAt: '2099-01-01T00:00:00Z' },
         { ...evidence, checks: { ...evidence.checks, fixedUsdGross: false } }, { ...evidence, evidenceReference: ' ' }]) {
-        assert.equal((await resolvePaymentAdapter(testScope, { settings: configured(value) }))?.immediateUpgradeInvoices, undefined);
+        assert.equal(initializeTestDodoAdapter(testScope, configured(value)).immediateUpgradeInvoices, undefined);
     }
     const accepted = configured(evidence);
     const runtime = await loadConfiguredDodoRuntime(new MemoryBillingDatabase().asDb(), accepted);
@@ -52,62 +52,30 @@ test('immediate invoice acceptance is specific to the reviewed test merchant, br
     assert.equal(createDodoSettlementAdapter(liveSettings).immediateUpgradeInvoices, undefined);
 });
 
-test('unpublished Dodo test mode keeps owned-account capabilities without reading a legacy catalog', async () => {
-    for (const mappings of [undefined, ' ', '[]', 'not json', '[{"productId":"incomplete"}]']) {
-        const memory = new MemoryBillingDatabase();
-        const runtime = await loadConfiguredDodoRuntime(memory.asDb(), {
-            ...testSettings, DODO_PAYMENTS_TEST_OFFER_BINDINGS_JSON: mappings,
-            DODO_PAYMENTS_TEST_MANUAL_TOPUPS_ENABLED: 'true', DODO_PAYMENTS_TEST_WALLET_PRODUCT_ID: 'wallet-fixture',
-            DODO_PAYMENTS_TEST_AUTOMATIC_TOPUPS_ENABLED: 'true', DODO_PAYMENTS_TEST_MANDATE_PRODUCT_ID: 'mandate-fixture',
-            DODO_PAYMENTS_TEST_PORTAL_REVIEWED: 'true',
-        });
-        assert.equal(runtime?.collectionStatus, 'publication_required');
-        assert.equal(runtime?.collectionEnabled, true);
-        assert.equal(runtime?.legacyTestOffers, undefined);
-        assert.equal(runtime?.manualWalletProduct, 'wallet-fixture');
-        assert.equal(runtime?.automaticTopupProduct, 'mandate-fixture');
-        assert.ok(runtime?.adapter.customerPortal && runtime.adapter.recurring && runtime.adapter.reversalHistory);
-        assert.equal(memory.tables.has('billing_catalog_state'), false);
-    }
-});
-
-test('Dodo test compatibility requires an active exact mapped offer and its historical catalog snapshot', async () => {
+test('unpublished Dodo test mode keeps owned-account capabilities without an offer publication', async () => {
     const memory = new MemoryBillingDatabase();
-    const plan = planFixture();
-    seedPublishedCatalogFixture(memory, [plan], 'fixture', 'stripe-test-fixture');
-    const binding = { planKey: plan.key, catalogVersion: plan.billingCatalogVersion, productId: 'mapped-fixture', amountMinor: 1000 };
-    const load = (mapping: object) => loadConfiguredDodoRuntime(memory.asDb(), {
-        ...testSettings, DODO_PAYMENTS_TEST_OFFER_BINDINGS_JSON: JSON.stringify([mapping]),
+    const runtime = await loadConfiguredDodoRuntime(memory.asDb(), {
+        ...testSettings,
+        DODO_PAYMENTS_TEST_MANUAL_TOPUPS_ENABLED: 'true', DODO_PAYMENTS_TEST_WALLET_PRODUCT_ID: 'wallet-fixture',
+        DODO_PAYMENTS_TEST_AUTOMATIC_TOPUPS_ENABLED: 'true', DODO_PAYMENTS_TEST_MANDATE_PRODUCT_ID: 'mandate-fixture',
+        DODO_PAYMENTS_TEST_PORTAL_REVIEWED: 'true',
     });
-    const mapped = await load(binding);
-    assert.equal(mapped?.collectionStatus, 'ready');
-    assert.equal(mapped?.legacyTestOffers?.[0].terms.offer.id, binding.productId);
-    assert.equal(mapped?.legacyTestOffers?.[0].view.isPurchasable, true);
-    assert.equal((await load({ ...binding, catalogVersion: 'old' }))?.collectionStatus, 'publication_required');
-    assert.equal((await load({ ...binding, amountMinor: 999 }))?.collectionStatus, 'publication_required');
-    const pointer = memory.collection('billing_catalog_state').values[0];
-    pointer.pausedPlanKeys = [plan.key];
-    assert.equal((await load(binding))?.collectionStatus, 'publication_required');
-    delete pointer.pausedPlanKeys;
-    memory.collection('billing_catalog_versions').values = [];
-    const missing = await load(binding);
-    assert.equal(missing?.collectionStatus, 'publication_required');
-    assert.equal(missing?.legacyTestOffers?.[0].view.isPurchasable, false);
+    assert.equal(runtime?.collectionStatus, 'publication_required');
+    assert.equal(runtime?.collectionEnabled, true);
+    assert.equal(runtime?.manualWalletProduct, 'wallet-fixture');
+    assert.equal(runtime?.automaticTopupProduct, 'mandate-fixture');
+    assert.ok(runtime?.adapter.customerPortal && runtime.adapter.recurring && runtime.adapter.reversalHistory);
 });
 
-test('the native Dodo publication takes precedence without loading compatibility data', async () => {
+test('the standalone Dodo publication enables checkout', async () => {
     const memory = new MemoryBillingDatabase(), db = memory.asDb();
     const publication = await publishOfferCatalog(db, prepareOfferPublication({ offers: [{
         key: 'standard', name: 'Standard', description: '', features: [], interval: 'month', amountMinor: 1000, storageBytes: 2000,
         weightedSeconds: 1000, storageCentsPerMilliGiB: '1', transcriptionCentsPerWeightedBlock: '1',
     }], bindings: [{ key: 'standard', productId: 'native-fixture' }] }, testScope), null, 'fixture-admin', async () => {});
-    const runtime = await loadConfiguredDodoRuntime(db, { ...testSettings, DODO_PAYMENTS_TEST_OFFER_BINDINGS_JSON: JSON.stringify([{
-        planKey: 'standard', catalogVersion: 'test-snapshot', productId: 'mapped-fixture', amountMinor: 1000,
-    }]) });
+    const runtime = await loadConfiguredDodoRuntime(db, testSettings);
     assert.equal(runtime?.collectionStatus, 'ready');
     assert.equal(runtime?.publication?._id, publication._id);
-    assert.equal(runtime?.legacyTestOffers, undefined);
-    assert.equal(memory.tables.has('billing_catalog_state'), false);
 });
 
 test('live resolver requires matching current acceptance and every independent launch check', async () => {
@@ -121,19 +89,19 @@ test('live resolver requires matching current acceptance and every independent l
         reviewedAt: '2020-01-01T00:00:00Z', validUntil: '2099-01-01T00:00:00Z',
         checks: Object.fromEntries(LOCAL_LAUNCH_CHECKS.map(check => [check, true])),
     };
-    await assert.rejects(resolvePaymentAdapter(scope), /launch configuration/);
-    await assert.rejects(resolvePaymentAdapter(scope, { liveDodo: { enabled: true, publication, configured,
-        evidence: { ...evidence, checks: { initialPayments: true } } } }), /verified acceptance/);
-    await assert.rejects(resolvePaymentAdapter(scope, { liveDodo: { enabled: true, publication, configured,
-        evidence: { ...evidence, paymentBrandId: 'unreviewed-brand' } } }), /verified acceptance/);
-    await assert.rejects(resolvePaymentAdapter(scope, { liveDodo: { enabled: true, publication, configured,
-        evidence: { ...evidence, validUntil: '2021-01-01T00:00:00Z' } } }), /verified acceptance/);
-    await assert.rejects(resolvePaymentAdapter(scope, { liveDodo: { enabled: true,
-        publication: { ...publication, bindings: [{ offerVersion: 'offer', productId: 'replacement-product' }] }, configured, evidence } }), /verified acceptance/);
-    assert.deepEqual((await resolvePaymentAdapter(scope, { liveDodo: { enabled: true, publication, configured, evidence } }))?.scope, scope);
+    assert.throws(() => initializeReviewedDodoAdapter(scope), /launch configuration/);
+    assert.throws(() => initializeReviewedDodoAdapter(scope, { enabled: true, publication, configured,
+        evidence: { ...evidence, checks: { initialPayments: true } } }), /verified acceptance/);
+    assert.throws(() => initializeReviewedDodoAdapter(scope, { enabled: true, publication, configured,
+        evidence: { ...evidence, paymentBrandId: 'unreviewed-brand' } }), /verified acceptance/);
+    assert.throws(() => initializeReviewedDodoAdapter(scope, { enabled: true, publication, configured,
+        evidence: { ...evidence, validUntil: '2021-01-01T00:00:00Z' } }), /verified acceptance/);
+    assert.throws(() => initializeReviewedDodoAdapter(scope, { enabled: true,
+        publication: { ...publication, bindings: [{ offerVersion: 'offer', productId: 'replacement-product' }] }, configured, evidence }), /verified acceptance/);
+    assert.deepEqual(initializeReviewedDodoAdapter(scope, { enabled: true, publication, configured, evidence }).adapter.scope, scope);
 });
 
-test('production readiness separates scoped Dodo settlement from accepted collection without Stripe credentials', async () => {
+test('production readiness separates scoped Dodo settlement from accepted collection', async () => {
     const db = new MemoryBillingDatabase().asDb();
     const scope = { provider: 'dodo', merchantAccount: 'live-fixture', environment: 'live' } as const;
     const settings = { DODO_PAYMENTS_LIVE_ENABLED: 'true', NEXT_PUBLIC_APP_URL: 'https://app.getcallery.com',

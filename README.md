@@ -10,7 +10,7 @@ workflow is unsupported for this archive: Callery cannot retrieve private dialer
 files or restore caller/date information missing from a filename. See the
 [phone compatibility guide](https://getcallery.com/phone-compatibility).
 
-The public website, phone guides, documentation, and legal pages are a separate static Astro package in [`website/`](website/README.md). The repository-root Next.js app owns accounts, recording storage, checkout, and integrations. See [website deployment and the domain split](docs/website-deployment.md) for main-domain/app-subdomain setup.
+The public website at `https://getcallery.com` serves phone guides, documentation, and legal pages from the static Astro package in `website/`. The managed app at `https://app.getcallery.com` serves accounts, recording storage, Dodo checkout, and integrations. [Website deployment and domain setup](docs/website-deployment.md)
 
 [![Watch the Callery product demo on YouTube](https://i.ytimg.com/vi/Z4hJoVGuXgw/maxresdefault.jpg)](https://www.youtube.com/watch?v=Z4hJoVGuXgw)
 
@@ -31,7 +31,7 @@ This is beta software. The supported first release is built from source with nat
 *   [**Historical Branch Reconciliation**](docs/branch-reconciliation.md): Archived integration evidence, superseded by the current guides.
 *   [**Dependency Review**](docs/dependency-review.md): Current packages, security decisions and upgrade validation.
 *   [**API Reference**](docs/api-reference.md): API endpoints documentation.
-*   [**Billing & Subscriptions**](docs/billing.md): Upfront plans, prepaid usage, provider weights and Stripe integration; no runtime profit targets or provider-expense budgets.
+*   [**Billing & Subscriptions**](docs/billing.md): Dodo checkout, prepaid usage, and transcription weights.
 *   [**Cron Jobs**](docs/cron-jobs.md): Exports, retention, digests, and billing retries.
 
 ## Quick Start
@@ -77,7 +77,7 @@ the browser bundle, so changing billing or other public settings requires
 | | Self-host | Managed (SaaS) |
 |---|---|---|
 | Auth | Better Auth + MongoDB (email/password and optional Google) | Same |
-| Billing | Off (`NEXT_PUBLIC_ENABLE_BILLING=false`) | On (Stripe) |
+| Billing | Off (`NEXT_PUBLIC_ENABLE_BILLING=false`) | On with Dodo Payments |
 | Email (`EMAIL_PROVIDER`) | `smtp` / `resend` (`none` for private testing) | `smtp` / `resend` |
 | Transcription | Soniox / ElevenLabs / Gemini or a compatible local server | Approved Soniox / Gemini / ElevenLabs models, metered at 1× / 3× / 5× |
 | Storage | Any S3-compatible (MinIO, R2, AWS) | Same |

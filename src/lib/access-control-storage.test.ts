@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ObjectId } from 'mongodb';
 
 import type { User } from '@/lib/db/types';
+import { contractFixture } from '@/test/billing-fixtures';
 
 async function getAccessControlStorageModule() {
     process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
@@ -24,10 +25,7 @@ function createUser(overrides: Partial<User> = {}): User {
         role: 'user',
         planKey: 'pro',
         billingEntitlement: { source: 'subscription', reference: 'sub_test', grantedAt: new Date('2026-01-01') },
-        stripeCustomerId: 'cus_test',
-        stripeSubscriptionId: 'sub_test',
-        stripeSubscriptionStatus: 'active',
-        stripeMetering: { subscriptionId: 'sub_test', storagePriceId: 'price_storage', transcriptionPriceId: 'price_transcription', verifiedAt: new Date() },
+        localBilling: contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 3600 } }),
         trialEndsAt: new Date('2100-01-01'),
         timezone: 'UTC',
         notificationSettings: {
@@ -76,7 +74,8 @@ test('allows paid users to exceed storage allocation when overage is enabled', a
 test('keeps free-trial storage limits strict even when overage is enabled elsewhere', async () => {
     const { checkStorageAccess } = await getAccessControlStorageModule();
     const result = checkStorageAccess(createUser({
-        planKey: 'free-trial',
+        planKey: 'free-trial', localBilling: undefined,
+        billingEntitlement: { source: 'trial', grantedAt: new Date('2026-01-01') },
         storageUsed: 100,
         storageAllocation: 100,
     }), 1);

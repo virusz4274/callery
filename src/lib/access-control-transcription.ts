@@ -1,9 +1,8 @@
 import type { User } from './db/types';
 import type { AccessResult } from './access-control-types';
-import { hasBillingIssue, isTrialExpired, isBillingEnabled, checkUserAccess, canUseMeteredOverage } from './access-control-common';
+import { hasBillingIssue, isTrialExpired, isBillingEnabled, checkUserAccess, canUsePrepaidOverage } from './access-control-common';
 import { isFreeTrialPlanKey } from './plans';
 import { getTranscriptionAllowanceUsed, hasUnlimitedTranscription } from './transcription/quota-policy';
-import { effectiveBillingEntitlementSource } from './billing/funding-source';
 
 export function checkTranscriptionAccess(user: User, secondsToAdd: number): AccessResult {
     const account = checkUserAccess(user);
@@ -44,7 +43,7 @@ export function checkTranscriptionAccess(user: User, secondsToAdd: number): Acce
         return { allowed: true };
     }
 
-    const allowOverage = canUseMeteredOverage(user);
+    const allowOverage = canUsePrepaidOverage(user);
     if (!allowOverage && newUsage > allocation) {
         const remaining = Math.max(0, allocation - currentUsage);
         return {
@@ -52,7 +51,7 @@ export function checkTranscriptionAccess(user: User, secondsToAdd: number): Acce
             reason:
                 remaining > 0
                     ? `Transcription limit exceeded. You have ${Math.floor(remaining / 60)} mins remaining.`
-                    : effectiveBillingEntitlementSource(user) === 'admin'
+                    : user.billingEntitlement?.source === 'admin'
                         ? 'Your administrator-provided transcription quota is exhausted. Contact your administrator.'
                         : `Transcription limit exceeded. Enable 'Pay Per Usage' in settings to transcribe more.`,
         };

@@ -67,7 +67,6 @@ export async function assertAutomaticDodoBilling({ db, request, subject, token, 
     const response = await request('/api/cron/process-usage', undefined, cron);
     assert.equal(response.status, 200, 'The isolated automatic top-up worker must succeed.');
     const result = await response.json();
-    assert.equal(result.stripeReconciliation, 'unconfigured');
     assert.equal(result.automaticTopups.failed, 0);
     assert.equal(result.provider.events.retried, 0);
     assert.equal(result.provider.events.review, 0);

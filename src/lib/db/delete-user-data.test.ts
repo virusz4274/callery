@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { ObjectId } from 'mongodb';
-import { MemoryBillingDatabase, userFixture } from '@/lib/stripe/test-support';
+import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { AccountClosurePolicyError } from '@/lib/account-closure';
 
 type Row = Record<string, unknown>;
@@ -20,7 +20,7 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
         if (specifier === '@/lib/r2') source = 'export async function deleteFromR2(){}';
         if (specifier === '@/lib/integrations/database') source = `export const IntegrationCollections={tokens:'api_tokens',uploads:'uploads',jobs:'jobs'};`;
         if (specifier === '@/lib/integrations/uploads') source = 'export async function cleanupUpload(){}';
-        if (specifier === '@/lib/stripe/financial-settlement') source = `export async function retainFinancialSettlement(user){${s}.snapshots.push(user.authSubject);if(${s}.financialFailure)throw new Error('Synthetic settlement failure');}`;
+        if (specifier === '@/lib/billing-runtime/local-account-closeout') source = `export async function retainFinancialSettlement(user){${s}.snapshots.push(user.authSubject);if(${s}.financialFailure)throw new Error('Synthetic settlement failure');}`;
         if (specifier === '@/lib/export-processor/object-lifecycle') source = 'export async function revokeExportObjects(){return [];}';
         if (specifier === '@/lib/logger') source = 'export const logger={error(){}};';
     }

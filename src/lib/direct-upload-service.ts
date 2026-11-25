@@ -2,13 +2,12 @@ import 'server-only';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { checkUserAccess } from '@/lib/access-control';
-import { getRecordingByR2Key } from '@/lib/db/recordings';
 import { findUserByAuthSubject } from '@/lib/db/users';
 import { logger } from '@/lib/logger';
-import { storageBucket, getPresignClient, generateRecordingKey } from '@/lib/r2';
+import { storageBucket, getPresignClient } from '@/lib/r2';
 import { createUploadSessionToken, verifyUploadSessionToken } from '@/lib/upload-session-token';
 import { prepareUploadContext, refreshUploadSessionContact } from '@/app/actions/upload/prepare-upload-context';
-import { completeUpload, registerLegacyUpload, type UploadSession } from '@/lib/integrations/uploads';
+import { completeUpload, registerMobileUpload, type UploadSession } from '@/lib/integrations/uploads';
 import { IntegrationCollections, integrationDb } from '@/lib/integrations/database';
 import { consumeRateLimit } from '@/lib/rate-limit';
 import { directUploadLengthsVerified, requireSignedContentLength } from '@/lib/integrations/upload-policy';
@@ -39,11 +38,6 @@ export interface CompleteDirectUploadResult {
     error?: string;
 }
 
-export interface CompleteDirectUploadForUserResult extends CompleteDirectUploadResult {
-    shouldStartAutoTranscription?: boolean;
-}
-
-
 export async function initializeDirectUploadForUser(authSubject: string, input: InitDirectUploadInput): Promise<InitDirectUploadResult> {
     try {
         if (!authSubject) return { success: false, error: 'Not authenticated' };
@@ -54,7 +48,7 @@ export async function initializeDirectUploadForUser(authSubject: string, input: 
         if (!(await consumeRateLimit({ key: `upload-initialize:${authSubject}`, limit: 120, windowMs: 60 * 60_000 })).allowed) return { success: false, error: 'Upload request limit reached. Retry later.' };
         const prepared = await prepareUploadContext(authSubject, input.fileName, input.mimeType);
         if ('error' in prepared) return { success: false, error: prepared.error };
-        const session = await registerLegacyUpload(authSubject, prepared, input);
+        const session = await registerMobileUpload(authSubject, prepared, input);
         const uploadToken = await createUploadSessionToken({
             authSubject, uploadId: session._id, r2Key: session.stagingKey, fileName: input.fileName, fileSize: input.fileSize,
             mimeType: prepared.mimeType, contactId: prepared.contactId, contactName: prepared.contactName,
@@ -72,7 +66,7 @@ export async function initializeDirectUploadForUser(authSubject: string, input: 
     }
 }
 
-export async function completeDirectUploadForUser(authSubject: string, input: CompleteDirectUploadInput): Promise<CompleteDirectUploadForUserResult> {
+export async function completeDirectUploadForUser(authSubject: string, input: CompleteDirectUploadInput): Promise<CompleteDirectUploadResult> {
     try {
         if (!authSubject) return { success: false, error: 'Not authenticated' };
         const payload = await verifyUploadSessionToken(input.uploadToken || '');
@@ -80,31 +74,21 @@ export async function completeDirectUploadForUser(authSubject: string, input: Co
         const user = await findUserByAuthSubject(authSubject);
         if (!user || !checkUserAccess(user).allowed ||
             (user.accessRevokedAt && (!payload.iat || payload.iat * 1000 <= user.accessRevokedAt.getTime()))) return { success: false, error: 'Upload access was revoked.' };
-        // Previously finalized recordings remain accessible with previously issued tokens.
-        const existing = await getRecordingByR2Key(authSubject, payload.r2Key);
-        if (existing) return { success: true, recordingId: existing._id.toString(), shouldStartAutoTranscription: false };
-        const caller = await refreshUploadSessionContact(authSubject, payload);
         const db = await integrationDb();
-        let session = payload.uploadId ? await db.collection<UploadSession>(IntegrationCollections.uploads).findOne({ _id: payload.uploadId, owner: authSubject, integrationId: 'legacy' }) : null;
-        if (payload.uploadId && !session) return { success: false, error: 'Upload session unavailable.' };
-        if (!session) {
-            const recordedAt = new Date(payload.recordedAtIso);
-            const extension = payload.fileName.split('.').pop() || 'mp3';
-            session = await registerLegacyUpload(authSubject, {
-                contactId: caller.contactId, contactName: caller.contactName, phoneNumber: caller.phoneNumber,
-                contactMatchSource: caller.contactMatchSource, extension, mimeType: payload.mimeType, recordedAt,
-                standardizedDisplayName: caller.standardizedDisplayName,
-                r2Key: generateRecordingKey(authSubject, caller.contactId, caller.phoneNumber, recordedAt, extension),
-            }, { fileName: payload.fileName, fileSize: payload.fileSize, mimeType: payload.mimeType }, payload.r2Key, new Date((payload.iat || 0) * 1000 + 2 * 60 * 60 * 1000));
-        }
+        let session = await db.collection<UploadSession>(IntegrationCollections.uploads).findOne({
+            _id: payload.uploadId, owner: authSubject, integrationId: 'mobile', stagingKey: payload.r2Key,
+        });
+        if (!session) return { success: false, error: 'Upload session unavailable.' };
+        if (session.state === 'completed' && session.recordingId) return { success: true, recordingId: session.recordingId };
         if (session.state === 'uploading') {
+            const caller = await refreshUploadSessionContact(authSubject, payload);
             session.prepared = { ...session.prepared, contactId: caller.contactId, contactName: caller.contactName, phoneNumber: caller.phoneNumber, contactMatchSource: caller.contactMatchSource, standardizedDisplayName: caller.standardizedDisplayName };
             await db.collection<UploadSession>(IntegrationCollections.uploads).updateOne({ _id: session._id, state: 'uploading' }, { $set: { prepared: session.prepared } });
         }
         for (let attempt = 0; attempt < 20; attempt++) {
             try {
                 const result = await completeUpload(session);
-                return { success: true, recordingId: result.recordingId, shouldStartAutoTranscription: false };
+                return { success: true, recordingId: result.recordingId };
             } catch (error) {
                 if (!(error instanceof Error) || !('code' in error) || error.code !== 'upload_busy') throw error;
                 await new Promise(resolve => setTimeout(resolve, 100));

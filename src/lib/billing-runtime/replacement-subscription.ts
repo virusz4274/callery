@@ -1,7 +1,7 @@
 import 'server-only';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Db } from 'mongodb';
-import { hasBlockingBillingReview, hasBlockingFinancialReview } from '@/lib/billing/financial-review';
+import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { immediateUpgradeInProgress } from '@/lib/billing/immediate-upgrade-state';
 import { sameExternalReference, type LocalBillingAccount, type ReplacementSubscriptionCheckout } from '@/lib/billing/local-account';
 import { findPublishedOffer } from '@/lib/billing/offer-catalog';
@@ -23,11 +23,10 @@ const hostedSessionMs = 24 * 60 * 60_000;
 function eligibleSubscription(user: User, now: Date) {
     const account = user.localBilling, coverage = account?.paidThrough;
     const automatic = user.localAutomaticTopup;
-    if (user.billingProviderSelection !== 'dodo' || user.billingEntitlement?.source !== 'subscription'
+    if (user.billingEntitlement?.source !== 'subscription'
         || account?.source !== 'subscription' || !account.subscription || !coverage || account.state === 'review' || !(coverage.end <= now)
         || user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending || user.billingRecovery?.purgingAt
-        || hasBlockingBillingReview(user.billingReview) || hasBlockingFinancialReview(user.billingAccount) || user.billingAccount?.walletRefund
-        || user.stripeSubscriptionId || user.pendingCheckout || user.billingOperation || user.billingMigrationActiveCutover
+        || hasBlockingBillingReview(user.billingReview) || user.billingAccount?.walletRefund
         || immediateUpgradeInProgress(user.billingImmediateUpgrade) || account.lifetimeConversion || isPendingLocalPlanChange(account.planChange)
         || account.renewalRecovery?.state === 'submitted' || account.renewalRecovery?.state === 'submitting'
         || automatic?.charge || automatic?.enrollment || automatic?.closedAccountCharge && !automatic.closedAccountCharge.confirmedRefund) return;

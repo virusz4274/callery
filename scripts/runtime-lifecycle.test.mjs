@@ -87,12 +87,12 @@ test('browser billing eligibility imports public configuration without the serve
   const esbuild = createRequire(path.join(resolvePackageChain(['tsx']), 'package.json'))('esbuild');
   const result = await esbuild.build({ entryPoints: ['src/lib/access-control-common.ts'], bundle: true,
     platform: 'browser', format: 'esm', write: false, metafile: true, logLevel: 'silent',
-    define: { 'process.env.NEXT_PUBLIC_ENABLE_BILLING': 'false', 'process.env.STRIPE_SECRET_KEY': '"server-secret-fixture"' } });
+    define: { 'process.env.NEXT_PUBLIC_ENABLE_BILLING': 'false', 'process.env.DODO_PAYMENTS_API_KEY': '"server-secret-fixture"' } });
   const inputs = Object.keys(result.metafile.inputs);
   assert.ok(inputs.some(file => file.endsWith('/public-env.ts')));
   assert.equal(inputs.some(file => /\/lib\/(?:env|config)\.ts$/.test(file)), false);
   const output = result.outputFiles.map(file => file.text).join('\n');
   assert.equal(output.includes('server-secret-fixture'), false);
-  assert.equal(output.includes('STRIPE_SECRET_KEY'), false);
+  assert.equal(output.includes('DODO_PAYMENTS_API_KEY'), false);
   assert.equal(output.includes('MONGODB_URI'), false);
 });

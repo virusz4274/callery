@@ -1,16 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LEGACY_AI_BUDGET_REJECTION, ProcessingError, enrichmentNeedsResume, legacyEnrichmentBlock, processingFailure } from './processing-errors';
-import { BillingSyncPendingError, OperatingFundingUnavailableError, PrepaidFundingRequiredError } from '@/lib/stripe/billing-errors';
-
-test('operator cash shortages are local support blocks, distinct from customer credit and unknown provider outcomes', () => {
-    for (const stage of ['transcription', 'summary', 'transliteration', 'embedding'] as const) {
-        const status = processingFailure(new OperatingFundingUnavailableError('No retained funds.'), stage);
-        assert.deepEqual(status, { stage, state: 'blocked', code: 'operating_funds_unavailable', retryAction: 'contact_admin', providerOutcome: 'not_started' });
-        assert.equal(enrichmentNeedsResume(status), false);
-    }
-    assert.equal(new OperatingFundingUnavailableError('Operator funds') instanceof PrepaidFundingRequiredError, false);
-});
+import { ProcessingError, enrichmentNeedsResume, processingFailure } from './processing-errors';
+import { BillingSyncPendingError, PrepaidFundingRequiredError } from '@/lib/billing/local-usage-errors';
 
 test('known pre-call funding or configuration blocks preserve the affected enrichment stage', () => {
     const error = new ProcessingError('The saved bundle cannot fund this call.', {
@@ -19,19 +10,6 @@ test('known pre-call funding or configuration blocks preserve the affected enric
     });
     assert.deepEqual(processingFailure(error), error.processingStatus);
     assert.equal(enrichmentNeedsResume(processingFailure(error)), true);
-});
-
-test('legacy continuation requires a successful audio receipt and no uncertain paid AI checkpoint', () => {
-    const saved = { fullTranscript: [{}], transcriptionEnrichmentPending: true, transcriptionReceipt: { readyAt: new Date() } };
-    assert.equal(legacyEnrichmentBlock(saved, LEGACY_AI_BUDGET_REJECTION)?.retryAction, 'resume_enrichment');
-    for (const changed of [
-        { ...saved, transcriptionReceipt: undefined },
-        { ...saved, aiWorkCheckpoints: { call: { state: 'unknown' } } },
-        { ...saved, transcriptionEnrichmentCosts: { steps: { summary: { state: 'in_flight' } } } },
-        { ...saved, transcriptionEnrichmentCosts: { steps: { summary: { state: 'failed' } } } },
-        { ...saved, processingStatus: { stage: 'summary', state: 'needs_review', providerOutcome: 'unknown' } as const },
-    ]) assert.equal(legacyEnrichmentBlock(changed, LEGACY_AI_BUDGET_REJECTION), undefined);
-    assert.equal(legacyEnrichmentBlock(saved, 'Transcript saved. AI enrichment failed; review before retrying.'), undefined);
 });
 
 test('unknown provider outcomes require review while known rejections remain retryable', () => {

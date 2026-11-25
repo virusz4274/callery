@@ -1,6 +1,4 @@
-import { ObjectId } from 'mongodb';
-
-import { Collections, getMongoDb } from '@/lib/mongodb';
+import type { ObjectId } from 'mongodb';
 
 export type SupportMessageDeliveryStatus = 'pending' | 'sending' | 'sent' | 'failed' | 'skipped' | 'needs_review';
 
@@ -47,26 +45,4 @@ export interface SupportMessageDocument {
     leaseUntil?: Date;
     providerMessageId?: string;
     deliveryHistory?: SupportDeliveryHistory[];
-}
-
-function toObjectId(messageId: string): ObjectId {
-    return new ObjectId(messageId);
-}
-
-export async function createSupportMessage(
-    input: Omit<SupportMessageDocument, '_id'>
-): Promise<SupportMessageDocument> {
-    const db = await getMongoDb();
-    const supportMessage: SupportMessageDocument = {
-        _id: new ObjectId(),
-        ...input,
-    };
-
-    await db.collection<SupportMessageDocument>(Collections.SUPPORT_MESSAGES).insertOne(supportMessage);
-    return supportMessage;
-}
-
-export async function getSupportMessage(messageId: string, database?: import('mongodb').Db) {
-    return (database || await getMongoDb()).collection<SupportMessageDocument>(Collections.SUPPORT_MESSAGES)
-        .findOne({ _id: toObjectId(messageId) });
 }

@@ -1,5 +1,5 @@
-import { Button, Card, Chip, Spinner, Switch } from '@heroui/react';
-import { CreditCard, Sparkles, WalletCards } from 'lucide-react';
+import { Card, Chip, Switch } from '@heroui/react';
+import { Sparkles, WalletCards } from 'lucide-react';
 import { UpgradePlanModal } from './upgrade-plan-modal';
 import { UsageProgressBar } from './usage-progress-bar';
 import { formatBytes, formatSeconds } from './format';
@@ -7,11 +7,9 @@ import type { PublicPlan } from '@/lib/billing/public-types';
 
 type CurrentPlanCardProps = {
     planName: string;
-    isFree: boolean;
     isTrial: boolean;
-    canManageSubscription: boolean;
     canChoosePlan: boolean;
-    canToggleLifetimeUsage?: boolean;
+    canToggleOverage: boolean;
     allowOverage: boolean;
     isLifetime?: boolean;
     operatorFunded?: boolean;
@@ -23,12 +21,10 @@ type CurrentPlanCardProps = {
     transcribeAlloc: number;
     transcriptionUnlimited?: boolean;
     transcribePercent: number;
-    isLoadingPortal: boolean;
     isLoadingPlans: boolean;
     isCheckingOut: boolean;
     isTogglingRules: boolean;
     availablePlans: PublicPlan[];
-    onPortal: () => void;
     onUpgradeOpen: () => void;
     onCheckout: (planKey: string) => void;
     onImmediateEstimate?: (planKey: string) => void;
@@ -37,11 +33,9 @@ type CurrentPlanCardProps = {
 
 export function CurrentPlanCard({
     planName,
-    isFree,
     isTrial,
-    canManageSubscription,
     canChoosePlan,
-    canToggleLifetimeUsage = false,
+    canToggleOverage,
     allowOverage,
     isLifetime = false,
     operatorFunded = false,
@@ -53,12 +47,10 @@ export function CurrentPlanCard({
     transcribeAlloc,
     transcriptionUnlimited = false,
     transcribePercent,
-    isLoadingPortal,
     isLoadingPlans,
     isCheckingOut,
     isTogglingRules,
     availablePlans,
-    onPortal,
     onUpgradeOpen,
     onCheckout,
     onImmediateEstimate,
@@ -84,22 +76,12 @@ export function CurrentPlanCard({
                                 Your one-time 30-day trial does not renew monthly. Upgrade before it ends to continue uploading and transcribing.
                             </p>}
                             {operatorFunded && <p className="max-w-2xl text-sm leading-6 text-muted">
-                                Your administrator provides this plan. {transcriptionUnlimited ? 'Transcription has no minute quota; configured provider and service limits still apply.' : 'Processing uses your assigned quotas, features, and expiry.'} A Stripe subscription or usage top-up is not required.
+                                Your administrator provides this plan. {transcriptionUnlimited ? 'Transcription has no minute quota. Configured provider and service limits still apply.' : 'Processing uses your assigned quotas, features, and expiry.'}
                             </p>}
                         </div>
                     </div>
 
-                    {canManageSubscription ? (
-                        <Button
-                            variant="primary"
-                            className="w-full gap-2 sm:w-auto"
-                            onPress={onPortal}
-                            isDisabled={isLoadingPortal}
-                        >
-                            {isLoadingPortal ? <Spinner size="sm" color="current" /> : <CreditCard className="h-4 w-4" />}
-                            {isLoadingPortal ? 'Opening portal...' : 'Payments & invoices'}
-                        </Button>
-                    ) : canChoosePlan ? (
+                    {canChoosePlan && (
                         <UpgradePlanModal
                             plans={availablePlans}
                             isLoadingPlans={isLoadingPlans}
@@ -108,9 +90,8 @@ export function CurrentPlanCard({
                             onCheckout={onCheckout}
                             onImmediateEstimate={onImmediateEstimate}
                         />
-                    ) : null}
+                    )}
                 </div>
-                {canManageSubscription && canChoosePlan && <UpgradePlanModal plans={availablePlans} isLoadingPlans={isLoadingPlans} isCheckingOut={isCheckingOut} onOpen={onUpgradeOpen} onCheckout={onCheckout} onImmediateEstimate={onImmediateEstimate} />}
 
                 <div className="space-y-4">
                     <div className="rounded-xl border border-border bg-default-50/70 p-4">
@@ -135,7 +116,7 @@ export function CurrentPlanCard({
 
                 </div>
 
-                {!isFree && !isTrial && (!isLifetime || canToggleLifetimeUsage) && !operatorFunded && (
+                {canToggleOverage && (
                     <div className="rounded-xl border border-border bg-background p-4 sm:p-5">
                         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                             <div className="space-y-2">

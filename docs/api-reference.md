@@ -251,28 +251,24 @@ token. They are limited to 30 credential operations per owner per minute.
 
 | Method | Path | Purpose |
 | :--- | :--- | :--- |
-| `POST` | `/api/billing/checkout` | starts checkout for a published `planKey` and `catalogVersion` |
-| `GET` | `/api/billing/purchases/[id]` | reads the signed-in customer's saved Dodo test purchase status |
-| `POST` | `/api/billing/subscription/cancel` | requests cancellation at renewal for the current Dodo test subscription |
-| `POST` | `/api/billing/portal` | opens the current customer's billing portal |
-| `GET` | `/api/billing/invoices` | lists billing receipts for the signed-in account, with separate pages for current Dodo payments, archived Stripe invoices, and archived Stripe usage-credit purchases when available |
+| `POST` | `/api/billing/checkout` | starts Dodo checkout for a published `planKey` and `catalogVersion` |
+| `GET` | `/api/billing/purchases/[id]` | reads the signed-in customer's purchase status |
+| `POST` | `/api/billing/subscription/cancel` | requests subscription cancellation at renewal |
+| `GET`, `POST` | `/api/billing/subscription/recovery` | reads and advances supported renewal recovery |
+| `POST` | `/api/billing/portal` | opens the current customer's available payment portal |
+| `GET` | `/api/billing/invoices` | lists the signed-in customer's scoped Dodo payment history |
+| `GET` | `/api/billing/usage-statement` | reads the account's prepaid usage statement |
 | `GET` | `/api/billing/status` | returns billing, prepaid, processing, and pending-change status |
-| `POST` | `/api/billing/plan-change/preview` | previews an allowed plan change. A Dodo test account can request a read-only same-interval upgrade estimate with `timing: "immediate"`. These estimates return `confirmable: false`. |
+| `POST` | `/api/billing/plan-change/preview` | previews an eligible plan change |
 | `POST`, `DELETE` | `/api/billing/plan-change` | requests a plan change or cancels a scheduled change |
 | `GET` | `/api/billing/plan-change/[id]` | reads an owned change operation |
+| `GET`, `POST` | `/api/billing/immediate-upgrade` | reads and advances a supported immediate upgrade |
+| `GET`, `POST` | `/api/billing/lifetime-conversion` | reads and advances a supported Lifetime conversion |
 | `GET`, `POST`, `PATCH` | `/api/billing/usage-topup` | reads prepaid state, creates a top-up, or updates automatic top-up settings |
-| `PATCH` | `/api/billing/settings` | toggles overage and seeds the current storage baseline when enabled |
-| `POST` | `/api/billing/lifetime/resume` | starts recovery of Lifetime usage billing |
-| `POST` | `/api/stripe/webhook` | processes Stripe events idempotently |
-| `POST` | `/api/stripe/meter-webhook` | validates thin meter-error notifications with a separate signing secret |
+| `PATCH` | `/api/billing/settings` | updates overage consent |
+| `POST` | `/api/billing/webhooks/dodo` | verifies and persists signed payment events for reconciliation |
 
-Customer billing operations require `NEXT_PUBLIC_ENABLE_BILLING=true` and return
-`403` when it is off. The two Stripe webhook endpoints instead acknowledge billing
-disabled with `200` and perform no processing.
-
-Customer routes under `/api/stripe/` and `PATCH /api/user/billing-settings` remain available for existing clients. The app uses the routes under `/api/billing/`.
-
-For Dodo test checkout, the return URL includes a Callery `paymentOperation` ID. The UI reads that purchase status and refreshes paid access or wallet credit after fulfillment. See [Dodo test checkout](billing.md) for configuration.
+Managed billing requires `NEXT_PUBLIC_ENABLE_BILLING=true`. Checkout returns a Callery `paymentOperation` ID so the app can check fulfillment. Provider-backed capabilities depend on the configured mode and approval. [Managed billing setup](billing.md)
 
 ### Mobile Sync
 
@@ -347,20 +343,9 @@ On the managed site (`NEXT_PUBLIC_ENABLE_BILLING=true`), it:
 - stores `pending` delivery state only when that recipient exists and `EMAIL_PROVIDER` is not `none`, otherwise `skipped`
 - sends eligible support email after the response with Next.js `after(...)`
 
-## Stripe Webhook Events
+## Dodo webhook delivery
 
-`POST /api/stripe/webhook` handles:
-
-- checkout completion and async checkout outcomes
-- checkout expiration notifications
-- subscription create, update, pause, resume, delete, and pending-update lifecycle events
-- invoice payment success and failure events
-- invoice finalization, voiding/uncollectible state, prepaid payment success, and credit-grant updates
-- charge refunds, disputes, refund updates, and credit-note review events
-- product/price/meter changes that invalidate catalog discovery
-- `customer.deleted`
-
-The webhook processor records state in `stripe_webhook_events`.
+`POST /api/billing/webhooks/dodo` verifies the signature on the raw request body and writes the event to `billing_provider_event_inbox`. A `204` acknowledges durable receipt. The authenticated usage job reads payment evidence and reconciles purchases, renewals, refunds, and reversals. [Managed billing setup](billing.md) · [Scheduled jobs](cron-jobs.md)
 
 ## Deployment authentication and retained APIs
 
@@ -378,4 +363,4 @@ with Atlas/regex fallback and inclusive full-day date filters.
 five minutes in company mode or one hour otherwise. API v1 download links have
 their separate five-minute lifetime.
 
-`GET /api/health` checks process/database readiness. `GET /api/cron/process-usage` retries persisted managed meter events; see [scheduled jobs](cron-jobs.md).
+`GET /api/health` checks process/database readiness. `GET /api/cron/process-usage` reconciles managed payment events and repairs prepaid usage; see [scheduled jobs](cron-jobs.md).

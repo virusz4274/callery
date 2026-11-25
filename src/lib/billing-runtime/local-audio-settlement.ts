@@ -30,7 +30,7 @@ export async function settleCanonicalLocalTranscription(subject: string, receipt
             if (current?.id === context.periodId) user.transcriptionUsed = current.consumedSeconds;
         }
         return account.receipts[key] = {
-            id: receipt.id, consumedSeconds: result.consumedSeconds, includedSeconds: result.includedSeconds, meterBlocks: 0,
+            id: receipt.id, consumedSeconds: result.consumedSeconds, includedSeconds: result.includedSeconds,
             chargedMicros: result.chargedMicros, acceptedAt: result.acceptedAt, periodId: result.periodId,
             exactChargeAtoms: result.exactChargeAtoms, localContractId: context.contractId,
         };

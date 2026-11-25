@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { Db } from 'mongodb';
 import type { User } from '@/lib/db/types';
 import { Collections } from '@/lib/mongodb';
-import { hasBlockingBillingReview, hasBlockingFinancialReview } from '@/lib/billing/financial-review';
+import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { expectedRenewalTarget } from '@/lib/billing/renewal-boundary';
 import { sameExternalReference, type LocalRenewalRecovery } from '@/lib/billing/local-account';
 import { assertProviderReference, PaymentProviderError, type PaymentProviderAdapter, type RenewalRecoveryTarget } from '@/lib/billing/providers/contract';
@@ -26,7 +26,7 @@ function renewalTarget(user: User, now: Date): RenewalRecoveryTarget | undefined
         || account.terms.interval === 'lifetime' || !start || start > now || user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending
         || user.billingRecovery?.purgingAt || account.cancelAtPeriodEnd || isPendingLocalPlanChange(account.planChange)
         || (account.pendingRenewal && account.pendingRenewal.adverse !== 'refunded')
-        || hasBlockingBillingReview(user.billingReview) || hasBlockingFinancialReview(user.billingAccount)) return;
+        || hasBlockingBillingReview(user.billingReview)) return;
     return expectedRenewalTarget(account);
 }
 
