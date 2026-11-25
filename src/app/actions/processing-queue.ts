@@ -6,11 +6,25 @@ import { readProcessingCoordinator, updateProcessingLimits, type ProcessingLimit
 import { mutateProcessingCoordinator, releaseRecordingProcessingLease } from '@/lib/processing-coordinator';
 import { z } from 'zod';
 import { logAdminAction } from './audit-log';
+import { readProviderCooldowns } from '@/lib/transcription/provider-cooldowns';
+import { wakeRecordingJobs } from '@/lib/integrations/dispatch-wake';
+
+const capacityChanges = z.object({ active: z.number().int(), asyncGlobal: z.number().int(), asyncPerProvider: z.number().int(),
+    asyncPerOwner: z.number().int() }).partial().strict().refine(changes => Object.values(changes).some(value => value !== undefined));
 
 export async function getProcessingQueueStatus() {
     await requireCurrentAdmin();
-    const current = await readProcessingCoordinator(await getMongoDb());
-    return { limits: current.limits, active: current.slots.length, waiting: current.waits.length,
+    const db = await getMongoDb();
+    const [current, cooldowns] = await Promise.all([readProcessingCoordinator(db), readProviderCooldowns(db)]);
+    const waitingByProvider = new Map<string, number>();
+    for (const wait of current.waits) waitingByProvider.set(wait.provider, (waitingByProvider.get(wait.provider) ?? 0) + 1);
+    const providerCapacity = [...new Set([...waitingByProvider.keys(), ...cooldowns.keys()])].sort().map(provider => {
+        const waiting = waitingByProvider.get(provider) ?? 0;
+        return { provider, waiting, limit: current.limits.asyncPerProvider, atCapacity: waiting >= current.limits.asyncPerProvider,
+            cooldownUntil: cooldowns.get(provider)?.toISOString() };
+    });
+    return { limits: current.limits, configuredLimits: current.configuredLimits, ceilings: current.ceilings, providerCapacity,
+        active: current.slots.length, waiting: current.waits.length,
         review: current.slots.filter(slot => slot.state === 'quarantined').length + current.waits.filter(wait => wait.state === 'unknown').length,
         reviews: [...current.slots.filter(slot => slot.state === 'quarantined'), ...current.waits.filter(wait => wait.state === 'unknown')]
             .map(item => ({ jobId: item.jobId, attemptId: item.attemptId, recordingId: item.recordingId, owner: item.owner })) };
@@ -32,9 +46,11 @@ export async function reconcileProcessingQueueReview(raw: { jobId: string; attem
     return { success: true };
 }
 
-export async function saveProcessingQueueLimits(limits: ProcessingLimits) {
+export async function saveProcessingQueueLimits(limits: Partial<ProcessingLimits>) {
     const admin = await requireCurrentAdmin(), db = await getMongoDb();
-    await updateProcessingLimits(limits, db);
-    await logAdminAction(admin._id.toString(), 'SETTINGS_UPDATE', { processingLimits: limits }, 'system', 'SYSTEM');
+    const changes = capacityChanges.parse(limits);
+    await updateProcessingLimits(changes, db);
+    await logAdminAction(admin._id.toString(), 'SETTINGS_UPDATE', { processingLimits: changes }, 'system', 'SYSTEM');
+    wakeRecordingJobs({ fillCapacity: true });
     return { success: true };
 }

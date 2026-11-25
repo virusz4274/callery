@@ -629,15 +629,32 @@ deployment secrets together. The [backup and restore steps](small-team-setup.md#
 also apply to personal archives.
 `docker compose down` keeps named volumes; `down -v` deletes them.
 
-Transcription uses a persisted MongoDB queue. Uploads can wake processing
-immediately, and ingestion cron recovers interrupted work. Uncertain provider
-outcomes require review before retrying. One recording pipeline runs at a time
-across the instance, including cloud work awaiting callbacks.
-[Transcription batches](transcription-batches.md)
+### Transcription and background jobs
+
+Transcription uses a persisted MongoDB queue for this installation. Uploads can
+wake processing immediately, and ingestion cron recovers interrupted work.
+Uncertain provider outcomes require review before retrying. The dispatcher
+shares active slots across users and releases a slot while an asynchronous
+provider processes a recording. An installation with its own database and
+provider account uses its own capacity.
+
+Use **Admin → Settings → Processing capacity** to tune concurrency for your
+hardware and transcription service. It starts at two active jobs on self-hosted
+installations. If your local Whisper server runs one transcription at a time,
+set **Active processing jobs** to one. The default self-hosted ceiling is four.
+The three advanced provider wait limits each have a default ceiling of eight.
+To change the ceilings, set `CALLERY_MAX_ACTIVE_JOBS` (1–64) or
+`CALLERY_MAX_PROVIDER_JOBS` (1–128) in the app's runtime environment. Restart the
+Node service or recreate the Compose `app` container to apply a new ceiling.
+Changes within those ceilings take effect when you save them in Admin. The
+[admin guide](admin-guide.md#processing-capacity) explains provider wait limits,
+and the [batch guide](transcription-batches.md) describes recovery.
 
 Scheduled ingestion, exports, retention and activity digests use the protected
 routes documented in [Cron Jobs](cron-jobs.md). Compose includes the scheduler
 under the `selfhost` or `scheduler` profile; set `CRON_SECRET` before starting it.
+
+### Search maintenance
 
 Before switching embedding models/providers, plan to regenerate all stored
 transcript passage embeddings with that same model and update the vector index width as

@@ -13,7 +13,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
         const { id } = await context.params;
         const body: unknown = await request.json().catch(() => null);
         const result = await updateTranscriptionBatch(owner, id, body);
-        if (result.batch?.status === 'running') wakeRecordingJobs();
+        if (result.batch?.status === 'running') wakeRecordingJobs({ fillCapacity: true });
         return NextResponse.json(result);
     } catch (error) { return batchApiError(error); }
 }

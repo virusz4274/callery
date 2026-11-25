@@ -13,11 +13,15 @@ interface QueueDelivery {
 
 const maintenanceTasks: readonly MaintenanceTask[] = ['ingestion', 'payment-events', 'billing', 'support', 'exports', 'retention', 'digest'];
 
-function backgroundTask(body: unknown): WorkerJobMessage['task'] | undefined {
+function backgroundJob(body: unknown): WorkerJobMessage | undefined {
     if (!body || typeof body !== 'object' || !('task' in body)) return;
-    const task = body.task;
-    if (task === 'recordings') return task;
-    return maintenanceTasks.find(value => value === task);
+    if (body.task === 'recordings') {
+        const fillCapacity = 'fillCapacity' in body && body.fillCapacity === true;
+        const recoverCallbacks = fillCapacity && 'recoverCallbacks' in body && body.recoverCallbacks === true;
+        return { task: 'recordings', ...(fillCapacity ? { fillCapacity: true } : {}), ...(recoverCallbacks ? { recoverCallbacks: true } : {}) };
+    }
+    const task = maintenanceTasks.find(value => value === body.task);
+    return task ? { task } : undefined;
 }
 
 export function scheduledTasks(now: Date): MaintenanceTask[] {
@@ -41,13 +45,14 @@ export async function publishScheduledTasks(bindings: CalleryWorkerBindings, sch
 }
 
 export async function consumeWorkerJobs(messages: readonly QueueDelivery[], bindings: CalleryWorkerBindings,
-    run: (task: WorkerJobMessage['task']) => Promise<boolean> = runWorkerJob) {
+    run: (job: WorkerJobMessage, bindings: CalleryWorkerBindings) => Promise<boolean> = runWorkerJob) {
     for (const message of messages) {
-        const task = backgroundTask(message.body);
-        if (!task) { message.ack(); continue; }
+        const job = backgroundJob(message.body);
+        if (!job) { message.ack(); continue; }
+        const { task } = job;
         try {
-            const more = await run(task);
-            if (more) {
+            const more = await run(job, bindings);
+            if (more && !(job.task === 'recordings' && job.fillCapacity)) {
                 const queue = task === 'recordings' ? bindings.RECORDING_QUEUE : bindings.MAINTENANCE_QUEUE;
                 await queue?.send({ task });
             }
@@ -59,12 +64,23 @@ export async function consumeWorkerJobs(messages: readonly QueueDelivery[], bind
     }
 }
 
-async function runWorkerJob(task: WorkerJobMessage['task']): Promise<boolean> {
-    if (task === 'recordings') {
-        const { dispatchTranscriptionJobs } = await import('@/lib/integrations/jobs');
-        return (await dispatchTranscriptionJobs(1)) > 0;
+async function runWorkerJob(job: WorkerJobMessage, bindings: CalleryWorkerBindings): Promise<boolean> {
+    if (job.task === 'recordings') {
+        const { dispatchTranscriptionJobs, materializeBatchJobs } = await import('@/lib/integrations/jobs');
+        if (!job.fillCapacity) return (await dispatchTranscriptionJobs(1)) > 0;
+        const queue = bindings.RECORDING_QUEUE;
+        if (!queue) return false;
+        const [{ publishRecordingWork }, { readProcessingCoordinator }] = await Promise.all([
+            import('@/lib/integrations/dispatch-wake'), import('@/lib/processing-coordinator'),
+        ]);
+        const db = await getMongoDb();
+        const { limits } = await readProcessingCoordinator(db);
+        await materializeBatchJobs(db, limits.active);
+        await publishRecordingWork(queue, { db, recoverCallbacks: job.recoverCallbacks });
+        return false;
     }
 
+    const { task } = job;
     const db = await getMongoDb();
     const runs = db.collection<{ _id: string }>('worker_task_runs');
     const now = new Date();
@@ -78,7 +94,7 @@ async function runWorkerJob(task: WorkerJobMessage['task']): Promise<boolean> {
 
     const fence = { _id: task, 'lease.token': lease.token };
     try {
-        const more = await runMaintenanceTask(task);
+        const more = await runMaintenanceTask(task, bindings);
         await runs.updateOne(fence, { $set: { lastSucceededAt: new Date() }, $unset: { lease: '' } });
         return more;
     } catch (error) {
@@ -87,17 +103,17 @@ async function runWorkerJob(task: WorkerJobMessage['task']): Promise<boolean> {
     }
 }
 
-async function runMaintenanceTask(task: MaintenanceTask): Promise<boolean> {
+async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorkerBindings): Promise<boolean> {
     switch (task) {
         case 'ingestion': {
-            const [{ processUploadMaintenance }, { repairTranscriptionQueue }, { workerBindings }, { readProcessingCoordinator }] = await Promise.all([
-                import('@/lib/integrations/worker'), import('@/lib/integrations/jobs'), import('@/lib/worker-bindings'), import('@/lib/processing-coordinator'),
+            const [{ processUploadMaintenance }, { repairTranscriptionQueue }, { readProcessingCoordinator }] = await Promise.all([
+                import('@/lib/integrations/worker'), import('@/lib/integrations/jobs'), import('@/lib/processing-coordinator'),
             ]);
             const db = await getMongoDb();
             await repairTranscriptionQueue(db);
-            const queue = workerBindings()?.RECORDING_QUEUE;
-            if (queue) await queue.send({ task: 'recordings' });
             const uploads = await processUploadMaintenance(5, db);
+            const queue = bindings.RECORDING_QUEUE;
+            if (queue) await queue.send({ task: 'recordings', fillCapacity: true, recoverCallbacks: true });
             const oldest = await db.collection<{ createdAt: Date }>('integration_jobs').findOne({ state: 'pending' },
                 { sort: { createdAt: 1 }, projection: { _id: 0, createdAt: 1 } });
             const coordinator = await readProcessingCoordinator(db);

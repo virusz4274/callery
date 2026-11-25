@@ -4,6 +4,8 @@ import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { Recording } from '@/lib/db/types';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
 import type { InitializationIndexGroup } from '@/lib/db/index-definitions';
+import { billingEnabled } from '@/lib/config';
+import { processingCeilings, type ProcessingCeilings } from '@/lib/processing-capacity.mjs';
 
 export const PROCESSING_COORDINATOR = 'processing_coordinator';
 export const PROCESSING_LEASE_MS = 10 * 60_000;
@@ -39,25 +41,36 @@ export interface ProcessingCoordinator {
     _id: string; version: 2; revision: number; limits: ProcessingLimits; slots: ProcessingSlot[]; waits: ProviderWait[]; lastOwner?: string;
 }
 const same = (left: ProcessingIdentity, right: ProcessingIdentity) => left.jobId === right.jobId && left.attemptId === right.attemptId;
-export function validateProcessingLimits(value: ProcessingLimits): ProcessingLimits {
-    if (!Number.isInteger(value.active) || value.active < 1 || value.active > 4 ||
-        !Number.isInteger(value.asyncGlobal) || value.asyncGlobal < 1 || value.asyncGlobal > 8 ||
-        !Number.isInteger(value.asyncPerProvider) || value.asyncPerProvider < 1 || value.asyncPerProvider > 8 ||
-        !Number.isInteger(value.asyncPerOwner) || value.asyncPerOwner < 1 || value.asyncPerOwner > 8) throw new Error('Use 1–4 active jobs and 1–8 outstanding provider jobs.');
-    return { active: value.active, asyncGlobal: value.asyncGlobal, asyncPerProvider: value.asyncPerProvider, asyncPerOwner: value.asyncPerOwner };
+const currentCeilings = () => processingCeilings(billingEnabled());
+
+function effectiveLimits(limits: ProcessingLimits, ceilings: ProcessingCeilings): ProcessingLimits {
+    return { active: Math.min(limits.active, ceilings.active), asyncGlobal: Math.min(limits.asyncGlobal, ceilings.async),
+        asyncPerProvider: Math.min(limits.asyncPerProvider, ceilings.async), asyncPerOwner: Math.min(limits.asyncPerOwner, ceilings.async) };
 }
-export async function readProcessingCoordinator(db: Db): Promise<ProcessingCoordinator> {
+
+async function readStoredCoordinator(db: Db): Promise<ProcessingCoordinator> {
     const rows = db.collection<ProcessingCoordinator>(PROCESSING_COORDINATOR);
-    try { await rows.updateOne({ _id: 'pool' }, { $setOnInsert: { version: 2, revision: 0, limits: DEFAULT_PROCESSING_LIMITS, slots: [], waits: [] } }, { upsert: true }); }
-    catch (error) { if (!(error instanceof MongoServerError) || error.code !== 11000) throw error; }
-    const saved = await rows.findOne({ _id: 'pool' });
+    let saved = await rows.findOne({ _id: 'pool' });
+    if (!saved) {
+        const limits = effectiveLimits(DEFAULT_PROCESSING_LIMITS, currentCeilings());
+        try { await rows.updateOne({ _id: 'pool' }, { $setOnInsert: { version: 2, revision: 0, limits, slots: [], waits: [] } }, { upsert: true }); }
+        catch (error) { if (!(error instanceof MongoServerError) || error.code !== 11000) throw error; }
+        saved = await rows.findOne({ _id: 'pool' });
+    }
     if (!saved || saved.version !== 2) throw new Error('The processing coordinator requires a compatible worker.');
     return saved;
 }
+
+export async function readProcessingCoordinator(db: Db) {
+    const saved = await readStoredCoordinator(db);
+    const ceilings = currentCeilings();
+    return { ...saved, configuredLimits: saved.limits, limits: effectiveLimits(saved.limits, ceilings), ceilings };
+}
+
 /** All capacity decisions commit in one document: no transactions or approximate counters. */
 export async function mutateProcessingCoordinator<T>(db: Db, update: (current: ProcessingCoordinator) => { next: ProcessingCoordinator; result: T } | undefined): Promise<T | undefined> {
     for (let attempt = 0; attempt < 30; attempt++) {
-        const current = await readProcessingCoordinator(db), change = update(current);
+        const current = await readStoredCoordinator(db), change = update(current);
         if (!change) return;
         const { _id: _ignored, ...next } = change.next;
         const saved = await db.collection<ProcessingCoordinator>(PROCESSING_COORDINATOR).updateOne({ _id: current._id, revision: current.revision }, { $set: { ...next, revision: current.revision + 1 } });
@@ -65,21 +78,29 @@ export async function mutateProcessingCoordinator<T>(db: Db, update: (current: P
     }
     throw new Error('The processing queue changed repeatedly. Retry shortly.');
 }
-export async function updateProcessingLimits(limits: ProcessingLimits, db: Db): Promise<void> {
-    const validated = validateProcessingLimits(limits);
-    await mutateProcessingCoordinator(db, current => ({ next: { ...current, limits: validated }, result: true }));
+export async function updateProcessingLimits(changes: Partial<ProcessingLimits>, db: Db): Promise<void> {
+    const ceilings = currentCeilings();
+    for (const [key, value] of Object.entries(changes)) {
+        if (!Number.isInteger(value) || value < 1 || value > (key === 'active' ? ceilings.active : ceilings.async)) {
+            throw new Error(`Use 1–${ceilings.active} active jobs and 1–${ceilings.async} outstanding provider jobs.`);
+        }
+    }
+    await mutateProcessingCoordinator(db, current => ({ next: { ...current, limits: { ...current.limits, ...changes } }, result: true }));
 }
 export async function reserveProcessingSlot(db: Db, input: { owner: string; recordingId: string; jobId: string; attemptId: string;
     asyncProvider?: string; expectedLastOwner?: string | null }): Promise<ProcessingSlot | undefined> {
     const { expectedLastOwner, ...identity } = input;
+    const ceilings = currentCeilings();
     return mutateProcessingCoordinator(db, current => {
         if (expectedLastOwner !== undefined && (current.lastOwner ?? null) !== expectedLastOwner) return;
-        if (current.slots.length >= current.limits.active || current.slots.some(slot => slot.recordingId === input.recordingId || slot.jobId === input.jobId)
+        const limits = effectiveLimits(current.limits, ceilings);
+        if (current.slots.length >= limits.active || current.slots.some(slot => slot.recordingId === input.recordingId || slot.jobId === input.jobId)
             || current.waits.some(wait => wait.recordingId === input.recordingId || wait.jobId === input.jobId)) return;
-        if (input.asyncProvider && (current.waits.length >= current.limits.asyncGlobal || current.waits.filter(wait => wait.provider === input.asyncProvider).length >= current.limits.asyncPerProvider
-            || current.waits.filter(wait => wait.owner === input.owner).length >= current.limits.asyncPerOwner)) return;
-        const slotId = [0, 1, 2, 3].find(id => !current.slots.some(slot => slot.slotId === id));
-        if (slotId === undefined) return;
+        if (input.asyncProvider && (current.waits.length >= limits.asyncGlobal || current.waits.filter(wait => wait.provider === input.asyncProvider).length >= limits.asyncPerProvider
+            || current.waits.filter(wait => wait.owner === input.owner).length >= limits.asyncPerOwner)) return;
+        const occupied = new Set(current.slots.map(slot => slot.slotId));
+        let slotId = 0;
+        while (occupied.has(slotId)) slotId++;
         const slot: ProcessingSlot = { ...identity, slotId, token: randomUUID(), state: 'reserved', until: new Date(Date.now() + PROCESSING_LEASE_MS) };
         const waits = input.asyncProvider ? [...current.waits, { jobId: input.jobId, attemptId: input.attemptId, owner: input.owner, recordingId: input.recordingId,
             provider: input.asyncProvider, state: 'reserved' as const, until: new Date(Date.now() + PROVIDER_WAIT_MS) }] : current.waits;

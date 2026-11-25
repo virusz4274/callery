@@ -152,6 +152,36 @@ then run `pnpm db:init` to add missing data. Duplicate settings or conflicting
 indexes are structural errors and require explicit correction. The initializer
 does not overwrite customization or choose between duplicate documents.
 
+## Processing capacity
+
+Open **Admin → Settings → Processing capacity** and use **Active processing
+jobs** to control how many recording jobs the installation runs at once.
+Manual requests, auto-transcription, and approved batches share this capacity.
+The dispatcher rotates among eligible accounts and can give idle slots to an
+account with more work.
+
+Use **Advanced provider limits** to control outstanding asynchronous requests
+across the installation, per provider, and per account. An asynchronous
+request releases its active execution slot after submission and keeps its
+provider reservation until the result arrives or an administrator resolves an
+uncertain outcome. For example, with a per-provider limit of two, two
+outstanding Soniox requests can make the next Soniox request wait even when an
+active processing slot is free.
+
+| Deployment | Default active jobs | Default provider waits (total / provider / account) | Default Admin ceilings (active / each provider wait limit) |
+| --- | --- | --- | --- |
+| Self-hosted, billing disabled | 2 | 4 / 2 / 2 | 4 / 8 |
+| Managed, billing enabled | 2 | 4 / 2 / 2 | 16 / 64 |
+
+Administrative changes are audited, apply to new admissions without a rebuild,
+and let existing work finish when capacity is reduced. Deployment operators can
+change the upper bounds using the [deployment settings](managed-hosting.md#processing-capacity).
+Lowering a deployment ceiling caps the effective value for new work while
+preserving the saved setting. A higher ceiling lets Admin accept a higher
+value. Use the provider dashboard to confirm the limits available to the
+configured account before raising its outstanding request limit. The control
+panel also shows work awaiting providers and outcomes needing review.
+
 ## Announcements
 
 Announcements are system-wide notices shown in the app.

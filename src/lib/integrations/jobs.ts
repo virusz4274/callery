@@ -670,7 +670,7 @@ async function claimPoolJob(db: Db, deadline: number, retry = 0): Promise<{ job:
             if (!slot) {
                 const latest = await readProcessingCoordinator(db);
                 if (latest.slots.length >= latest.limits.active) return;
-                if (retry < 10 && latest.lastOwner !== pool.lastOwner) return claimPoolJob(db, deadline, retry + 1);
+                if (retry < Math.max(10, pool.limits.active) && latest.lastOwner !== pool.lastOwner) return claimPoolJob(db, deadline, retry + 1);
                 continue;
             }
             const execution = { jobId: candidate._id, attemptId: slot.attemptId, slotId: slot.slotId };
@@ -797,8 +797,10 @@ export async function repairTranscriptionQueue(database?: Db): Promise<void> {
     }
 }
 
-async function materializeBatchJobs(db: Db) {
+export async function materializeBatchJobs(db: Db, activeLimit: number) {
     const batches = db.collection<TranscriptionBatch>('transcription_batches');
+    const window = Math.max(BATCH_MATERIALIZATION_LIMIT, activeLimit);
+    const leaseMs = 45_000;
     const due = { status: 'running' as const, materialized: { $ne: true },
         $or: [{ materializationLease: { $exists: false } }, { 'materializationLease.until': { $lte: new Date() } }] };
     const candidates = batches.find(due)
@@ -807,15 +809,19 @@ async function materializeBatchJobs(db: Db) {
     for await (const batch of candidates) {
         const token = randomUUID();
         const claimed = await batches.findOneAndUpdate({ ...due, _id: batch._id }, { $set: {
-            materializationLease: { token, until: new Date(Date.now() + 45_000) },
+            materializationLease: { token, until: new Date(Date.now() + leaseMs) },
         } }, { returnDocument: 'after' });
         if (!claimed) continue;
         const fence = { _id: claimed._id, 'materializationLease.token': token };
+        const heartbeat = setInterval(() => {
+            void batches.updateOne(fence, { $set: { 'materializationLease.until': new Date(Date.now() + leaseMs) } }).catch(() => {});
+        }, 15_000);
+        heartbeat.unref();
         try {
             const count = claimed.materializedCount ?? 0;
             const active = await db.collection<IngestionJob>(IntegrationCollections.jobs)
                 .countDocuments({ batchId: claimed._id, state: { $in: ACTIVE_TRANSCRIPTION_STATES } });
-            const records = claimed.recordingIds.slice(count, count + Math.max(0, BATCH_MATERIALIZATION_LIMIT - active));
+            const records = claimed.recordingIds.slice(count, count + Math.max(0, window - active));
             const options = { provider: claimed.provider, ...(claimed.model ? { model: claimed.model } : {}) };
             for (const id of records) await enqueueTranscription(claimed.owner, id, options, batchJobId(claimed._id, id), false, db, claimed._id);
             const materializedCount = count + records.length;
@@ -824,23 +830,26 @@ async function materializeBatchJobs(db: Db) {
             } });
             advanced ||= records.length > 0;
         } finally {
+            clearInterval(heartbeat);
             await batches.updateOne(fence, { $unset: { materializationLease: '' } });
         }
     }
     return advanced;
 }
 
-async function dispatchTranscriptionWork(limit: number, db: Db) {
+async function dispatchTranscriptionWork(limit: number | undefined, db: Db) {
     let completedCallbacks = 0;
     if (billingEnabled()) {
         const { processSonioxCallbackInbox } = await import('@/lib/webhooks/soniox-inbox');
         completedCallbacks = await processSonioxCallbackInbox(db);
     }
-    const materialized = await materializeBatchJobs(db);
+    const concurrency = (await readProcessingCoordinator(db)).limits.active;
+    const materialized = await materializeBatchJobs(db, concurrency);
+    const budget = limit ?? Math.max(5, concurrency);
     let tickets = 0, processed = 0;
-    const deadline = Date.now() + 270_000, concurrency = (await readProcessingCoordinator(db)).limits.active;
-    await Promise.all(Array.from({ length: Math.min(limit, concurrency) }, async () => {
-        while (tickets < limit && Date.now() < deadline) {
+    const deadline = Date.now() + 270_000;
+    await Promise.all(Array.from({ length: Math.min(budget, concurrency) }, async () => {
+        while (tickets < budget && Date.now() < deadline) {
             tickets++;
             const claimed = await claimPoolJob(db, deadline);
             if (!claimed) break;
@@ -855,7 +864,7 @@ export async function dispatchTranscriptionJobs(limit = 5, database?: Db) {
     return result.processed + result.completedCallbacks || Number(result.materialized);
 }
 
-export async function processTranscriptionJobs(limit = 5, database?: Db) {
+export async function processTranscriptionJobs(limit?: number, database?: Db) {
     const db = database || await integrationDb();
     await repairTranscriptionQueue(db);
     return (await dispatchTranscriptionWork(limit, db)).processed;

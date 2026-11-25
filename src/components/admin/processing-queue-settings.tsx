@@ -4,19 +4,40 @@ import { useState } from 'react';
 import useSWR from 'swr';
 import { Button, Surface } from '@heroui/react';
 import { getProcessingQueueStatus, reconcileProcessingQueueReview, saveProcessingQueueLimits } from '@/app/actions/processing-queue';
+import { ClientFormattedDate } from '@/components/client-formatted-date';
 import type { ProcessingLimits } from '@/lib/processing-coordinator';
 
 export function ProcessingQueueSettings() {
     const { data, error, mutate } = useSWR('admin-processing-queue', () => getProcessingQueueStatus(), { refreshInterval: 10_000, shouldRetryOnError: false });
+    const refresh = async () => { await mutate(); };
+    const blockedProviders = data?.providerCapacity.filter(provider => provider.atCapacity || provider.cooldownUntil) ?? [];
+    const sharedProviderCapacityReached = data && data.waiting >= data.limits.asyncGlobal;
     return <Surface variant="default" className="space-y-4 rounded-xl border border-border p-5">
-        <div><h2 className="text-lg font-semibold">Processing capacity</h2><p className="mt-1 text-sm text-muted">Control concurrent processing across this instance. Reducing a limit lets existing work finish.</p></div>
-        {error ? <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-danger">Processing status is unavailable.<Button variant="secondary" onPress={() => void mutate()}>Retry</Button></div> : data ? <>
-            <p role="status" className="text-sm text-muted">{data.active} active · {data.waiting} awaiting providers · {data.review} needing review</p>
-            <LimitsForm key={JSON.stringify(data.limits)} initial={data.limits} onSaved={async () => { await mutate(); }} />
-            {data.reviews.length > 0 && <div className="space-y-3 border-t border-border pt-4"><h3 className="font-medium">Provider outcomes needing review</h3><p className="text-sm text-muted">Check the provider dashboard before releasing capacity. A release does not retry processing or change billing.</p>{data.reviews.map(item => <ReviewCapacity key={`${item.jobId}:${item.attemptId}`} item={item} onSaved={async () => { await mutate(); }} />)}</div>}
-        </> : <p role="status" className="text-sm text-muted">Loading processing limits…</p>}
+        <h2 className="text-lg font-semibold">Processing capacity</h2>
+        {error && <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-danger">Could not refresh processing status.<Button variant="secondary" onPress={() => void refresh().catch(() => {})}>Retry</Button></div>}
+        {data ? <>
+            <p role="status" className="text-sm tabular-nums text-muted">{data.active} of {data.limits.active} active slots in use. {data.waiting} awaiting providers. {data.review} needing review.</p>
+            <ActiveLimitForm live={data.limits.active} configured={data.configuredLimits.active} max={data.ceilings.active} onSaved={refresh} />
+            {(sharedProviderCapacityReached || blockedProviders.length > 0) && <div role="status" className="space-y-2 rounded-lg border border-warning/30 p-3 text-sm">
+                <h3 className="font-medium">Provider availability</h3>
+                {sharedProviderCapacityReached && <p>The shared provider limit is full. New submissions wait for a slot to open.</p>}
+                {blockedProviders.length > 0 && <ul className="space-y-1.5">
+                    {blockedProviders.map(provider => <li key={provider.provider}>
+                        <div><strong>{providerNames[provider.provider] ?? provider.provider}</strong> {provider.atCapacity ? 'is at capacity.' : 'has paused new submissions.'} {provider.waiting} of {provider.limit} outstanding slots in use.</div>
+                        {provider.cooldownUntil && <p className="text-muted">New submissions can resume after <ClientFormattedDate date={provider.cooldownUntil} formatString="PPp" />.</p>}
+                    </li>)}
+                </ul>}
+            </div>}
+            <details className="border-t border-border pt-2">
+                <summary className="min-h-11 cursor-pointer rounded py-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-accent">Advanced provider limits</summary>
+                <ProviderLimitsForm live={data.limits} configured={data.configuredLimits} max={data.ceilings.async} onSaved={refresh} />
+            </details>
+            {data.reviews.length > 0 && <div className="space-y-3 border-t border-border pt-4"><h3 className="font-medium">Provider outcomes needing review</h3><p className="text-sm text-muted">Check the provider dashboard before releasing capacity. A release does not retry processing or change billing.</p>{data.reviews.map(item => <ReviewCapacity key={`${item.jobId}:${item.attemptId}`} item={item} onSaved={refresh} />)}</div>}
+        </> : !error && <p role="status" className="text-sm text-muted">Loading processing limits…</p>}
     </Surface>;
 }
+
+const providerNames: Record<string, string> = { soniox: 'Soniox', elevenlabs: 'ElevenLabs', gemini: 'Gemini', openai_compat: 'OpenAI-compatible' };
 
 function ReviewCapacity({ item, onSaved }: { item: { jobId: string; attemptId: string; recordingId: string; owner: string }; onSaved: () => Promise<void> }) {
     const [checked, setChecked] = useState(false);
@@ -33,16 +54,78 @@ function ReviewCapacity({ item, onSaved }: { item: { jobId: string; attemptId: s
     </div>;
 }
 
-function LimitsForm({ initial, onSaved }: { initial: ProcessingLimits; onSaved: () => Promise<void> }) {
-    const [limits, setLimits] = useState(initial);
-    const [pending, setPending] = useState(false);
-    const [feedback, setFeedback] = useState('');
-    const fields = [{ key: 'active', label: 'Active jobs', max: 4 }, { key: 'asyncGlobal', label: 'Waiting for providers, total', max: 8 },
-        { key: 'asyncPerProvider', label: 'Waiting per provider', max: 8 }, { key: 'asyncPerOwner', label: 'Waiting per account', max: 8 }] as const;
-    return <form className="space-y-3" onSubmit={event => {
-        event.preventDefault(); setPending(true); setFeedback('');
-        void saveProcessingQueueLimits(limits).then(async () => { setFeedback('Processing limits saved.'); await onSaved(); }).catch(() => setFeedback('Limits could not be saved. Use active jobs 1–4 and waiting limits 1–8, then try again.')).finally(() => setPending(false));
-    }}><div className="grid gap-3 sm:grid-cols-2">{fields.map(field => <label key={field.key} className="space-y-1 text-sm"><span>{field.label}</span><input required type="number" min={1} max={field.max} value={limits[field.key]} onChange={event => setLimits({ ...limits, [field.key]: Number(event.target.value) })} className="min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base" /></label>)}</div>
-        <Button type="submit" className="min-h-11" isDisabled={pending}>Save processing limits</Button>{feedback && <p role="status" className="text-sm text-muted">{feedback}</p>}
+const numberInputClassName = 'min-h-11 rounded-lg border border-border bg-background px-3 text-base tabular-nums focus-visible:outline-2 focus-visible:outline-accent';
+
+function useLimitSave(onSaved: () => Promise<void>) {
+    const [status, setStatus] = useState<'idle' | 'pending' | 'saved' | 'error'>('idle');
+    return { status, clear: () => setStatus('idle'), save: async (changes: Partial<ProcessingLimits>) => {
+        setStatus('pending');
+        try {
+            await saveProcessingQueueLimits(changes);
+        } catch {
+            setStatus('error');
+            return false;
+        }
+        await onSaved().catch(() => {});
+        setStatus('saved');
+        return true;
+    } };
+}
+
+function ActiveLimitForm({ live, configured, max, onSaved }: { live: number; configured: number; max: number; onSaved: () => Promise<void> }) {
+    const [draft, setDraft] = useState<string | null>(null);
+    const { status, clear, save } = useLimitSave(onSaved);
+    const value = draft ?? String(live);
+    const active = Number(value);
+    const canSave = Number.isInteger(active) && active >= 1 && active <= max && active !== configured;
+    return <form className="space-y-2" onSubmit={event => {
+        event.preventDefault();
+        if (canSave && status !== 'pending') void save({ active }).then(saved => { if (saved) setDraft(null); });
+    }}>
+        <label htmlFor="processing-active-limit" className="block text-sm font-medium">Active processing jobs</label>
+        <div className="flex flex-wrap items-center gap-2">
+            <input id="processing-active-limit" required type="number" min={1} max={max} step={1} value={value} disabled={status === 'pending'}
+                aria-describedby="processing-active-help" onChange={event => { setDraft(event.target.value); clear(); }} className={`${numberInputClassName} w-24`} />
+            <Button type="submit" variant="primary" className="min-h-11" isPending={status === 'pending'} isDisabled={!canSave}>Save active limit</Button>
+        </div>
+        <p id="processing-active-help" className="text-sm text-muted">Safe range 1–{max} jobs. Changes apply as soon as you save. Running jobs can finish if you lower the limit.</p>
+        {configured !== live && <p className="text-sm text-warning">The saved limit is {configured}. This runtime currently allows {live}.</p>}
+        {status === 'saved' && <p role="status" className="text-sm text-muted">Active limit saved.</p>}
+        {status === 'error' && <p role="alert" className="text-sm text-danger">Could not save the active limit. Check the safe range and try again.</p>}
+    </form>;
+}
+
+const providerFields = [{ key: 'asyncGlobal', label: 'Total awaiting providers' },
+    { key: 'asyncPerProvider', label: 'Awaiting one provider' }, { key: 'asyncPerOwner', label: 'Awaiting per account' }] as const;
+type ProviderLimitKey = typeof providerFields[number]['key'];
+
+function ProviderLimitsForm({ live, configured, max, onSaved }: { live: ProcessingLimits; configured: ProcessingLimits; max: number; onSaved: () => Promise<void> }) {
+    const [draft, setDraft] = useState<Partial<Record<ProviderLimitKey, string>>>({});
+    const { status, clear, save } = useLimitSave(onSaved);
+    const changes: Partial<ProcessingLimits> = {};
+    let valid = true;
+    for (const { key } of providerFields) {
+        if (draft[key] === undefined) continue;
+        const value = Number(draft[key]);
+        if (!Number.isInteger(value) || value < 1 || value > max) valid = false;
+        if (value !== configured[key]) changes[key] = value;
+    }
+    const canSave = valid && Object.keys(changes).length > 0;
+    return <form className="space-y-3 pb-1" onSubmit={event => {
+        event.preventDefault();
+        if (canSave && status !== 'pending') void save(changes).then(saved => { if (saved) setDraft({}); });
+    }}>
+        <p id="processing-provider-help" className="text-sm text-muted">Safe range 1–{max} per field. Provider limits apply while Callery waits for transcription results.</p>
+        <div className="grid gap-3 sm:grid-cols-3">
+            {providerFields.map(({ key, label }) => <div key={key} className="space-y-1 text-sm">
+                <label htmlFor={`processing-${key}`} className="block font-medium">{label}</label>
+                <input id={`processing-${key}`} required type="number" min={1} max={max} step={1} value={draft[key] ?? String(live[key])} disabled={status === 'pending'}
+                    aria-describedby="processing-provider-help" onChange={event => { setDraft(previous => ({ ...previous, [key]: event.target.value })); clear(); }} className={`${numberInputClassName} w-full`} />
+                {configured[key] !== live[key] && <span className="block text-muted">Saved limit {configured[key]}, currently allowing {live[key]}.</span>}
+            </div>)}
+        </div>
+        <Button type="submit" variant="secondary" className="min-h-11" isPending={status === 'pending'} isDisabled={!canSave}>Save provider limits</Button>
+        {status === 'saved' && <p role="status" className="text-sm text-muted">Provider limits saved.</p>}
+        {status === 'error' && <p role="alert" className="text-sm text-danger">Could not save provider limits. Check the safe range and try again.</p>}
     </form>;
 }

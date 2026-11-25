@@ -2,8 +2,12 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 export type MaintenanceTask = 'ingestion' | 'payment-events' | 'billing' | 'support' | 'exports' | 'retention' | 'digest';
 
-export interface WorkerJobMessage {
-    task: 'recordings' | MaintenanceTask;
+export type WorkerJobMessage = { task: 'recordings'; fillCapacity?: true; recoverCallbacks?: true }
+    | { task: MaintenanceTask };
+
+export interface WorkerRecordingQueue {
+    send(message: WorkerJobMessage, options?: { delaySeconds?: number }): Promise<unknown>;
+    sendBatch?(messages: Iterable<{ body: WorkerJobMessage }>): Promise<unknown>;
 }
 
 export interface WorkerMediaBucket {
@@ -26,7 +30,7 @@ interface WorkerMultipartUpload {
 }
 
 export interface CalleryWorkerBindings {
-    RECORDING_QUEUE?: { send(message: WorkerJobMessage, options?: { delaySeconds?: number }): Promise<void> };
+    RECORDING_QUEUE?: WorkerRecordingQueue;
     MAINTENANCE_QUEUE?: { send(message: WorkerJobMessage): Promise<void> };
     MEDIA_BUCKET?: WorkerMediaBucket;
     EXPORT_WORKFLOW?: { create(options?: { id?: string; params?: Record<never, never> }): Promise<unknown> };

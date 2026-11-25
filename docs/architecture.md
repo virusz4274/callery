@@ -93,8 +93,9 @@ Important design points:
 
 - upload and transcription are separate steps
 - manual, automatic, and approved batch requests enter a persisted MongoDB queue
-- a MongoDB coordinator defaults to two concurrent recording pipelines (configurable from one to four), with one operation per recording and fair admission across accounts
-- asynchronous ASR releases its execution slot while awaiting a callback; separate limits default to four outstanding requests globally and two per provider/account
+- a MongoDB coordinator defaults to two active recording jobs on both managed and self-hosted installations. [Processing capacity](admin-guide.md#processing-capacity) controls live admission within deployment ceilings
+- the dispatcher admits one operation per recording, rotates among eligible accounts, and queues large batches in bounded groups
+- asynchronous ASR releases its execution slot while awaiting a callback. The separate default limits are four outstanding requests globally, two per provider, and two per account
 - Managed Soniox uses callbacks for every supported recording length. ElevenLabs uses callbacks for recordings longer than `300 seconds` in managed mode. On self-hosted installs, both providers use callbacks for recordings longer than `300 seconds` when their webhook secret is configured. Other requests run within a claimed dispatcher attempt.
 - webhook processing is idempotent through `transcription_webhook_events`, and attempt identities fence stale responses
 - weighted transcription usage is reported only once per processing run
@@ -138,26 +139,24 @@ revocation without exposing a separately reusable storage URL.
 Exports are modeled as background jobs:
 
 - `startExport()` reuses an eligible cached archive or creates an `export_jobs` record, with at most one fresh archive per account per 24 hours
-- development wakes processing with `after(...)`
-- production should use `GET /api/cron/process-exports`
+- Node development uses `after(...)` to wake processing, and Node production uses `GET /api/cron/process-exports`
+- the Workers launch profile wakes a dedicated export Workflow and uses scheduled recovery. Exports run separately from recording and maintenance queue consumers
 - an atomic worker lease and heartbeat prevent competing workers from publishing checkpoints
 - `retryExport()` can resume an eligible failed job within its two-generation-attempt limit, after verifying its source revision and saved parts
 - generated parts stay in private S3-compatible storage for seven days after completion, with renewable 15-minute download URLs
 
 Each archive part contains audio, JSON metadata, transcript text files, `README.txt`, and `viewer.html`.
-Parts are grouped at a 500 MiB source-size target, not a hard ZIP-file limit; an
-individual recording can make a part larger. Generation writes ZIP files to the
-operating system's temporary directory before upload, so hosts need suitable
-temporary disk space and request/runtime limits.
+The archive groups recordings toward a 500 MiB source-size target. An
+individual recording can make a part larger. Node exports write ZIP files to
+the operating system's temporary directory before upload. The Workers launch
+profile streams ZIP64 to R2 in bounded multipart writes.
 
 ### Post-Response Work
 
-Not all background work is cron-managed:
-
-- transcription is persisted before Next.js `after(...)` wakes the dispatcher; ingestion cron provides recovery
-- support notifications are persisted with an immutable delivery payload before `after(...)` wakes a leased worker; support cron provides bounded recovery
-- production export generation waits for scheduled cron pickup; failed jobs require an explicit eligible retry
-- billing delivery and reconciliation also retain persisted state and scheduled recovery
+- uploads, batch actions, and provider callbacks wake the transcription dispatcher after it has durable work. Node uses `after(...)` and ingestion cron, and the Workers launch profile uses Cloudflare Queues and native schedules
+- support delivery persists an immutable payload before waking a leased worker. Scheduled recovery handles interruptions
+- failed exports require an explicit eligible retry
+- billing delivery and reconciliation retain persisted state and scheduled recovery
 
 ### Future mobile clients
 

@@ -1041,6 +1041,38 @@ test('concurrent wakeups materialize a bounded window from an approved batch', a
     assert.equal(jobs.values.filter(job => job.state === 'pending').length, 16);
 });
 
+test('a larger instance limit expands the batch window before Cloudflare publishes the initial wakes', async t => {
+    const previous = process.env.CALLERY_MAX_ACTIVE_JOBS;
+    process.env.CALLERY_MAX_ACTIVE_JOBS = '24';
+    t.after(() => { if (previous === undefined) delete process.env.CALLERY_MAX_ACTIVE_JOBS; else process.env.CALLERY_MAX_ACTIVE_JOBS = previous; });
+    const { database, db, recordings } = setup(40);
+    await updateProcessingLimits({ active: 24 }, db);
+    database.collection('transcription_batches').values.push({ _id: 'larger-batch', owner: 'owner', status: 'running',
+        provider: 'gemini', recordingIds: recordings.map(recording => recording._id.toHexString()) });
+    const { materializeBatchJobs } = await import('./jobs');
+    await materializeBatchJobs(db, (await readProcessingCoordinator(db)).limits.active);
+    assert.equal(database.collection('integration_jobs').values.length, 24);
+});
+
+test('a Node dispatcher wake can start more than five jobs when the saved capacity allows it', async t => {
+    const previous = process.env.CALLERY_MAX_ACTIVE_JOBS;
+    process.env.CALLERY_MAX_ACTIVE_JOBS = '8';
+    t.after(() => { if (previous === undefined) delete process.env.CALLERY_MAX_ACTIVE_JOBS; else process.env.CALLERY_MAX_ACTIVE_JOBS = previous; });
+    const { db, recordings, state } = setup(8);
+    await updateProcessingLimits({ active: 8 }, db);
+    for (const recording of recordings) await enqueueTranscription('owner', recording._id.toHexString(), { provider: 'gemini' }, `manual:${recording._id}`, false, db);
+    let releaseJobs!: () => void, allStarted!: () => void;
+    const gate = new Promise<void>(resolve => { releaseJobs = resolve; });
+    const started = new Promise<void>(resolve => { allStarted = resolve; });
+    state.onRun = async () => { if (state.calls.length === 8) allStarted(); await gate; };
+    const wake = processTranscriptionJobs(undefined, db);
+    try {
+        await Promise.race([started, wake.then(() => assert.fail('The wake ended with unused capacity'))]);
+        assert.equal((await readProcessingCoordinator(db)).slots.length, 8);
+    } finally { releaseJobs(); }
+    assert.equal(await wake, 8);
+});
+
 test('pausing new audio keeps saved enrichment runnable and preserves first processing time', async t => {
     const { state, database, db, recordings } = setup(2);
     const previous = process.env.CALLERY_PAUSE_RECORDING_ADMISSION;

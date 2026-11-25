@@ -1,9 +1,12 @@
 import { bindings, defineConfig, defineWorker, exports as workerExports, triggers } from "cf/config";
 import productionProfile from "./deployment/production.json" with { type: "json" };
+import { processingCeilings } from "./src/lib/processing-capacity.mjs";
 
 // Opt in through the production scripts; shared local/self-host settings stay separate.
 const production = process.env.CALLERY_DEPLOYMENT === "production";
 const billingEnabled = process.env.NEXT_PUBLIC_ENABLE_BILLING !== "false";
+const capacity = processingCeilings(billingEnabled);
+const recordingConsumers = capacity.active + Math.min(capacity.active, 8);
 const liveBilling = process.env.DODO_PAYMENTS_LIVE_ENABLED === "true";
 const testBilling = !production && process.env.CALLERY_WORKER_DODO_TEST === "true";
 const liveCollection = liveBilling && process.env.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED === "true";
@@ -42,7 +45,7 @@ export default defineConfig({
     ...(cpuMs === undefined ? {} : { limits: { cpuMs } }),
     ...(background ? {
       triggers: [
-        triggers.queue({ name: recordingQueue, deadLetterQueue: `${recordingQueue}-dead`, maxBatchSize: 1, maxBatchTimeout: 1, maxConcurrency: 4, maxRetries: 3 }),
+        triggers.queue({ name: recordingQueue, deadLetterQueue: `${recordingQueue}-dead`, maxBatchSize: 1, maxBatchTimeout: 1, maxConcurrency: recordingConsumers, maxRetries: 3 }),
         triggers.queue({ name: maintenanceQueue, deadLetterQueue: `${maintenanceQueue}-dead`, maxBatchSize: 1, maxBatchTimeout: 1, maxConcurrency: 2, maxRetries: 3 }),
         triggers.scheduled({ schedule: "* * * * *" }),
       ],
@@ -51,6 +54,8 @@ export default defineConfig({
     env: {
       ASSETS: bindings.assets(),
       IMAGES: bindings.images(),
+      CALLERY_MAX_ACTIVE_JOBS: bindings.text(String(capacity.active)),
+      CALLERY_MAX_PROVIDER_JOBS: bindings.text(String(capacity.async)),
       // --- Non-secret configuration (safe to commit) ---
       EMAIL_PROVIDER: bindings.text("resend"),
       ...(production || background ? {

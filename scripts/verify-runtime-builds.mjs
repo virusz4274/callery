@@ -74,7 +74,12 @@ try {
       for (const key of ['RECORDING_QUEUE', 'MAINTENANCE_QUEUE', 'MEDIA_BUCKET', 'EXPORT_WORKFLOW', 'SONIOX_WEBHOOK_SECRET']) {
         assert.ok(config.env[key], `Worker launch binding missing: ${key}`);
       }
-      assert.equal(config.triggers.filter(trigger => trigger.type === 'queue' && trigger.deadLetterQueue).length, 2);
+      const consumers = config.triggers.filter(trigger => trigger.type === 'queue' && trigger.deadLetterQueue);
+      assert.equal(consumers.length, 2);
+      assert.equal(config.env.CALLERY_MAX_ACTIVE_JOBS.value, '16');
+      assert.equal(config.env.CALLERY_MAX_PROVIDER_JOBS.value, '64');
+      assert.equal(consumers.find(trigger => trigger.name === 'callery-recordings')?.maxConcurrency, 24);
+      assert.equal(consumers.find(trigger => trigger.name === 'callery-maintenance')?.maxConcurrency, 2);
       assert.equal(config.triggers.filter(trigger => trigger.type === 'scheduled').length, 1);
       assert.ok(config.exports.ExportWorkflow);
       const worker = await readFile(path.join(output, 'assets/sw.js'), 'utf8');

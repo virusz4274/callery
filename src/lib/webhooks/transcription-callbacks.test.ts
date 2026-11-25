@@ -193,7 +193,8 @@ for (const source of ['webhook', 'reconciliation'] as const) test(`Soniox ${sour
             _id: 'job-fixture', attemptId, owner: 'owner', recordingId,
         }) };
         if (name === 'processing_coordinator') return { updateOne: async () => {}, findOne: async () => ({
-            version: 2, waits: [{ provider: 'soniox', state: 'submitted', jobId: 'job-fixture', attemptId }],
+            _id: 'pool', version: 2, revision: 0, limits: { active: 2, asyncGlobal: 4, asyncPerProvider: 2, asyncPerOwner: 2 },
+            slots: [], waits: [{ provider: 'soniox', state: 'submitted', jobId: 'job-fixture', attemptId }],
         }) };
         if (name === 'soniox_callback_inbox') return {
             updateOne: async (filter: { _id: string }, update: { $setOnInsert?: object; $set?: object; $unset?: object }) => {

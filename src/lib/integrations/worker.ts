@@ -40,5 +40,5 @@ export async function processUploadMaintenance(limit = 20, database?: Db) {
 export async function processIngestion(limit = 20, database?: Db) {
     const db = database ?? await integrationDb();
     const result = await processUploadMaintenance(limit, db);
-    return { ...result, transcriptionJobs: await processTranscriptionJobs(5, db) };
+    return { ...result, transcriptionJobs: await processTranscriptionJobs(undefined, db) };
 }

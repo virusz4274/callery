@@ -43,6 +43,37 @@ Managed direct uploads start disabled. Before setting `BILLING_STORAGE_LENGTH_VE
 
 Verify that the managed app's support and sales mailboxes accept mail. The current site profile supplies `support@callery.com` and `sales@callery.com`. The site profile's support value takes precedence over `SUPPORT_EMAIL` for support deliveries. Confirm actual delivery from the support form and resolve the addresses in the site profile before launch if those mailboxes cannot be used. [Site profile](../src/lib/site-profile.ts) · [Support delivery routing](../src/lib/support-message-delivery.ts)
 
+## Processing capacity
+
+The managed service shares a MongoDB dispatcher across accounts. Self-hosted
+installations with independent databases and provider accounts have their own
+queue and provider capacity. Use **Admin → Settings → Processing capacity** to
+adjust actual concurrency on a running instance. See the
+[admin guide](admin-guide.md#processing-capacity) for the default values and the
+advanced provider wait limits.
+
+Managed Soniox submissions use webhooks for all supported recording lengths.
+The Worker releases its active processing slot after Soniox accepts the request.
+The provider wait reservation stays in place until the result arrives or an
+operator resolves an uncertain outcome. A completed result can then use an
+active slot for summaries and other enrichment.
+
+The deployment sets the validated Admin ceilings. The variables are optional
+and apply to both self-hosted and managed installations.
+
+| Setting | Allowed values | Self-hosted default | Managed default |
+| --- | --- | --- | --- |
+| `CALLERY_MAX_ACTIVE_JOBS` | 1–64 | 4 | 16 |
+| `CALLERY_MAX_PROVIDER_JOBS` | 1–128 | 8 | 64 |
+
+`CALLERY_MAX_PROVIDER_JOBS` sets the ceiling for each of the three provider
+wait limits. To apply a ceiling, restart Node with the runtime setting or
+rebuild and redeploy Workers with the build setting. Fresh installations with
+the default ceilings start at two active jobs. Existing Admin values carry
+forward, clamped for new work when a ceiling is lowered. Verify the configured
+provider's quotas and test with synthetic recordings before increasing active
+or provider capacity.
+
 ## Set up and verify Dodo Payments
 
 1. Prepare the Dodo business and Callery brand. Complete provider verification for Live Mode. In each mode, create an API key under **Developer → API Keys** with access to the required payment operations. Record the business and brand IDs from the configured account and product. Create an enabled webhook at the app origin's `/api/billing/webhooks/dodo` and record its signing secret. Subscribe to payment, subscription, refund, and dispute events used by the app. The Test Mode preflight checks at least `payment.succeeded`, `payment.failed`, `subscription.active`, `subscription.cancelled`, `subscription.expired`, and `refund.succeeded` when event filters are in use. [Dodo account verification](https://docs.dodopayments.com/miscellaneous/verification-process) · [Brands](https://docs.dodopayments.com/features/multi-brands) · [API setup](https://docs.dodopayments.com/developer-resources/integration-guide) · [Webhooks](https://docs.dodopayments.com/developer-resources/webhooks) · [Webhook events](https://docs.dodopayments.com/developer-resources/webhooks/intents/webhook-events-guide)
@@ -56,6 +87,8 @@ Verify that the managed app's support and sales mailboxes accept mail. The curre
 ## Workers deployment
 
 The production wrapper selects Worker `callery` and custom domain `app.getcallery.com` with the public settings in [`deployment/production.json`](../deployment/production.json). Use an isolated checkout without `.env` or `.dev.vars` files.
+
+Set `CALLERY_WORKER_BACKGROUND=true` before the build to enable Cloudflare's recording and maintenance queues, native scheduler, and export Workflow. Follow the [Workers launch profile](cloudflare-workers.md#workers-launch-profile) to provision the queues and media bucket. Use **Processing capacity** in Admin for day-to-day concurrency changes.
 
 The Worker connects directly to MongoDB through the MongoDB driver. Store the Atlas driver URI, including `/callery` as its database path, in the Worker's `MONGODB_URI` secret. Cloudflare Hyperdrive supports PostgreSQL and MySQL. MongoDB is outside its supported databases. [Hyperdrive database support](https://developers.cloudflare.com/hyperdrive/reference/supported-databases-and-features/)
 
@@ -71,7 +104,7 @@ pnpm build:vinext:production
 pnpm exec cf deploy --prebuilt --secrets-file /private/path/worker-secrets.json
 ```
 
-For updates with existing secrets, `pnpm deploy:vinext:production` builds and deploys the configured profile. Supply any new required secret bindings to the existing Worker before using that wrapper, or use the prebuilt deployment command with the necessary secrets file. Validate the chosen Worker release against real authenticated routes, scheduled work, provider callbacks, browser PWA, and production-size uploads and exports. The ZIP writer uses temporary files, which consume memory on Workers. Use the supported Node path if the Worker runtime has unresolved gaps. [Worker runtime verification](cloudflare-workers.md) · [Worker resource limits](https://developers.cloudflare.com/workers/platform/limits/)
+For updates with existing secrets, `pnpm deploy:vinext:production` builds and deploys the configured profile. Supply any new required secret bindings to the existing Worker before using that wrapper, or use the prebuilt deployment command with the necessary secrets file. The [Workers launch profile](cloudflare-workers.md#workers-launch-profile) uses a recording queue, a maintenance queue, and a dedicated export Workflow that streams ZIP archives to R2. Validate the release on isolated staging with authenticated routes, scheduled work, provider callbacks, browser PWA, and production-size uploads and exports. [Worker resource limits](https://developers.cloudflare.com/workers/platform/limits/)
 
 ## Launch and operate
 

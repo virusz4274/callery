@@ -31,19 +31,23 @@ Audio duration is a planning aid, not a provider credit balance or monetary cap.
 Transcription may also generate a summary, transliteration, and search embedding.
 Ordinary automatic work elsewhere in the instance can still use provider credits.
 
-The shared MongoDB dispatcher defaults to two concurrent recording pipelines,
-configurable from one to four in **Admin → Settings → Processing capacity**.
-Only one operation owns a recording at a time. Accounts rotate through eligible
-work, and an asynchronous provider wait releases its execution slot. Separate
-limits default to four outstanding asynchronous requests globally and two per
-provider/account. Accepted results queue their remaining AI work without
-submitting the audio again. Pausing a batch holds new audio submissions while
-already accepted results can finish enrichment.
+The shared MongoDB dispatcher defaults to two active recording jobs. Large batches
+enter the queue in groups as earlier recordings advance. Ordinary requests and
+approved batches share available slots, and the dispatcher rotates among
+eligible accounts. Only one operation owns a recording at a time.
 
-The managed Soniox path uses callbacks at every recording length. Self-hosted
-Soniox and ElevenLabs use callbacks for recordings over five minutes when the
-provider webhook secret is configured. A private self-host can leave the secret
-unset to use polling for Soniox or synchronous ElevenLabs requests.
+Asynchronous jobs release their execution slot while the provider processes the
+audio. Separate limits default to four outstanding requests across the
+installation, two per provider, and two per account. Accepted results queue their
+remaining AI work using the saved transcript. Pausing a batch holds new audio
+submissions while already accepted results can finish enrichment. Administrators
+can tune these settings in [Processing capacity](admin-guide.md#processing-capacity).
+
+The managed Soniox path uses callbacks at every recording length. ElevenLabs
+uses callbacks for recordings over five minutes. For self-hosted Soniox or
+ElevenLabs, that behavior requires a configured provider webhook secret.
+Self-hosters can leave the secret unset to use polling for Soniox or
+synchronous ElevenLabs requests.
 
 Errors stop the affected batch. Uncertain outcomes need
 explicit review before retrying because the provider may already have charged.
