@@ -26,6 +26,13 @@ function equal(left: unknown, right: unknown): boolean {
     if (Array.isArray(left) && !Array.isArray(right)) return left.some(item => equal(item, right));
     return left === right;
 }
+function compare(left: unknown, right: unknown): number {
+    if (equal(left, right)) return 0;
+    if (left === undefined) return -1;
+    if (right === undefined) return 1;
+    if (typeof left === 'string' && typeof right === 'string') return left < right ? -1 : 1;
+    return Number(left) < Number(right) ? -1 : 1;
+}
 function matches(row: Row, filter: Row): boolean {
     return Object.entries(filter).every(([field, expected]) => {
         if (field === '$or') return (expected as Row[]).some(branch => matches(row, branch));
@@ -39,10 +46,10 @@ function matches(row: Row, filter: Row): boolean {
                 if (operator === '$nin') return !(operand as unknown[]).some(item => equal(actual, item));
                 if (operator === '$ne') return !equal(actual, operand);
                 if (operator === '$type') return operand === 'string' && typeof actual === 'string';
-                if (operator === '$lte') return actual !== undefined && Number(actual) <= Number(operand);
-                if (operator === '$lt') return actual !== undefined && Number(actual) < Number(operand);
-                if (operator === '$gte') return actual !== undefined && Number(actual) >= Number(operand);
-                if (operator === '$gt') return actual !== undefined && Number(actual) > Number(operand);
+                if (operator === '$lte') return actual !== undefined && compare(actual, operand) <= 0;
+                if (operator === '$lt') return actual !== undefined && compare(actual, operand) < 0;
+                if (operator === '$gte') return actual !== undefined && compare(actual, operand) >= 0;
+                if (operator === '$gt') return actual !== undefined && compare(actual, operand) > 0;
                 throw new Error(`Unsupported test query operator ${operator}`);
             });
         }
@@ -70,7 +77,17 @@ class Rows {
     find(filter: Row = {}) {
         let values = this.values.filter(row => matches(row, filter));
         const cursor = {
-            sort: (_sort: Row) => cursor,
+            sort: (sort: Row) => {
+                values.sort((left, right) => {
+                    for (const [key, direction] of Object.entries(sort)) {
+                        const order = compare(left[key], right[key]) * Number(direction);
+                        if (order) return order;
+                    }
+                    return 0;
+                });
+                return cursor;
+            },
+            batchSize: (_limit: number) => cursor,
             limit: (limit: number) => { values = values.slice(0, limit); return cursor; },
             project: (_projection: Row) => cursor,
             toArray: async () => values.map(copy),
@@ -78,7 +95,11 @@ class Rows {
         };
         return cursor;
     }
-    async findOne(filter: Row = {}) { return copy(this.values.find(row => matches(row, filter)) || null); }
+    async findOne(filter: Row = {}, options?: { sort?: Row }) {
+        if (!options?.sort) return copy(this.values.find(row => matches(row, filter)) || null);
+        const [first] = await this.find(filter).sort(options.sort).limit(1).toArray();
+        return first || null;
+    }
     async countDocuments(filter: Row = {}) { return this.values.filter(row => matches(row, filter)).length; }
     async distinct(field: string, filter: Row = {}) { return [...new Set(this.values.filter(row => matches(row, filter)).map(row => row[field]))]; }
     async insertOne(row: Row) { this.values.push(copy(row)); return { insertedId: row._id }; }
@@ -116,6 +137,7 @@ interface RunnerState {
     database: MemoryDatabase;
     calls: { owner: string; recordingId: string; execution: TranscriptionExecution }[];
     complete: boolean;
+    continuation?: boolean;
     onRun?: () => Promise<void>;
     searchCalls: { owner: string; recordingId: string; execution: TranscriptionExecution; profileId: string; revision: string }[];
     onSearchRun?: () => Promise<void | 'continue'>;
@@ -137,7 +159,7 @@ const hook = registerHooks({
                 const row = rows.find(row => row._id.toString() === recordingId && row.authSubject === owner);
                 Object.assign(row, { transcriptionJobId: execution.jobId, transcriptionAttemptId: execution.attemptId, transcriptionStatus: state.complete ? 'completed' : 'processing', externalTranscriptionId: 'provider-' + recordingId });
                 await state.onRun?.();
-                return { success: true };
+                return { success: true, ...(state.continuation ? { continuation: true } : {}) };
             }`)}`,
             shortCircuit: true,
         };
@@ -159,7 +181,7 @@ const hook = registerHooks({
         return nextResolve(specifier, context);
     },
 });
-const { batchJobId, assertQueuedWebhookExecution, enqueueSearchIndex, enqueueTranscriptRefresh, enqueueTranscription, isTranscriptionExecutionAuthorized, processTranscriptionJobs, queueDeferredTranscriptionCompletion, requestTranscription, resetBatchJobsForRetry, settleQueuedTranscription } = await import('./jobs');
+const { batchJobId, assertQueuedWebhookExecution, dispatchTranscriptionJobs, enqueueSearchIndex, enqueueTranscriptRefresh, enqueueTranscription, isTranscriptionExecutionAuthorized, processTranscriptionJobs, queueDeferredTranscriptionCompletion, requestTranscription, resetBatchJobsForRetry, settleQueuedTranscription } = await import('./jobs');
 after(() => hook.deregister());
 
 function setup(count: number) {
@@ -774,6 +796,7 @@ test('bounded search continuations retain saved work and resume with a fresh att
     assert.equal(recordings[0].transcriptionStatus, 'completed');
     assert.equal(state.calls.length, 0);
     await enqueueTranscription('owner', recordings[1]._id.toString(), {}, `manual:${recordings[1]._id}`, false, db);
+    database.collection('integration_jobs').values.find(item => item._id === `manual:${recordings[1]._id}`)!.readyAt = new Date(+(job.readyAt as Date) + 1);
     let entered!: () => void;
     let finish!: () => void;
     const running = new Promise<void>(resolve => { entered = resolve; });
@@ -1003,6 +1026,86 @@ test('concurrent admission rotates eligible owners and never executes one record
     state.onRun = undefined;
     await processTranscriptionJobs(5, db);
     assert.equal(state.calls.filter(call => call.recordingId === duplicate._id.toString()).length, 1);
+});
+
+test('concurrent wakeups materialize a bounded window from an approved batch', async () => {
+    const { database, db, recordings } = setup(40);
+    database.collection('transcription_batches').values.push({ _id: 'large-batch', owner: 'owner', status: 'running',
+        provider: 'gemini', recordingIds: recordings.map(recording => recording._id.toHexString()) });
+    await Promise.all([dispatchTranscriptionJobs(0, db), dispatchTranscriptionJobs(0, db)]);
+    const jobs = database.collection('integration_jobs');
+    assert.equal(jobs.values.length, 16);
+    assert.equal(await dispatchTranscriptionJobs(2, db), 2);
+    await dispatchTranscriptionJobs(0, db);
+    assert.equal(jobs.values.length, 18);
+    assert.equal(jobs.values.filter(job => job.state === 'pending').length, 16);
+});
+
+test('pausing new audio keeps saved enrichment runnable and preserves first processing time', async t => {
+    const { state, database, db, recordings } = setup(2);
+    const previous = process.env.CALLERY_PAUSE_RECORDING_ADMISSION;
+    process.env.CALLERY_PAUSE_RECORDING_ADMISSION = 'true';
+    t.after(() => { if (previous === undefined) delete process.env.CALLERY_PAUSE_RECORDING_ADMISSION; else process.env.CALLERY_PAUSE_RECORDING_ADMISSION = previous; });
+    const [audio, saved] = recordings;
+    savedTranscript(saved);
+    Object.assign(saved, { transcriptionEnrichmentPending: true });
+    await enqueueTranscription('owner', audio._id.toHexString(), { provider: 'gemini' }, `manual:${audio._id}`, false, db);
+    await enqueueTranscription('owner', saved._id.toHexString(), { provider: 'gemini' }, `manual:${saved._id}`, false, db);
+    const first = new Date('2026-11-24T04:00:00Z');
+    const job = database.collection('integration_jobs').values[1];
+    job.startedAt = first;
+    assert.equal(await dispatchTranscriptionJobs(1, db), 1);
+    assert.deepEqual(state.calls.map(call => call.recordingId), [saved._id.toHexString()]);
+    assert.deepEqual(job.firstStartedAt, first);
+    assert.equal(database.collection('integration_jobs').values[0].state, 'pending');
+});
+
+test('a yielded enrichment slice is requeued with its saved result and frees the active slot', async () => {
+    const { state, db, database, recordings: [recording] } = setup(1);
+    savedTranscript(recording);
+    Object.assign(recording, { transcriptionEnrichmentPending: true, transcriptionResultAttemptId: 'original-audio' });
+    const id = recording._id.toHexString();
+    const jobId = `manual:${id}`;
+    await enqueueTranscription('owner', id, { provider: 'gemini' }, jobId, false, db);
+    state.complete = false;
+    state.continuation = true;
+    state.onRun = async () => { Object.assign(recording, { transcriptionStatus: 'pending' }); };
+
+    assert.equal(await dispatchTranscriptionJobs(1, db), 1);
+    const job = database.collection('integration_jobs').values[0];
+    assert.equal(job.state, 'pending');
+    assert.equal(job.enrichmentContinuation, true);
+    assert.equal(recording.transcriptionStatus, 'pending');
+    assert.equal((recording as Row).transcriptionResultAttemptId, 'original-audio');
+    assert.equal((await readProcessingCoordinator(db)).slots.length, 0);
+    const firstStartedAt = job.firstStartedAt;
+    state.complete = true;
+    state.continuation = false;
+    state.onRun = async () => { Object.assign(recording, { transcriptionEnrichmentPending: false }); };
+    assert.equal(await dispatchTranscriptionJobs(1, db), 1);
+    assert.notEqual(state.calls[0].execution.attemptId, state.calls[1].execution.attemptId);
+    assert.deepEqual(job.firstStartedAt, firstStartedAt);
+    assert.equal(job.state, 'completed');
+});
+
+test('expired recovery safely requeues a persisted enrichment yield without executing new audio', async () => {
+    const { state, db, database, recordings: [recording] } = setup(1);
+    savedTranscript(recording);
+    const id = recording._id.toHexString(), jobId = `manual:${id}`, attemptId = 'yielded-attempt';
+    Object.assign(recording, { transcriptionStatus: 'pending', transcriptionEnrichmentPending: true,
+        transcriptionJobId: jobId, transcriptionAttemptId: attemptId, transcriptionResultAttemptId: 'original-audio',
+        processingStatus: { stage: 'summary', state: 'blocked', code: 'enrichment_continuation', providerOutcome: 'not_started' },
+    });
+    await enqueueTranscription('owner', id, { provider: 'gemini' }, jobId, false, db);
+    const job = database.collection('integration_jobs').values[0];
+    Object.assign(job, { state: 'running', attemptId });
+    processingSlotFixture(database, id, jobId, attemptId);
+
+    await processTranscriptionJobs(0, db);
+    assert.equal(state.calls.length, 0);
+    assert.equal(job.state, 'pending');
+    assert.equal(job.enrichmentContinuation, true);
+    assert.equal((await readProcessingCoordinator(db)).slots.length, 0);
 });
 
 test('capacity reservations are atomic, stale releases are fenced, and reduced limits drain', async () => {

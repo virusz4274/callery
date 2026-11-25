@@ -1,9 +1,9 @@
-import { NextRequest, NextResponse, after } from 'next/server';
+import { wakeRecordingJobs } from '@/lib/integrations/dispatch-wake';
+import { NextRequest, NextResponse } from 'next/server';
 
 import { getMobileSyncUserFromRequest } from '@/lib/auth-utils';
 import { completeDirectUploadForUser } from '@/lib/direct-upload-service';
 import { CompleteDirectUploadBodySchema } from '@/lib/schemas';
-import { processTranscriptionJobs } from '@/lib/integrations/jobs';
 
 export async function POST(request: NextRequest) {
     const authSubject = await getMobileSyncUserFromRequest(request);
@@ -18,7 +18,7 @@ export async function POST(request: NextRequest) {
     }
 
     const result = await completeDirectUploadForUser(authSubject, parsed.data);
-    if (result.success) after(async () => { await processTranscriptionJobs(); });
+    if (result.success) wakeRecordingJobs();
 
     return NextResponse.json(result, { status: result.success ? 200 : 400 });
 }

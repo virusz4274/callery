@@ -4,11 +4,12 @@ import { logger } from '@/lib/logger';
 
 import { ObjectId } from 'mongodb';
 import { getAuthSubjectFromSession } from '@/lib/auth-utils';
-import { getRecordingsForApi, countRecordingsByUser, updateRecording } from '@/lib/db/recordings';
+import { getOwnedRecordingStatuses, getRecordingsForList, countRecordingsByUser, updateRecording } from '@/lib/db/recordings';
 import { getSignedR2Url } from '@/lib/r2';
-import { getRecordingForActor, playbackUrlLifetime } from '@/lib/team-policy';
+import { getRecordingForActor, getRecordingPlaybackForActor, getRecordingStatusForActor } from '@/lib/team-policy';
 import { deleteRecordings } from './delete-recordings';
-import { toRecordingResponse } from '@/lib/db/converters';
+import { toRecordingListResponse, toRecordingResponse } from '@/lib/db/converters';
+import { isAtlasUnavailableError, searchRecordingsByAtlas } from '@/lib/db/search';
 import { revalidatePath } from 'next/cache';
 import { GetRecordingsOptionsSchema, RecordingIdSchema, UpdateRecordingSchema, GetRecordingsOptionsInput } from '@/lib/schemas';
 import type { UpdateRecordingInput } from '@/lib/db/types';
@@ -40,14 +41,17 @@ export async function getRecordingsAction(options: GetRecordingsOptions = {}) {
         const page = validatedOptions.page || 1;
         const skip = (page - 1) * limit;
 
-        const [recordings, totalCount] = await Promise.all([
-            getRecordingsForApi(authSubject, {
-                ...validatedOptions,
-                limit,
-                skip,
-            }),
-            countRecordingsByUser(authSubject, validatedOptions),
-        ]);
+        const query = { ...validatedOptions, limit, skip };
+        const search = validatedOptions.search?.trim();
+        if (search && !/^[+\d][\d\s\-().]*$/.test(search)) {
+            try {
+                const result = await searchRecordingsByAtlas(search, authSubject, query, true);
+                if (result.totalCount) return { recordings: result.results.map(toRecordingListResponse), totalCount: result.totalCount, page, limit };
+            } catch (error) {
+                if (!isAtlasUnavailableError(error)) throw error;
+            }
+        }
+        const [recordings, totalCount] = await Promise.all([getRecordingsForList(authSubject, query), countRecordingsByUser(authSubject, validatedOptions)]);
 
         return {
             recordings,
@@ -59,6 +63,21 @@ export async function getRecordingsAction(options: GetRecordingsOptions = {}) {
         logger.error('Error fetching recordings:', error);
         return { error: 'Failed to fetch recordings' };
     }
+}
+
+export async function getRecordingStatusesAction(ids: string[]) {
+    const authSubject = await getAuthSubjectFromSession();
+    if (!authSubject) throw new Error('Unauthorized');
+    if (!Array.isArray(ids) || ids.length > 100 || ids.some(id => typeof id !== 'string' || !ObjectId.isValid(id))) throw new Error('Invalid recording IDs');
+    return ids.length ? getOwnedRecordingStatuses(authSubject, [...new Set(ids)]) : [];
+}
+
+export async function getRecordingStatusAction(id: string) {
+    const authSubject = await getAuthSubjectFromSession();
+    if (!authSubject) throw new Error('Unauthorized');
+    const status = await getRecordingStatusForActor(id, authSubject);
+    if (!status) throw new Error('Recording not found');
+    return status;
 }
 
 export async function deleteRecordingAction(id: string) {
@@ -136,12 +155,12 @@ export async function getPlaybackUrlAction(id: string) {
     }
 
     try {
-        const recording = await getRecordingForActor(parseResult.data, authSubject);
+        const recording = await getRecordingPlaybackForActor(parseResult.data, authSubject);
         if (!recording) {
             return { error: 'Recording not found' };
         }
 
-        const playbackUrl = await getSignedR2Url(recording.r2Key, await playbackUrlLifetime());
+        const playbackUrl = await getSignedR2Url(recording.r2Key, recording.lifetime);
         return { playbackUrl };
     } catch (error) {
         logger.error('Error generating playback URL:', error);
@@ -166,8 +185,7 @@ export async function getRecordingDetailsAction(id: string) {
             return { error: 'Recording not found' };
         }
 
-        const playbackUrl = await getSignedR2Url(recording.r2Key, await playbackUrlLifetime());
-        return { recording: toRecordingResponse(recording, playbackUrl) };
+        return { recording: toRecordingResponse(recording) };
     } catch (error) {
         logger.error('Error fetching recording details:', error);
         return { error: 'Failed to fetch recording details' };

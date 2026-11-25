@@ -77,8 +77,11 @@ function coreIndexTasks(collections: CollectionsMap): IndexTask[] {
             indexes: [
                 { key: { 'transcriptionCompletionPending.jobId': 1 }, name: 'deferred_transcription_completion', partialFilterExpression: { 'transcriptionCompletionPending.jobId': { $type: 'string' } } },
                 { key: { authSubject: 1, recordedAt: -1 }, name: 'authSubject_recordedAt' },
+                { key: { authSubject: 1, recordedAt: -1, _id: -1 }, name: 'authSubject_recordedAt_id' },
+                { key: { authSubject: 1, duration: -1, _id: -1 }, name: 'authSubject_duration_id' },
                 { key: { recordedAt: -1, _id: -1 }, name: 'company_recordedAt' },
                 { key: { authSubject: 1, contactId: 1 }, name: 'authSubject_contactId' },
+                { key: { authSubject: 1, contactId: 1, recordedAt: -1, _id: -1 }, name: 'authSubject_contactId_recordedAt_id' },
                 { key: { authSubject: 1, normalizedPhoneNumber: 1 }, name: 'authSubject_normalizedPhoneNumber' },
                 { key: { r2Key: 1 }, unique: true, name: 'r2Key_unique' },
                 { key: { authSubject: 1, isArchived: 1 }, name: 'authSubject_isArchived' },
@@ -151,6 +154,7 @@ function coreIndexTasks(collections: CollectionsMap): IndexTask[] {
             indexes: [
                 { key: { authSubject: 1, createdAt: -1 }, name: 'authSubject_createdAt' },
                 { key: { status: 1, updatedAt: -1 }, name: 'status_updatedAt' },
+                { key: { workerToken: 1 }, name: 'export_worker_token', unique: true, partialFilterExpression: { workerToken: { $type: 'string' } } },
                 { key: { archiveExpiresAt: 1, cleanedAt: 1 }, name: 'archive_cleanup_due' },
             ],
             errorMessage: '⚠️ Export jobs index creation failed:',

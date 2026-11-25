@@ -16,7 +16,7 @@ async function assets() {
     for (const name of ['getTranscriptEditorAction', 'refreshCorrectedTranscriptAction', 'saveTranscriptCorrectionsAction']) {
         if (!actionNames.includes(name)) actionNames.push(name);
     }
-    for (const name of ['saveTeamSettings', 'inviteTeamMember', 'revokeTeamInvitation', 'startExport', 'retryExport', 'getExportStatus', 'deleteRecordings', 'getAvailableProviders', 'getPlaybackUrlAction', 'getRecordingDetailsAction', 'updateRecordingAction', 'transcribeRecordingAction', 'createShareLink', 'listRecordingShares', 'revokeShareLink', 'getSupportMessageDetail', 'retrySupportMessage']) {
+    for (const name of ['saveTeamSettings', 'inviteTeamMember', 'revokeTeamInvitation', 'startExport', 'retryExport', 'getExportStatus', 'deleteRecordings', 'getAvailableProviders', 'getPlaybackUrlAction', 'getRecordingDetailsAction', 'getRecordingStatusAction', 'updateRecordingAction', 'transcribeRecordingAction', 'createShareLink', 'listRecordingShares', 'revokeShareLink', 'getSupportMessageDetail', 'retrySupportMessage']) {
         if (!actionNames.includes(name)) actionNames.push(name);
     }
     bundle ??= (async () => {

@@ -1,25 +1,49 @@
 import { ObjectId, type Db } from 'mongodb';
 import { Collections, getMongoDb } from './mongodb';
 import { findUserByAuthSubject } from './db/users/lookup';
-import { getRecordingById } from './db/recordings';
 import { hydrateRecordingContacts } from './db/recordings/hydrate-contacts';
 import type { Recording, User } from './db/types';
-import { canAccessTeamRecording, canDeleteTeamRecording } from './team-config';
+import { toRecordingStatusResponse, type RecordingListRow } from './db/converters';
+import { RECORDING_STATUS_PROJECTION } from './db/recordings/list-projection';
+import { canDeleteTeamRecording, type TeamSettings } from './team-config';
 import { getTeamSettings } from './team-settings';
 import { revokeAccountCredentials } from './account-revocation';
 
 export { getTeamSettings } from './team-settings';
 
+async function getRecordingAccess(id: string, actorSubject: string) {
+    if (!ObjectId.isValid(id)) return null;
+    const db = await getMongoDb();
+    const [team, actor] = await Promise.all([getTeamSettings(), db.collection<User>(Collections.USERS).findOne({ authSubject: actorSubject }, {
+        projection: { role: 1, disabled: 1, 'softDelete.isDeleted': 1, teamInvitationPending: 1 },
+    })]);
+    if (!actor || actor.disabled || actor.softDelete?.isDeleted || actor.teamInvitationPending) return null;
+    const scope = team.enabled && actor.role === 'admin' ? {} : { authSubject: actorSubject };
+    return { collection: db.collection<Recording>(Collections.RECORDINGS), filter: { _id: new ObjectId(id), ...scope }, team };
+}
+
 /** Caller identity must come from the authenticated session, never an input field. */
 export async function getRecordingForActor(id: string, actorSubject: string): Promise<Recording | null> {
-    if (!ObjectId.isValid(id)) return null;
-    const [team, actor] = await Promise.all([getTeamSettings(), findUserByAuthSubject(actorSubject)]);
-    if (!actor || actor.disabled || actor.softDelete?.isDeleted || actor.teamInvitationPending) return null;
-    if (!team.enabled || actor.role !== 'admin') return getRecordingById(id, actorSubject);
-    const db = await getMongoDb();
-    const recording = await db.collection<Recording>(Collections.RECORDINGS).findOne({ _id: new ObjectId(id) });
-    if (!recording || !canAccessTeamRecording(team, actor.role, actorSubject, recording.authSubject)) return null;
+    const access = await getRecordingAccess(id, actorSubject);
+    const recording = await access?.collection.findOne(access.filter);
+    if (!recording) return null;
     return (await hydrateRecordingContacts(recording.authSubject, [recording]))[0];
+}
+
+export async function getRecordingPlaybackForActor(id: string, actorSubject: string) {
+    const access = await getRecordingAccess(id, actorSubject);
+    if (!access) return null;
+    const recording = await access.collection.findOne<Pick<Recording, 'r2Key'>>(access.filter, { projection: { _id: 0, r2Key: 1 } });
+    return recording ? { ...recording, lifetime: await playbackUrlLifetime(access.team) } : null;
+}
+
+export async function getRecordingStatusForActor(id: string, actorSubject: string) {
+    const access = await getRecordingAccess(id, actorSubject);
+    if (!access) return null;
+    const recording = await access.collection.aggregate<RecordingListRow>([
+        { $match: access.filter }, { $project: RECORDING_STATUS_PROJECTION },
+    ]).next();
+    return recording ? toRecordingStatusResponse(recording) : null;
 }
 
 export async function assertRecordingDeletionAllowed(actorSubject: string): Promise<void> {
@@ -41,8 +65,8 @@ export async function resolveExportSubject(actorSubject: string, targetUserId?: 
     return target.authSubject;
 }
 
-export async function playbackUrlLifetime(): Promise<number> {
-    return (await getTeamSettings()).enabled ? 300 : 3600;
+export async function playbackUrlLifetime(team?: TeamSettings): Promise<number> {
+    return (team ?? await getTeamSettings()).enabled ? 300 : 3600;
 }
 
 /** Serialise access changes and activation on standalone MongoDB, without transactions. */

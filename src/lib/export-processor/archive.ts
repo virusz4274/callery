@@ -1,4 +1,3 @@
-import { ZipArchive } from 'archiver';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -19,12 +18,13 @@ import { ExportProcessingError, toExportFailure, wrapExportError } from './error
 import { logger } from '@/lib/logger';
 import { currentSummary, readerTranscript } from '@/lib/transcript-content';
 import { transcriptPlainText } from '@/lib/transcript-export';
+import type { WorkerMediaBucket } from '@/lib/worker-bindings';
 
 function sanitizeForPath(value: string): string {
     return value.replace(/[^a-zA-Z0-9.\-_]/g, '_');
 }
 
-function getReadmeTxt() {
+export function getReadmeTxt() {
     return `
 Call Organizer Export
 =====================
@@ -37,6 +37,30 @@ Instructions:
 
 Your recordings are organized by Contact > Year > Month.
     `.trim();
+}
+
+export function archiveRecordingMembers(recording: Recording) {
+    const date = new Date(recording.recordedAt);
+    const displayName = recording.contactName || recording.phoneNumber || 'Unknown';
+    const safeName = sanitizeForPath(displayName).replace(/^\.+$/, '_');
+    const ext = sanitizeForPath(recording.fileName.split('.').pop() || 'm4a');
+    const member = `Contacts/${safeName}/${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, '0')}/${safeName}_${date.getTime()}`;
+    return {
+        audioPath: `${member}.${ext}`,
+        missingPath: `${member}.missing.txt`,
+        jsonPath: `${member}.json`,
+        txtPath: `${member}.txt`,
+        summaryText: () => {
+            const transcriptText = transcriptPlainText(readerTranscript(recording.fullTranscript) || [], false, recording.speakerNames) || '(No Transcript)';
+            return `Call with: ${displayName}
+Date: ${date.toISOString()}
+Duration: ${recording.duration}s
+Phone: ${recording.phoneNumber}
+
+Transcript:
+${transcriptText}`;
+        },
+    };
 }
 
 export function toSerializableRecording(recording: Recording): Record<string, unknown> {
@@ -115,6 +139,7 @@ async function fetchRecordingStream(key: string, maximumBytes?: number): Promise
 }
 
 async function uploadArchivePart(authSubject: string, jobId: string, key: string, chunk: Recording[], maximumArchiveBytes?: number, workerToken?: string): Promise<number> {
+    const { ZipArchive } = await import('archiver');
     const tempDir = await mkdtemp(path.join(tmpdir(), 'callery-export-')).catch(error => { throw wrapExportError(error, 'archive-build', 'archive'); });
     const archivePath = path.join(tempDir, 'part.zip');
     let outputClosed = Promise.resolve();
@@ -162,17 +187,7 @@ async function uploadArchivePart(authSubject: string, jobId: string, key: string
 
                 for (const recording of chunk) {
                     if (settled) return;
-                    const date = new Date(recording.recordedAt);
-                    const year = date.getFullYear().toString();
-                    const month = String(date.getMonth() + 1).padStart(2, '0');
-                    const displayName = recording.contactName || recording.phoneNumber || 'Unknown';
-                    const safeName = sanitizeForPath(displayName);
-                    const ext = recording.fileName.split('.').pop() || 'm4a';
-                    const fileBaseName = `${safeName}_${date.getTime()}`;
-                    const folderInZip = `Contacts/${safeName}/${year}/${month}`;
-                    const audioPath = `${folderInZip}/${fileBaseName}.${ext}`;
-                    const jsonPath = `${folderInZip}/${fileBaseName}.json`;
-                    const txtPath = `${folderInZip}/${fileBaseName}.txt`;
+                    const { audioPath, missingPath, jsonPath, txtPath, summaryText } = archiveRecordingMembers(recording);
 
                     const stream = await fetchRecordingStream(recording.r2Key, recording.fileSize);
                     if (settled) { stream?.destroy(); return; }
@@ -182,23 +197,13 @@ async function uploadArchivePart(authSubject: string, jobId: string, key: string
                         stream.once('end', () => sources.delete(stream));
                         archive.append(stream, { name: audioPath });
                     } else {
-                        archive.append(`Source audio file not found in storage (key: ${recording.r2Key}).`, {
-                            name: `${folderInZip}/${fileBaseName}.missing.txt`,
-                        });
+                        archive.append('Source audio file not found in storage.', { name: missingPath });
                     }
 
                     const serialized = JSON.stringify(toSerializableRecording(recording), null, 2);
                     archive.append(serialized, { name: jsonPath });
 
-                    const transcriptText = transcriptPlainText(readerTranscript(recording.fullTranscript) || [], false, recording.speakerNames) || '(No Transcript)';
-                    const textSummary = `Call with: ${displayName}
-Date: ${date.toISOString()}
-Duration: ${recording.duration}s
-Phone: ${recording.phoneNumber}
-
-Transcript:
-${transcriptText}`;
-                    archive.append(textSummary, { name: txtPath });
+                    archive.append(summaryText(), { name: txtPath });
                 }
 
                 await archive.finalize();
@@ -257,9 +262,14 @@ export async function ensurePartUploaded(
     chunk: Recording[],
     maximumArchiveBytes?: number,
     workerToken?: string,
+    bucket?: WorkerMediaBucket,
 ): Promise<ExportPartMeta> {
     await assertExportActive(authSubject, jobId, undefined, workerToken);
     const key = getPartKey(authSubject, jobId, partNumber, workerToken);
+    if (bucket) {
+        const { ensureWorkerPartUploaded } = await import('./worker-archive');
+        return ensureWorkerPartUploaded(bucket, authSubject, jobId, key, chunk, maximumArchiveBytes, workerToken);
+    }
     const existingSize = await getExistingObjectSize(key);
     if (existingSize !== null) {
         await assertExportActive(authSubject, jobId, undefined, workerToken);

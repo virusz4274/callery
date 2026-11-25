@@ -26,15 +26,25 @@ function isolateGeminiEnv(t: TestContext) {
     });
 }
 
+function mockGeminiAudioStaging(t: TestContext, mimeType = 'audio/mpeg', name = 'files/test') {
+    t.mock.method(globalThis, 'fetch', async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const command = new Headers(init?.headers).get('x-goog-upload-command');
+        if (command === 'start') {
+            return new Response(null, { headers: { 'x-goog-upload-url': 'https://generativelanguage.googleapis.com/resumable/synthetic' } });
+        }
+        if (command === 'upload, finalize') {
+            return Response.json({ file: { name, uri: 'https://example.com/audio', state: 'ACTIVE', mimeType } });
+        }
+        return new Response('audio', { status: 206, headers: {
+            'Content-Type': mimeType, 'Content-Length': '5', 'Content-Range': 'bytes 0-4/5',
+        } });
+    });
+}
+
 test('Gemini transcription sends the current env model or per-call override and records it', async t => {
     isolateGeminiEnv(t);
     const client = getGeminiClient();
-    t.mock.method(globalThis, 'fetch', async () => new Response('audio', {
-        headers: { 'content-type': 'audio/mpeg' },
-    }));
-    t.mock.method(client.files, 'upload', async () => ({
-        name: 'files/test', uri: 'https://example.com/audio', state: 'ACTIVE', mimeType: 'audio/mpeg',
-    }));
+    mockGeminiAudioStaging(t);
     const deleteFile = t.mock.method(client.files, 'delete', async () => undefined);
     const generate = t.mock.method(client.models, 'generateContent', async () => ({
         text: JSON.stringify({ language: 'en', segments: [{ speaker: 'SPEAKER_0', text: 'Hello', start: 0, end: 1 }] }),
@@ -106,10 +116,7 @@ test('Gemini 3.5 Transcribe requests native ASR and preserves speakers, language
     isolateGeminiEnv(t);
     process.env.GEMINI_MODEL_TRANSCRIPTION = 'gemini-3.5-transcribe';
     const client = getGeminiClient();
-    t.mock.method(globalThis, 'fetch', async () => new Response('audio'));
-    t.mock.method(client.files, 'upload', async () => ({
-        name: 'files/test', uri: 'https://example.com/audio', state: 'ACTIVE', mimeType: 'audio/wav',
-    }));
+    mockGeminiAudioStaging(t, 'audio/wav');
     const deleteFile = t.mock.method(client.files, 'delete', async () => undefined);
     const generate = t.mock.method(client.models, 'generateContent', async () => ({
         candidates: [{ content: { parts: [
@@ -128,7 +135,9 @@ test('Gemini 3.5 Transcribe requests native ASR and preserves speakers, language
     assert.ok(request);
     assert.equal(request.model, 'gemini-3.5-transcribe');
     assert.deepEqual(request.contents, [{ fileData: { fileUri: 'https://example.com/audio', mimeType: 'audio/wav' } }]);
-    assert.deepEqual(request.config, { automaticContinuation: false, maxOutputTokens: 8192, audioTranscriptionConfig: { mode: 'VERBATIM', diarization: true, wordTimestamp: true } });
+    const { abortSignal, ...config } = request.config ?? {};
+    assert.ok(abortSignal instanceof AbortSignal);
+    assert.deepEqual(config, { automaticContinuation: false, maxOutputTokens: 8192, audioTranscriptionConfig: { mode: 'VERBATIM', diarization: true, wordTimestamp: true } });
     assert.equal(result.languageCode, 'en-US');
     assert.equal(result.text, 'Hello world. Hi.');
     assert.deepEqual(result.segments, [
@@ -162,8 +171,7 @@ test('native Gemini transcription rejects recordings above its timestamp/diariza
 test('a truncated Gemini response records its incurred usage and never silently accepts a partial transcript', async t => {
     isolateGeminiEnv(t);
     const client = getGeminiClient();
-    t.mock.method(globalThis, 'fetch', async () => new Response('audio'));
-    t.mock.method(client.files, 'upload', async () => ({ name: 'files/partial', uri: 'https://example.com/audio', state: 'ACTIVE' }));
+    mockGeminiAudioStaging(t, 'audio/mpeg', 'files/partial');
     const remove = t.mock.method(client.files, 'delete', async () => undefined);
     const generate = t.mock.method(client.models, 'generateContent', async () => ({
         candidates: [{ finishReason: 'CONTINUATION', continuationToken: 'next-hop', content: { parts: [{ text: 'Partial transcript' }] } }],
@@ -197,10 +205,9 @@ test('native Gemini parsing retains untimed speech and validates word offsets', 
 
 for (const status of [404, 503]) test(`Gemini source download ${status} is known not-started and makes no upload or generation request`, async t => {
     isolateGeminiEnv(t);const client = getGeminiClient();
-    t.mock.method(globalThis, 'fetch', async () => new Response('Unavailable source', { status }));
-    const upload = t.mock.method(client.files, 'upload', async () => { throw new Error('Must not upload'); });
+    const download = t.mock.method(globalThis, 'fetch', async () => new Response('Unavailable source', { status }));
     const generate = t.mock.method(client.models, 'generateContent', async () => { throw new Error('Must not generate'); });
     await assert.rejects(new GeminiTranscriptionService().transcribe('https://storage.invalid/owned-source'), error =>
         error instanceof ProcessingError && error.processingStatus.providerOutcome === 'not_started' && error.processingStatus.retryAction === 'retry_transcription');
-    assert.equal(upload.mock.callCount(), 0);assert.equal(generate.mock.callCount(), 0);
+    assert.equal(download.mock.callCount(), 1);assert.equal(generate.mock.callCount(), 0);
 });

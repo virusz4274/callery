@@ -1,6 +1,6 @@
-import { after, NextRequest, NextResponse } from 'next/server';
+import { wakeRecordingJobs } from '@/lib/integrations/dispatch-wake';
+import { NextRequest, NextResponse } from 'next/server';
 import { getUserFromRequest } from '@/lib/auth-utils';
-import { logger } from '@/lib/logger';
 import { updateTranscriptionBatch } from '@/lib/transcription/batches';
 import { batchApiError } from '@/lib/transcription/batch-api';
 
@@ -13,12 +13,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
         const { id } = await context.params;
         const body: unknown = await request.json().catch(() => null);
         const result = await updateTranscriptionBatch(owner, id, body);
-        if (result.batch?.status === 'running') after(async () => {
-            try {
-                const { processTranscriptionJobs } = await import('@/lib/integrations/jobs');
-                await processTranscriptionJobs();
-            } catch (error) { logger.error('Batch dispatcher failed; durable work will resume through cron:', error); }
-        });
+        if (result.batch?.status === 'running') wakeRecordingJobs();
         return NextResponse.json(result);
     } catch (error) { return batchApiError(error); }
 }

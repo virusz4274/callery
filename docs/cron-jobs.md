@@ -20,7 +20,7 @@ Set a random `CRON_SECRET` in the app's runtime configuration. Use the same valu
 
 The Compose `selfhost` profile includes a scheduler sidecar that waits for app health. For Compose with external MongoDB and storage, enable it with `--profile scheduler`.
 
-For native Node.js or Workers, configure an external scheduler to make the authenticated GET requests above. On Vercel, the schedules come from `vercel.json` and Vercel sends the configured `CRON_SECRET` in the authorization header. Test an endpoint with and without the bearer header and monitor recurring job results. A healthy `/api/health` confirms database connectivity. Scheduled job results confirm that the dispatcher can reach the app and authenticate. [Vercel cron authorization](https://vercel.com/docs/schedules/cron-jobs/manage-cron-jobs#securing-cron-jobs)
+The [Workers launch profile](cloudflare-workers.md#workers-launch-profile) uses native schedules and the maintenance queue. For native Node.js and Worker deployments without that profile, configure an external scheduler to make the authenticated GET requests above. On Vercel, the schedules come from `vercel.json` and Vercel sends the configured `CRON_SECRET` in the authorization header. Test an endpoint with and without the bearer header and monitor recurring job results. A healthy `/api/health` confirms database connectivity. Scheduled job results confirm that the dispatcher can reach the app and authenticate. [Vercel cron authorization](https://vercel.com/docs/schedules/cron-jobs/manage-cron-jobs#securing-cron-jobs)
 
 For a smoke check, load `CRON_SECRET` securely into the terminal environment and set `APP_ORIGIN` to your instance's origin. This endpoint returns 401 without the header. With billing disabled and the correct secret, it returns `{"billingEnabled":false}`.
 
@@ -39,7 +39,7 @@ archive. Its declared route duration is 300 seconds; the hosting platform still
 controls the actual request/runtime limit. A large archive may require later
 invocations to recover its saved checkpoints.
 
-Transcription uses a durable MongoDB queue and shared dispatch slot. Next.js `after(...)` wakes it after uploads, batch actions, and provider callbacks; ingestion cron recovers interrupted work and continues approved batches. Unapproved bulk imports and saved batches remain waiting. See [Transcription batches](transcription-batches.md). Support, exports and billing delivery keep persisted retry state. Failed storage cleanup retains object metadata for retry. Deletion frees capacity without lowering the period's storage peak.
+Transcription uses a durable MongoDB queue and shared processing pool. Workers send wake messages through Cloudflare Queues after uploads, batch actions, and provider callbacks. Node uses Next.js `after(...)`. Scheduled recovery continues approved batches and repairs interrupted work. Unapproved bulk imports and saved batches remain waiting. See [Transcription batches](transcription-batches.md). Support, exports and billing delivery keep persisted retry state. Failed storage cleanup retains object metadata for retry. Deletion frees capacity without lowering the period's storage peak.
 
 Managed support requests are saved before delivery. The support worker shares an
 atomic lease with the immediate `after(...)` wake, processes a bounded batch, and

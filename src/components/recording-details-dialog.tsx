@@ -12,7 +12,6 @@ import { ArrowLeft, Share2, X } from 'lucide-react';
 import { ClientFormattedDate } from './client-formatted-date';
 import { RecordingContent } from './recording-view/recording-content';
 import { SharePopover, ShareRecordingForm } from './sharing/share-popover';
-import { getRecordingDetailsAction } from '@/app/actions/recordings';
 import { transcribeRecordingAction } from '@/app/actions/transcription';
 import { useToast } from './toast-provider';
 import { getAvailableProviders } from '@/app/actions/transcription-providers';
@@ -33,24 +32,6 @@ type RecordingDetailsDialogProps = {
   onOpenChange: (open: boolean) => void;
   onRecordingUpdated?: (recording: Recording) => Promise<void> | void;
 };
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException('Aborted', 'AbortError'));
-      return;
-    }
-    const timeout = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timeout);
-      reject(new DOMException('Aborted', 'AbortError'));
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
 
 export function RecordingDetailsDialog({ recording, autoPlay = false, initialTarget, onOpenChange, onRecordingUpdated }: RecordingDetailsDialogProps) {
   const team = useTeamPolicy();
@@ -114,14 +95,11 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
   const [retryReview, setRetryReview] = useState<{ recordingId: string; provider: TranscriptionProviderId; message: string } | null>(null);
   const [hasReviewedProviderOutcome, setHasReviewedProviderOutcome] = useState(false);
   const mountedRef = useRef(true);
-  const transcribePollAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      transcribePollAbortRef.current?.abort();
-      transcribePollAbortRef.current = null;
     };
   }, []);
 
@@ -151,26 +129,6 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
     return `${mins}m ${secs}s`;
   };
 
-  const pushRecordingUpdate = async (updatedRecording: Recording) => {
-    if (!mountedRef.current) {
-      return;
-    }
-
-    setCurrentRecording(updatedRecording);
-    await onRecordingUpdated?.(updatedRecording);
-  };
-
-  const refreshRecording = async (): Promise<Recording | null> => {
-    const details = await getRecordingDetailsAction(currentRecording.id);
-    if ('error' in details) {
-      return null;
-    }
-
-    const updatedRecording = details.recording as Recording;
-    await pushRecordingUpdate(updatedRecording);
-    return updatedRecording;
-  };
-
   const handleTranscribe = async (provider: TranscriptionProviderId, acknowledgeProviderOutcome = false) => {
     if (isTranscribing) {
       return;
@@ -182,34 +140,21 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
     }
     setRetryReview(null);
     setHasReviewedProviderOutcome(false);
-    transcribePollAbortRef.current?.abort();
-    const controller = new AbortController();
-    transcribePollAbortRef.current = controller;
-    const { signal } = controller;
 
     setIsTranscribing(true);
     setActiveTranscriptionProvider(provider);
     if (isMobile && hasPanel) closeRecordingWorkspace(recording.id, true);
     else if (!isMobile) setIsProviderPickerOpen(false);
-    const previousRecording = currentRecording;
     try {
-      const optimisticRecording: Recording = {
-        ...currentRecording,
-        transcriptionStatus: 'processing',
-        transcriptionProvider: provider,
-      };
-      await pushRecordingUpdate(optimisticRecording);
-
       const result = await transcribeRecordingAction(currentRecording.id, {
         provider, ...(acknowledgeProviderOutcome ? { acknowledgeProviderOutcome: true } : {}),
         ...(replacesEdits ? { replaceTranscriptEdits: { expectedRevision: currentRecording.transcriptRevision!, expectedVersion: currentRecording.transcriptEditVersion ?? 0 } } : {}),
       });
-      if (signal.aborted) {
+      if (!mountedRef.current) {
         return;
       }
 
       if ('requiresReview' in result && result.requiresReview) {
-        await pushRecordingUpdate(previousRecording);
         setRetryReview({
           recordingId: currentRecording.id,
           provider,
@@ -228,43 +173,21 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
         status: 'success',
       });
 
-      // Queue wait and provider callbacks can exceed 90 seconds. Keep observing
-      // the accepted request until a terminal result or this viewer closes.
-      while (!signal.aborted) {
-        await sleep(3000, signal);
-        if (signal.aborted) {
-          return;
-        }
-        const latest = await refreshRecording();
-        if (signal.aborted) {
-          return;
-        }
-        if (!latest) {
-          continue;
-        }
-        if (latest.transcriptionStatus === 'completed' || latest.transcriptionStatus === 'failed' || (latest.processingStatus && !recordingNeedsRefresh(latest))) {
-          break;
-        }
-      }
+      await applyUpdated({ ...currentRecording, transcriptionStatus: 'processing', transcriptionProvider: provider,
+        processingStatus: { stage: 'transcription', state: 'running', code: 'queued', providerOutcome: 'not_started' } });
 
     } catch (error) {
-      if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
+      if (!mountedRef.current) {
         return;
       }
       console.error('Transcription error:', error);
-      await pushRecordingUpdate(previousRecording);
       toast({
         title: 'Transcription Failed',
         description: error instanceof Error ? error.message : 'Failed to start transcription',
         status: 'danger',
       });
     } finally {
-      if (transcribePollAbortRef.current === controller) {
-        transcribePollAbortRef.current = null;
-      }
-      if (mountedRef.current && !signal.aborted) {
-        setIsTranscribing(false);
-      }
+      if (mountedRef.current) setIsTranscribing(false);
     }
   };
 
@@ -371,7 +294,8 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
               recording={currentRecording} playbackUrl={null} autoPlay={autoPlay}
               transcriptTools={canEdit && user ? <div className="space-y-3"><RecordingOrganization key={`${user.id}:${currentRecording.id}`} recording={currentRecording} onUpdated={applyUpdated} /><TranscriptEditor key={`editor:${user.id}:${currentRecording.id}`} recording={currentRecording} actor={user.id} onUpdated={applyUpdated} /></div> : undefined}
               playbackOwnerId={user?.id} initialTarget={staleTarget ? undefined : initialTarget}
-              onTranscribe={availableProviders.length && (!team || (team.transcriptionMode !== 'off' && recording.authSubject === user?.id)) ? handleRequestTranscribe : undefined}
+              onTranscribe={availableProviders.length && (!currentRecording.processingProgress?.transcriptAvailable || currentRecording.fullTranscript) &&
+                (!team || (team.transcriptionMode !== 'off' && recording.authSubject === user?.id)) ? handleRequestTranscribe : undefined}
               isProcessing={isProcessing} activeTranscriptionProvider={activeTranscriptionProvider}
               workspace mobilePanelActive={hasPanel}
               mobilePanel={panel === 'share' ? <ShareRecordingForm recordingId={recording.id} /> : <div className="space-y-4">

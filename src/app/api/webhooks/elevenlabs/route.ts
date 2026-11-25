@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { NextResponse, after } from 'next/server';
+import { NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
 import { settleRemovedProcessing } from '@/lib/processing-coordinator';
 import { logger } from '@/lib/logger';
@@ -10,7 +10,8 @@ import { settleRemovedRecording, settleFailedTranscription } from '@/lib/billing
 import { updateDeferredTranscriptionResult } from '@/lib/transcription/execution';
 import { acceptTranscriptionResult, completeTranscriptionResult } from '@/lib/transcription/completion';
 import { ProcessingError, processingFailure } from '@/lib/transcription/processing-errors';
-import { settleQueuedTranscription, processTranscriptionJobs, assertQueuedWebhookExecution, queueDeferredTranscriptionCompletion } from '@/lib/integrations/jobs';
+import { settleQueuedTranscription, assertQueuedWebhookExecution, queueDeferredTranscriptionCompletion } from '@/lib/integrations/jobs';
+import { wakeRecordingJobs } from '@/lib/integrations/dispatch-wake';
 import { notifyProcessingOutcome } from '@/lib/transcription/notifications';
 import {
     claimTranscriptionWebhookEvent,
@@ -18,6 +19,7 @@ import {
     markTranscriptionWebhookProcessed,
 } from '@/lib/webhooks/transcription-events';
 import { processElevenLabsWordsIntoSegments, type ElevenLabsWebhookPayload } from './helpers';
+import { readBoundedTranscriptionText, TranscriptionResponseTooLargeError } from '@/services/transcription/response';
 
 /**
  * ElevenLabs Webhook - Receives async transcription results
@@ -28,53 +30,45 @@ import { processElevenLabsWordsIntoSegments, type ElevenLabsWebhookPayload } fro
 
 
 const MAX_SIGNATURE_AGE_SECONDS = 5 * 60;
+const MAX_WEBHOOK_BYTES = 4 * 1024 * 1024;
 
 export const runtime = 'nodejs';
 
 type ElevenLabsWebhookEnvelope = {
     type?: string;
-    event_timestamp?: number;
-    data?: ElevenLabsWebhookPayload;
-};
+    error_message?: string;
+    data?: ElevenLabsWebhookPayload & { transcription?: Pick<ElevenLabsWebhookPayload, 'words' | 'language_code' | 'transcription_id'> };
+} & ElevenLabsWebhookPayload;
 
-function parseElevenLabsMetadata(metadata: unknown): { recordingId?: string; authSubject?: string; jobId?: string; attemptId?: string } {
-    if (!metadata) {
-        return {};
-    }
-
+function parseElevenLabsMetadata(metadata: unknown): Partial<Record<'recordingId' | 'authSubject' | 'jobId' | 'attemptId', string>> {
     if (typeof metadata === 'string') {
-        try {
-            const parsed = JSON.parse(metadata) as { recordingId?: string; authSubject?: string; jobId?: string; attemptId?: string };
-            return parsed ?? {};
-        } catch {
-            return {};
-        }
+        try { metadata = JSON.parse(metadata); }
+        catch { return {}; }
     }
-
-    if (typeof metadata === 'object') {
-        const typed = metadata as { recordingId?: string; authSubject?: string; jobId?: string; attemptId?: string };
-        return typed;
-    }
-
-    return {};
+    if (!metadata || typeof metadata !== 'object') return {};
+    const values = metadata as Record<string, unknown>;
+    return Object.fromEntries(['recordingId', 'authSubject', 'jobId', 'attemptId']
+        .filter(key => typeof values[key] === 'string').map(key => [key, values[key]]));
 }
 
 function normalizeElevenLabsPayload(parsed: unknown): ElevenLabsWebhookPayload {
     const envelope = parsed as ElevenLabsWebhookEnvelope;
     const nestedData = envelope?.data;
 
+    if (envelope?.type === 'webhook_error') {
+        return { ...envelope, status: 'failed', error: envelope.error_message };
+    }
     if (nestedData && typeof nestedData === 'object') {
-        const inferredStatus =
-            nestedData.status ||
-            (envelope.type?.includes('error') ? 'failed' : envelope.type?.includes('complete') ? 'success' : undefined);
-
         return {
             ...nestedData,
-            status: inferredStatus || nestedData.status,
-        } as ElevenLabsWebhookPayload;
+            transcription_id: nestedData.transcription_id || nestedData.transcription?.transcription_id,
+            language_code: nestedData.transcription?.language_code || nestedData.language_code,
+            words: nestedData.transcription?.words || nestedData.words,
+            status: envelope.type === 'speech_to_text_transcription' ? 'success' : nestedData.status,
+        };
     }
 
-    return parsed as ElevenLabsWebhookPayload;
+    return envelope || {};
 }
 
 function parseSignatureHeader(signatureHeader: string): { timestamp: number; signatures: string[] } | null {
@@ -150,7 +144,12 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         }
 
-        const rawBody = await request.text();
+        let rawBody: string;
+        try { rawBody = await readBoundedTranscriptionText(request, MAX_WEBHOOK_BYTES); }
+        catch (error) {
+            if (!(error instanceof TranscriptionResponseTooLargeError)) throw error;
+            return NextResponse.json({ error: 'Payload is too large' }, { status: 413 });
+        }
         if (!verifyElevenLabsSignature(rawBody, signatureHeader, webhookSecret)) {
             logger.warn('[ElevenLabs Webhook] Invalid signature');
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -185,9 +184,12 @@ export async function POST(request: Request) {
         }
 
         const deliveryStatus = payload.status;
-        if (!deliveryStatus) {
+        if (deliveryStatus !== 'success' && deliveryStatus !== 'failed') {
             logger.error('[ElevenLabs Webhook] Missing status field');
             return NextResponse.json({ error: 'Missing status' }, { status: 400 });
+        }
+        if (deliveryStatus === 'success' && !Array.isArray(payload.words)) {
+            return NextResponse.json({ error: 'Missing transcript words' }, { status: 400 });
         }
 
         // Verify the recording exists and belongs to the user
@@ -209,8 +211,8 @@ export async function POST(request: Request) {
             );
         }
 
-        const incomingCorrelationIds = [payload.transcription_id, payload.request_id].filter(
-            (value): value is string => Boolean(value)
+        const incomingCorrelationIds = [payload.request_id, payload.transcription_id].filter(
+            (value): value is string => typeof value === 'string' && value.length > 0
         );
 
         if (attemptId !== recording.transcriptionAttemptId || jobId !== recording.transcriptionJobId) {
@@ -274,18 +276,17 @@ export async function POST(request: Request) {
                 return NextResponse.json({ success: true, status: 'ignored_obsolete_failure' });
             }
             if (recording.transcriptionReceipt) await settleFailedTranscription(authSubject, recording.transcriptionReceipt, undefined, 'failed');
-            logger.error(`[ElevenLabs Webhook] Transcription failed: ${payload.error}`);
+            logger.warn('[ElevenLabs Webhook] Provider rejected a transcription');
             await save({
                 transcriptionStatus: 'failed',
                 transcriptionError: 'The transcription provider rejected this recording.',
                 processingStatus: processingFailure(new Error('The transcription provider rejected this recording.'), 'transcription', 'responded'),
             });
 
-            await markTranscriptionWebhookProcessed(eventId);
             await settleQueuedTranscription(authSubject, recordingId, execution);
-            after(async () => { await processTranscriptionJobs(); });
-
             await notifyProcessingOutcome(authSubject, recordingId, 'failed', attemptId);
+            await markTranscriptionWebhookProcessed(eventId);
+            wakeRecordingJobs();
 
             return NextResponse.json({ success: true, status: 'failed_recorded' });
         }
@@ -311,12 +312,12 @@ export async function POST(request: Request) {
             await save({ transcriptionStatus: 'failed', transcriptionError: error.message, processingStatus: error.processingStatus });
             await settleQueuedTranscription(authSubject, recordingId, execution);
             await markTranscriptionWebhookProcessed(eventId);
-            after(async () => { await processTranscriptionJobs(); });
+            wakeRecordingJobs();
             return NextResponse.json({ success: true, status: 'needs_review' });
         }
-        await markTranscriptionWebhookProcessed(eventId);
         if (completion.outcome !== 'queued') await settleQueuedTranscription(authSubject, recordingId, execution);
-        after(async () => { await processTranscriptionJobs(); });
+        await markTranscriptionWebhookProcessed(eventId);
+        wakeRecordingJobs();
         return NextResponse.json({ success: true, status: completion.outcome === 'partial' ? 'needs_review' : completion.outcome });
 
     } catch (error) {

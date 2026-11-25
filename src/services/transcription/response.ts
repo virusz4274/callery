@@ -3,7 +3,7 @@ export class TranscriptionResponseTooLargeError extends Error {
 }
 
 /** Read at most the verified response envelope; neither JSON nor error bodies are unbounded. */
-export async function readBoundedTranscriptionText(response: Response, maximumBytes: number): Promise<string> {
+export async function readBoundedTranscriptionText(response: Pick<Response, 'body' | 'headers'>, maximumBytes: number): Promise<string> {
     if (!Number.isSafeInteger(maximumBytes) || maximumBytes <= 0) throw new Error('Invalid transcription response limit.');
     const declared = Number(response.headers.get('content-length'));
     if (Number.isFinite(declared) && declared > maximumBytes) {

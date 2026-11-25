@@ -1,9 +1,8 @@
-import { after } from 'next/server';
+import { wakeRecordingJobs } from '@/lib/integrations/dispatch-wake';
 import { authenticateApi } from '@/lib/integrations/tokens';
 import { apiRateLimit } from '@/lib/integrations/http';
 import { ApiError } from '@/lib/integrations/contracts';
 import { integrationOAuthChallenge } from '@/lib/integrations/oauth';
-import { processTranscriptionJobs } from '@/lib/integrations/jobs';
 import { createCalleryMcpHandler } from '@/lib/mcp/server';
 import { getConfiguredPublicAppOrigin } from '@/lib/public-url';
 
@@ -25,7 +24,7 @@ export async function POST(request: Request) {
         }
         const actor = await authenticateApi(request.headers, undefined, 'mcp');
         await apiRateLimit(actor);
-        const handler = createCalleryMcpHandler(actor, () => after(async () => { await processTranscriptionJobs(); }));
+        const handler = createCalleryMcpHandler(actor, wakeRecordingJobs);
         const response = await handler.fetch(request);
         for (const [key, value] of Object.entries(cors)) response.headers.set(key, value);
         response.headers.set('Cache-Control', 'no-store');

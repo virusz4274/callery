@@ -61,6 +61,11 @@ export interface TranscriptionBatch extends BatchSelection {
     createdAt: Date;
     updatedAt: Date;
     error?: string;
+    materializedCount?: number;
+    materializedAt?: Date;
+    materialized?: boolean;
+    materializationLease?: { token: string; until: Date };
+    reconciledAt?: Date;
     /** Saved before reserving recordings, allowing standalone MongoDB recovery. */
     reservationUpdate?: BatchSelection;
     reservationReleasePending?: boolean;

@@ -11,6 +11,7 @@ const shared = globalThis as typeof globalThis & { [stateKey]: Fixture };
 const stateSource = `const state=()=>globalThis[Symbol.for('vosift.test.callback-envelope')];`;
 const stubs: Record<string, string> = {
     'next/server': `export const NextResponse={json(value,init){return Response.json(value,init)}};export function after(){}`,
+    '@/lib/integrations/dispatch-wake': `export function wakeRecordingJobs(){}`,
     '@/lib/env': `export const env={SONIOX_WEBHOOK_SECRET:'fixture-signature',SONIOX_API_KEY:'fixture-key',SONIOX_API_BASE_URL:'https://provider.invalid',ELEVENLABS_WEBHOOK_SECRET:'fixture-signature'};`,
     '@/lib/logger': `export const logger={info(){},warn(){},error(){}};`,
     '@/lib/mongodb': `export const Collections={RECORDINGS:'recordings'}; export async function getMongoDb(){return {collection(){return {async findOne(){return structuredClone(state().recording)}}}};}`,
@@ -25,7 +26,7 @@ const stubs: Record<string, string> = {
     '@/lib/webhooks/transcription-events': `export async function claimTranscriptionWebhookEvent(){return 'claimed';} export async function markTranscriptionWebhookProcessed(){state().processed++;} export async function markTranscriptionWebhookFailed(){state().failed++;}`,
 };
 const hook = registerHooks({ resolve(specifier, context, next) {
-    const source = /\/(?:api\/webhooks\/(?:soniox|elevenlabs)\/route|lib\/transcription\/completion)\.ts$/.test(context.parentURL || '') ? stubs[specifier] || stubs[specifier === './execution' ? '@/lib/transcription/execution' : specifier === './enrichment' ? '@/lib/transcription/enrichment' : specifier] : undefined;
+    const source = /\/(?:api\/webhooks\/(?:soniox|elevenlabs)\/route|lib\/webhooks\/soniox-callback|lib\/transcription\/completion)\.ts$/.test(context.parentURL || '') ? stubs[specifier] || stubs[specifier === './execution' ? '@/lib/transcription/execution' : specifier === './enrichment' ? '@/lib/transcription/enrichment' : specifier] : undefined;
     return source ? { url: `data:text/javascript,${encodeURIComponent(stateSource + source)}`, shortCircuit: true } : next(specifier, context);
 } });
 const { POST: sonioxCallback } = await import('@/app/api/webhooks/soniox/route');

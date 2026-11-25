@@ -6,6 +6,8 @@ import { env } from '@/lib/env';
 import { isAuthorizedCronRequest } from '@/lib/cron-auth';
 import { cleanupExpiredExports } from '@/lib/export-processor/cleanup';
 import { toExportFailure } from '@/lib/export-processor/errors';
+import { wakeExportJobs } from '@/lib/export-processor/dispatch';
+import { workerBindings } from '@/lib/worker-bindings';
 
 export const maxDuration = 300;
 
@@ -26,14 +28,23 @@ export async function GET(request: NextRequest) {
 
     const safeStaleAfterMinutes = env.EXPORT_JOB_STALE_MINUTES;
 
+    // Cleanup must never prevent a pending archive from being claimed.
+    const cleanupWork = cleanupExpiredExports().catch(error => {
+        logger.warn('[process-exports] Archive cleanup will be retried', toExportFailure(error));
+        return null;
+    });
     try {
-        const cleanup = await cleanupExpiredExports();
+        if (workerBindings()) {
+            const scheduled = await wakeExportJobs();
+            return NextResponse.json({ success: scheduled, workflowScheduled: scheduled, cleanup: await cleanupWork },
+                { status: scheduled ? 200 : 503 });
+        }
         const job = await claimNextExportJob(safeStaleAfterMinutes);
         if (!job) {
             return NextResponse.json({
                 success: true,
                 message: 'No queued export jobs',
-                cleanup,
+                cleanup: await cleanupWork,
             });
         }
 
@@ -47,9 +58,10 @@ export async function GET(request: NextRequest) {
             jobId: job._id.toString(),
             authSubject: job.authSubject,
             status: refreshed?.status || 'unknown',
-            cleanup,
+            cleanup: await cleanupWork,
         });
     } catch (error) {
+        await cleanupWork;
         logger.error('[process-exports] Failed to process export queue', toExportFailure(error));
         return NextResponse.json(
             {

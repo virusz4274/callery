@@ -1,3 +1,4 @@
+import { BSON } from 'mongodb';
 import { claimExportJob, getExportJob, heartbeatExportJob, updateActiveExportJob, ExportWorkerOwnershipError } from '@/lib/db/export-jobs';
 import { countRecordingsForExport, getRecordingsPageForExport, type RecordingExportCursor } from '@/lib/db/recordings';
 import type { ExportJob, Recording } from '@/lib/db/types';
@@ -18,8 +19,16 @@ import { getMongoDb } from '@/lib/mongodb';
 import { assertExportActive, verifyCheckpointParts } from '@/lib/export-processor/object-lifecycle';
 import { ExportProcessingError, exportFailureMessage, toExportFailure, type ExportFailureStage } from '@/lib/export-processor/errors';
 import { env } from '@/lib/env';
+import type { WorkerMediaBucket } from '@/lib/worker-bindings';
 
-export async function processExport(jobId: string, authSubject: string, claimedWorkerToken?: string) {
+interface ExportRunOptions {
+    bucket?: WorkerMediaBucket;
+    /** Workflow invocations checkpoint one complete archive before yielding. */
+    onePart?: boolean;
+    verifySavedParts?: boolean;
+}
+
+export async function processExport(jobId: string, authSubject: string, claimedWorkerToken?: string, options: ExportRunOptions = {}): Promise<'continue' | void> {
     const claimed = claimedWorkerToken
         ? await getExportJob(jobId, authSubject)
         : await claimExportJob(jobId, authSubject, env.EXPORT_JOB_STALE_MINUTES);
@@ -31,10 +40,11 @@ export async function processExport(jobId: string, authSubject: string, claimedW
     let renewing = false;
     const active = () => assertExportActive(authSubject, jobId, undefined, workerToken);
     const update = (updates: Parameters<typeof updateActiveExportJob>[2]) => updateActiveExportJob(jobId, authSubject, updates, undefined, workerToken);
+    const renew = () => heartbeatExportJob(jobId, authSubject, workerToken, env.EXPORT_JOB_STALE_MINUTES);
     const heartbeat = setInterval(() => {
         if (renewing) return;
         renewing = true;
-        void heartbeatExportJob(jobId, authSubject, workerToken, env.EXPORT_JOB_STALE_MINUTES)
+        void renew()
             .catch(error => logger.warn('[Export] Worker heartbeat failed', toExportFailure(error, 'checkpoint')))
             .finally(() => { renewing = false; });
     }, 30_000);
@@ -47,7 +57,7 @@ export async function processExport(jobId: string, authSubject: string, claimedW
         }
 
         const existingJob = claimed;
-        if (existingJob.sourceRevision && (await getExportSourceSnapshot(authSubject)).revision !== existingJob.sourceRevision) {
+        if (existingJob.sourceRevision && options.verifySavedParts !== false && (await getExportSourceSnapshot(authSubject)).revision !== existingJob.sourceRevision) {
             throw new ExportProcessingError('validation', 'source-changed');
         }
         const requesterSubject = existingJob.requestedByAuthSubject || authSubject;
@@ -55,7 +65,7 @@ export async function processExport(jobId: string, authSubject: string, claimedW
         const requester = await findUserByAuthSubject(requesterSubject);
         // Recheck persisted parts after queue delay, before any new generation.
         stage = 'checkpoint';
-        await verifyCheckpointParts(existingJob);
+        if (options.verifySavedParts !== false) await verifyCheckpointParts(existingJob);
         stage = 'validation';
 
         let totalRecordings = existingJob.totalRecordings;
@@ -103,38 +113,42 @@ export async function processExport(jobId: string, authSubject: string, claimedW
 
         let pendingChunk: Recording[] = [];
         let pendingChunkBytes = 0;
+        let pendingMetadataBytes = 0;
         let inputBudgetUsed = initialParts.reduce((sum, part) => sum + part.size, 0);
         let latestCursor = cursor;
 
         while (true) {
             await active();
-            const page = await getRecordingsPageForExport(authSubject, EXPORT_PAGE_SIZE, latestCursor);
+            const page = await getRecordingsPageForExport(authSubject, options.bucket ? 2 : EXPORT_PAGE_SIZE, latestCursor, Boolean(options.bucket));
             if (page.length === 0) {
                 break;
             }
 
             for (const recording of page) {
-                inputBudgetUsed += Math.max(0, recording.fileSize || 0) + Buffer.byteLength(JSON.stringify(recording)) * 2 + 4096;
+                const metadataBytes = options.bucket ? BSON.calculateObjectSize(recording) : Buffer.byteLength(JSON.stringify(recording));
+                inputBudgetUsed += Math.max(0, recording.fileSize || 0) + metadataBytes * 2 + 4096;
                 if (existingJob.estimatedArchiveBytes !== undefined && inputBudgetUsed > existingJob.estimatedArchiveBytes) {
                     throw new ExportProcessingError('validation', 'budget');
                 }
                 pendingChunk.push(recording);
                 pendingChunkBytes += Math.max(recording.fileSize || 0, DEFAULT_RECORDING_SIZE_BYTES);
+                pendingMetadataBytes += metadataBytes;
                 latestCursor = {
                     recordedAt: new Date(recording.recordedAt),
                     id: recording._id.toString(),
                 };
 
-                if (pendingChunkBytes >= PART_SIZE_LIMIT) {
+                if (pendingChunkBytes >= PART_SIZE_LIMIT || options.bucket && pendingMetadataBytes >= 8 * 1024 * 1024) {
                     stage = 'archive-build';
                     partNumber = nextPartNumber;
-                    const part = await ensurePartUploaded(authSubject, jobId, nextPartNumber, pendingChunk, existingJob.estimatedArchiveBytes, workerToken);
+                    const part = await ensurePartUploaded(authSubject, jobId, nextPartNumber, pendingChunk, existingJob.estimatedArchiveBytes, workerToken, options.bucket);
                     parts = upsertPart(parts, part);
 
                     processedRecordings += pendingChunk.length;
                     nextPartNumber += 1;
                     pendingChunk = [];
                     pendingChunkBytes = 0;
+                    pendingMetadataBytes = 0;
 
                     stage = 'checkpoint';
                     await persistCheckpoint({
@@ -147,6 +161,10 @@ export async function processExport(jobId: string, authSubject: string, claimedW
                         parts,
                         workerToken,
                     });
+                    if (options.onePart && processedRecordings < totalRecordings) {
+                        await renew();
+                        return 'continue';
+                    }
                 }
             }
         }
@@ -154,7 +172,7 @@ export async function processExport(jobId: string, authSubject: string, claimedW
         if (pendingChunk.length > 0) {
             stage = 'archive-build';
             partNumber = nextPartNumber;
-            const part = await ensurePartUploaded(authSubject, jobId, nextPartNumber, pendingChunk, existingJob.estimatedArchiveBytes, workerToken);
+            const part = await ensurePartUploaded(authSubject, jobId, nextPartNumber, pendingChunk, existingJob.estimatedArchiveBytes, workerToken, options.bucket);
             parts = upsertPart(parts, part);
             processedRecordings += pendingChunk.length;
             nextPartNumber += 1;

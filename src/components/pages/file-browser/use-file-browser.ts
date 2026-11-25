@@ -2,63 +2,58 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import useSWRInfinite from 'swr/infinite';
 import { useUser } from '@/lib/auth/client';
-import type { FileSystemNode } from '@/lib/types';
+import type { FileSystemFolderPage, FileSystemNode } from '@/lib/types';
+import { authFetch } from '@/lib/api-client';
+import { fileFolderPageKey } from '@/lib/contact-cache-keys';
 import { useRecordingWorkspace } from '@/hooks/use-recording-workspace';
 import { deleteRecordings } from '@/app/actions/delete-recordings';
 import { useToast } from '@/components/toast-provider';
 import { buildLoginRedirectHref } from '@/lib/auth-redirect';
 
-type BreadcrumbItem = {
-    name: string;
-    newPath: string[];
-};
-
-type UseFileBrowserOptions = {
-    rootNode: FileSystemNode;
-    onRefresh?: () => void;
-};
-
-export function useFileBrowser({ rootNode, onRefresh }: UseFileBrowserOptions) {
+export function useFileBrowser() {
     const router = useRouter();
     const { user, isUserLoading } = useUser();
     const { toast } = useToast();
 
-    const [path, setPath] = useState<string[]>([]);
+    const [selectedFolders, setSelectedFolders] = useState<{ id: string; name: string }[]>([]);
+    const path = useMemo(() => selectedFolders.map(folder => folder.id), [selectedFolders]);
     const workspace = useRecordingWorkspace();
     const [recordingToDelete, setRecordingToDelete] = useState<string | null>(null);
     const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
 
-    const { currentNode, breadcrumbItems, validPathLength } = useMemo(() => {
-        let node = rootNode;
-        const crumbs: BreadcrumbItem[] = [{ name: 'Home', newPath: [] }];
-
-        for (const [index, segment] of path.entries()) {
-            const nextNode = node.children?.find((child) => child.id === segment);
-            if (!nextNode) break;
-            node = nextNode;
-            crumbs.push({ name: nextNode.name, newPath: path.slice(0, index + 1) });
-        }
-
-        return { currentNode: node, breadcrumbItems: crumbs, validPathLength: crumbs.length - 1 };
-    }, [path, rootNode]);
+    const { data, error, isLoading, isValidating, size, setSize, mutate } = useSWRInfinite<FileSystemFolderPage>(
+        (index, previous: FileSystemFolderPage | null) => {
+            if (!user || index > 0 && !previous?.nextCursor) return null;
+            return fileFolderPageKey(user.id, path, previous?.nextCursor ?? null);
+        },
+        async ([, , folderPath, cursor]: ReturnType<typeof fileFolderPageKey>) => {
+            const params = new URLSearchParams();
+            for (const segment of folderPath.length ? folderPath : ['']) params.append('folder', segment);
+            if (cursor) params.set('cursor', cursor);
+            const response = await authFetch(`/api/filesystem?${params}`);
+            if (!response.ok) throw new Error('File browser unavailable. Please retry.');
+            return await response.json() as FileSystemFolderPage;
+        },
+        { errorRetryCount: 3 },
+    );
+    const first = data?.[0];
+    const hasMore = Boolean(data?.at(-1)?.nextCursor);
+    const breadcrumbItems = (first?.folderExists ? first.folders : [{ id: 'root', name: 'Home' }, ...selectedFolders])
+        .map((folder, index) => ({ name: folder.name, newPath: path.slice(0, index) }));
+    const setPath = (newPath: string[]) => setSelectedFolders(current => current.slice(0, newPath.length));
 
     useEffect(() => {
-        if (validPathLength >= path.length) return;
-        const timer = setTimeout(() => setPath(previous => previous.slice(0, validPathLength)), 0);
+        if (!path.length || first?.folderExists !== false) return;
+        const timer = setTimeout(() => setSelectedFolders(previous => previous.slice(0, -1)), 0);
         return () => clearTimeout(timer);
-    }, [path.length, validPathLength]);
+    }, [path.length, first?.folderExists]);
 
     const items = useMemo(() => {
-        return (
-            currentNode.children?.slice().sort((a, b) => {
-                if (a.type === 'folder' && b.type !== 'folder') return -1;
-                if (a.type !== 'folder' && b.type === 'folder') return 1;
-                return a.name.localeCompare(b.name);
-            }) || []
-        );
-    }, [currentNode]);
+        return [...new Map(data?.flatMap(page => page.items.map(item => [item.id, item] as const))).values()];
+    }, [data]);
 
     useEffect(() => {
         if (!isUserLoading && !user) {
@@ -68,7 +63,7 @@ export function useFileBrowser({ rootNode, onRefresh }: UseFileBrowserOptions) {
 
     const handleNodeClick = async (node: FileSystemNode) => {
         if (node.type === 'folder') {
-            setPath((prev) => [...prev, node.id]);
+            setSelectedFolders(previous => [...previous, { id: node.id, name: node.name }]);
             return;
         }
 
@@ -97,7 +92,7 @@ export function useFileBrowser({ rootNode, onRefresh }: UseFileBrowserOptions) {
                 if (workspace.id === recordingToDelete) workspace.close();
                 setIsDeleteModalOpen(false);
                 setRecordingToDelete(null);
-                onRefresh?.();
+                void mutate();
                 router.refresh();
                 toast({
                     title: 'Deleted',
@@ -128,6 +123,12 @@ export function useFileBrowser({ rootNode, onRefresh }: UseFileBrowserOptions) {
         isDeleteModalOpen,
         isDeleting,
         isUserLoading,
+        isLoading,
+        error,
+        hasMore,
+        isLoadingMore: isValidating && Boolean(data && size > data.length),
+        loadMore: () => { if (hasMore && size === data?.length) void setSize(size + 1).catch(() => {}); },
+        retry: () => { void mutate(); },
         items,
         workspace,
         user,

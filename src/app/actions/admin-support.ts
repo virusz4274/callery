@@ -1,6 +1,6 @@
 'use server';
 
-import { after } from 'next/server';
+import { wakeMaintenance } from '@/lib/integrations/dispatch-wake';
 import { z } from 'zod';
 import type { Filter } from 'mongodb';
 import { requireCurrentAdmin, parseObjectId } from '@/lib/admin-auth';
@@ -11,7 +11,6 @@ import { supportInboxItem } from '@/lib/support-inbox';
 import { processSupportMessages, retrySupportDelivery } from '@/lib/support-message-queue';
 import { supportDeliveryConfiguration } from '@/lib/support-message-delivery';
 import { logAdminAction } from './audit-log';
-import { logger } from '@/lib/logger';
 
 const listSchema = z.object({ page: z.number().int().min(1).max(10000).default(1),
     status: z.enum(['all', 'pending', 'sending', 'sent', 'failed', 'skipped', 'needs_review']).default('all') });
@@ -61,10 +60,7 @@ export async function retrySupportMessage(input: { id: string; generation: strin
         const queued = await retrySupportDelivery(parsed.data, { db: await getMongoDb(), configuration });
         await logAdminAction(admin._id.toString(), 'ASYNC_JOB_RETRY', { kind: 'support_delivery', generation: queued.generation,
             previousGeneration: parsed.data.generation, duplicateAcknowledged: parsed.data.acknowledgeDuplicate }, parsed.data.id, 'SYSTEM');
-        after(async () => {
-            try { await processSupportMessages(1, {}, parsed.data.id); }
-            catch { logger.error('[Support] Retry delivery wake failed; request remains queued.'); }
-        });
+        wakeMaintenance('support', () => processSupportMessages(1, {}, parsed.data.id));
         return { success: true as const };
     } catch (error) {
         const known = ['Invalid support request.', 'Support request not found.', 'Delivery changed. Refresh this request before retrying.',

@@ -1,5 +1,6 @@
+import { wakeRecordingJobs } from '@/lib/integrations/dispatch-wake';
 import { randomUUID } from 'node:crypto';
-import { NextRequest, NextResponse, after } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getUserFromRequest } from '@/lib/auth-utils';
 import { getConfiguredPublicAppOrigin } from '@/lib/public-url';
@@ -12,7 +13,6 @@ import { assertUploadAccess, cancelUpload, completeUpload, createBrowserUpload, 
 import { ingestionStorage } from './storage';
 import { directUploadLengthsVerified, expectedPartLength } from './upload-policy';
 import { assertBrowserUploadOrigin, readBrowserUploadPart } from './browser-part';
-import { processIngestion } from './worker';
 
 const inputSchema = z.object({
     fileName: z.string().trim().min(1).max(255), fileSize: z.number().int().positive(), mimeType: z.string().max(127).optional(),
@@ -59,7 +59,7 @@ export async function browserUploadApi(request: NextRequest, path: string[]) {
             else if (path.length === 2 && path[1] === 'complete' && request.method === 'POST') {
                 await jsonBody(request, z.object({}).strict());
                 data = await response(await completeUpload(session));
-                after(async () => { await processIngestion().catch(() => {}); });
+                wakeRecordingJobs();
             } else if (path.length === 3 && path[1] === 'parts') {
                 await assertUploadAccess(session, await integrationDb());
                 ensureUploading(session);

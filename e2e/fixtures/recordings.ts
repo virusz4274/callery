@@ -36,7 +36,7 @@ const providers = ['soniox', 'elevenlabs', 'gemini', 'openai_compat'].map(id => 
     id, name: id, description: 'Fixture provider', multiplier: 1,
 }));
 
-export async function mockRecordings(page: Page, options: { profile?: UserResponse; fileSystem?: () => FileSystemNode; recording?: RecordingResponse; recordings?: RecordingResponse[]; failRecordings?: () => boolean; semanticSearch?: (query: string, page: number, limit: number) => Promise<SearchResponse> | SearchResponse; url?: string; open?: boolean; unavailable?: boolean; contacts?: ContactResponse[]; failContacts?: () => boolean; failUploads?: boolean | (() => boolean); transcription?: 'complete' | 'fail' } = {}) {
+export async function mockRecordings(page: Page, options: { profile?: UserResponse; fileSystem?: () => FileSystemNode; fileSystemPageSize?: number; recording?: RecordingResponse; recordings?: RecordingResponse[]; failRecordings?: () => boolean; semanticSearch?: (query: string, page: number, limit: number) => Promise<SearchResponse> | SearchResponse; url?: string; open?: boolean; unavailable?: boolean; contacts?: ContactResponse[]; failContacts?: () => boolean; failUploads?: boolean | (() => boolean); transcription?: 'complete' | 'fail' } = {}) {
     const fixtureRecording = options.recording || recording;
     const actionNames = new Map<string, string>();
     // Isolated production builds expose action names in the server manifest,
@@ -51,6 +51,8 @@ export async function mockRecordings(page: Page, options: { profile?: UserRespon
     }
     const transcriptionRequests: string[] = [];
     let transcribed = false;
+    let transcriptionObserved = false;
+    let transcriptionStatusChecks = 0;
     const uploads = new Map<string, { id: string; state: string; fileSize: number; partSize: number; partCount: number; expiresAt: string; recordingId: string | null; transport: string; parts: { partNumber: number; size: number; etag: string }[] }>();
     const uploadKeys = new Map<string, string>();
 
@@ -105,6 +107,23 @@ export async function mockRecordings(page: Page, options: { profile?: UserRespon
         }
         if (url.pathname.startsWith('/api/')) {
             if (/^\/api\/recordings\/[^/]+\/play$/.test(url.pathname)) return route.fulfill({ json: { playbackUrl: '/__recording-fixture.wav', expiresAt: Date.now() + 300_000 } });
+            if (url.pathname === '/api/filesystem') {
+                const root = options.fileSystem?.() || { id: 'root', name: 'Home', type: 'folder' as const, lastModified: profile.createdAt,
+                    children: [{ id: 'folder', name: 'Archive', type: 'folder' as const, lastModified: profile.createdAt,
+                        children: [{ id: 'subfolder', name: '2026', type: 'folder' as const, lastModified: profile.createdAt,
+                            children: [{ id: `file-${fixtureRecording.id}`, name: getRecordingCallerLabel(fixtureRecording), type: 'file' as const, size: '10 MB', lastModified: profile.createdAt }] }] }] };
+                let current: FileSystemNode | undefined = root;
+                const folders = [{ id: root.id, name: root.name }];
+                for (const segment of url.searchParams.getAll('folder').filter(Boolean)) {
+                    current = current?.children?.find(item => item.id === segment);
+                    if (current) folders.push({ id: current.id, name: current.name });
+                }
+                const children = current?.children || [];
+                const offset = Number(url.searchParams.get('cursor') || 0);
+                const end = offset + (options.fileSystemPageSize || children.length);
+                return route.fulfill({ json: { folders, items: children.slice(offset, end).map(({ children, ...item }) => { void children; return item; }),
+                    folderExists: Boolean(current), nextCursor: end < children.length ? String(end) : null } });
+            }
             if ((url.pathname === '/api/contacts' || url.pathname.startsWith('/api/contacts/')) && options.failContacts?.()) {
                 return route.fulfill({ status: 500, json: { error: 'Fixture contact directory unavailable' } });
             }
@@ -128,7 +147,6 @@ export async function mockRecordings(page: Page, options: { profile?: UserRespon
                 '/api/transcription/workspace': { waiting: [], batches: [], providers, waitingTotal: 0, batchesTotal: 0,
                     waitingNextCursor: null, batchesNextCursor: null },
                 '/api/contacts': { contacts: matchingContacts.slice(skip, skip + limit), totalCount: matchingContacts.length, limit, skip },
-                '/api/filesystem': { fileSystem: options.fileSystem ? options.fileSystem() : { id: 'root', name: 'Home', type: 'folder', lastModified: profile.createdAt, children: [{ id: 'folder', name: 'Archive', type: 'folder', lastModified: profile.createdAt, children: [{ id: 'subfolder', name: '2026', type: 'folder', lastModified: profile.createdAt, children: [{ id: `file-${fixtureRecording.id}`, name: getRecordingCallerLabel(fixtureRecording), type: 'file', size: '10 MB', lastModified: profile.createdAt }] }] }] } },
             };
             return route.fulfill({ json: data[url.pathname] ?? {} });
         }
@@ -171,10 +189,22 @@ export async function mockRecordings(page: Page, options: { profile?: UserRespon
             } else if (action === 'searchRecordingsAction' && options.semanticSearch) {
                 result = await options.semanticSearch(args[0].query, args[0].page, args[0].pageSize);
             } else if (action === 'getRecordingDetailsAction') {
-                result = options.unavailable ? { error: 'Fixture unavailable' } : { recording: transcribed ? {
+                result = options.unavailable ? { error: 'Fixture unavailable' } : { recording: transcriptionObserved ? {
                     ...fixtureRecording, transcriptionStatus: 'completed', updatedAt: '2026-10-06T00:00:00Z',
                     fullTranscript: [{ speakerId: 'spk:0', start: 0, end: 5, text: 'Mocked transcription completed.', words: [] }],
                 } : options.recordings?.find(item => item.id === args[0]) || fixtureRecording };
+            } else if (action === 'getRecordingStatusAction' || action === 'getRecordingStatusesAction') {
+                const ids: string[] = action === 'getRecordingStatusAction' ? [args[0]] : args[0];
+                if (transcribed && transcriptionStatusChecks++ > 0) transcriptionObserved = true;
+                const statuses = ids.map(id => {
+                    const item = options.recordings?.find(recording => recording.id === id) || fixtureRecording;
+                    return { id, updatedAt: transcriptionObserved ? '2026-10-06T00:00:00Z' : item.updatedAt, transcriptEditVersion: item.transcriptEditVersion ?? 0,
+                        transcriptionStatus: transcriptionObserved ? 'completed' : item.transcriptionStatus,
+                        processingStatus: transcribed && !transcriptionObserved
+                            ? { stage: 'transcription', state: 'running', code: 'queued', providerOutcome: 'not_started' } : item.processingStatus,
+                        processingProgress: transcriptionObserved ? { transcriptAvailable: true, enrichmentState: 'completed' } : item.processingProgress };
+                });
+                result = action === 'getRecordingStatusAction' ? statuses[0] : statuses;
             } else if (action === 'transcribeRecordingAction' && options.transcription) {
                 transcribed = options.transcription === 'complete';
                 result = transcribed ? { success: true } : { error: 'Fixture transcription failed. Try again.' };

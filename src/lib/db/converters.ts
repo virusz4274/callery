@@ -38,13 +38,20 @@ import { readerTranscript } from '@/lib/transcript-content';
  * const response = toRecordingResponse(recording, await getSignedUrl(recording.r2Key));
  * ```
  */
+export type RecordingListRow = Omit<Recording, 'fullTranscript'> & { hasTranscript?: boolean; transcriptExcerpt?: string };
+
 export function toRecordingResponse(recording: Recording, playbackUrl?: string): RecordingResponse {
-    const queued = recording.transcriptionQueuedJobId && recording.transcriptionStatus !== 'processing';
-    const processingStatus: RecordingResponse['processingStatus'] = queued && recording.processingStatus?.code !== 'automatic_funding_pending' ? {
-        stage: recording.transcriptionEnrichmentPending ? 'summary' : 'transcription', state: 'running', code: recording.transcriptionEnrichmentPending ? 'enrichment_queued' : 'queued', providerOutcome: 'not_started',
-    } : recording.processingStatus;
     return {
-        id: recording._id.toString(),
+        ...toRecordingListResponse(recording),
+        fullTranscript: readerTranscript(recording.fullTranscript),
+        transcriptRevision: recording.fullTranscript ? transcriptRevision(recording.fullTranscript) : recording.searchIndex?.transcriptRevision,
+        playbackUrl,
+    };
+}
+
+export function toRecordingListResponse(recording: RecordingListRow): RecordingResponse {
+    return {
+        ...toRecordingStatusResponse(recording),
         authSubject: recording.authSubject,
         contactId: recording.contactId?.toString() || null,
         contactName: recording.contactName,
@@ -60,11 +67,24 @@ export function toRecordingResponse(recording: Recording, playbackUrl?: string):
         transcriptionBatchId: recording.transcriptionBatchId,
         recordingDateKey: recording.recordingDateKey,
         createdAt: recording.createdAt.toISOString(),
+        tags: recording.tags,
+        isStarred: recording.isStarred,
+        isArchived: recording.isArchived,
+    };
+}
+
+export function toRecordingStatusResponse(recording: RecordingListRow) {
+    const queued = recording.transcriptionQueuedJobId && recording.transcriptionStatus !== 'processing';
+    const processingStatus: RecordingResponse['processingStatus'] = queued && recording.processingStatus?.code !== 'automatic_funding_pending' ? {
+        stage: recording.transcriptionEnrichmentPending ? 'summary' : 'transcription', state: 'running', code: recording.transcriptionEnrichmentPending ? 'enrichment_queued' : 'queued', providerOutcome: 'not_started',
+    } : recording.processingStatus;
+    return {
+        id: recording._id.toString(),
         updatedAt: recording.updatedAt.toISOString(),
         transcriptionStatus: recording.transcriptionStatus,
         processingStatus,
         processingProgress: processingProgress({ ...recording, processingStatus }),
-        fullTranscript: readerTranscript(recording.fullTranscript),
+        transcriptExcerpt: recording.transcriptExcerpt,
         speakerNames: recording.speakerNames,
         transcriptEditVersion: recording.transcriptEdit?.version ?? 0,
         transcriptEditedAt: recording.transcriptEdit?.updatedAt.toISOString(),
@@ -75,11 +95,7 @@ export function toRecordingResponse(recording: Recording, playbackUrl?: string):
         transcriptionCostMultiplier: recording.transcriptionCostMultiplier,
         summary: recording.summary,
         searchIndex: recording.searchIndex,
-        transcriptRevision: recording.fullTranscript ? transcriptRevision(recording.fullTranscript) : recording.searchIndex?.transcriptRevision,
-        tags: recording.tags,
-        isStarred: recording.isStarred,
-        isArchived: recording.isArchived,
-        playbackUrl,
+        transcriptRevision: recording.searchIndex?.transcriptRevision,
     };
 }
 

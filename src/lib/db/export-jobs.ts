@@ -109,7 +109,7 @@ function snapshotFilter(job: ExportJob): Filter<ExportJob> {
     };
 }
 
-async function claimCandidate(job: ExportJob, staleAfterMinutes: number, db: Db): Promise<ExportJob | null> {
+async function claimCandidate(job: ExportJob, staleAfterMinutes: number, db: Db, workerToken: string = randomUUID()): Promise<ExportJob | null> {
     const now = new Date();
     const attempts = job.generationAttempts;
     const filter: Filter<ExportJob> = { ...snapshotFilter(job), ...claimableFilter(now) };
@@ -123,7 +123,7 @@ async function claimCandidate(job: ExportJob, staleAfterMinutes: number, db: Db)
     }
     return db.collection<ExportJob>(COLLECTIONS.EXPORT_JOBS).findOneAndUpdate(filter, {
         $set: { status: 'processing', startedAt: job.startedAt || now, updatedAt: now, generationAttempts: attempts + 1,
-            workerToken: randomUUID(), workerLeaseUntil: new Date(now.getTime() + staleAfterMinutes * 60_000) },
+            workerToken, workerLeaseUntil: new Date(now.getTime() + staleAfterMinutes * 60_000) },
         $unset: { error: '', failure: '', completedAt: '' },
     }, { returnDocument: 'after' });
 }
@@ -137,16 +137,38 @@ export async function claimExportJob(jobId: string, authSubject: string, staleAf
 }
 
 /** Claims oldest pending work or recovers an abandoned worker, never arbitrary failed jobs. */
-export async function claimNextExportJob(staleAfterMinutes = 180, database?: Db): Promise<ExportJob | null> {
+export async function claimNextExportJob(staleAfterMinutes = 180, database?: Db, workerToken?: string): Promise<ExportJob | null> {
     const db = database || await getMongoDb();
+    const jobs = db.collection<ExportJob>(COLLECTIONS.EXPORT_JOBS);
     // Skip terminalized exhausted jobs without allowing an unbounded cron loop.
     for (let examined = 0; examined < 10; examined++) {
-        const [job] = await db.collection<ExportJob>(COLLECTIONS.EXPORT_JOBS).find(claimableFilter(new Date())).sort({ createdAt: 1 }).limit(1).toArray();
+        if (workerToken) {
+            const owned = await jobs.findOne({ workerToken });
+            if (owned) return owned.status === 'processing' && !owned.cleanupPending && !owned.abortedAt && !owned.cleanedAt &&
+                owned.workerLeaseUntil && owned.workerLeaseUntil > new Date() ? owned : null;
+        }
+        const [job] = await jobs.find(claimableFilter(new Date())).sort({ createdAt: 1 }).limit(1).toArray();
         if (!job) return null;
-        const claimed = await claimCandidate(job, staleAfterMinutes, db);
+        const claimed = await claimCandidate(job, staleAfterMinutes, db, workerToken).catch((error: unknown) => {
+            // A replay may have won its own token on a different candidate.
+            if (workerToken && (error as { code?: number } | null)?.code === 11000) return null;
+            throw error;
+        });
         if (claimed) return claimed;
     }
     return null;
+}
+
+export async function hasClaimableExport(): Promise<boolean> {
+    const db = await getMongoDb();
+    return Boolean(await db.collection<ExportJob>(COLLECTIONS.EXPORT_JOBS).findOne(claimableFilter(new Date()), { projection: { _id: 1 } }));
+}
+
+export async function getExportByWorker(jobId: string, workerToken: string): Promise<ExportJob | null> {
+    const db = await getMongoDb();
+    return db.collection<ExportJob>(COLLECTIONS.EXPORT_JOBS).findOne({
+        _id: new ObjectId(jobId), ...activeFilter(), ...workerFilter(workerToken),
+    });
 }
 
 export async function heartbeatExportJob(jobId: string, authSubject: string, workerToken: string, staleAfterMinutes: number, database?: Db): Promise<boolean> {

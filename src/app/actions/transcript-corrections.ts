@@ -1,8 +1,8 @@
 'use server';
 
+import { wakeRecordingJobs } from '@/lib/integrations/dispatch-wake';
 import { randomUUID } from 'node:crypto';
 import { ObjectId } from 'mongodb';
-import { after } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { getAuthSubjectFromSession } from '@/lib/auth-utils';
@@ -14,7 +14,7 @@ import { TranscriptCorrectionSchema, prepareTranscriptCorrection, type Transcrip
 import { acquireRecordingMutationLease, releaseRecordingMutationLease } from '@/lib/processing-coordinator';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
 import { removePassageGeneration } from '@/lib/search/passages';
-import { enqueueSearchIndex, enqueueTranscriptRefresh, processTranscriptionJobs } from '@/lib/integrations/jobs';
+import { enqueueSearchIndex, enqueueTranscriptRefresh } from '@/lib/integrations/jobs';
 import { embeddingProfile } from '@/lib/search/profile';
 import { assertSearchIndexingAccess } from '@/lib/search/reindex';
 import { logger } from '@/lib/logger';
@@ -75,7 +75,7 @@ export async function refreshCorrectedTranscriptAction(id: string, raw: z.input<
         await assertSearchIndexingAccess(recording.authSubject, db);
         if (input.mode === 'search') await enqueueSearchIndex(recording.authSubject, id, embeddingProfile().id, db);
         else await enqueueTranscriptRefresh(recording.authSubject, id, input.expectedRevision, { summary: true, transliteration: true, embedding: true }, `correction:${randomUUID()}`);
-        after(async () => { await processTranscriptionJobs(); });
+        wakeRecordingJobs();
         return { success: true as const };
     } catch (error) { return { success: false as const, error: error instanceof z.ZodError ? 'Choose valid refresh options.' : error instanceof Error ? error.message : 'AI refresh could not be queued.' }; }
 }

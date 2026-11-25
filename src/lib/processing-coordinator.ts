@@ -12,6 +12,17 @@ export const PROCESSING_INDEX_GROUPS: InitializationIndexGroup[] = [{ collection
     { key: { 'processingLease.jobId': 1 }, name: 'recording_processing_lease', partialFilterExpression: { 'processingLease.jobId': { $type: 'string' } } },
 ] }, { collection: 'integration_jobs', indexes: [
     { key: { state: 1, owner: 1, readyAt: 1, createdAt: 1, _id: 1 }, name: 'processing_owner_ready' },
+    { key: { attemptId: 1, owner: 1, recordingId: 1 }, name: 'processing_attempt_owner', partialFilterExpression: { attemptId: { $type: 'string' } } },
+] }, { collection: 'transcription_batches', indexes: [
+    { key: { status: 1, materialized: 1, materializedAt: 1, _id: 1 }, name: 'processing_batch_materialization' },
+    { key: { status: 1, reconciledAt: 1, _id: 1 }, name: 'processing_batch_reconciliation' },
+] }, { collection: 'billing_provider_attempts', indexes: [
+    { key: { provider: 1, 'receipt.sourceAttemptId': 1 }, name: 'processing_provider_callback' },
+] }, { collection: 'soniox_callback_inbox', indexes: [
+    { key: { state: 1, nextAttemptAt: 1, _id: 1 }, name: 'soniox_callback_next_attempt' },
+    { key: { state: 1, leaseUntil: 1 }, name: 'soniox_callback_stale_lease' },
+    { key: { state: 1, deleteProviderResultAt: 1, _id: 1 }, name: 'soniox_callback_cleanup' },
+    { key: { createdAt: 1 }, name: 'soniox_callback_history', expireAfterSeconds: 90 * 24 * 60 * 60 },
 ] }];
 export interface ProcessingLimits { active: number; asyncGlobal: number; asyncPerProvider: number; asyncPerOwner: number }
 export const DEFAULT_PROCESSING_LIMITS: ProcessingLimits = { active: 2, asyncGlobal: 4, asyncPerProvider: 2, asyncPerOwner: 2 };
@@ -58,15 +69,18 @@ export async function updateProcessingLimits(limits: ProcessingLimits, db: Db): 
     const validated = validateProcessingLimits(limits);
     await mutateProcessingCoordinator(db, current => ({ next: { ...current, limits: validated }, result: true }));
 }
-export async function reserveProcessingSlot(db: Db, input: { owner: string; recordingId: string; jobId: string; attemptId: string; asyncProvider?: string }): Promise<ProcessingSlot | undefined> {
+export async function reserveProcessingSlot(db: Db, input: { owner: string; recordingId: string; jobId: string; attemptId: string;
+    asyncProvider?: string; expectedLastOwner?: string | null }): Promise<ProcessingSlot | undefined> {
+    const { expectedLastOwner, ...identity } = input;
     return mutateProcessingCoordinator(db, current => {
+        if (expectedLastOwner !== undefined && (current.lastOwner ?? null) !== expectedLastOwner) return;
         if (current.slots.length >= current.limits.active || current.slots.some(slot => slot.recordingId === input.recordingId || slot.jobId === input.jobId)
             || current.waits.some(wait => wait.recordingId === input.recordingId || wait.jobId === input.jobId)) return;
         if (input.asyncProvider && (current.waits.length >= current.limits.asyncGlobal || current.waits.filter(wait => wait.provider === input.asyncProvider).length >= current.limits.asyncPerProvider
             || current.waits.filter(wait => wait.owner === input.owner).length >= current.limits.asyncPerOwner)) return;
         const slotId = [0, 1, 2, 3].find(id => !current.slots.some(slot => slot.slotId === id));
         if (slotId === undefined) return;
-        const slot: ProcessingSlot = { ...input, slotId, token: randomUUID(), state: 'reserved', until: new Date(Date.now() + PROCESSING_LEASE_MS) };
+        const slot: ProcessingSlot = { ...identity, slotId, token: randomUUID(), state: 'reserved', until: new Date(Date.now() + PROCESSING_LEASE_MS) };
         const waits = input.asyncProvider ? [...current.waits, { jobId: input.jobId, attemptId: input.attemptId, owner: input.owner, recordingId: input.recordingId,
             provider: input.asyncProvider, state: 'reserved' as const, until: new Date(Date.now() + PROVIDER_WAIT_MS) }] : current.waits;
         return { next: { ...current, slots: [...current.slots, slot], waits, lastOwner: input.owner }, result: slot };

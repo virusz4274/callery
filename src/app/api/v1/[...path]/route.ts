@@ -1,4 +1,5 @@
-import { after, NextRequest } from 'next/server';
+import { wakeRecordingJobs } from '@/lib/integrations/dispatch-wake';
+import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { ApiError, MAX_FILE_BYTES, PART_BYTES, SESSION_MS, TranscribeSchema, UploadSchema, URL_SECONDS, idempotencyKey, simpleUploadLimit } from '@/lib/integrations/contracts';
 import { authenticateApi, requireScope } from '@/lib/integrations/tokens';
@@ -9,7 +10,7 @@ import { apiRecording, listRecordings, recordingResponse } from '@/lib/integrati
 import { getSignedR2Url } from '@/lib/r2';
 import { getTeamSettings } from '@/lib/team-policy';
 import { simpleUpload } from '@/lib/integrations/simple-upload';
-import { processTranscriptionJobs, recordingJobStatus, requestTranscription } from '@/lib/integrations/jobs';
+import { recordingJobStatus, requestTranscription } from '@/lib/integrations/jobs';
 import { openApiDocument } from '@/lib/integrations/openapi';
 import { directUploadLengthsVerified, expectedPartLength } from '@/lib/integrations/upload-policy';
 import { readAccessibleTranscript, RecordingSearchSchema, searchAccessibleRecordings } from '@/lib/integrations/recording-access';
@@ -51,7 +52,7 @@ async function dispatch(request: NextRequest, context: Context) {
                 }
                 if (path.length === 3 && path[2] === 'complete' && method === 'POST') {
                     const result = await completeUpload(session);
-                    after(async () => { await processTranscriptionJobs(); });
+                    wakeRecordingJobs();
                     return respond(uploadResponse(result));
                 }
             }
@@ -64,7 +65,7 @@ async function dispatch(request: NextRequest, context: Context) {
                 requireScope(actor, 'recordings:upload');
                 const result = await simpleUpload(request, actor, idempotencyKey(request.headers));
                 if (result.state === 'waiting_for_funding') return respond(uploadResponse(result), 202);
-                after(async () => { await processTranscriptionJobs(); });
+                wakeRecordingJobs();
                 return respond(uploadResponse(result), 201);
             }
             if (path.length === 2 && method === 'GET') {
@@ -78,7 +79,7 @@ async function dispatch(request: NextRequest, context: Context) {
             if (path.length === 3 && path[2] === 'transcribe' && method === 'POST') {
                 const recording = await apiRecording(actor, path[1], 'transcribe');
                 const result = await requestTranscription(actor.token.owner, recording, await jsonBody(request, TranscribeSchema));
-                after(async () => { await processTranscriptionJobs(); });
+                wakeRecordingJobs();
                 return respond(result, 202);
             }
         }

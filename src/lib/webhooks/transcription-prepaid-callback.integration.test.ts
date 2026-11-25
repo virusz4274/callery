@@ -41,10 +41,13 @@ test('signed ElevenLabs delivery settles weighted prepaid overage once after the
         // The route runs outside Next.js's request context. Its awaited handler,
         // database, receipt and dispatch remain real. Leave enrichment queued.
         const nextServer = import.meta.resolve('next/server');
-        const routeModule = `export { NextResponse } from ${JSON.stringify(nextServer)}; export function after() {}`;
+        const routeModule = `export { NextResponse } from ${JSON.stringify(nextServer)};`;
         const hook = registerHooks({ resolve(specifier, context, next) {
-            return specifier === 'next/server' && context.parentURL?.endsWith('/api/webhooks/elevenlabs/route.ts')
-                ? { url: `data:text/javascript,${encodeURIComponent(routeModule)}`, shortCircuit: true } : next(specifier, context);
+            if (context.parentURL?.endsWith('/api/webhooks/elevenlabs/route.ts')) {
+                if (specifier === 'next/server') return { url: `data:text/javascript,${encodeURIComponent(routeModule)}`, shortCircuit: true };
+                if (specifier === '@/lib/integrations/dispatch-wake') return { url: 'data:text/javascript,export function wakeRecordingJobs() {}', shortCircuit: true };
+            }
+            return next(specifier, context);
         } });
         const { POST } = await import('@/app/api/webhooks/elevenlabs/route').finally(() => hook.deregister());
 

@@ -12,21 +12,34 @@ function formatFileSize(bytes: number): string {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+type FileIdentity = Pick<Recording, 'contactId' | 'contactName' | 'contactMatchSource' | 'phoneNumber'>;
+export type FileTreeRecording = FileIdentity & Pick<Recording, '_id' | 'authSubject' | 'recordedAt' | 'fileSize'>;
+
+export function getFileFolderKey(recording: FileIdentity): string {
+    if (recording.contactId) return `contact-${recording.contactId}`;
+    if (recording.contactMatchSource !== 'name' && recording.phoneNumber && recording.phoneNumber !== 'Unknown') {
+        return `phone-${normalizeContactPhoneNumber(recording.phoneNumber)}`;
+    }
+    return `name-${normalizeContactName(getRecordingCallerLabel(recording))}`;
+}
+
+export function recordingFileNode(recording: Pick<FileTreeRecording, '_id' | 'recordedAt' | 'fileSize'>, name: string): FileSystemNode {
+    return { id: `file-${recording._id}`, name, type: 'file', recordingId: recording._id.toString(),
+        size: formatFileSize(recording.fileSize), lastModified: recording.recordedAt.toISOString() };
+}
+
 /**
  * Builds a folder hierarchy from recordings.
  * Structure: Contact Name → Year → Month → Files
  */
-export function buildFileSystemTree(recordings: Recording[]): FileSystemNode {
-    const contactMap = new Map<string, Map<string, Map<string, Recording[]>>>();
+export function buildFileSystemTree(recordings: FileTreeRecording[]): FileSystemNode {
+    const contactMap = new Map<string, Map<string, Map<string, FileTreeRecording[]>>>();
     const contactLabels = new Map<string, string>();
     const contactLastModified = new Map<string, Date>();
 
     for (const recording of recordings) {
         const contactName = getRecordingCallerLabel(recording);
-        const contactKey = recording.contactId ? `contact-${recording.contactId}`
-            : recording.contactMatchSource !== 'name' && recording.phoneNumber && recording.phoneNumber !== 'Unknown'
-                ? `phone-${normalizeContactPhoneNumber(recording.phoneNumber)}`
-                : `name-${normalizeContactName(contactName)}`;
+        const contactKey = getFileFolderKey(recording);
         contactLabels.set(contactKey, contactName);
         const recordedAt = new Date(recording.recordedAt);
         const year = recordedAt.getFullYear().toString();
@@ -79,17 +92,7 @@ export function buildFileSystemTree(recordings: Recording[]): FileSystemNode {
                         monthLastModified = recordedAt;
                     }
 
-                    // Call time is displayed separately; original filename is available in details.
-                    const displayName = contactName;
-
-                    return {
-                        id: `file-${recording._id.toString()}`,
-                        name: displayName,
-                        type: 'file' as const,
-                        recordingId: recording._id.toString(),
-                        size: formatFileSize(recording.fileSize),
-                        lastModified: recordedAt.toISOString(),
-                    };
+                    return recordingFileNode(recording, contactName);
                 });
 
                 if (monthLastModified > yearLastModified) {

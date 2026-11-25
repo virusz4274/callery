@@ -12,6 +12,19 @@ import { refreshExportDownloadLinks } from '@/lib/export-processor/downloads';
 import { confirmExportJobAdmission } from '@/lib/export-processor/object-lifecycle';
 import { assertQueuedExportRetryIdentity, ExportRetryUnavailableError, getExportRetryAvailability, requeueFailedExport } from '@/lib/export-processor/failed-retry';
 import { getMongoDb } from '@/lib/mongodb';
+import { workerBindings } from '@/lib/worker-bindings';
+import { wakeExportJobs } from '@/lib/export-processor/dispatch';
+import { logger } from '@/lib/logger';
+
+function dispatchExport(jobId: string, authSubject: string) {
+    if (workerBindings()) {
+        after(async () => {
+            await wakeExportJobs().catch(() => { logger.warn('[Export] Workflow wake-up failed. Scheduled recovery will retry.'); });
+        });
+    } else if (process.env.NODE_ENV === 'development') {
+        after(async () => { await processExport(jobId, authSubject); });
+    }
+}
 
 export async function startExport(targetUserId?: string) {
     const actorSubject = await getAuthSubjectFromSession();
@@ -57,15 +70,7 @@ export async function startExport(targetUserId?: string) {
     }, db, budget?.jobId ? new ObjectId(budget.jobId) : undefined); await confirmExportJobAdmission(job, db); } catch (error) { if (budget) await finishExportBudget(authSubject, budget, db); throw error; }
     await linkRecoveryExportBudget(authSubject, budget, job._id.toString(), db);
 
-    // Local/dev fallback so exports still run without a scheduler.
-    // Production should use the cron worker route.
-    const shouldRunInline = process.env.NODE_ENV === 'development';
-
-    if (shouldRunInline) {
-        after(async () => {
-            await processExport(job._id.toString(), authSubject);
-        });
-    }
+    dispatchExport(job._id.toString(), authSubject);
 
     return { success: true as const, jobId: job._id.toString() };
     });
@@ -104,9 +109,7 @@ export async function retryExport(jobId: string, targetUserId?: string) {
             }
             await requeueFailedExport(job, actorSubject!, db, assertOwned);
             await confirmExportJobAdmission(job, db);
-            if (process.env.NODE_ENV === 'development') {
-                after(async () => { await processExport(jobId, authSubject); });
-            }
+            dispatchExport(jobId, authSubject);
             return { success: true as const, jobId };
         });
     } catch (error) {

@@ -213,14 +213,18 @@ async function reconcileOpenReversals(db: Db, adapter: PaymentProviderAdapter) {
     return result;
 }
 
-export async function reconcilePaymentProvider(db: Db, adapter: PaymentProviderAdapter) {
-    const reversalDiscovery = await discoverProviderReversals({ db, adapter });
-    const events = await processProviderEvents({
-        db, scope: adapter.scope, discoveryPartition: adapter.reversalHistory?.partition,
+export async function processPaymentInbox(db: Db, adapter: PaymentProviderAdapter, includeDiscovery = false) {
+    return processProviderEvents({
+        db, scope: adapter.scope, discoveryPartition: includeDiscovery ? adapter.reversalHistory?.partition : undefined,
         resolveAdapter: scope => scope.provider === adapter.scope.provider && scope.merchantAccount === adapter.scope.merchantAccount
             && scope.environment === adapter.scope.environment ? adapter : null,
         reconcile: (event, provider, partition) => reconcileEvent(db, event, provider, partition),
     });
+}
+
+export async function reconcilePaymentProvider(db: Db, adapter: PaymentProviderAdapter) {
+    const reversalDiscovery = await discoverProviderReversals({ db, adapter });
+    const events = await processPaymentInbox(db, adapter, true);
     const purchases = await reconcilePendingProviderPurchases(purchaseDependencies(db, adapter));
     const immediateUpgrades = await processImmediateUpgrades(db, adapter);
     const renewals = await reconcileDueSubscriptions(db, adapter);

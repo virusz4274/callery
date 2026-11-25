@@ -2,7 +2,7 @@
 
 import useSWR from 'swr';
 import type { RecordingResponse } from '@/lib/db/types';
-import { getRecordingsAction, deleteRecordingAction, updateRecordingAction, GetRecordingsOptions } from '@/app/actions/recordings';
+import { getRecordingsAction, getRecordingStatusesAction, deleteRecordingAction, updateRecordingAction, GetRecordingsOptions } from '@/app/actions/recordings';
 import { useUser } from '@/lib/auth/client';
 import { recordingNeedsRefresh } from '@/lib/recording-refresh';
 
@@ -37,8 +37,25 @@ export function useRecordings(
         // SWR Configuration
         revalidateOnFocus: true,
         dedupingInterval: 5000,
-        refreshInterval: latest => latest?.recordings?.some(recordingNeedsRefresh) ? 5000 : 0,
     });
+    const activeIds = responseData?.recordings?.filter(recordingNeedsRefresh).map(recording => recording.id).sort() ?? [];
+    useSWR(user && activeIds.length ? ['recording-list-status', user.id, activeIds] as const : null,
+        ([, , ids]) => getRecordingStatusesAction(ids), {
+            refreshInterval: 5000,
+            onSuccess: statuses => {
+                const byId = new Map(statuses.map(status => [status.id, status]));
+                const missing = new Set(activeIds.filter(id => !byId.has(id)));
+                const membershipChanged = missing.size > 0 || (options?.needsTranscription || options?.search) &&
+                    statuses.some(status => status.transcriptionStatus === 'completed');
+                void mutate(current => current?.recordings ? {
+                    ...current,
+                    recordings: current.recordings.filter(recording => !missing.has(recording.id)).map(recording => {
+                        const status = byId.get(recording.id);
+                        return status && status.updatedAt >= recording.updatedAt ? { ...recording, ...status } : recording;
+                    }),
+                } : current, { revalidate: Boolean(membershipChanged) });
+            },
+        });
 
     return {
         data: user ? responseData?.recordings || null : null,

@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse, after } from 'next/server';
+import { wakeMaintenance } from '@/lib/integrations/dispatch-wake';
+import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getAuthSubjectFromSession, getUserFromRequest } from '@/lib/auth-utils';
 import {
@@ -91,13 +92,7 @@ export async function POST(request: NextRequest) {
         });
 
         if (doc.delivery) {
-            after(async () => {
-                try {
-                    await processSupportMessages(1, {}, doc._id.toString());
-                } catch {
-                    logger.error('[Support API] Support delivery wake failed; request remains saved.');
-                }
-            });
+            wakeMaintenance('support', () => processSupportMessages(1, {}, doc._id.toString()));
         }
 
         return NextResponse.json(

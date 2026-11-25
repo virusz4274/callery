@@ -16,7 +16,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
                 : specifier === '@/lib/public-site-policy' ? `export function publicSitePolicy(){return {managedEnabled:${ref}.managed};}`
                     : specifier === '@/lib/support-message-delivery' ? `export function supportDeliveryConfiguration(){return {provider:'smtp',from:'support@example.test',to:'inbox@example.test'};}`
                         : specifier === './audit-log' ? `export async function logAdminAction(...args){${ref}.audit.push(args);}`
-                            : specifier === 'next/server' ? `export function after(task){${ref}.tasks.push(task);}` : undefined;
+                            : specifier === '@/lib/integrations/dispatch-wake' ? `export function wakeMaintenance(_task, fallback){${ref}.tasks.push(fallback);}` : undefined;
         if (source) return { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true };
     }
     return next(specifier, context);

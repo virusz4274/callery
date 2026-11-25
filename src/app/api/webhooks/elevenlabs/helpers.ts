@@ -1,9 +1,9 @@
 import type { TranscriptionSegment, TranscriptionWord } from '@/lib/db/types';
 
 export interface ElevenLabsWebhookPayload {
-    request_id: string;
-    transcription_id: string;
-    status: 'success' | 'failed';
+    request_id?: string;
+    transcription_id?: string;
+    status?: 'success' | 'failed';
     text?: string;
     words?: Array<{
         text: string;
@@ -13,10 +13,7 @@ export interface ElevenLabsWebhookPayload {
         type?: string;
     }>;
     language_code?: string;
-    webhook_metadata?: {
-        recordingId: string;
-        authSubject: string;
-    };
+    webhook_metadata?: unknown;
     error?: string;
 }
 

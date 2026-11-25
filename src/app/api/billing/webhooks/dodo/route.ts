@@ -4,6 +4,7 @@ import { createDodoSettlementAdapter } from '@/lib/billing-runtime/dodo-config';
 import { dodoConnectionRequested } from '@/lib/billing-runtime/dodo-settings';
 import { acceptProviderEvent } from '@/lib/billing/provider-events';
 import { PaymentProviderError } from '@/lib/billing/providers/contract';
+import { wakeMaintenance } from '@/lib/integrations/dispatch-wake';
 
 export const runtime = 'nodejs';
 const MAX_BODY_BYTES = 256 * 1024;
@@ -39,6 +40,7 @@ export async function POST(request: Request) {
         const body = await rawBody(request);
         if (!body) return new Response(null, { status: 413 });
         await acceptProviderEvent({ body, headers: request.headers }, { db: await getMongoDb(), adapter });
+        wakeMaintenance('payment-events');
         return new Response(null, { status: 204 });
     } catch (error) {
         if (error instanceof PaymentProviderError && error.code === 'invalid_webhook') return new Response(null, { status: 401 });

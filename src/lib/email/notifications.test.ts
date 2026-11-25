@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import { NextRequest } from 'next/server';
 
 type FixtureRecording = { authSubject: string; recordedAt: Date; duration: number; contactName: string | null; phoneNumber: string };
-type FixtureUser = { authSubject: string; email: string; notificationSettings: { activityDigest: 'weekly' | 'monthly' } };
+type FixtureUser = { _id: string; authSubject: string; email: string; activityDigestAttemptDay?: string; notificationSettings: { activityDigest: 'weekly' | 'monthly' } };
 type DigestMatch = { authSubject: string; recordedAt: { $gte: Date; $lt: Date } };
 type Fixture = {
     recordings: FixtureRecording[];
@@ -24,7 +24,7 @@ const modules: Record<string, string> = {
 };
 const hook = registerHooks({
     resolve(specifier, context, next) {
-        const source = /(?:\/lib\/email\/notifications|\/api\/cron\/digest\/route)\.ts$/.test(context.parentURL || '') ? modules[specifier] : undefined;
+        const source = /(?:\/lib\/email\/(?:notifications|digest-worker)|\/api\/cron\/digest\/route)\.ts$/.test(context.parentURL || '') ? modules[specifier] : undefined;
         return source ? { url: `data:text/javascript,${encodeURIComponent(prelude + source)}`, shortCircuit: true } : next(specifier, context);
     },
 });
@@ -36,7 +36,18 @@ function setup() {
     const fixture: Fixture = {
         recordings: [], users: [], matches: [], emails: [],
         database: { collection(name: string) {
-            if (name === 'users') return { find: () => ({ toArray: async () => fixture.users }) };
+            if (name === 'users') return {
+                find: (filter: { 'notificationSettings.activityDigest': { $in: string[] } }) => ({ sort: () => ({ limit: (limit: number) => ({
+                    toArray: async () => fixture.users.filter(user => !user.activityDigestAttemptDay
+                        && filter['notificationSettings.activityDigest'].$in.includes(user.notificationSettings.activityDigest)).slice(0, limit),
+                }) }) }),
+                findOneAndUpdate: async (filter: { _id: string }, update: { $set: { activityDigestAttemptDay: string } }) => {
+                    const user = fixture.users.find(candidate => candidate._id === filter._id && !candidate.activityDigestAttemptDay);
+                    if (!user) return null;
+                    user.activityDigestAttemptDay = update.$set.activityDigestAttemptDay;
+                    return user;
+                },
+            };
             assert.equal(name, 'recordings');
             return { aggregate(pipeline: { $match?: DigestMatch; $group?: { _id: unknown } }[]) {
                 const match = pipeline[0].$match!;
@@ -118,8 +129,8 @@ test('digest cron passes the closed monthly period through to totals and contact
     process.env.CRON_SECRET = 'digest-fixture-secret';
     t.after(() => { if (originalSecret === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = originalSecret; });
     fixture.users = [
-        { authSubject: 'monthly-owner', email: 'monthly@example.test', notificationSettings: { activityDigest: 'monthly' } },
-        { authSubject: 'weekly-owner', email: 'weekly@example.test', notificationSettings: { activityDigest: 'weekly' } },
+        { _id: 'monthly-id', authSubject: 'monthly-owner', email: 'monthly@example.test', notificationSettings: { activityDigest: 'monthly' } },
+        { _id: 'weekly-id', authSubject: 'weekly-owner', email: 'weekly@example.test', notificationSettings: { activityDigest: 'weekly' } },
     ];
     fixture.recordings = [
         { authSubject: 'monthly-owner', recordedAt: new Date('2028-02-01T00:00:00.000Z'), duration: 60, contactName: 'Previous month', phoneNumber: '' },
@@ -128,7 +139,9 @@ test('digest cron passes the closed monthly period through to totals and contact
     ];
     const response = await GET(new NextRequest('https://app.example.test/api/cron/digest', { headers: { authorization: 'Bearer digest-fixture-secret' } }));
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { success: true, sent: 1, skipped: 1 });
+    assert.deepEqual(await response.json(), { success: true, sent: 1, skipped: 0 });
+    const duplicate = await GET(new NextRequest('https://app.example.test/api/cron/digest', { headers: { authorization: 'Bearer digest-fixture-secret' } }));
+    assert.deepEqual(await duplicate.json(), { success: true, sent: 0, skipped: 0 });
     assert.equal(fixture.emails.length, 1);
     assert.equal(fixture.emails[0].to, 'monthly@example.test');
     assert.match(fixture.emails[0].html, /<strong>2<\/strong> recordings/);

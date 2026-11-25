@@ -11,7 +11,7 @@ test('account changes hide cached contacts, recordings, statistics, workspace pa
     const modules: Record<string, string> = {
         identity: `import React, { createContext, useContext } from 'react'; export const Identity=createContext(null); export function useUser(){return {user:useContext(Identity)}};`,
         navigation: `export function useSearchParams(){return new URLSearchParams('id=shared-id')}`,
-        recordings: `export async function getRecordingsAction(){return (await fetch('/fixture-recordings')).json()}; export async function getRecordingDetailsAction(){return (await fetch('/fixture-detail')).json()}; export async function deleteRecordingAction(){}; export async function updateRecordingAction(){}`,
+        recordings: `export async function getRecordingsAction(){return (await fetch('/fixture-recordings')).json()}; export async function getRecordingDetailsAction(){return (await fetch('/fixture-detail')).json()}; export async function getRecordingStatusesAction(){return []}; export async function getRecordingStatusAction(){}; export async function deleteRecordingAction(){}; export async function updateRecordingAction(){}`,
         stats: `export async function getStatsAction(){return (await fetch('/fixture-stats')).json()}`,
     };
     const result = await esbuild.build({

@@ -7,6 +7,8 @@ export {
     getRecordingsByIds,
     getRecordingsByUser,
     getRecordingsForApi,
+    getRecordingsForList,
+    getOwnedRecordingStatuses,
     getRecordingsPageForExport,
     getTotalDurationByUser,
 } from './recordings/read';

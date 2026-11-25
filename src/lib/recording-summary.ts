@@ -12,8 +12,8 @@ export function summaryPlainText(text: string, trim = true): string {
     return trim ? plainText.trim() : plainText;
 }
 
-export function recordingPreview(recording: { summary?: string; fullTranscript?: { text: string }[]; derivedContentStale?: { summary?: boolean } }): string {
-    return summaryPlainText((recording.derivedContentStale?.summary ? undefined : recording.summary) || recording.fullTranscript?.[0]?.text || '')
+export function recordingPreview(recording: { summary?: string; transcriptExcerpt?: string; fullTranscript?: { text: string }[]; derivedContentStale?: { summary?: boolean } }): string {
+    return summaryPlainText((recording.derivedContentStale?.summary ? undefined : recording.summary) || recording.fullTranscript?.[0]?.text || recording.transcriptExcerpt || '')
         .replace(/^(?:summary|ai summary)\s*:\s*/i, '')
         .replace(/\s+/g, ' ');
 }

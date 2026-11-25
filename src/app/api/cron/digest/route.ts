@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getMongoDb, Collections } from '@/lib/mongodb';
-import { collectDigestStats, digestWindow, sendDigestEmail } from '@/lib/email/notifications';
-import type { User } from '@/lib/db/types';
+import { processActivityDigest } from '@/lib/email/digest-worker';
 import { logger } from '@/lib/logger';
 import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { workerBindings } from '@/lib/worker-bindings';
+import { wakeMaintenance } from '@/lib/integrations/dispatch-wake';
+
+export const maxDuration = 300;
 
 /**
  * GET /api/cron/digest
@@ -26,33 +28,25 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    try {
-        const db = await getMongoDb();
-        const now = new Date();
-        const users = await db
-            .collection<User>(Collections.USERS)
-            .find({ 'notificationSettings.activityDigest': { $in: ['weekly', 'monthly'] },
-                disabled: { $ne: true }, 'softDelete.isDeleted': { $ne: true }, teamInvitationPending: { $ne: true },
-            })
-            .toArray();
+    if (workerBindings()?.MAINTENANCE_QUEUE) {
+        wakeMaintenance('digest');
+        return NextResponse.json({ success: true, queued: true }, { status: 202 });
+    }
 
+    try {
+        const now = new Date();
         let sent = 0;
         let skipped = 0;
-        for (const user of users) {
-            const preference = user.notificationSettings.activityDigest;
-            const window = digestWindow(preference, now);
-            if (!window) {
-                skipped++;
-                continue;
-            }
-            const stats = await collectDigestStats(user.authSubject, window.since, window.until);
-            const delivered = await sendDigestEmail(user, window.period, stats);
-            if (delivered) sent++;
-            else skipped++;
-        }
+        let more: boolean;
+        do {
+            const result = await processActivityDigest(now);
+            sent += result.sent;
+            skipped += result.skipped;
+            more = result.more;
+        } while (more && Date.now() - now.valueOf() < 240_000);
 
         logger.info(`[cron/digest] sent=${sent} skipped=${skipped}`);
-        return NextResponse.json({ success: true, sent, skipped });
+        return NextResponse.json({ success: true, sent, skipped, ...(more ? { more } : {}) });
     } catch (error) {
         logger.error('[cron/digest] failed:', error);
         return NextResponse.json(

@@ -2,7 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
 import { getUserFromRequest } from '@/lib/auth-utils';
-import { getRecordingForActor, playbackUrlLifetime } from '@/lib/team-policy';
+import { getRecordingPlaybackForActor } from '@/lib/team-policy';
 import { getSignedR2Url } from '@/lib/r2';
 
 const privatePlaybackHeaders = { 'Cache-Control': 'private, no-store' };
@@ -22,14 +22,13 @@ export async function GET(
         if (!ObjectId.isValid(id)) {
             return NextResponse.json({ error: 'Invalid recording id' }, { status: 400, headers: privatePlaybackHeaders });
         }
-        const recording = await getRecordingForActor(id, authSubject);
+        const recording = await getRecordingPlaybackForActor(id, authSubject);
 
         if (!recording) {
             return NextResponse.json({ error: 'Recording not found' }, { status: 404, headers: privatePlaybackHeaders });
         }
 
-        // Generate signed URL valid for 1 hour
-        const lifetime = await playbackUrlLifetime();
+        const { lifetime } = recording;
         const playbackUrl = await getSignedR2Url(recording.r2Key, lifetime);
 
         return NextResponse.json({

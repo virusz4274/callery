@@ -197,6 +197,30 @@ test('folders retain location when opening and closing recordings', async ({ pag
   expect(unexpected).toEqual([]);
 });
 
+test('the Files browser fetches one folder page at a time', async ({ page }) => {
+  const lastModified = completed.recordedAt;
+  const requested: string[][] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/filesystem') requested.push(url.searchParams.getAll('folder'));
+  });
+  await mockRecordings(page, { url: '/files', open: false, fileSystemPageSize: 1, fileSystem: () => ({
+    id: 'root', name: 'Home', type: 'folder', lastModified, children: [
+      { id: 'first', name: 'First folder', type: 'folder', lastModified },
+      { id: 'second', name: 'Second folder', type: 'folder', lastModified, children: [
+        { id: 'file-fixture', name: 'Loaded file', type: 'file', lastModified },
+      ] },
+    ],
+  }) });
+  await expect(page.getByRole('button', { name: 'Open First folder' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open Second folder' })).toHaveCount(0);
+  expect(requested).toEqual([['']]);
+  await page.getByRole('button', { name: 'Load more' }).click();
+  await page.getByRole('button', { name: 'Open Second folder' }).click();
+  await expect(page.getByRole('button', { name: 'Open Loaded file' })).toBeVisible();
+  expect(requested.at(-1)).toEqual(['second']);
+});
+
 test('settings section links and browser Back work on mobile', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const unexpected = await mockRecordings(page, { url: '/settings?tab=notifications', open: false });

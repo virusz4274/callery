@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { DeleteObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
+import { AbortMultipartUploadCommand, DeleteObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { ObjectId, type Db, type Filter } from 'mongodb';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { ExportJob, User } from '@/lib/db/types';
@@ -18,6 +18,7 @@ export interface ExportObjectWrite {
     jobId: string;
     owner: string;
     state: 'writing' | 'ready' | 'pending' | 'deleting';
+    multipartUploadId?: string;
     cleanupToken?: string;
     cleanupLeaseUntil?: Date;
     leaseUntil: Date;
@@ -56,6 +57,17 @@ export async function abandonExportObjectWrite(intent: ExportObjectWrite, databa
     await db.collection<ExportObjectWrite>(EXPORT_OBJECT_WRITES).updateOne({ _id: intent._id, owner: intent.owner, state: 'writing' }, { $set: { state: 'pending' } });
 }
 
+/** Store the upload ID for cleanup and renew the intent only while publication is still allowed. */
+export async function renewExportObjectWrite(intent: ExportObjectWrite, workerToken?: string, multipartUploadId?: string): Promise<void> {
+    const db = await getMongoDb();
+    await assertExportActive(intent.subject, intent.jobId, db, workerToken);
+    const now = new Date();
+    const renewed = await db.collection<ExportObjectWrite>(EXPORT_OBJECT_WRITES).updateOne({
+        _id: intent._id, owner: intent.owner, state: 'writing', leaseUntil: { $gt: now },
+    }, { $set: { leaseUntil: new Date(now.getTime() + EXPORT_WRITE_LEASE_MS), ...(multipartUploadId ? { multipartUploadId } : {}) } });
+    if (!renewed.matchedCount) throw new ExportProcessingError('archive-upload', 'cancelled');
+}
+
 /** A revoker changes state before deleting bytes, so a late writer cannot publish. */
 export async function completeExportObjectWrite(intent: ExportObjectWrite, database?: Db, workerToken?: string): Promise<boolean> {
     const db = database || await getMongoDb();
@@ -65,7 +77,9 @@ export async function completeExportObjectWrite(intent: ExportObjectWrite, datab
         await abandonExportObjectWrite(intent, db);
         return false;
     }
-    const result = await db.collection<ExportObjectWrite>(EXPORT_OBJECT_WRITES).updateOne({ _id: intent._id, owner: intent.owner, state: 'writing', leaseUntil: { $gt: new Date() } }, { $set: { state: 'ready', expiresAt: new Date(Date.now() + ARCHIVE_TTL_MS) } });
+    const result = await db.collection<ExportObjectWrite>(EXPORT_OBJECT_WRITES).updateOne({ _id: intent._id, owner: intent.owner, state: 'writing', leaseUntil: { $gt: new Date() } }, {
+        $set: { state: 'ready', expiresAt: new Date(Date.now() + ARCHIVE_TTL_MS) }, $unset: { multipartUploadId: '' },
+    });
     if (!result.matchedCount) { await abandonExportObjectWrite(intent, db); return false; }
     return true;
 }
@@ -145,6 +159,15 @@ export async function cleanupExportObjectWrites(db: Db, limit = 100, removeObjec
         } }, { returnDocument: 'after' });
         if (!claimed) continue;
         try {
+            if (claimed.multipartUploadId) {
+                try {
+                    await getStorageClient().send(new AbortMultipartUploadCommand({
+                        Bucket: storageBucket(), Key: claimed._id, UploadId: claimed.multipartUploadId,
+                    }));
+                } catch (error) {
+                    if (!isNotFoundError(error)) throw error;
+                }
+            }
             await remove(row._id);
             await collection.deleteOne({ _id: row._id, owner: row.owner, state: 'deleting', cleanupToken });
             cleaned++;

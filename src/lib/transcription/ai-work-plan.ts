@@ -5,7 +5,7 @@ import type { FundingSource } from '@/lib/billing/funding-source';
 import { CURRENT_AI_PLANNER_VERSION, type AiPlannerVersion, type ProcessingAiModel, type ProcessingTranscriptEnvelope } from './processing-policy';
 import { AI_LIMITS, AI_PROMPT_VERSION, buildSummaryPrompt, buildTransliterationPrompt, truncateUtf8 } from '@/services/ai/prompts';
 import type { AiStep, AiUsage, IAIService, PlannedAiRequest } from '@/services/ai/types';
-import { ProcessingError } from './processing-errors';
+import { EnrichmentSliceComplete, ProcessingError } from './processing-errors';
 import { embeddingProfile } from '@/lib/search/profile';
 import { chunkTranscript } from '@/lib/search/chunking';
 import { withoutCorrectionSources } from '@/lib/transcript-content';
@@ -93,7 +93,10 @@ export async function planAiCall(input: { id: string; step: AiStep; prompt: stri
     try {
         if (input.service.countInputTokens) inputTokens = await input.service.countInputTokens(input.model.model, input.prompt);
         else { inputTokens = bytes(input.prompt); inputCountBasis = 'utf8_byte_bound'; } // Conservative physical token envelope; not financial evidence
-    } catch (error) { throw configurationError(error instanceof Error ? error.message : 'Input token counting failed.', input.step); }
+    } catch (error) {
+        if (error instanceof EnrichmentSliceComplete) throw error;
+        throw configurationError(error instanceof Error ? error.message : 'Input token counting failed.', input.step);
+    }
     const limit = input.step === 'embedding' ? AI_LIMITS.embeddingInputTokens : AI_LIMITS.inputTokens;
     if (!Number.isSafeInteger(inputTokens) || inputTokens < 0 || inputTokens > limit) throw configurationError('The exact AI request exceeds its supported input token bound.', input.step);
     return { version: 1, id: input.id, step: input.step, provider: input.model.provider as PlannedAiRequest['provider'], model: input.model.model,

@@ -52,6 +52,37 @@ function setup(text = 'A fictional demo recording.'): Fixture {
 }
 async function measured(context?: AiStepContext) { await context?.onUsage?.({ provider: 'gemini', model: 'test', step: context?.plannedRequest?.maxOutputTokens === 0 ? 'embedding' : 'summary', inputTokens: context?.plannedRequest?.inputTokens || 10, outputTokens: context?.plannedRequest?.maxOutputTokens === 0 ? 0 : 8, thoughtTokens: context?.plannedRequest?.maxOutputTokens === 0 ? 0 : 2, measured: true } as never); }
 
+test('bounded enrichment yields after durable token counts or generation checkpoints and reuses both', async () => {
+    const f = setup('A synthetic recording for resumed enrichment. '.repeat(60));
+    const countInputTokens = f.service.countInputTokens!;
+    const seenInputs = new Set<string>();
+    f.service.countInputTokens = async (model, prompt) => {
+        const key = JSON.stringify([model, prompt]);
+        assert.ok(!seenInputs.has(key), 'Previously measured input must be reused within its planning phase');
+        seenInputs.add(key);
+        return countInputTokens(model, prompt);
+    };
+    let pendingSlices = 0, finished = false;
+    for (let slice = 0; slice < 100 && !finished; slice++) {
+        const calls = seenInputs.size + f.calls.length;
+        const outcome = await finishTranscriptionEnrichment('owner', 'recording', undefined, 'original-audio', { maxCalls: 2, deadline: Infinity });
+        assert.ok(seenInputs.size + f.calls.length - calls <= 2);
+        finished = outcome !== 'continue';
+        if (finished) break;
+        pendingSlices++;
+        assert.equal(f.recording!.transcriptionStatus, 'pending');
+        assert.equal(f.recording!.processingStatus?.code, 'enrichment_continuation');
+        assert.notEqual(f.recording!.searchIndex?.state, 'failed');
+    }
+    assert.ok(finished && pendingSlices > 1);
+    const plan = f.recording!.aiWorkPlan!;
+    assert.equal(f.calls.filter(call => call === 'summary').length, plan.summaryLeaves.length + plan.maximumReduceCalls);
+    assert.equal(f.calls.filter(call => call === 'embedding').length, plan.embeddingPassages.length);
+    assert.equal(f.recording!.transcriptionStatus, 'completed');
+    assert.equal(f.recording!.aiPlanningTokenCounts, undefined);
+    assert.ok([...f.children.values()].every(child => child.outcome === 'completed'));
+});
+
 test('saved response and checkpoint survive a completion-journal crash without another API call', async () => {
     const f = setup(); f.settlementFailures = 1;
     await assert.rejects(finishTranscriptionEnrichment('owner', 'recording'), /response is saved/);

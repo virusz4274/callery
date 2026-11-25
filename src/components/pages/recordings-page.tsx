@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { RecordingsToolbar } from '@/components/recordings/recordings-toolbar';
@@ -80,9 +80,14 @@ export function RecordingsPage() {
 
 
     // -- Data fetching --
+    const [searchQuery, setSearchQuery] = useState(search);
+    useEffect(() => {
+        const timer = window.setTimeout(() => setSearchQuery(search), 250);
+        return () => window.clearTimeout(timer);
+    }, [search]);
     const queryOptions = useMemo(
-        () => ({ page, limit, search, sortBy, sortOrder, startDate, endDate, contactId, archiveState, isStarred, tags, needsTranscription: activeSmartCollectionId === 'needs-transcription' }),
-        [page, limit, search, sortBy, sortOrder, startDate, endDate, contactId, archiveState, isStarred, tags, activeSmartCollectionId]
+        () => ({ page, limit, search: searchQuery, sortBy, sortOrder, startDate, endDate, contactId, archiveState, isStarred, tags, needsTranscription: activeSmartCollectionId === 'needs-transcription' }),
+        [page, limit, searchQuery, sortBy, sortOrder, startDate, endDate, contactId, archiveState, isStarred, tags, activeSmartCollectionId]
     );
     const { data: recordings, totalCount, isLoading: isLoadingRecordings, error: recordingsError, refetch } = useRecordings(queryOptions);
     const { data: contacts, isLoading: isLoadingContacts } = useContacts();

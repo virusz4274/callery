@@ -7,13 +7,15 @@ export interface ProcessingProgress {
 
 /** A presentation projection, not another stored processing state machine. */
 export function processingProgress(recording: {
-    transcriptionStatus: string; fullTranscript?: unknown[]; transcriptionEnrichmentPending?: boolean;
+    transcriptionStatus: string; fullTranscript?: unknown[]; hasTranscript?: boolean; transcriptionEnrichmentPending?: boolean;
     processingStatus?: ProcessingStatus;
 }): ProcessingProgress {
     const stage = recording.processingStatus?.stage;
-    const transcriptAvailable = Array.isArray(recording.fullTranscript) || Boolean(recording.transcriptionEnrichmentPending)
+    const transcriptAvailable = (recording.hasTranscript ?? Array.isArray(recording.fullTranscript)) || Boolean(recording.transcriptionEnrichmentPending)
         || recording.transcriptionStatus === 'completed' || Boolean(stage && stage !== 'transcription');
-    if (recording.processingStatus?.code === 'enrichment_queued') return { transcriptAvailable: true, enrichmentState: 'pending' };
+    if (recording.processingStatus?.code === 'enrichment_queued' || recording.processingStatus?.code === 'enrichment_continuation') {
+        return { transcriptAvailable: true, enrichmentState: 'pending' };
+    }
     if (!transcriptAvailable) return { transcriptAvailable: false, enrichmentState: 'not_started' };
     // Retranscription may retain an earlier usable transcript while ASR runs or
     // fails. Its existence alone does not mean the new job reached enrichment.

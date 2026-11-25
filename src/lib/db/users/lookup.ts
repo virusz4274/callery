@@ -9,9 +9,9 @@ const DB_INIT_INSTRUCTIONS = 'Run `pnpm db:init` before using the app with a fre
 /**
  * Find a user by their authentication subject.
  */
-export async function findUserByAuthSubject(authSubject: string): Promise<User | null> {
+export async function findUserByAuthSubject(authSubject: string, options?: { projection: Record<string, 1 | 0> }): Promise<User | null> {
     const db = await getMongoDb();
-    return db.collection<User>(Collections.USERS).findOne({ authSubject });
+    return db.collection<User>(Collections.USERS).findOne({ authSubject }, options);
 }
 
 /**

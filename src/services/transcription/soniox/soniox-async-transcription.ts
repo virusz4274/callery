@@ -1,9 +1,12 @@
+import { transcriptionProviderV1Url } from '../provider-url';
+import { submissionThrottle } from '@/lib/transcription/provider-cooldowns';
 import { logger } from '@/lib/logger';
 import { resolveExternalServiceIncident, safelyReportExternalServiceIncident } from '@/lib/external-service-incidents';
 import { getConfiguredPublicAppOrigin } from '@/lib/public-url';
 import type { TranscribeAsyncOptions, TranscribeAsyncResult } from '../types';
 import type { SonioxConfig } from './soniox-api-types';
 import { env } from '@/lib/env';
+import { readBoundedTranscriptionText } from '../response';
 
 export async function startAsyncTranscription(
     config: SonioxConfig,
@@ -20,7 +23,9 @@ export async function startAsyncTranscription(
     }
 
     let webhookUrl = `${appUrl}/api/webhooks/soniox`;
-    if (options?.webhookMetadata) {
+    if (options?.callbackAttemptId) {
+        webhookUrl += `?${new URLSearchParams({ attempt: options.callbackAttemptId }).toString()}`;
+    } else if (options?.webhookMetadata) {
         const params = new URLSearchParams();
         params.set('recordingId', options.webhookMetadata.recordingId);
         params.set('authSubject', options.webhookMetadata.authSubject);
@@ -29,9 +34,10 @@ export async function startAsyncTranscription(
         webhookUrl += `?${params.toString()}`;
     }
 
+    const reference = options?.callbackAttemptId ?? options?.billingReceiptId;
     const requestBody: Record<string, unknown> = {
         audio_url: fileUrl,
-        ...(options?.billingReceiptId ? { client_reference_id: options.billingReceiptId } : {}),
+        ...(reference ? { client_reference_id: reference } : {}),
         model: modelToUse,
         enable_speaker_diarization: true,
         webhook_url: webhookUrl,
@@ -41,30 +47,31 @@ export async function startAsyncTranscription(
     requestBody.webhook_auth_header_value = webhookSecret;
 
     try {
-        const response = await fetch(`${config.baseUrl}/v1/transcriptions`, {
+        const response = await fetch(transcriptionProviderV1Url(config.baseUrl, 'transcriptions'), {
             method: 'POST',
             headers: {
                 Authorization: `Bearer ${config.apiKey}`,
                 'Content-Type': 'application/json',
             },
             body: JSON.stringify(requestBody),
+            signal: AbortSignal.timeout(20_000),
         });
 
         if (!response.ok) {
-            const errorText = await response.text();
-            logger.error(`[Soniox] Async API Error (${response.status}): ${errorText}`);
-            const apiError = new Error(`Soniox API failed: ${response.status} ${errorText}`) as Error & {
+            await response.body?.cancel();
+            const apiError = new Error(`Soniox submission returned HTTP ${response.status}.`) as Error & {
                 status?: number;
+                providerRetryAfterMs?: number;
                 incidentReported?: boolean;
             };
             apiError.status = response.status;
+            apiError.providerRetryAfterMs = submissionThrottle(response.status, response.headers.get('retry-after'));
             await safelyReportExternalServiceIncident({
                 provider: 'soniox',
                 service: 'Soniox API',
                 operation: 'start_async_transcription',
                 error: apiError,
                 context: {
-                    fileUrl,
                     model: modelToUse,
                 },
                 notifyAdmins: true,
@@ -73,14 +80,15 @@ export async function startAsyncTranscription(
             throw apiError;
         }
 
-        const data = await response.json();
-        const transcriptionId = data.id;
+        const data = JSON.parse(await readBoundedTranscriptionText(response, 32 * 1024));
+        const transcriptionId = data?.id;
+        if (typeof transcriptionId !== 'string' || !transcriptionId.trim()) throw new Error('Soniox returned no transcription identifier.');
 
         logger.info(`[Soniox] Async request submitted. Transcription ID: ${transcriptionId}`);
         await resolveExternalServiceIncident({
             provider: 'soniox',
             operation: 'start_async_transcription',
-        });
+        }).catch(() => {});
 
         return {
             requestId: transcriptionId,
@@ -95,7 +103,6 @@ export async function startAsyncTranscription(
                 operation: 'start_async_transcription',
                 error,
                 context: {
-                    fileUrl,
                     model: modelToUse,
                 },
                 notifyAdmins: true,

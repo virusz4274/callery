@@ -1,9 +1,11 @@
+import { transcriptionProviderV1Url } from '../provider-url';
 import { logger } from '@/lib/logger';
 import { resolveExternalServiceIncident, safelyReportExternalServiceIncident } from '@/lib/external-service-incidents';
 import type { SonioxPollResponse } from '../types';
 import type { SonioxConfig } from './soniox-api-types';
 import { defaultTranscriptEnvelope } from '@/lib/transcription/ai-work-plan';
 import { readBoundedTranscriptionText } from '../response';
+import { ProcessingError } from '@/lib/transcription/processing-errors';
 
 export async function pollCompletedTranscript(
     config: SonioxConfig,
@@ -32,13 +34,14 @@ export async function pollCompletedTranscript(
             }
             attempts++;
 
-            const pollResponse = await fetch(`${config.baseUrl}/v1/transcriptions/${transcriptionId}`, {
+            const pollResponse = await fetch(transcriptionProviderV1Url(config.baseUrl, `transcriptions/${encodeURIComponent(transcriptionId)}`), {
                 method: 'GET',
                 signal: AbortSignal.timeout(60_000),
                 headers: { Authorization: `Bearer ${config.apiKey}` },
             });
 
             if (!pollResponse.ok) {
+                await pollResponse.body?.cancel();
                 logger.warn(`[Soniox] Polling failed: ${pollResponse.status}`);
                 continue;
             }
@@ -49,16 +52,15 @@ export async function pollCompletedTranscript(
             if (status === 'COMPLETED') {
                 logger.info(`[Soniox] Transcription status is COMPLETED at attempt ${attempts}. Fetching full transcript...`);
 
-                const transcriptResponse = await fetch(`${config.baseUrl}/v1/transcriptions/${transcriptionId}/transcript`, {
+                const transcriptResponse = await fetch(transcriptionProviderV1Url(config.baseUrl, `transcriptions/${encodeURIComponent(transcriptionId)}/transcript`), {
                     method: 'GET',
                     signal: AbortSignal.timeout(60_000),
                     headers: { Authorization: `Bearer ${config.apiKey}` },
                 });
 
                 if (!transcriptResponse.ok) {
-                    const errorText = await readBoundedTranscriptionText(transcriptResponse, 64 * 1024);
-                    logger.error(`[Soniox] Failed to fetch transcript data (${transcriptResponse.status}): ${errorText}`);
-                    const apiError = new Error(`Failed to fetch Soniox transcript data: ${transcriptResponse.status} ${errorText}`) as Error & {
+                    await transcriptResponse.body?.cancel();
+                    const apiError = new Error(`Failed to fetch Soniox transcript data: HTTP ${transcriptResponse.status}.`) as Error & {
                         status?: number;
                         incidentReported?: boolean;
                     };
@@ -86,11 +88,10 @@ export async function pollCompletedTranscript(
                 break;
             }
 
-            if (status === 'FAILED') {
-                logger.error('[Soniox] Transcription status FAILED:', data.error_message);
-                const pollingError = new Error(`Soniox transcription failed: ${data.error_message || 'Unknown error'}`) as Error & {
-                    incidentReported?: boolean;
-                };
+            if (status === 'ERROR' || status === 'FAILED') {
+                const pollingError = new ProcessingError('Soniox reported a terminal transcription error.', {
+                    stage: 'transcription', state: 'failed', code: 'provider_rejected', retryAction: 'retry_transcription', providerOutcome: 'responded',
+                }) as ProcessingError & { incidentReported?: boolean };
                 await safelyReportExternalServiceIncident({
                     provider: 'soniox',
                     service: 'Soniox API',

@@ -1,6 +1,9 @@
+import { transcriptionProviderV1Url } from '../provider-url';
 import { logSystemEvent } from '@/lib/db/system-log';
 import { resolveExternalServiceIncident, safelyReportExternalServiceIncident } from '@/lib/external-service-incidents';
 import { logger } from '@/lib/logger';
+import { submissionThrottle } from '@/lib/transcription/provider-cooldowns';
+import { readBoundedTranscriptionText } from '../response';
 import type { SonioxConfig } from './soniox-api-types';
 
 export async function startTranscription(
@@ -10,7 +13,7 @@ export async function startTranscription(
     billingReceiptId?: string
 ): Promise<string> {
     try {
-        const response = await fetch(`${config.baseUrl}/v1/transcriptions`, {
+        const response = await fetch(transcriptionProviderV1Url(config.baseUrl, 'transcriptions'), {
             method: 'POST',
             headers: {
                 Authorization: `Bearer ${config.apiKey}`,
@@ -22,49 +25,35 @@ export async function startTranscription(
                 model,
                 enable_speaker_diarization: true,
             }),
+            signal: AbortSignal.timeout(20_000),
         });
 
         if (!response.ok) {
-            const errorText = await response.text();
-            logger.error(`[Soniox] Start Error (${response.status}): ${errorText}`);
-            const apiError = new Error(`Failed to start Soniox transcription: ${response.status} ${errorText}`) as Error & {
+            const quota = response.status === 402 || response.status === 429 || response.status === 403
+                && /quota/i.test(await readBoundedTranscriptionText(response, 16 * 1024).catch(() => ''));
+            if (response.status !== 403) await response.body?.cancel();
+            logger.error(`[Soniox] Submission returned HTTP ${response.status}.`);
+            const apiError = new Error(quota ? 'Transcription service temporarily unavailable due to quota limits.'
+                : `Soniox submission returned HTTP ${response.status}.`) as Error & {
                 status?: number;
                 incidentReported?: boolean;
+                providerRetryAfterMs?: number;
             };
             apiError.status = response.status;
+            apiError.providerRetryAfterMs = submissionThrottle(response.status, response.headers.get('retry-after'));
 
-            if (response.status === 402 || response.status === 429 || (response.status === 403 && errorText.includes('quota'))) {
+            if (quota) {
                 await logSystemEvent(
                     'SONIOX_BILLING_ERROR',
                     {
                         status: response.status,
-                        error: errorText,
+                        error: 'Provider quota or throttling response.',
                         timestamp: new Date().toISOString(),
                     },
                     'SONIOX_SERVICE',
                     'SYSTEM'
                 );
 
-                await safelyReportExternalServiceIncident({
-                    provider: 'soniox',
-                    service: 'Soniox API',
-                    operation: 'start_transcription',
-                    error: apiError,
-                    context: {
-                        fileUrl,
-                        model,
-                    },
-                    notifyAdmins: true,
-                });
-                (apiError as Error & { incidentReported?: boolean }).incidentReported = true;
-
-                const quotaError = new Error('Transcription service temporarily unavailable due to quota limits.') as Error & {
-                    incidentReported?: boolean;
-                    status?: number;
-                };
-                quotaError.incidentReported = true;
-                quotaError.status = response.status;
-                throw quotaError;
             }
 
             await safelyReportExternalServiceIncident({
@@ -73,7 +62,6 @@ export async function startTranscription(
                 operation: 'start_transcription',
                 error: apiError,
                 context: {
-                    fileUrl,
                     model,
                 },
                 notifyAdmins: true,
@@ -83,9 +71,9 @@ export async function startTranscription(
             throw apiError;
         }
 
-        const data = await response.json();
-        if (!data.id) {
-            logger.error('[Soniox] No transcription ID in response:', data);
+        const data = JSON.parse(await readBoundedTranscriptionText(response, 32 * 1024));
+        if (typeof data?.id !== 'string' || !data.id.trim()) {
+            logger.error('[Soniox] Submission did not return a transcription ID.');
             throw new Error('No transcription_id returned from Soniox');
         }
 
@@ -103,7 +91,6 @@ export async function startTranscription(
                 operation: 'start_transcription',
                 error,
                 context: {
-                    fileUrl,
                     model,
                 },
                 notifyAdmins: true,

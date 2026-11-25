@@ -85,7 +85,7 @@ export function RecordingContent({
   }, [matches]);
   const hasTranscript = Boolean(visibleTranscript && visibleTranscript.length > 0);
   const needsEnrichment = recording.processingProgress?.transcriptAvailable && !['not_started', 'completed'].includes(recording.processingProgress.enrichmentState);
-  const queued = ['queued', 'enrichment_queued'].includes(recording.processingStatus?.code || '');
+  const queued = ['queued', 'enrichment_queued', 'enrichment_continuation'].includes(recording.processingStatus?.code || '');
   const transcribeButtonLabel = enrichmentNeedsResume(recording.processingStatus) ? 'Resume enrichment' : hasTranscript ? 'Transcribe again' : 'Transcribe';
 
   useEffect(() => {

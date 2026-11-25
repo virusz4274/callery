@@ -21,6 +21,7 @@ export interface AcceptedTranscriptResult {
     multiplier: number;
 }
 export type TranscriptionCompletion = { outcome: 'completed'; transcriptAvailable: true }
+    | { outcome: 'continue'; transcriptAvailable: true }
     | { outcome: 'partial'; transcriptAvailable: true; error: string; processingStatus: ProcessingStatus };
 
 async function settleSavedAudioUsage(owner: string, recordingId: string, saved: Recording) {
@@ -54,7 +55,7 @@ export async function acceptTranscriptionResult(owner: string, recordingId: stri
             fullTranscript: result.segments, languageCode: result.languageCode,
             transcriptRefresh: undefined, transcriptEdit: undefined, speakerNames: undefined,
             derivedContentStale: { summary: false, transliteration: false, embedding: false },
-            transcriptionStatus: deferEnrichment ? 'pending' : 'processing', aiWorkPlan: null, aiWorkCheckpoints: {}, summary: '',
+            transcriptionStatus: deferEnrichment ? 'pending' : 'processing', aiWorkPlan: null, aiWorkCheckpoints: {}, aiPlanningTokenCounts: undefined, summary: '',
             searchIndex: { generation: resultAttempt, transcriptRevision: transcriptRevision(result.segments), profileId: '', state: 'pending', totalPassages: 0, completedPassages: 0 },
             transcriptionEnrichmentPending: true, transcriptionResultAttemptId: resultAttempt,
             processingStatus: deferEnrichment ? { stage: 'summary', state: 'blocked', code: 'enrichment_queued', retryAction: 'none', providerOutcome: 'not_started' }
@@ -103,7 +104,10 @@ export async function continueSavedTranscription(owner: string, recordingId: str
 
 async function finishSavedResult(owner: string, recordingId: string, saved: Recording, execution: TranscriptionExecution): Promise<TranscriptionCompletion> {
     if (saved.transcriptionStatus !== 'completed' || saved.transcriptionEnrichmentPending) {
-        try { await finishTranscriptionEnrichment(owner, recordingId, execution, saved.transcriptionResultAttemptId); }
+        try {
+            const outcome = await finishTranscriptionEnrichment(owner, recordingId, execution, saved.transcriptionResultAttemptId);
+            if (outcome === 'continue') return { outcome: 'continue', transcriptAvailable: true };
+        }
         catch (error) {
             const processingStatus = processingFailure(error, saved.processingStatus?.stage === 'transcription' ? 'summary' : saved.processingStatus?.stage || 'summary', 'responded');
             // Preserve the transcript and exact resumable checkpoints. Only the

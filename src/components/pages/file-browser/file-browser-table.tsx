@@ -1,6 +1,6 @@
 'use client';
 
-import { Accordion, Breadcrumbs, Button, Card, Dropdown, Table } from '@heroui/react';
+import { Accordion, Breadcrumbs, Button, Card, Dropdown, Spinner, Table } from '@heroui/react';
 import { ArrowLeft, FileText, Folder, MoreVertical } from 'lucide-react';
 import { useIsMobile } from '@/hooks/use-mobile';
 import type { FileSystemNode } from '@/lib/types';
@@ -13,12 +13,23 @@ type FileBrowserTableProps = {
     onBreadcrumbClick: (newPath: string[]) => void;
     onNodeClick: (node: FileSystemNode) => void | Promise<void>;
     onDeleteClick: (node: FileSystemNode) => void;
+    isLoading: boolean;
+    error?: string;
+    hasMore: boolean;
+    isLoadingMore: boolean;
+    onLoadMore: () => void;
+    onRetry: () => void;
 };
 
-export function FileBrowserTable({ items, breadcrumbItems, onBreadcrumbClick, onNodeClick, onDeleteClick }: FileBrowserTableProps) {
+export function FileBrowserTable({ items, breadcrumbItems, onBreadcrumbClick, onNodeClick, onDeleteClick,
+    isLoading, error, hasMore, isLoadingMore, onLoadMore, onRetry }: FileBrowserTableProps) {
     const canDelete = useCanDeleteRecording();
     const isMobile = useIsMobile();
     const currentLocation = breadcrumbItems.at(-1)?.name || 'Root';
+    const empty = isLoading ? <div role="status" className="flex justify-center gap-2"><Spinner size="sm" />Loading folder</div>
+        : error ? null : 'This folder is empty';
+    const footer = error ? <div role="alert" className="flex flex-wrap items-center gap-2 pt-4"><span>{error}</span><Button variant="secondary" onPress={onRetry}>Retry</Button></div>
+        : hasMore ? <div className="flex justify-center pt-4"><Button variant="secondary" isPending={isLoadingMore} onPress={onLoadMore}>Load more</Button></div> : null;
     const breadcrumbs = <Breadcrumbs aria-label="Folder breadcrumbs" className="flex-wrap">
         {breadcrumbItems.map((item, index) => <Breadcrumbs.Item key={index} onPress={() => onBreadcrumbClick(item.newPath)} className="min-h-11 max-w-full break-words">{item.name}</Breadcrumbs.Item>)}
     </Breadcrumbs>;
@@ -50,8 +61,9 @@ export function FileBrowserTable({ items, breadcrumbItems, onBreadcrumbClick, on
                     <div className="min-w-0 flex-1">{openButton(item)}<p className="mt-1 pl-3 text-xs text-muted">{item.type === 'folder' ? 'Folder' : <>{item.size || '—'} · <ClientFormattedDate date={item.lastModified} formatString="MMM d, yyyy · p" /></>}</p></div>
                     {actions(item)}
                 </li>)}
-                {!items.length && <li className="py-6 text-center text-sm text-muted">This folder is empty</li>}
+                {!items.length && empty && <li className="py-6 text-center text-sm text-muted">{empty}</li>}
             </ul>
+            {footer}
         </Card.Content>
     </Card>;
 
@@ -63,7 +75,7 @@ export function FileBrowserTable({ items, breadcrumbItems, onBreadcrumbClick, on
         <Card.Content className="min-w-0">
             <Table><Table.ScrollContainer><Table.Content aria-label="Files">
                 <Table.Header><Table.Column id="name" isRowHeader>Name</Table.Column><Table.Column id="type">Type</Table.Column><Table.Column id="size">Size</Table.Column><Table.Column id="date">Call date</Table.Column><Table.Column id="actions" aria-label="Actions">Actions</Table.Column></Table.Header>
-                <Table.Body renderEmptyState={() => <p className="py-8 text-center text-muted">This folder is empty</p>}>
+                <Table.Body renderEmptyState={() => empty && <div className="py-8 text-center text-muted">{empty}</div>}>
                     {items.map(item => <Table.Row key={item.id} id={item.id} textValue={item.name}>
                         <Table.Cell className="max-w-sm">{openButton(item)}</Table.Cell>
                         <Table.Cell className="capitalize text-muted">{item.type}</Table.Cell>
@@ -73,6 +85,7 @@ export function FileBrowserTable({ items, breadcrumbItems, onBreadcrumbClick, on
                     </Table.Row>)}
                 </Table.Body>
             </Table.Content></Table.ScrollContainer></Table>
+            {footer}
         </Card.Content>
     </Card>;
 }

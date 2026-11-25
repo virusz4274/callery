@@ -6,6 +6,8 @@ import type { ExportJob, Recording } from '@/lib/db/types';
 import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { ExportProcessingError } from './errors';
 import type { ExportPartMeta } from './types';
+import type { WorkerMediaBucket } from '@/lib/worker-bindings';
+import { PART_SIZE_LIMIT } from './constants';
 
 type Upload = (subject: string, jobId: string, partNumber: number, records: Recording[], maximumBytes?: number, token?: string) => Promise<ExportPartMeta>;
 type State = {
@@ -22,7 +24,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
     if (context.parentURL && /\/(?:export-processor\.ts|db\/export-jobs\.ts|export-processor\/(?:lifecycle|object-lifecycle|failed-retry)\.ts)$/.test(context.parentURL)) {
         const source = specifier === '@/lib/mongodb' ? `export const Collections={USERS:'users',EXPORT_JOBS:'export_jobs'};export async function getMongoDb(){return ${stateRef}.db;}`
             : specifier === '@/lib/db/users' ? `export async function findUserByAuthSubject(subject){return ${stateRef}.db.collection('users').findOne({authSubject:subject});}`
-            : specifier === '@/lib/db/recordings' ? `export async function countRecordingsForExport(){return ${stateRef}.records.length;}export async function getRecordingsPageForExport(subject,size,cursor){return cursor?[]:${stateRef}.records;}`
+            : specifier === '@/lib/db/recordings' ? `export async function countRecordingsForExport(){return ${stateRef}.records.length;}export async function getRecordingsPageForExport(subject,size,cursor){const records=${stateRef}.records;const start=cursor?records.findIndex(row=>row._id.toString()===cursor.id)+1:0;return records.slice(start,start+size);}`
             : specifier === '@/lib/team-policy' ? `export async function resolveExportSubject(subject){return subject;}`
             : specifier === '@/lib/export-processor/policy' || specifier === './policy' ? `export async function getExportSourceSnapshot(){return {revision:${stateRef}.revision};}export async function getRecoveryExport(){return undefined;}export async function finishExportBudget(subject,budget,started){${stateRef}.settlements.push(started);}`
             : specifier === '@/lib/export-processor/archive' ? `export async function ensurePartUploaded(...args){const state=${stateRef};state.uploadCalls++;state.uploadTokens.push(args[5]);return state.upload(...args);}`
@@ -137,6 +139,30 @@ test('cron can pass its claimed token without consuming another generation attem
     assert.equal(state.job.status, 'completed');
     assert.equal(state.job.generationAttempts, 1);
     assert.equal(state.uploadCalls, 1);
+    assertTerminalLeaseReleased(state.job);
+});
+
+test('Worker generation checkpoints one ZIP then resumes with the same token and attempt', async () => {
+    const state = fixture({ totalRecordings: 2 });
+    const first = state.records[0];
+    first.fileSize = PART_SIZE_LIMIT;
+    state.records.push({ ...first, _id: new ObjectId(), fileSize: 15, recordedAt: new Date(first.recordedAt.getTime() + 1000) });
+    const id = state.job._id.toString();
+    const claim = await claimExportJob(id, 'owner');
+    assert.ok(claim?.workerToken);
+    const bucket = {} as WorkerMediaBucket; // Archive transport is covered separately.
+    assert.equal(await processExport(id, 'owner', claim.workerToken, { bucket, onePart: true }), 'continue');
+    assert.equal(state.job.status, 'processing');
+    assert.equal(state.job.processedRecordings, 1);
+    assert.equal(state.job.checkpoint.cursorId, first._id.toString());
+    assert.equal(state.job.workerToken, claim.workerToken);
+    assert.equal(state.uploadCalls, 1);
+
+    await processExport(id, 'owner', claim.workerToken, { bucket, onePart: true, verifySavedParts: false });
+    assert.equal(state.job.status, 'completed');
+    assert.equal(state.job.processedRecordings, 2);
+    assert.equal(state.job.generationAttempts, 1);
+    assert.equal(state.uploadCalls, 2);
     assertTerminalLeaseReleased(state.job);
 });
 

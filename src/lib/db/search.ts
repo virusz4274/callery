@@ -7,6 +7,7 @@ import { retrieveRecordings, fuseRecordingRanks, type RankedRecording } from '@/
 import type { SemanticSearchInput } from '@/lib/search/types';
 import type { OrganizationFilters } from '@/lib/recording-metadata';
 import { organizationFilter } from '@/lib/recording-metadata';
+import { RECORDING_LIST_PROJECTION } from './recordings/list-projection';
 export type { SemanticFallbackReason, SemanticSearchMode } from '@/lib/search/retrieval';
 
 const SEARCH_RESULT_PROJECTION = {
@@ -54,7 +55,8 @@ export { PASSAGE_VECTOR_INDEX as RECORDINGS_VECTOR_SEARCH_INDEX } from '@/lib/se
 export async function searchRecordingsByAtlas(
     query: string,
     authSubject: string,
-    options?: AtlasSearchOptions
+    options?: AtlasSearchOptions,
+    listMetadata = false,
 ): Promise<PaginatedSearchResult> {
     const db = await getMongoDb();
     const limit = Math.min(Math.max(1, options?.limit ?? 20), 100);
@@ -143,7 +145,7 @@ export async function searchRecordingsByAtlas(
     if (sortStage.$sort) resultsPipeline.push(sortStage);
     resultsPipeline.push({ $skip: skip }, { $limit: limit });
     resultsPipeline.push({
-        $project: { ...SEARCH_RESULT_PROJECTION, searchScore: { $meta: 'searchScore' } },
+        $project: { ...(listMetadata ? RECORDING_LIST_PROJECTION : SEARCH_RESULT_PROJECTION), searchScore: { $meta: 'searchScore' } },
     });
 
     const countPipeline = [...basePipeline, { $count: 'total' }];

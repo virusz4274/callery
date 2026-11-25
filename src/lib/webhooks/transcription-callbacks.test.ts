@@ -1,8 +1,8 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { registerHooks } from 'node:module';
-import { ObjectId } from 'mongodb';
+import { ObjectId, type Db } from 'mongodb';
 import type { Recording, UpdateRecordingInput } from '@/lib/db/types';
 import type { TranscriptionExecution } from '@/lib/transcription/manual';
 import { logger } from '@/lib/logger';
@@ -40,10 +40,13 @@ const stateSource = `const state = () => globalThis[Symbol.for('vosift.test.tran
 // and response logic. Every database, job and paid-provider boundary is local.
 const modules: Record<string, string> = {
     'next/server': `export const NextResponse = { json: (body, init) => Response.json(body, init) }; export function after(task) { state().afterTasks.push(task); }`,
+    '@/lib/integrations/dispatch-wake': `export function wakeRecordingJobs() { state().afterTasks.push(() => Promise.resolve()); }`,
     '@/lib/mongodb': `export const Collections = { RECORDINGS: 'recordings' }; export async function getMongoDb() { return state().db; }`,
     '@/lib/db/recordings': `export async function getRecordingById(){return structuredClone(state().recording);} export async function updateRecording(id, owner, patch) { return state().save(owner, id, undefined, patch); }
         export async function markTranscriptionUsageReported(id, owner, attemptId, reportId) { const current = state(); if (current.usageIds.has(reportId)) return false; current.usageIds.add(reportId); current.recording.transcriptionUsageReportId = reportId; return true; }`,
     '@/lib/db/users': `export async function findUserByAuthSubject() { return { _id: 'fixture-user' }; } export async function incrementTranscriptionUsed(owner, seconds, receipt) { const current = state(); if (current.failUsage) { current.failUsage = false; throw new Error('Fixture usage ledger interruption'); } if (!current.counterIds.has(receipt)) { current.counterIds.add(receipt); current.usageIncrements++; } }`,
+    '@/lib/billing-runtime/transcription-receipt': `export async function settleCanonicalTranscription(owner, receipt) { const current = state(); if (!current.counterIds.has(receipt.id)) { current.counterIds.add(receipt.id); current.usageIncrements++; } }
+        export async function settleRemovedRecording() { return false; } export async function settleFailedTranscription() {}`,
     '@/lib/billing-runtime/historical-usage': `export async function drainHistoricalMeterOutbox() {} export async function reportHistoricalUsage(owner, type, quantity, options) { const current = state(); if (current.failUsage) { current.failUsage = false; throw new Error('Fixture usage ledger interruption'); } if (!current.meterIds.has(options.identifier)) { current.meterIds.add(options.identifier); current.usageReports++; } }`,
     '@/lib/notifications': `export async function createNotification(user,type,title,message,link,options) { if(state().notificationKeys.has(options.eventKey))return;state().notificationKeys.add(options.eventKey);state().notificationTypes.push(type);state().notifications++; }`,
     '@/lib/transcription/execution': `export async function updateDeferredTranscriptionResult(owner,id,previous,execution,patch){return state().save(owner,id,execution,patch);} export async function updateLegacyTranscriptionResult(owner,id,previous,patch){return state().save(owner,id,undefined,patch);} export async function updateTranscriptionAttempt(owner, id, execution, patch) { return state().save(owner, id, execution, patch); }`,
@@ -61,7 +64,7 @@ const modules: Record<string, string> = {
 const hook = registerHooks({
     resolve(specifier, context, nextResolve) {
         const mapped = specifier === './execution' ? '@/lib/transcription/execution' : specifier === './enrichment' ? '@/lib/transcription/enrichment' : specifier;
-        if (/\/(?:api\/webhooks\/(?:soniox|elevenlabs)\/route|lib\/transcription\/(?:completion|notifications))\.ts$/.test(context.parentURL || '') && modules[mapped]) {
+        if (/\/(?:api\/webhooks\/(?:soniox|elevenlabs)\/route|lib\/webhooks\/soniox-(?:callback|inbox)|lib\/transcription\/(?:completion|notifications))\.ts$/.test(context.parentURL || '') && modules[mapped]) {
             return { url: `data:text/javascript,${encodeURIComponent(stateSource + modules[mapped])}`, shortCircuit: true };
         }
         return nextResolve(specifier, context);
@@ -69,6 +72,7 @@ const hook = registerHooks({
 });
 const { POST: soniox } = await import('@/app/api/webhooks/soniox/route');
 const { POST: elevenlabs } = await import('@/app/api/webhooks/elevenlabs/route');
+const { processSonioxCallbackInbox, reconcileSonioxProviderWaits } = await import('./soniox-inbox');
 hook.deregister();
 
 function fixture(t: TestContext, provider: Provider): CallbackState {
@@ -138,11 +142,108 @@ function callback(provider: Provider, state: CallbackState, attemptId = 'attempt
     }));
     const body = JSON.stringify({ request_id: 'external-fixture', transcription_id: 'external-fixture', status: failure ? 'failed' : 'success',
         webhook_metadata: metadata, language_code: 'en', words: [{ text: 'Hello', start: 0, end: 1, speaker_id: 'speaker_0', type: 'word' }] });
+    return signedElevenLabsCallback(body);
+}
+
+function signedElevenLabsCallback(body: string) {
     const timestamp = Math.floor(Date.now() / 1000);
     const signature = createHmac('sha256', 'callback-fixture-secret').update(`${timestamp}.${body}`).digest('hex');
     return elevenlabs(new Request('https://app.fixture.test/api/webhooks/elevenlabs', { method: 'POST',
         headers: { 'elevenlabs-signature': `t=${timestamp},v0=${signature}` }, body }));
 }
+
+test('ElevenLabs official nested transcription correlates by the accepted request ID', async t => {
+    const state = fixture(t, 'elevenlabs');
+    state.recording.externalTranscriptionId = 'current-provider-request';
+    const response = await signedElevenLabsCallback(JSON.stringify({ type: 'speech_to_text_transcription', data: {
+        request_id: 'current-provider-request',
+        webhook_metadata: JSON.stringify({ recordingId: state.recording._id.toHexString(), authSubject: 'owner', jobId: 'job-fixture', attemptId: 'attempt-fixture' }),
+        transcription: { language_code: 'en', words: [{ text: 'Synthetic transcript', start: 0, end: 1, speaker_id: 'speaker_0', type: 'word' }] },
+    } }));
+    assert.equal((await response.json()).status, 'queued');
+    assert.equal(state.recording.fullTranscript?.[0].text, 'Synthetic transcript');
+});
+
+test('ElevenLabs official top-level webhook error settles the matching rejected request', async t => {
+    const state = fixture(t, 'elevenlabs');
+    state.recording.externalTranscriptionId = 'current-provider-request';
+    const response = await signedElevenLabsCallback(JSON.stringify({ type: 'webhook_error', request_id: 'current-provider-request',
+        error_message: 'Synthetic rejection', webhook_metadata: { recordingId: state.recording._id.toHexString(),
+            authSubject: 'owner', jobId: 'job-fixture', attemptId: 'attempt-fixture' },
+    }));
+    assert.equal((await response.json()).status, 'failed_recorded');
+    assert.equal(state.recording.transcriptionStatus, 'failed');
+    assert.equal(state.settled, 1);
+});
+
+for (const source of ['webhook', 'reconciliation'] as const) test(`Soniox ${source} persists the completion and settles the accepted attempt once`, async t => {
+    const state = fixture(t, 'soniox');
+    const previous = process.env.NEXT_PUBLIC_ENABLE_BILLING;
+    process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
+    t.after(() => { if (previous === undefined) delete process.env.NEXT_PUBLIC_ENABLE_BILLING; else process.env.NEXT_PUBLIC_ENABLE_BILLING = previous; });
+    const attemptId = randomUUID();
+    state.recording.transcriptionAttemptId = attemptId;
+    state.recording.transcriptionReceipt = { id: 'managed-receipt-fixture' } as Recording['transcriptionReceipt'];
+    const recordingId = state.recording._id.toHexString();
+    const recordingCollection = state.db.collection.bind(state.db);
+    let stored: Record<string, unknown> | undefined;
+    state.db.collection = name => {
+        if (name === 'billing_provider_attempts') return { findOne: async () => ({ authSubject: 'owner', recordingId, externalIds: ['external-fixture'] }) };
+        if (name === 'integration_jobs') return { findOne: async () => ({ _id: 'job-fixture' }), findOneAndUpdate: async () => ({
+            _id: 'job-fixture', attemptId, owner: 'owner', recordingId,
+        }) };
+        if (name === 'processing_coordinator') return { updateOne: async () => {}, findOne: async () => ({
+            version: 2, waits: [{ provider: 'soniox', state: 'submitted', jobId: 'job-fixture', attemptId }],
+        }) };
+        if (name === 'soniox_callback_inbox') return {
+            updateOne: async (filter: { _id: string }, update: { $setOnInsert?: object; $set?: object; $unset?: object }) => {
+                if (!stored && update.$setOnInsert) stored = { _id: filter._id, ...update.$setOnInsert };
+                if (!stored) throw new Error('Missing durable fixture entry');
+                Object.assign(stored, update.$set);
+                for (const key of Object.keys(update.$unset ?? {})) delete stored[key];
+            },
+            findOneAndUpdate: async (filter: { $or?: unknown }, update: { $set: object }) => {
+                if (!stored) return null;
+                if (filter.$or && stored.state === 'pending' || !filter.$or && stored.deleteProviderResultAt) {
+                    Object.assign(stored, update.$set);
+                    if (filter.$or) stored.attempts = Number(stored.attempts) + 1;
+                    return { ...stored };
+                }
+                return null;
+            },
+        };
+        return recordingCollection(name);
+    };
+    const providerFetch = globalThis.fetch;
+    const remoteCalls: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string | URL | Request, options?: RequestInit) => {
+        if (String(url).endsWith('/transcriptions/external-fixture') && !options?.method) {
+            remoteCalls.push('STATUS');
+            return Response.json({ id: 'external-fixture', status: 'completed' });
+        }
+        remoteCalls.push(options?.method ?? 'GET');
+        if (options?.method === 'DELETE') return new Response(null, { status: 204 });
+        return providerFetch(url);
+    });
+    const notify = () => soniox(new Request(`https://app.fixture.test/api/webhooks/soniox?attempt=${attemptId}`, {
+        method: 'POST', headers: { 'X-Soniox-Secret': 'callback-fixture-secret' },
+        body: JSON.stringify({ id: 'external-fixture', status: 'completed' }),
+    }));
+    if (source === 'webhook') {
+        assert.equal((await (await notify()).json()).status, 'received');
+        assert.deepEqual(remoteCalls, []);
+    } else {
+        assert.equal(await reconcileSonioxProviderWaits(state.db as unknown as Db, 1), 1);
+        assert.deepEqual(remoteCalls, ['STATUS']);
+    }
+    assert.equal(stored?.state, 'pending');
+    assert.ok(!JSON.stringify(stored).includes(recordingId));
+    assert.equal((await (await notify()).json()).status, 'received');
+    assert.equal(await processSonioxCallbackInbox(state.db as unknown as Db), 1);
+    assert.equal(await processSonioxCallbackInbox(state.db as unknown as Db), 0);
+    assert.deepEqual(remoteCalls, [...(source === 'reconciliation' ? ['STATUS'] : []), 'GET', 'DELETE']);
+    assert.equal(state.usageIncrements, 1);
+});
 
 for (const provider of ['soniox', 'elevenlabs'] as const) {
     test(`${provider}: a current early callback initializes correlation and queues enrichment once`, async t => {

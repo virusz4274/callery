@@ -1,12 +1,12 @@
 'use server';
 
-import { after } from 'next/server';
+import { wakeRecordingJobs } from '@/lib/integrations/dispatch-wake';
 import { z } from 'zod';
 import { ObjectId, type Db } from 'mongodb';
 import { getAuthSubjectFromSession } from '@/lib/auth-utils';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import { integrationDb } from '@/lib/integrations/database';
-import { enqueueSearchIndex, processTranscriptionJobs, type IngestionJob } from '@/lib/integrations/jobs';
+import { enqueueSearchIndex, type IngestionJob } from '@/lib/integrations/jobs';
 import type { Recording } from '@/lib/db/types';
 import { assertSearchIndexingAccess } from '@/lib/search/reindex';
 import { embeddingProfile } from '@/lib/search/profile';
@@ -82,7 +82,7 @@ export async function startSearchIndexingAction(scope: SearchIndexingScope = {},
             else if (result.state === 'completed') alreadyReady++;
             else queued++;
         }
-        if (queued) after(async () => { await processTranscriptionJobs(); });
+        if (queued) wakeRecordingJobs();
         return { success: true, queued, needsReview, alreadyReady };
     } catch (error) {
         logger.error('Could not queue saved-transcript indexing:', error);

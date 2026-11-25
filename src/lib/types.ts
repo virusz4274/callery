@@ -29,3 +29,10 @@ export type FileSystemNode = {
   /** Set on file nodes: the recording to open on click. */
   recordingId?: string;
 };
+
+export interface FileSystemFolderPage {
+  folders: { id: string; name: string }[];
+  items: FileSystemNode[];
+  nextCursor: string | null;
+  folderExists: boolean;
+}

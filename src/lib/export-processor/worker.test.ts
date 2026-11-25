@@ -65,6 +65,16 @@ test('inline and cron claims grant one worker and consume one generation attempt
     assert.equal(memory.collection('export_jobs').values[0].generationAttempts, 1);
 });
 
+test('replaying a Workflow claim retains its existing job and attempt', async () => {
+    const { db, id, memory } = fixture();
+    const claimed = await claimNextExportJob(180, db, 'synthetic-workflow-token');
+    assert.equal(claimed?._id.toString(), id);
+    const replay = await claimNextExportJob(180, db, 'synthetic-workflow-token');
+    assert.equal(replay?._id.toString(), id);
+    assert.equal(replay?.workerToken, 'synthetic-workflow-token');
+    assert.equal(memory.collection('export_jobs').values[0].generationAttempts, 1);
+});
+
 test('a live lease prevents reclaim even when updatedAt looks stale, and heartbeat renews it', async () => {
     const { db, id, job } = fixture();
     const claimed = await claimExportJob(id, 'owner', 180, db);

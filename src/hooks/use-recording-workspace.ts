@@ -4,11 +4,11 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import useSWR from 'swr';
 import type { Recording } from '@/lib/types';
-import { getRecordingDetailsAction } from '@/app/actions/recordings';
+import { getRecordingDetailsAction, getRecordingStatusAction } from '@/app/actions/recordings';
 import { useUser } from '@/lib/auth/client';
 import { closeRecordingWorkspace, initializeRecordingWorkspaceNavigation, openRecordingWorkspace, readTranscriptTarget } from '@/lib/recording-workspace-navigation';
 import type { TranscriptTarget } from '@/lib/transcript-navigation';
-import { recordingNeedsRefresh } from '@/lib/recording-refresh';
+import { recordingContentChanged, recordingNeedsRefresh } from '@/lib/recording-refresh';
 import { scheduleWorkspaceReturnFocus } from '@/lib/workspace-return-focus';
 
 export function useRecordingWorkspace(recordings: Recording[] = [], enabled = true) {
@@ -71,15 +71,30 @@ export function useRecordingWorkspace(recordings: Recording[] = [], enabled = tr
       if ('error' in result) throw new Error(result.error);
       return result.recording as Recording;
     },
-    { shouldRetryOnError: false, fallbackData: seed, revalidateOnMount: true,
-      refreshInterval: latest => recordingNeedsRefresh(latest || seed) ? 3000 : 0 },
+    { shouldRetryOnError: false, fallbackData: seed, revalidateOnMount: true },
   );
+  const detail = !seed || data && data.updatedAt >= seed.updatedAt ? data : { ...data, ...seed,
+    fullTranscript: seed.fullTranscript ?? data?.fullTranscript,
+    transcriptRevision: seed.fullTranscript ? seed.transcriptRevision : data?.transcriptRevision ?? seed.transcriptRevision };
+  const { data: status } = useSWR(id && user && recordingNeedsRefresh(data) ? ['recording-status', user.id, id] : null,
+    () => getRecordingStatusAction(id!), {
+      refreshInterval: 3000,
+      onSuccess: next => {
+        if (!data || next.updatedAt < data.updatedAt) return;
+        if (recordingContentChanged(data, next)) void mutate();
+        else if (!recordingNeedsRefresh(next)) {
+          void mutate(current => current && next.updatedAt >= current.updatedAt
+            ? { ...current, ...next, transcriptRevision: current.transcriptRevision } : current, { revalidate: false });
+        }
+      },
+    });
+  const recording = status && detail && status.updatedAt >= detail.updatedAt ? { ...detail, ...status, transcriptRevision: detail.transcriptRevision } : detail;
 
   return {
     id,
     initialTarget: readTranscriptTarget(params),
     autoPlay: Boolean(id && user && autoPlayId === ownerKey(id)),
-    recording: data && (!seed || data.updatedAt >= seed.updatedAt) ? data : seed,
+    recording,
     error,
     isLoading,
     retry: () => mutate(),

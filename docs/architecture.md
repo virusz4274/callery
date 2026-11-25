@@ -95,7 +95,7 @@ Important design points:
 - manual, automatic, and approved batch requests enter a persisted MongoDB queue
 - a MongoDB coordinator defaults to two concurrent recording pipelines (configurable from one to four), with one operation per recording and fair admission across accounts
 - asynchronous ASR releases its execution slot while awaiting a callback; separate limits default to four outstanding requests globally and two per provider/account
-- Soniox and ElevenLabs recordings longer than `300 seconds` use provider callbacks; shorter jobs and the other providers run within the claimed dispatcher attempt
+- Managed Soniox uses callbacks for every supported recording length. ElevenLabs uses callbacks for recordings longer than `300 seconds` in managed mode. On self-hosted installs, both providers use callbacks for recordings longer than `300 seconds` when their webhook secret is configured. Other requests run within a claimed dispatcher attempt.
 - webhook processing is idempotent through `transcription_webhook_events`, and attempt identities fence stale responses
 - weighted transcription usage is reported only once per processing run
 - ingestion cron recovers interrupted work; uncertain provider outcomes require explicit review before retry

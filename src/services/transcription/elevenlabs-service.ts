@@ -1,3 +1,6 @@
+import { transcriptionProviderV1Url } from './provider-url';
+import { readBoundedTranscriptionText } from './response';
+import { submissionThrottle } from '@/lib/transcription/provider-cooldowns';
 
 import { ITranscriptionService, TranscriptionResult, TranscribeOptions, TranscribeAsyncOptions, TranscribeAsyncResult } from './types';
 import { TranscriptionSegment, TranscriptionWord } from '@/lib/db/types';
@@ -43,7 +46,7 @@ export class ElevenLabsService implements ITranscriptionService {
         const modelToUse = options?.model || this.model;
 
         try {
-            logger.info(`[ElevenLabs] Requesting transcription for: ${fileUrl} (Model: ${modelToUse})`);
+            logger.info(`[ElevenLabs] Requesting transcription (model: ${modelToUse})`);
 
             const formData = new FormData();
             formData.append('model_id', modelToUse);
@@ -51,7 +54,7 @@ export class ElevenLabsService implements ITranscriptionService {
             formData.append('diarize', 'true');
             // formData.append('timestamps_granularity', 'word'); // default is word
 
-            const response = await fetch(`${this.baseUrl}/v1/speech-to-text`, {
+            const response = await fetch(transcriptionProviderV1Url(this.baseUrl, 'speech-to-text'), {
                 method: 'POST',
                 headers: {
                     'xi-api-key': this.apiKey,
@@ -60,8 +63,7 @@ export class ElevenLabsService implements ITranscriptionService {
             });
 
             if (!response.ok) {
-                const errorText = await response.text();
-                logger.error(`[ElevenLabs] API Error (${response.status}): ${errorText}`);
+                await response.body?.cancel();
 
                 if (response.status === 401) {
                     const authError = new Error('ElevenLabs API Auth failed') as Error & { status?: number };
@@ -69,8 +71,9 @@ export class ElevenLabsService implements ITranscriptionService {
                     throw authError;
                 }
 
-                const apiError = new Error(`ElevenLabs API failed: ${response.status} ${errorText}`) as Error & { status?: number };
+                const apiError = new Error(`ElevenLabs request returned HTTP ${response.status}.`) as Error & { status?: number; providerRetryAfterMs?: number };
                 apiError.status = response.status;
+                apiError.providerRetryAfterMs = submissionThrottle(response.status, response.headers.get('retry-after'));
                 throw apiError;
             }
 
@@ -105,7 +108,6 @@ export class ElevenLabsService implements ITranscriptionService {
                 error,
                 context: {
                     model: modelToUse,
-                    fileUrl,
                 },
                 notifyAdmins: true,
             });
@@ -133,7 +135,7 @@ export class ElevenLabsService implements ITranscriptionService {
         const modelToUse = options?.model || this.model;
 
         try {
-            logger.info(`[ElevenLabs] Starting ASYNC transcription for: ${fileUrl} (Model: ${modelToUse})`);
+            logger.info(`[ElevenLabs] Starting ASYNC transcription (model: ${modelToUse})`);
 
             const formData = new FormData();
             formData.append('model_id', modelToUse);
@@ -146,33 +148,37 @@ export class ElevenLabsService implements ITranscriptionService {
                 formData.append('webhook_metadata', JSON.stringify(options.webhookMetadata));
             }
 
-            const response = await fetch(`${this.baseUrl}/v1/speech-to-text`, {
+            const response = await fetch(transcriptionProviderV1Url(this.baseUrl, 'speech-to-text'), {
                 method: 'POST',
                 headers: {
                     'xi-api-key': this.apiKey,
                 },
                 body: formData,
+                signal: AbortSignal.timeout(20_000),
             });
 
             if (!response.ok) {
-                const errorText = await response.text();
-                logger.error(`[ElevenLabs] Async API Error (${response.status}): ${errorText}`);
-                const apiError = new Error(`ElevenLabs API failed: ${response.status} ${errorText}`) as Error & { status?: number };
+                await response.body?.cancel();
+                const apiError = new Error(`ElevenLabs submission returned HTTP ${response.status}.`) as Error & { status?: number; providerRetryAfterMs?: number };
                 apiError.status = response.status;
+                apiError.providerRetryAfterMs = submissionThrottle(response.status, response.headers.get('retry-after'));
                 throw apiError;
             }
 
-            const data = await response.json();
+            const data = JSON.parse(await readBoundedTranscriptionText(response, 32 * 1024));
+            const requestId = typeof data?.request_id === 'string' ? data.request_id : '';
+            const transcriptionId = typeof data?.transcription_id === 'string' ? data.transcription_id : undefined;
+            if (!requestId && !transcriptionId) throw new Error('ElevenLabs returned no transcription identifier.');
 
-            logger.info(`[ElevenLabs] Async request submitted. Request ID: ${data.request_id}`);
+            logger.info('[ElevenLabs] Async request submitted');
             await resolveExternalServiceIncident({
                 provider: this.provider,
                 operation: 'transcribe_async',
-            });
+            }).catch(() => {});
 
             return {
-                requestId: data.request_id,
-                transcriptionId: data.transcription_id,
+                requestId,
+                transcriptionId,
                 message: data.message || 'Transcription queued for processing',
             };
 
@@ -185,7 +191,6 @@ export class ElevenLabsService implements ITranscriptionService {
                 error,
                 context: {
                     model: modelToUse,
-                    fileUrl,
                 },
                 notifyAdmins: true,
             });

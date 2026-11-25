@@ -24,7 +24,7 @@ const serwist = new Serwist({
   runtimeCaching: [
     {
       matcher: ({ url }) => url.pathname.startsWith('/api/') ||
-        /^\/(recordings|contacts|files|settings|admin|s|login|signup|reset-password)(\/|$)/.test(url.pathname) ||
+        /^\/(recordings|transcription|upload|contacts|files|settings|admin|s|login|signup|forgot-password|reset-password|oauth|account-closed)(\/|$)/.test(url.pathname) ||
         url.searchParams.has('X-Amz-Signature'),
       handler: new NetworkOnly(),
     },

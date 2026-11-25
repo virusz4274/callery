@@ -25,6 +25,7 @@ export interface TranscribeOptions {
 }
 
 export interface TranscribeAsyncOptions extends TranscribeOptions {
+    callbackAttemptId?: string;
     webhookMetadata?: {
         recordingId: string;
         authSubject: string;

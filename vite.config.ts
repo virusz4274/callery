@@ -1,8 +1,11 @@
-import { defineConfig, normalizePath } from "vite";
+import { defineConfig, normalizePath, type Plugin } from "vite";
 import vinext from "vinext";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { imagesOptimizer } from "@vinext/cloudflare/images/images-optimizer";
 import { readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import nextConfig from "./next.config";
 
@@ -17,6 +20,25 @@ void _output;
 
 const brandImageModule = normalizePath(fileURLToPath(new URL("./src/lib/brand-image.ts", import.meta.url)));
 const brandLogoPath = fileURLToPath(new URL("./public/brand/callery-logo.png", import.meta.url));
+const serviceWorkerSource = fileURLToPath(new URL("./src/app/sw.ts", import.meta.url));
+
+function workerPwa(): Plugin {
+  return {
+    name: "callery:worker-pwa",
+    apply: "build",
+    async writeBundle(output, bundle) {
+      if (this.environment.name !== "client" || !output.dir) return;
+      const entries = Object.keys(bundle).filter(file => file.startsWith("_next/static/") && /\.(?:js|css)$/.test(file))
+        .map(file => ({ url: `/${file}`, revision: null }));
+      if (!entries.length) throw new Error("No browser build assets were available for the Worker service worker.");
+      const require = createRequire(import.meta.url);
+      const esbuild = createRequire(require.resolve("tsx"))("esbuild");
+      const result = await esbuild.build({ entryPoints: [serviceWorkerSource], bundle: true, write: false,
+        platform: "browser", format: "iife", minify: true, define: { "self.__SW_MANIFEST": JSON.stringify(entries) } });
+      await writeFile(join(output.dir, "sw.js"), result.outputFiles[0].contents);
+    },
+  };
+}
 
 export default defineConfig({
   environments: {
@@ -42,6 +64,7 @@ export default defineConfig({
       nextConfig: vinextNextConfig,
       images: { optimizer: imagesOptimizer() },
     }),
+    workerPwa(),
     cloudflare({
       viteEnvironment: {
         name: "rsc",

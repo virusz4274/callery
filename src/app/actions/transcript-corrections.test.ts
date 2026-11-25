@@ -16,7 +16,7 @@ const ref = "globalThis[Symbol.for('callery.test.correction-actions')]";
 const hook = registerHooks({ resolve(specifier, context, next) {
     if (!context.parentURL?.endsWith('/app/actions/transcript-corrections.ts')) return next(specifier, context);
     const sources: Record<string, string> = {
-        'next/server': `export function after(fn){${ref}.wakes.push(fn)}`,
+        '@/lib/integrations/dispatch-wake': `export function wakeRecordingJobs(){${ref}.wakes.push(async()=>{${ref}.queued.push('wake')})}`,
         'next/cache': 'export function revalidatePath(){}',
         '@/lib/auth-utils': `export async function getAuthSubjectFromSession(){return ${ref}.actor}`,
         '@/lib/team-policy': `export async function getRecordingForActor(id,actor){return ${ref}.recording._id.toString()===id&&actor===${ref}.actor?${ref}.recording:null}`,

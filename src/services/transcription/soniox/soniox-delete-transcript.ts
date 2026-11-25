@@ -1,3 +1,4 @@
+import { transcriptionProviderV1Url } from '../provider-url';
 import { logger } from '@/lib/logger';
 import { resolveExternalServiceIncident, safelyReportExternalServiceIncident } from '@/lib/external-service-incidents';
 import type { SonioxConfig } from './soniox-api-types';
@@ -8,14 +9,16 @@ export async function deleteTranscript(config: SonioxConfig, transcriptionId: st
     }
 
     try {
-        const response = await fetch(`${config.baseUrl}/v1/transcriptions/${transcriptionId}`, {
+        const response = await fetch(transcriptionProviderV1Url(config.baseUrl, `transcriptions/${encodeURIComponent(transcriptionId)}`), {
             method: 'DELETE',
+            signal: AbortSignal.timeout(5000),
             headers: {
                 Authorization: `Bearer ${config.apiKey}`,
             },
         });
 
         if (!response.ok) {
+            await response.body?.cancel();
             if (response.status === 404) {
                 logger.warn(`[Soniox] Transcript ${transcriptionId} not found (already deleted?)`);
                 return;

@@ -40,6 +40,11 @@ provider/account. Accepted results queue their remaining AI work without
 submitting the audio again. Pausing a batch holds new audio submissions while
 already accepted results can finish enrichment.
 
+The managed Soniox path uses callbacks at every recording length. Self-hosted
+Soniox and ElevenLabs use callbacks for recordings over five minutes when the
+provider webhook secret is configured. A private self-host can leave the secret
+unset to use polling for Soniox or synchronous ElevenLabs requests.
+
 Errors stop the affected batch. Uncertain outcomes need
 explicit review before retrying because the provider may already have charged.
 Ordinary single-recording requests also ask for acknowledgment before an uncertain
@@ -74,11 +79,12 @@ recording or acknowledge a financial outcome.
 
 ## Operations
 
-Keep `/api/cron/process-ingestion` scheduled every five minutes with the existing
-cron bearer secret. Starts, resumes, and callbacks also wake the dispatcher, while
-cron repairs interrupted reservations and job creation and continues approved work.
-MongoDB stores imports, batches, execution attempts, and an atomic capacity coordinator;
-no Redis, extra worker service, or additional dependency is required.
+On Node and Docker, keep `/api/cron/process-ingestion` scheduled every five minutes
+with the existing cron bearer secret. The Workers launch profile uses its native
+schedule and Cloudflare Queues. Starts, resumes, and callbacks wake the dispatcher.
+Scheduled recovery repairs interrupted reservations and job creation and continues
+approved work. MongoDB stores imports, batches, execution attempts, and the shared
+capacity coordinator.
 
 Deploy one worker version at a time. Existing live singleton leases drain before
 pool admission; already submitted asynchronous work is adopted without another

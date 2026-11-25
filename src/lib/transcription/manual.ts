@@ -17,7 +17,7 @@ import { calculateBilledDuration, isKnownAudioDuration } from '@/lib/utils/billi
 import { billingEnabled } from '@/lib/config';
 import { findUserByAuthSubject } from '@/lib/db/users';
 import { logger } from '@/lib/logger';
-import { createTranscriptionReceipt, rememberProviderReference, rememberProviderUsage, releaseTranscriptionReservation } from '@/lib/billing-runtime/transcription-receipt';
+import { createTranscriptionReceipt, rememberProviderReference, rememberProviderUsage, releaseTranscriptionReservation, type TranscriptionReceipt } from '@/lib/billing-runtime/transcription-receipt';
 import { managedProvider, assertManagedTranscriptionLimits } from '@/lib/billing/catalog';
 import { notifyProcessingOutcome } from './notifications';
 import { buildTranscriptionFileSizeError, isTranscriptionFileSizeAllowed } from '@/lib/transcription-limits';
@@ -29,6 +29,8 @@ import { ProcessingError, processingFailure } from './processing-errors';
 import { assertProcessingAvailable } from '@/lib/processing-availability';
 import { getTeamSettings } from '@/lib/team-policy';
 import { advanceAudioAdmissionPhase } from '@/lib/processing-coordinator';
+import { asynchronousTranscriptionProvider } from './provider-dispatch';
+import { env } from '@/lib/env';
 
 
 const ManualTranscriptionOptionsSchema = z.object({
@@ -44,6 +46,7 @@ export interface TranscriptionExecution { jobId: string; attemptId: string; slot
 export interface TranscriptionRequestResult {
     success?: boolean; error?: string; jobId?: string; recordingId?: string; state?: 'queued';
     processingStatus?: import('./processing-errors').ProcessingStatus; providerOutcomeUncertain?: boolean; requiresReview?: boolean;
+    continuation?: true; providerRetryAfterMs?: number;
 }
 
 async function runManualTranscriptionJob({
@@ -71,7 +74,7 @@ async function runManualTranscriptionJob({
     if (saved?.transcriptionEnrichmentPending && saved.fullTranscript) {
         const completion = await continueSavedTranscription(authSubject, recordingId, execution);
         if (completion.outcome === 'partial') throw new ProcessingError(completion.error, completion.processingStatus);
-        return;
+        return completion.outcome === 'continue' ? 'continue' as const : undefined;
     }
     await assertProcessingAvailable();
     let fileUrl: string;
@@ -85,7 +88,8 @@ async function runManualTranscriptionJob({
             { stage: 'transcription', state: 'blocked', code: 'processing_interrupted', retryAction: 'retry_transcription', providerOutcome: 'not_started' });
     }
 
-    if (providerId === 'elevenlabs' && duration > 300 && transcriptionService instanceof ElevenLabsService) {
+    const asyncProvider = asynchronousTranscriptionProvider(providerId, duration);
+    if (asyncProvider === 'elevenlabs' && transcriptionService instanceof ElevenLabsService) {
         const asyncResult = await transcriptionService.transcribeAsync(fileUrl, {
             durationSeconds: duration,
             billingReceiptId: saved?.transcriptionReceipt?.id,
@@ -95,21 +99,21 @@ async function runManualTranscriptionJob({
             webhookMetadata: { recordingId, authSubject, ...execution },
         });
 
-        await saveAsyncSubmission(authSubject, recordingId, execution, asyncResult.transcriptionId || asyncResult.requestId);
+        await saveAsyncSubmission(authSubject, recordingId, execution, asyncResult.requestId || asyncResult.transcriptionId, saved?.transcriptionReceipt);
         return;
     }
 
-    if (providerId === 'soniox' && duration > 300 && transcriptionService instanceof SonioxService) {
+    if (asyncProvider === 'soniox' && transcriptionService instanceof SonioxService) {
         const asyncResult = await transcriptionService.transcribeAsync(fileUrl, {
             durationSeconds: duration,
             billingReceiptId: saved?.transcriptionReceipt?.id,
             processingEnvelope: saved?.transcriptionReceipt?.executionPolicy?.transcriptEnvelope,
             onUsage: usage => saved?.transcriptionReceipt ? rememberProviderUsage(saved.transcriptionReceipt, usage) : Promise.resolve(),
             model,
-            webhookMetadata: { recordingId, authSubject, ...execution },
+            ...(billingEnabled() ? { callbackAttemptId: execution.attemptId } : { webhookMetadata: { recordingId, authSubject, ...execution } }),
         });
 
-        await saveAsyncSubmission(authSubject, recordingId, execution, asyncResult.transcriptionId || asyncResult.requestId);
+        await saveAsyncSubmission(authSubject, recordingId, execution, asyncResult.transcriptionId || asyncResult.requestId, saved?.transcriptionReceipt);
         return;
     }
 
@@ -136,6 +140,7 @@ async function runManualTranscriptionJob({
     } catch (deleteError) {
         logger.error('Failed to delete transcript from provider:', deleteError);
     }
+    return completion.outcome === 'continue' ? 'continue' as const : undefined;
 }
 
 /** Read-only request checks. Execution repeats them after queueing. */
@@ -193,6 +198,14 @@ export async function validateTranscriptionRequest(uid: string, recordingId: str
     if (!recording.transcriptionEnrichmentPending && !TranscriptionFactory.isProviderAvailable(providerId)) {
         throw new Error('Selected transcription provider is not configured');
     }
+    if (!recording.transcriptionEnrichmentPending) {
+        const asyncProvider = asynchronousTranscriptionProvider(providerId, recording.duration);
+        if ((asyncProvider === 'soniox' && !env.SONIOX_WEBHOOK_SECRET) || (asyncProvider === 'elevenlabs' && !env.ELEVENLABS_WEBHOOK_SECRET)) {
+            throw new ProcessingError('The transcription provider callback is not configured.', {
+                stage: 'transcription', state: 'blocked', code: 'provider_configuration', retryAction: 'contact_admin', providerOutcome: 'not_started',
+            });
+        }
+    }
 
     if (recording.transcriptionStatus === 'processing') {
         throw new Error('This recording is already being transcribed');
@@ -209,8 +222,13 @@ export async function validateTranscriptionRequest(uid: string, recordingId: str
     const multiplier = recording.transcriptionEnrichmentPending ? recording.transcriptionCostMultiplier || 1
         : billingEnabled() ? managedProvider(providerId, model).multiplier : await getProviderMultiplier(providerId);
     const costDuration = Math.ceil(calculateBilledDuration(recording.duration) * multiplier);
-    const transcriptionAccess = checkTranscriptionAccess(user, recording.transcriptionEnrichmentPending ? 0 : costDuration);
-    if (!transcriptionAccess.allowed) throw new Error(transcriptionAccess.reason || 'Transcription limit exceeded');
+    const acceptedEnrichment = recording.transcriptionEnrichmentPending && !recording.transcriptRefresh
+        && recording.transcriptionReceipt?.readyAt && recording.transcriptionResultAttemptId
+        && recording.transcriptionReceipt.sourceAttemptId === recording.transcriptionResultAttemptId;
+    if (!acceptedEnrichment) {
+        const transcriptionAccess = checkTranscriptionAccess(user, recording.transcriptionEnrichmentPending ? 0 : costDuration);
+        if (!transcriptionAccess.allowed) throw new Error(transcriptionAccess.reason || 'Transcription limit exceeded');
+    }
 
     return { user, recording, recordingId: validatedRecordingId, providerId, model, multiplier, options: optionsResult.data };
 }
@@ -242,6 +260,7 @@ export async function startManualTranscription(uid: string, recordingId: string,
 /** The dispatcher supplies the owned attempt; callers cannot bypass queue admission. */
 export async function executeTranscription(uid: string, recordingId: string, options: ManualTranscriptionOptions | undefined, execution: TranscriptionExecution): Promise<TranscriptionRequestResult> {
     let providerExecutionMayHaveStarted = false;
+    let providerRetryAfterMs: number | undefined;
     try {
         const { user, recording, recordingId: validatedRecordingId, providerId, model, multiplier } = await validateTranscriptionRequest(uid, recordingId, options);
         const { isTranscriptionExecutionAuthorized } = await import('@/lib/integrations/jobs');
@@ -279,7 +298,7 @@ export async function executeTranscription(uid: string, recordingId: string, opt
 
         const execute = async () => {
             try {
-                await runManualTranscriptionJob({
+                const outcome = await runManualTranscriptionJob({
                     recordingId: validatedRecordingId,
                     authSubject: uid,
                     r2Key: recording.r2Key,
@@ -290,11 +309,14 @@ export async function executeTranscription(uid: string, recordingId: string, opt
                     execution,
                     admissionDb: receipt && execution.slotId !== undefined ? db : undefined,
                 });
+                if (outcome === 'continue') return outcome;
                 logger.info(`[Action/Transcribe] Job completed for ${validatedRecordingId}`);
             } catch (error) {
                 const outcome = classifyExternalServiceError(error);
                 const latest = await getRecordingById(validatedRecordingId, uid);
                 const phase = latest?.transcriptionEnrichmentPending ? latest.processingStatus?.stage || 'summary' : 'transcription';
+                if (phase === 'transcription' && error instanceof Error && 'providerRetryAfterMs' in error
+                    && typeof error.providerRetryAfterMs === 'number') providerRetryAfterMs = error.providerRetryAfterMs;
                 const processingStatus = processingFailure(error, phase,
                     ['auth', 'quota', 'rate_limit', 'validation'].includes(outcome.errorKind) ? 'responded' : 'unknown');
                 if (receipt && (processingStatus.providerOutcome === 'not_started' || ['auth', 'quota', 'rate_limit', 'validation'].includes(outcome.errorKind))
@@ -318,23 +340,25 @@ export async function executeTranscription(uid: string, recordingId: string, opt
         // Admission and configuration failures cannot have submitted provider work.
         // After execution starts, preserve conservative handling of unknown outcomes.
         providerExecutionMayHaveStarted = true;
-        await execute();
+        const outcome = await execute();
 
-        return { success: true };
+        return { success: true, ...(outcome === 'continue' ? { continuation: true } : {}) };
     } catch (error) {
         logger.error('Transcription execution error:', error);
-        return requestFailure(error, providerExecutionMayHaveStarted);
+        return { ...requestFailure(error, providerExecutionMayHaveStarted), ...(providerRetryAfterMs ? { providerRetryAfterMs } : {}) };
     }
 }
 
-async function saveAsyncSubmission(owner: string, recordingId: string, execution: TranscriptionExecution, providerId: string | undefined) {
+async function saveAsyncSubmission(owner: string, recordingId: string, execution: TranscriptionExecution, providerId: string | undefined, receipt?: TranscriptionReceipt) {
     if (!providerId) throw new Error('Provider submission returned no identifier. Review before retrying.');
     const db = await getMongoDb();
     const saved = await getRecordingById(recordingId, owner);
-    if (saved?.transcriptionReceipt) await rememberProviderReference(saved.transcriptionReceipt, providerId, db);
-    // An authenticated early callback may have initialized correlation already.
-    await db.collection(Collections.RECORDINGS).updateOne({
-        _id: new ObjectId(recordingId), authSubject: owner, transcriptionAttemptId: execution.attemptId,
-        externalTranscriptionId: { $exists: false },
-    }, { $set: { externalTranscriptionId: providerId } });
+    if (saved?.transcriptionAttemptId === execution.attemptId) {
+        const identified = await db.collection(Collections.RECORDINGS).updateOne({
+            _id: new ObjectId(recordingId), authSubject: owner, transcriptionAttemptId: execution.attemptId,
+            $or: [{ externalTranscriptionId: { $exists: false } }, { externalTranscriptionId: providerId }],
+        }, { $set: { externalTranscriptionId: providerId } });
+        if (!identified.matchedCount) throw new Error('The provider submission could not be correlated to this attempt. Review before retrying.');
+    }
+    if (receipt) await rememberProviderReference(receipt, providerId, db);
 }

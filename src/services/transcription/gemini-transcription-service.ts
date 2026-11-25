@@ -2,9 +2,11 @@ import { ITranscriptionService, TranscriptionResult, TranscribeOptions } from '.
 import { getGeminiClient, hasGeminiKey } from '@/services/ai/client';
 import { TranscriptionSegment, TranscriptionWord } from '@/lib/db/types';
 import { logger } from '@/lib/logger';
-import { geminiModel } from '@/lib/config';
+import { geminiApiKey, geminiModel } from '@/lib/config';
 import { ProcessingError } from '@/lib/transcription/processing-errors';
 import { AudioTranscriptionConfigMode, type Transcription } from '@google/genai';
+import { uploadGeminiAudio } from './gemini-media';
+import { submissionThrottle } from '@/lib/transcription/provider-cooldowns';
 
 /**
  * Expected shape of the model's JSON answer. Everything is optional at the
@@ -127,46 +129,46 @@ export class GeminiTranscriptionService implements ITranscriptionService {
             throw new Error('gemini-3.5-transcribe supports at most 30 minutes with speaker labels and word timestamps. Choose gemini-3.8-flash in GEMINI_MODEL_TRANSCRIPTION for longer recordings.');
         }
         const ai = getGeminiClient();
-
-        // Audio preparation cannot have submitted a Gemini generation request.
-        // A failed signed-object download is safely retryable without a paid-call review.
-        let mimeType: string;
-        let blob: Blob;
-        try {
-            const audioResponse = await fetch(fileUrl, { signal: AbortSignal.timeout(60_000) });
-            if (!audioResponse.ok) throw new Error(`Failed to download audio for Gemini transcription: ${audioResponse.status}`);
-            mimeType = audioResponse.headers.get('content-type')?.split(';')[0] || 'audio/mpeg';
-            blob = new Blob([Buffer.from(await audioResponse.arrayBuffer())], { type: mimeType });
-        } catch (error) {
-            throw new ProcessingError(error instanceof Error ? error.message : 'The recording audio could not be downloaded.',
-                { stage: 'transcription', state: 'blocked', code: 'recording_audio_unavailable', retryAction: 'retry_transcription', providerOutcome: 'not_started' });
-        }
-
-        const uploaded = await ai.files.upload({ file: blob, config: { mimeType } });
+        const apiKey = geminiApiKey();
+        if (!apiKey) throw new Error('Gemini transcription is not configured.');
+        const uploaded = await uploadGeminiAudio(fileUrl, apiKey);
         const fileName = uploaded.name;
-        if (!fileName || !uploaded.uri) {
+        if (!fileName) {
             throw new Error('Gemini file upload did not return a file reference');
         }
 
         try {
-            let state = uploaded.state;
-            for (let attempt = 0; attempt < 30 && state === 'PROCESSING'; attempt++) {
-                await new Promise((resolve) => setTimeout(resolve, 2000));
-                state = (await ai.files.get({ name: fileName })).state;
-            }
-            if (state !== 'ACTIVE') {
-                throw new Error(`Gemini file processing did not complete (state: ${state})`);
+            try {
+                let state = uploaded.state;
+                const deadline = Date.now() + 60_000;
+                while (state === 'PROCESSING' && Date.now() < deadline) {
+                    await new Promise((resolve) => setTimeout(resolve, 2000));
+                    const current = await ai.files.get({ name: fileName, config: { abortSignal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) } });
+                    state = current.state;
+                    uploaded.uri ??= current.uri;
+                }
+                if (!uploaded.uri || state !== 'ACTIVE') throw new Error('Incomplete Gemini file preparation.');
+            } catch {
+                throw new ProcessingError('Gemini could not prepare the recording for transcription.',
+                    { stage: 'transcription', state: 'blocked', code: 'provider_upload_unavailable', retryAction: 'retry_transcription', providerOutcome: 'not_started' });
             }
 
             const response = await ai.models.generateContent({
                 model,
                 contents: [
-                    { fileData: { fileUri: uploaded.uri, mimeType: uploaded.mimeType || mimeType } },
+                    { fileData: { fileUri: uploaded.uri, mimeType: uploaded.mimeType || 'audio/mpeg' } },
                     ...(nativeTranscription ? [] : [{ text: TRANSCRIPTION_PROMPT }]),
                 ],
                 config: nativeTranscription
-                    ? { automaticContinuation: false, maxOutputTokens: Math.min(65_536, options?.processingEnvelope?.maxAsrOutputTokens || 8192), audioTranscriptionConfig: { mode: AudioTranscriptionConfigMode.VERBATIM, diarization: true, wordTimestamp: true } }
-                    : { automaticContinuation: false, maxOutputTokens: Math.min(65_536, options?.processingEnvelope?.maxAsrOutputTokens || 8192), responseMimeType: 'application/json' },
+                    ? { abortSignal: AbortSignal.timeout(120_000), automaticContinuation: false, maxOutputTokens: Math.min(65_536, options?.processingEnvelope?.maxAsrOutputTokens || 8192), audioTranscriptionConfig: { mode: AudioTranscriptionConfigMode.VERBATIM, diarization: true, wordTimestamp: true } }
+                    : { abortSignal: AbortSignal.timeout(120_000), automaticContinuation: false, maxOutputTokens: Math.min(65_536, options?.processingEnvelope?.maxAsrOutputTokens || 8192), responseMimeType: 'application/json' },
+            }).catch((error: unknown) => {
+                if (error && typeof error === 'object' && 'status' in error && error.status === 429) {
+                    throw Object.assign(new Error('Gemini transcription returned HTTP 429.'), {
+                        status: 429, providerRetryAfterMs: submissionThrottle(429),
+                    });
+                }
+                throw error;
             });
             const usage: NonNullable<TranscriptionResult['usage']> = {
                 measured: Number.isSafeInteger(response.usageMetadata?.promptTokenCount) && Number.isSafeInteger(response.usageMetadata?.candidatesTokenCount),
@@ -232,9 +234,9 @@ export class GeminiTranscriptionService implements ITranscriptionService {
             // Always clean up the uploaded file; it would otherwise linger
             // (auto-expiry is 48h).
             try {
-                await ai.files.delete({ name: fileName });
-            } catch (error) {
-                logger.warn('[Gemini] Failed to delete uploaded audio file:', error);
+                await ai.files.delete({ name: fileName, config: { abortSignal: AbortSignal.timeout(15_000) } });
+            } catch {
+                logger.warn('[Gemini] Failed to delete uploaded audio file.');
             }
         }
     }

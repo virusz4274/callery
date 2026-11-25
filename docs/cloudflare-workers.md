@@ -49,12 +49,34 @@ It calls no application database, email provider, transcription provider or
 payment endpoint. `build:runtimes` builds the self-host and managed Next.js profiles and both Worker profiles in temporary source snapshots. Use `--target=vinext` for the generic Worker or `--target=vinext-managed` to build the managed production configuration with Dodo binding declarations. `after` is a request-lifetime mechanism, not a durable queue;
 the existing MongoDB job state and recovery schedules remain necessary.
 
+## Workers launch profile
+
+Set `CALLERY_WORKER_BACKGROUND=true` and `CALLERY_WORKER_MEDIA_BUCKET` to the name of the same private bucket used by the `R2_*` settings. A staging build also needs a public HTTPS `NEXT_PUBLIC_APP_URL` and `NEXT_PUBLIC_ENABLE_BILLING=true`. The production wrapper supplies the canonical origin. Keep staging credentials and buckets separate from production. Initialize MongoDB before deployment, including new indexes, and validate Atlas connectivity from the deployed Worker.
+
+The launch profile declares Soniox and its webhook secret, the Gemini key, and the administrator bootstrap setting. Set `CALLERY_WORKER_ELEVENLABS=true` to declare ElevenLabs credentials and its webhook secret. Set `CALLERY_WORKER_DODO_TEST=true` only for an isolated non-production Test Mode build. Declare and verify additional integrations as described in the [managed hosting runbook](managed-hosting.md). Native runtime bindings are scoped to each invocation. For CPU investigation, `CALLERY_WORKER_CPU_MS` optionally sets the Workers Paid CPU limit. Measure CPU separately from elapsed time and choose the limit after profiling.
+
+Provision the recording and maintenance queues and their `-dead` queues for the selected Worker name before deployment. Production uses `callery-recordings` and `callery-maintenance`. Preview uses the `callery-preview-` prefix. The recording queue is capped at four concurrent consumer invocations and MongoDB enforces the actual provider and account capacity. Maintenance has its own queue. The `ExportWorkflow` uses a single concurrent instance and writes bounded ZIP64 multipart parts to R2. MongoDB still owns accepted work and lifecycle state.
+
+The native one-minute scheduler staggers recording recovery, payment events, billing maintenance, support, and export cleanup across five minutes. It also resumes retention and digest work on their due days. At cutover, disable the external scheduler for the Worker deployment. Node and Docker keep their authenticated HTTP cron routes. If you need to halt new audio submissions, rebuild and redeploy with `CALLERY_PAUSE_RECORDING_ADMISSION=true`. Keep the consumer, scheduler, and webhook routes live while accepted work settles.
+
+The Vinext build emits `/sw.js` with a static assets manifest and the existing push script. The service worker keeps private app routes, API responses, and signed media on the network. The `--target=vinext-worker-launch` build verifies the generated Queue, R2, Workflow and service worker artifacts.
+
+## Isolated launch checks
+
+Use the pinned host toolchain and run `pnpm build:runtimes --target=vinext-worker-launch`, `pnpm test:runtime`, `pnpm test`, and the Node/self-host acceptance suite. Run `node scripts/verify-worker-upload-lengths.mjs` with `CALLERY_LAUNCH_R2_BUCKET`, `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY` supplied for staging. It checks correct, undersized and oversized objects and multipart parts, then removes its synthetic files. Enable direct uploads with `BILLING_STORAGE_LENGTH_VERIFIED=true` for that deployment only after the check passes.
+
+Run `node scripts/worker-launch-load.mjs` with `CALLERY_LAUNCH_TEST_ORIGIN`, `CALLERY_LAUNCH_TEST_USERS`, and `CALLERY_LAUNCH_TEST_READONLY_MONGO` supplied out of band. Use an external JSON array of 50 distinct staging sessions, each with a `token` field. Each account needs an existing synthetic recording and automatic transcription turned off so the runner can submit manual jobs. Seed one account with 100,000 synthetic recordings. The read-only Mongo URI must name a `callery_launch` or `callery_staging` database, optionally with a suffix. The runner sends 25 recording uploads across ten accounts while measuring recordings list, playback URL, search, and first queue admission. It reports only aggregate counts and timings.
+
+For repeatable queue timing, deploy `scripts/fixtures/soniox-launch-worker.mjs` to a separate staging-only Worker. Give it `FIXTURE_API_KEY` and `FIXTURE_APP_ORIGIN`, then set the staging app's `SONIOX_API_KEY` to the same fixture key and `SONIOX_API_BASE_URL` to the fixture endpoint. The fixture completes jobs after 10 seconds. Set `FIXTURE_SCENARIO` to `duplicate`, `omit`, or `throttle` in separate fault runs. Replay once against real test-provider accounts separately. Run a large export and Dodo Test Mode payment while the load runner is active, and verify billing settlement, archive integrity, account isolation, direct upload, PWA installation, and playback seeking.
+
+Compare two and four active slots and choose the smallest settings that meet the staging gates in the runner. If a provider wait cap is saturated, measure that provider's quota before raising it. Review Workers CPU, wall time, and memory failures alongside queue age, oldest due billing event, and `worker_task_runs` timestamps. Verify the largest supported audio and export against staging, and confirm no lost jobs or duplicated charges after a consumer restart. Open signup after this passes and a restricted canary remains healthy.
+
 ## Remaining verification gaps
 
-- vinext ignores the webpack integration. Serwist/PWA behavior is verified only on Node.
+- Browser installation, push delivery, and offline behavior on a deployed Worker still require staging verification.
 - Google Contacts now uses function-form `next/server.after`, matching other post-response entry points. A narrow lifecycle test verifies the installed Next request context and the installed vinext shim on real local workerd: a deferred callback completes once after the response closes, and its failure handling also runs. This does not certify whole-application request lifetime, SMTP, or long-running Contacts imports.
-- ZIP exports write entire archive parts to temporary files. Recordings are grouped toward a 500 MiB source-size target; a single recording and ZIP overhead can exceed that target, so it is not a hard archive-size cap. Workers' temporary filesystem uses memory and requires a different strategy for large exports.
-- Scheduled jobs need an HTTP caller; see [scheduled jobs](cron-jobs.md).
+- The launch profile streams ZIP64 through R2 multipart uploads. The legacy Node route writes archive parts to temporary files. Hosted Workflow runs and the largest supported recordings still require staging verification.
+- The Worker launch profile uses native schedules. Deployments without that profile need an HTTP scheduler as described in [scheduled jobs](cron-jobs.md).
 - Some routes are reported as unclassified. Routing and auth require a deployment test after resolving the local request cancellations.
 
 vinext may write types under `.next`. `pnpm typecheck` regenerates Next's route types before TypeScript so the builds do not leave conflicting declarations.

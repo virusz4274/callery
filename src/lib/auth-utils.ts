@@ -8,7 +8,9 @@ import { credentialSurvivesRevocation } from './account-access';
 
 async function activeIdentity(identity: SessionUser | null): Promise<SessionUser | null> {
     if (!identity) return null;
-    const profile = await findUserByAuthSubject(identity.subject);
+    const profile = await findUserByAuthSubject(identity.subject, { projection: {
+        disabled: 1, 'softDelete.isDeleted': 1, teamInvitationPending: 1, accessRevokedAt: 1,
+    } });
     return profile?.disabled || profile?.softDelete?.isDeleted || profile?.teamInvitationPending
         || !credentialSurvivesRevocation(identity.sessionCreatedAt, profile?.accessRevokedAt) ? null : identity;
 }

@@ -2,6 +2,7 @@
 // write generated files into the checkout used by a running development server.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import assert from 'node:assert/strict';
 import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -20,8 +21,9 @@ const targets = [
   { name: 'next-managed', script: 'build', billing: 'true' },
   { name: 'vinext', script: 'build:vinext', billing: 'false' },
   { name: 'vinext-managed', script: 'build:vinext:production', billing: 'true', liveDodoBindings: true },
+  { name: 'vinext-worker-launch', script: 'build:vinext:production', billing: 'true', liveDodoBindings: true, workerBackground: true },
 ].filter(target => selected === 'all' || selected === target.name);
-if (!targets.length) throw new Error('Use --target=all, next-selfhost, next-managed, vinext or vinext-managed.');
+if (!targets.length) throw new Error('Use --target=all, next-selfhost, next-managed, vinext, vinext-managed or vinext-worker-launch.');
 const files = [...new Set(execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' })
   .split('\0').filter(file => file && sourceFileAllowed(file)))];
 const temporary = await mkdtemp(path.join(tmpdir(), 'vosift-runtime-builds-'));
@@ -59,12 +61,28 @@ try {
       BETTER_AUTH_SECRET: randomBytes(32).toString('hex'), GOOGLE_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
       SHARE_LINK_SECRET: randomBytes(32).toString('hex'), SENTRY_SUPPRESS_INSTRUMENTATION_FILE_WARNING: '1',
       ...(target.liveDodoBindings ? { DODO_PAYMENTS_LIVE_ENABLED: 'true', DODO_PAYMENTS_LIVE_COLLECTION_ENABLED: 'true' } : {}),
+      ...(target.workerBackground ? { CALLERY_WORKER_BACKGROUND: 'true', CALLERY_WORKER_MEDIA_BUCKET: 'callery-fixture-media' } : {}),
     };
     await new Promise((resolve, reject) => {
       const child = spawn('pnpm', ['run', target.script], { cwd: path.join(temporary, target.name), env: environment, stdio: 'inherit' });
       child.once('error', reject);
       child.once('exit', code => code === 0 ? resolve() : reject(new Error(`${target.name} exited with ${code}.`)));
     });
+    if (target.workerBackground) {
+      const output = path.join(temporary, target.name, '.cloudflare/output/v0/workers/default');
+      const config = JSON.parse(await readFile(path.join(output, 'worker.config.json'), 'utf8'));
+      for (const key of ['RECORDING_QUEUE', 'MAINTENANCE_QUEUE', 'MEDIA_BUCKET', 'EXPORT_WORKFLOW', 'SONIOX_WEBHOOK_SECRET']) {
+        assert.ok(config.env[key], `Worker launch binding missing: ${key}`);
+      }
+      assert.equal(config.triggers.filter(trigger => trigger.type === 'queue' && trigger.deadLetterQueue).length, 2);
+      assert.equal(config.triggers.filter(trigger => trigger.type === 'scheduled').length, 1);
+      assert.ok(config.exports.ExportWorkflow);
+      const worker = await readFile(path.join(output, 'assets/sw.js'), 'utf8');
+      assert.match(worker, /\/_next\/static\//);
+      assert.match(worker, /\/push-sw\.js/);
+      assert.doesNotMatch(worker, /self\.__SW_MANIFEST/);
+      console.log('Worker launch queues, R2, Workflow and service worker verified.');
+    }
   }
 } finally {
   if (keep) console.log(`Retained isolated build snapshots: ${temporary}`);

@@ -26,6 +26,10 @@ export class ProcessingError extends Error {
     }
 }
 
+export class EnrichmentSliceComplete extends Error {
+    constructor() { super('This enrichment slice reached its work budget.'); }
+}
+
 /** Preserve an authoritative step outcome; only genuinely unknown calls need review. */
 export function processingFailure(error: unknown, fallbackStage: ProcessingStage = 'transcription', fallbackOutcome: ProviderOutcome = 'unknown'): ProcessingStatus {
     if (error instanceof ProcessingError) return { ...error.processingStatus };

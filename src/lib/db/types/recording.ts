@@ -71,6 +71,7 @@ export interface Recording {
     /** Recoverable payloads live with personal recording content and are erased with it. */
     aiWorkPlan?: AiWorkPlan | null;
     aiWorkCheckpoints?: Record<string, AiCallCheckpoint>;
+    aiPlanningTokenCounts?: Record<string, number>;
     aiWorkRevision?: number;
     /** Durable dispatcher and execution attempt used to reconcile provider callbacks. */
     transcriptionJobId?: string;
@@ -138,6 +139,7 @@ export interface RecordingResponse {
     updatedAt: string;
     transcriptionStatus: 'pending' | 'processing' | 'completed' | 'failed';
     fullTranscript?: TranscriptionSegment[];
+    transcriptExcerpt?: string;
     languageCode?: string;
     transcriptionProvider?: 'soniox' | 'elevenlabs' | 'gemini' | 'openai_compat';
     transcriptionModel?: string;

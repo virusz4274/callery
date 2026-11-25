@@ -1,13 +1,28 @@
-import { bindings, defineConfig, defineWorker } from "cf/config";
+import { bindings, defineConfig, defineWorker, exports as workerExports, triggers } from "cf/config";
 import productionProfile from "./deployment/production.json" with { type: "json" };
 
 // Opt in through the production scripts; shared local/self-host settings stay separate.
 const production = process.env.CALLERY_DEPLOYMENT === "production";
 const billingEnabled = process.env.NEXT_PUBLIC_ENABLE_BILLING !== "false";
 const liveBilling = process.env.DODO_PAYMENTS_LIVE_ENABLED === "true";
+const testBilling = !production && process.env.CALLERY_WORKER_DODO_TEST === "true";
 const liveCollection = liveBilling && process.env.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED === "true";
 const manualTopups = liveCollection && process.env.DODO_PAYMENTS_LIVE_MANUAL_TOPUPS_ENABLED === "true";
 const automaticTopups = liveCollection && process.env.DODO_PAYMENTS_LIVE_AUTOMATIC_TOPUPS_ENABLED === "true";
+const background = process.env.CALLERY_WORKER_BACKGROUND === "true";
+const workerName = production ? "callery" : "callery-preview";
+const recordingQueue = `${workerName}-recordings`;
+const maintenanceQueue = `${workerName}-maintenance`;
+const exportWorkflow = `${workerName}-exports`;
+const mediaBucket = process.env.CALLERY_WORKER_MEDIA_BUCKET;
+const cpuMs = process.env.CALLERY_WORKER_CPU_MS === undefined ? undefined : Number(process.env.CALLERY_WORKER_CPU_MS);
+const runtimeOrigin = production ? productionProfile.appOrigin : process.env.NEXT_PUBLIC_APP_URL;
+if (background && (!mediaBucket || !runtimeOrigin || !runtimeOrigin.startsWith("https://"))) {
+  throw new Error("Worker background processing requires CALLERY_WORKER_MEDIA_BUCKET and a public HTTPS app origin.");
+}
+if (cpuMs !== undefined && (!Number.isInteger(cpuMs) || cpuMs < 10 || cpuMs > 300_000)) {
+  throw new Error("CALLERY_WORKER_CPU_MS must be an integer from 10 to 300000.");
+}
 
 // Cloudflare Workers deployment for the vinext build of this app.
 // Secrets are NEVER committed here: set them with `cf workers secrets`
@@ -18,19 +33,28 @@ export default defineConfig({
   // Set via CLOUDFLARE_ACCOUNT_ID env var or uncomment:
   // accountId: "<your-account-id>",
   worker: defineWorker({
-    name: production ? "callery" : "callery-preview",
+    name: workerName,
     ...(production ? { domains: [new URL(productionProfile.appOrigin).hostname], workersDev: false, previewUrls: false } : {}),
     entrypoint: "./worker/index.ts",
     compatibilityDate: "2026-10-04",
     compatibilityFlags: ["nodejs_compat"],
     assets: { notFoundHandling: "none" },
+    ...(cpuMs === undefined ? {} : { limits: { cpuMs } }),
+    ...(background ? {
+      triggers: [
+        triggers.queue({ name: recordingQueue, deadLetterQueue: `${recordingQueue}-dead`, maxBatchSize: 1, maxBatchTimeout: 1, maxConcurrency: 4, maxRetries: 3 }),
+        triggers.queue({ name: maintenanceQueue, deadLetterQueue: `${maintenanceQueue}-dead`, maxBatchSize: 1, maxBatchTimeout: 1, maxConcurrency: 2, maxRetries: 3 }),
+        triggers.scheduled({ schedule: "* * * * *" }),
+      ],
+      exports: { ExportWorkflow: workerExports.workflow({ name: exportWorkflow, concurrency: { limit: 1 } }) },
+    } : {}),
     env: {
       ASSETS: bindings.assets(),
       IMAGES: bindings.images(),
       // --- Non-secret configuration (safe to commit) ---
       EMAIL_PROVIDER: bindings.text("resend"),
-      ...(production ? {
-        NEXT_PUBLIC_APP_URL: bindings.text(productionProfile.appOrigin),
+      ...(production || background ? {
+        NEXT_PUBLIC_APP_URL: bindings.text(runtimeOrigin!),
         NEXT_PUBLIC_MARKETING_URL: bindings.text(productionProfile.websiteOrigin),
         NEXT_PUBLIC_ENABLE_BILLING: bindings.text(String(billingEnabled)),
         // Values come exclusively from the deployment's Cloudflare secret store.
@@ -45,7 +69,7 @@ export default defineConfig({
         ...(billingEnabled ? {
           DODO_PAYMENTS_LIVE_ENABLED: bindings.text(String(liveBilling)),
           DODO_PAYMENTS_LIVE_COLLECTION_ENABLED: bindings.text(String(liveCollection)),
-          ...(liveBilling ? {
+          ...(liveBilling || testBilling ? {
             DODO_PAYMENTS_API_KEY: bindings.secret(),
             DODO_PAYMENTS_WEBHOOK_KEY: bindings.secret(),
             DODO_PAYMENTS_BUSINESS_ID: bindings.secret(),
@@ -62,6 +86,23 @@ export default defineConfig({
           } : {}),
         } : {}),
         CRON_SECRET: bindings.secret(),
+      } : {}),
+      ...(background ? {
+        RECORDING_QUEUE: bindings.queue({ name: recordingQueue }),
+        MAINTENANCE_QUEUE: bindings.queue({ name: maintenanceQueue }),
+        MEDIA_BUCKET: bindings.r2({ name: mediaBucket }),
+        EXPORT_WORKFLOW: bindings.workflow({ name: exportWorkflow, worker: workerName, exportName: "ExportWorkflow" }),
+        SONIOX_API_KEY: bindings.secret(),
+        SONIOX_WEBHOOK_SECRET: bindings.secret(),
+        GOOGLE_GENERATIVE_AI_API_KEY: bindings.secret(),
+        ADMIN_EMAILS: bindings.secret(),
+        TRANSCRIPTION_PROVIDER: bindings.text("soniox"),
+        ...(!production && process.env.SONIOX_API_BASE_URL ? { SONIOX_API_BASE_URL: bindings.text(process.env.SONIOX_API_BASE_URL) } : {}),
+        CALLERY_PAUSE_RECORDING_ADMISSION: bindings.text(String(process.env.CALLERY_PAUSE_RECORDING_ADMISSION === "true")),
+        BILLING_STORAGE_LENGTH_VERIFIED: bindings.text(String(process.env.BILLING_STORAGE_LENGTH_VERIFIED === "true")),
+        ...(process.env.CALLERY_WORKER_ELEVENLABS === "true" ? {
+          ELEVENLABS_API_KEY: bindings.secret(), ELEVENLABS_WEBHOOK_SECRET: bindings.secret(),
+        } : {}),
       } : {}),
       // --- Secrets (set via `cf workers secrets`, never commit values) ---
       // MONGODB_URI: bindings.secret(),

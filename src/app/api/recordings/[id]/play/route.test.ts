@@ -11,8 +11,8 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
     let source: string | undefined;
     if (context.parentURL?.endsWith('/play/route.ts')) {
         if (specifier === '@/lib/auth-utils') source = `export async function getUserFromRequest(){return ${s}.subject;}`;
-        if (specifier === '@/lib/team-policy') source = `export async function getRecordingForActor(){return ${s}.found?{r2Key:'synthetic/audio.wav'}:null;}export async function playbackUrlLifetime(){return ${s}.lifetime;}`;
-        if (specifier === '@/lib/r2') source = `export async function getSignedR2Url(){${s}.signed++;if(${s}.failStorage)throw new Error('Synthetic storage failure');return 'https://storage.example.test/synthetic-audio';}`;
+        if (specifier === '@/lib/team-policy') source = `export async function getRecordingPlaybackForActor(){return ${s}.found?{r2Key:'synthetic/audio.wav',lifetime:${s}.lifetime}:null;}`;
+        if (specifier === '@/lib/r2') source = `export async function getSignedR2Url(key,lifetime){${s}.signed++;if(${s}.failStorage || key!=='synthetic/audio.wav' || lifetime!==${s}.lifetime)throw new Error('Synthetic storage failure');return 'https://storage.example.test/synthetic-audio';}`;
     }
     return source ? { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true } : next(specifier, context);
 } });

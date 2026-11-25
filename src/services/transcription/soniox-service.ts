@@ -47,7 +47,7 @@ export class SonioxService implements ITranscriptionService {
         const modelToUse = options?.model || this.model;
 
         try {
-            logger.debug(`[Soniox] Requesting transcription for: ${fileUrl}`);
+            logger.debug('[Soniox] Requesting transcription');
 
             const transcriptionId = await startTranscription(this.getConfig(), fileUrl, modelToUse, options?.billingReceiptId);
             logger.info(`[Soniox] Started transcription ID: ${transcriptionId}`);
@@ -93,7 +93,7 @@ export class SonioxService implements ITranscriptionService {
         const modelToUse = options?.model || this.model;
 
         try {
-            logger.info(`[Soniox] Starting ASYNC transcription for: ${fileUrl} (Model: ${modelToUse})`);
+            logger.info(`[Soniox] Starting ASYNC transcription (model: ${modelToUse})`);
             return await startAsyncTranscription(this.getConfig(), fileUrl, options, modelToUse);
         } catch (error) {
             logger.error('[Soniox] Async Transcription Error:', error);

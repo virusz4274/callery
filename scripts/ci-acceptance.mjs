@@ -11,7 +11,8 @@ import { parseArgs } from 'node:util';
 import { dodoFixture } from './dodo-acceptance-transport.mjs';
 
 export function sourceFileAllowed(file) {
-  return !file.split('/').some(part => /^(?:(?:\.env|\.dev\.vars)(?:\..*)?|\.git|node_modules|\.next|release-artifacts|test-results|playwright-report)$/.test(part))
+  return !file.split('/').some(part => /^\.+(?:env|dev\.vars)(?:[.\s]|$)/.test(part)
+    || /^(?:\.git|node_modules|\.next|release-artifacts|test-results|playwright-report)$/.test(part))
     && !/(?:^|\/)service-account[^/]*\.json$|\.(?:pem|key|p12|pfx)$/.test(file);
 }
 

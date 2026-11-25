@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserFromRequest } from '@/lib/auth-utils';
-import { getRecordingsForApi, countRecordingsByUser } from '@/lib/db/recordings';
+import { getRecordingsForApi, getRecordingsForList, countRecordingsByUser } from '@/lib/db/recordings';
 import { searchRecordingsByAtlas, isAtlasUnavailableError } from '@/lib/db/search';
-import { toRecordingResponse } from '@/lib/db/converters';
+import { toRecordingListResponse, toRecordingResponse } from '@/lib/db/converters';
 import { OrganizationFilterSchema } from '@/lib/recording-metadata';
 
 function clampInt(value: string | null, fallback: number, min: number, max: number): number {
@@ -18,6 +18,7 @@ function clampInt(value: string | null, fallback: number, min: number, max: numb
  * Fetch recordings for the authenticated user, newest first by default.
  * Query params:
  * - limit: number (default 20, max 100)
+ * - view=summary: list metadata without full transcripts
  * - page: number, 1-based (default 1)
  * - includeArchived: boolean (default false)
  * - needsTranscription: boolean (default false), excludes completed transcripts
@@ -29,9 +30,16 @@ function clampInt(value: string | null, fallback: number, min: number, max: numb
  *   tags, and transcript. Served by Atlas Search when available, with a
  *   regex fallback for self-hosted MongoDB or a missing search index.
  */
-export function createGetRecordingsHandler(dependencies = {
+export function createGetRecordingsHandler(dependencies: {
+    getUserFromRequest: typeof getUserFromRequest;
+    getRecordingsForApi: typeof getRecordingsForApi;
+    getRecordingsForList?: typeof getRecordingsForList;
+    countRecordingsByUser: typeof countRecordingsByUser;
+    searchRecordingsByAtlas: typeof searchRecordingsByAtlas;
+} = {
     getUserFromRequest,
     getRecordingsForApi,
+    getRecordingsForList,
     countRecordingsByUser,
     searchRecordingsByAtlas,
 }) {
@@ -47,6 +55,7 @@ export function createGetRecordingsHandler(dependencies = {
 
         try {
             const { searchParams } = new URL(request.url);
+            const summary = searchParams.get('view') === 'summary';
             const limit = clampInt(searchParams.get('limit'), 20, 1, 100);
             const includeArchived = searchParams.get('includeArchived') === 'true';
             const organization = OrganizationFilterSchema.safeParse({ archiveState: searchParams.get('archiveState') || undefined,
@@ -89,10 +98,10 @@ export function createGetRecordingsHandler(dependencies = {
             const isPhoneLike = !!trimmedSearch && /^[+\d][\d\s\-().]*$/.test(trimmedSearch);
             if (trimmedSearch && !isPhoneLike) {
                 try {
-                    const { results, totalCount } = await dependencies.searchRecordingsByAtlas(trimmedSearch, authSubject, options);
+                    const { results, totalCount } = await dependencies.searchRecordingsByAtlas(trimmedSearch, authSubject, options, summary);
                     if (totalCount > 0) {
                         return NextResponse.json({
-                            recordings: results.map(rec => toRecordingResponse(rec)),
+                            recordings: summary ? results.map(toRecordingListResponse) : results.map(rec => toRecordingResponse(rec)),
                             totalCount,
                             page,
                             limit,
@@ -109,8 +118,9 @@ export function createGetRecordingsHandler(dependencies = {
                 }
             }
 
+            const list = summary ? dependencies.getRecordingsForList ?? getRecordingsForList : dependencies.getRecordingsForApi;
             const [recordings, totalCount] = await Promise.all([
-                dependencies.getRecordingsForApi(authSubject, options),
+                list(authSubject, options),
                 dependencies.countRecordingsByUser(authSubject, {
                     ...organization.data,
                     includeArchived,

@@ -1,11 +1,12 @@
 import { ObjectId } from 'mongodb';
 import { Collections, getMongoDb } from '@/lib/mongodb';
-import { toRecordingResponse } from '../converters';
+import { toRecordingResponse, toRecordingListResponse, toRecordingStatusResponse, type RecordingListRow } from '../converters';
 import { findUserByAuthSubject } from '../users';
 import type { Recording, RecordingResponse } from '../types';
 import { hydrateRecordingContacts } from './hydrate-contacts';
 import { buildRecordingsQuery, buildRecordingsSort } from './query-utils';
 import type { RecordingCountOptions, RecordingExportCursor, RecordingQueryOptions } from './types';
+import { RECORDING_LIST_PROJECTION, RECORDING_STATUS_PROJECTION } from './list-projection';
 
 /**
  * Get all recordings for a user.
@@ -33,7 +34,8 @@ export async function getRecordingsByUser(
 export async function getRecordingsPageForExport(
     authSubject: string,
     limit: number,
-    cursor?: RecordingExportCursor
+    cursor?: RecordingExportCursor,
+    compact = false,
 ): Promise<Recording[]> {
     const db = await getMongoDb();
     const query: Record<string, unknown> = { authSubject };
@@ -50,7 +52,14 @@ export async function getRecordingsPageForExport(
 
     return db
         .collection<Recording>(Collections.RECORDINGS)
-        .find(query)
+        .find(query, compact ? { projection: {
+            authSubject: 1, r2Key: 1, contactId: 1, contactName: 1, phoneNumber: 1, fileName: 1,
+            standardizedDisplayName: 1, fileSize: 1, mimeType: 1, duration: 1, transcriptionStatus: 1,
+            fullTranscript: 1, summary: 1, speakerNames: 1, derivedContentStale: 1, languageCode: 1,
+            transcriptionProvider: 1, transcriptionModel: 1, tags: 1, isStarred: 1, isArchived: 1,
+            'integration.source': 1, 'integration.externalId': 1, 'integration.metadata': 1,
+            recordedAt: 1, createdAt: 1, updatedAt: 1,
+        } } : undefined)
         .sort({ recordedAt: 1, _id: 1 })
         .limit(limit)
         .toArray();
@@ -106,6 +115,27 @@ export async function getRecordingsForApi(
 ): Promise<RecordingResponse[]> {
     const recordings = await getRecordingsByUser(authSubject, options);
     return recordings.map((recording) => toRecordingResponse(recording));
+}
+
+export async function getRecordingsForList(authSubject: string, options: RecordingQueryOptions): Promise<RecordingResponse[]> {
+    const db = await getMongoDb();
+    const rows = await db.collection<Recording>(Collections.RECORDINGS).aggregate<RecordingListRow>([
+        { $match: buildRecordingsQuery(authSubject, options) },
+        { $sort: { ...buildRecordingsSort(options), _id: options.sortOrder === 'asc' ? 1 : -1 } },
+        { $skip: options.skip || 0 },
+        { $limit: options.limit || 100 },
+        { $project: RECORDING_LIST_PROJECTION },
+    ]).toArray();
+    return (await hydrateRecordingContacts(authSubject, rows)).map(toRecordingListResponse);
+}
+
+export async function getOwnedRecordingStatuses(authSubject: string, ids: string[]) {
+    const db = await getMongoDb();
+    const rows = await db.collection<Recording>(Collections.RECORDINGS).aggregate<RecordingListRow>([
+        { $match: { authSubject, _id: { $in: ids.map(id => new ObjectId(id)) } } },
+        { $project: RECORDING_STATUS_PROJECTION },
+    ]).toArray();
+    return rows.map(toRecordingStatusResponse);
 }
 
 /**
