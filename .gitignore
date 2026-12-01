@@ -80,3 +80,11 @@ __pycache__/
 # Local video production work stays outside the application repository.
 /video/
 /docs/callery-product-video-plan.md
+
+# Private business planning and financial analysis stay local.
+/private-business/
+/docs/pricing-website-handoff.md
+/docs/postpaid-overage-implementation-plan.md
+
+# Unrelated private rental-business planning archive; preserve local files.
+/ps5-cloud-streaming/
