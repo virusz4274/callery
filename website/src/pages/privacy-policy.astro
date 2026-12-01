@@ -1,5 +1,5 @@
 ---
-import SiteLayout from '../layouts/SiteLayout.astro';
+import PolicyLayout from '../layouts/PolicyLayout.astro';
 const sections = [
   {
     title: '1. Introduction',
@@ -37,17 +37,4 @@ const sections = [
   },
 ];
 ---
-<SiteLayout title="Privacy Policy" description="How Callery handles account details, uploaded recordings, and service information.">
-  <article class="container reading-page prose">
-    <header class="page-heading">
-      <h1>Privacy Policy</h1>
-      <p>Last updated: <time datetime="2023-10-26">October 26, 2023</time></p>
-    </header>
-    {sections.map(section => (
-      <section>
-        <h2>{section.title}</h2>
-        {section.content.map(paragraph => <p>{paragraph}</p>)}
-      </section>
-    ))}
-  </article>
-</SiteLayout>
+<PolicyLayout title="Privacy Policy" description="How Callery handles account details, uploaded recordings, and service information." {sections} />

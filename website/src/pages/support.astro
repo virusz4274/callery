@@ -1,26 +1,156 @@
 ---
 import SiteLayout from '../layouts/SiteLayout.astro';
 import { appUrl, siteConfig } from '../lib/site';
+
+const description = siteConfig.comingSoon
+  ? 'Find original recording folders, check phone compatibility, and get help with self-hosting Callery.'
+  : 'Find import guides, contact managed Callery support, and get help with self-hosting or recording compatibility.';
 ---
-<SiteLayout title="Help with your call recording archive" description={siteConfig.comingSoon ? 'Find original recording folders, check phone compatibility, and get help with self-hosting Callery. Managed hosting is launching soon.' : 'Find import guides, contact managed Callery support, and get help with self-hosting or recording compatibility.'}>
-  <article class="container reading-page prose">
-    <header class="page-heading">
-      <h1>Keep your archive moving.</h1>
-      <p>{siteConfig.comingSoon ? 'Find your original recording folder, check compatibility, or get help with a self-hosted instance.' : 'Find your original recording folder, check an import, or get help with your account.'}</p>
-    </header>
-    {siteConfig.comingSoon ? <><h2>Managed hosting is launching soon</h2><p>Signup and managed account support are not open yet. You can watch the demo, read the recording guides, or run Callery yourself.</p><p class="actions"><a class="button" href={siteConfig.demoUrl}>Watch the demo</a><a class="button button-secondary" href="/self-host">Explore self-hosting</a></p></> : <><h2>Using managed Callery?</h2><p>Send an account, billing, or import question through the app's support form. The form opens on the app so the request can stay with your account context.</p><p><a class="button" href={appUrl('/support')}>Contact support in the app</a></p></>}
-    <h2>Using your archive</h2>
-    <p>The <a href="/docs/user-guide">user guide</a> covers uploads, search, transcripts, sharing, and account settings. For a large collection, see <a href="/docs/transcription-batches">transcription batches</a> before starting processing.</p>
-    <h2>Finding recordings on your phone</h2>
-    <p>Start with the <a href="/guides">recording guides</a>. Callery’s archive workflow requires original recordings accessible in your phone’s file manager and copied in bulk with filenames intact. Google Phone’s individual sharing workflow is unsupported. Check the <a href="/phone-compatibility">compatibility page</a> for dialer, file-access, and filename requirements.</p>
-    <h2>Running your own instance?</h2>
-    <p>The maintained setup documentation covers storage, processing services, and recovery. For a reproducible software problem, open a GitHub issue with the app version and steps to reproduce it.</p>
-    <ul>
-      <li><a href="/docs/setup-guide">Self-hosting setup guide</a></li>
-      <li><a href="/docs/small-team-setup">Small team setup and recovery</a></li>
-      <li><a href={`${siteConfig.repositoryUrl}/issues`}>GitHub issues</a></li>
-      <li><a href={`${siteConfig.repositoryUrl}/blob/main/SECURITY.md`}>Security reporting</a></li>
-    </ul>
-    <aside class="note"><p>Keep recordings, transcripts, private contact details, and credentials out of public issues. Describe the problem without attaching personal call audio.</p></aside>
-  </article>
+<SiteLayout title="Help and support" description={description}>
+  <header class="container support-heading">
+    <h1>Help with Callery</h1>
+    <p>Find recordings on your phone, learn how to use your archive, or get help running your own instance.</p>
+    {!siteConfig.comingSoon && <a class="button" href={appUrl('/support')}>Contact managed support</a>}
+  </header>
+
+  <div class="container help-topics">
+    <section aria-labelledby="phone-help">
+      <h2 id="phone-help">Find your recordings</h2>
+      <p>Copy original files in bulk from your phone’s file manager, keeping their filenames intact. Check the supported dialers and the limits of Google Phone’s Share workflow.</p>
+      <ul>
+        <li><a class="text-link" href="/guides">Browse recording import guides</a></li>
+        <li><a class="text-link" href="/phone-compatibility">Check phone compatibility</a></li>
+      </ul>
+    </section>
+    <section aria-labelledby="archive-help">
+      <h2 id="archive-help">Use your archive</h2>
+      <p>Learn how to upload, search, transcribe, and share your recordings. For a large collection, review transcription batches before you start processing.</p>
+      <ul>
+        <li><a class="text-link" href="/docs/user-guide">Read the user guide</a></li>
+        <li><a class="text-link" href="/docs/transcription-batches">Learn about transcription batches</a></li>
+      </ul>
+    </section>
+    <section aria-labelledby="self-hosted-help">
+      <h2 id="self-hosted-help">Run your own instance</h2>
+      <p>Get setup and recovery steps for your database, storage, and processing services.</p>
+      <ul>
+        <li><a class="text-link" href="/docs/setup-guide">Read the self-hosting setup guide</a></li>
+        <li><a class="text-link" href="/docs/small-team-setup">See small team setup and recovery</a></li>
+      </ul>
+    </section>
+  </div>
+
+  <div class="support-strip">
+    <div class="container support-options">
+      <section aria-labelledby="managed-help">
+        <h2 id="managed-help">Managed hosting</h2>
+        {siteConfig.comingSoon ? (
+          <>
+            <p>Managed signup and account support will open with the hosted app. In the meantime, see Callery in action or review the planned options.</p>
+            <div class="actions">
+              <a class="button" href={siteConfig.demoUrl}>Watch the demo</a>
+              <a class="button button-secondary" href="/pricing">Plans and availability</a>
+            </div>
+          </>
+        ) : (
+          <p>Send account, billing, or import questions through the <a class="text-link" href={appUrl('/support')}>support form in Callery</a>.</p>
+        )}
+      </section>
+
+      <section aria-labelledby="software-help">
+        <h2 id="software-help">Report a software problem</h2>
+        <p>Include the app version and steps to reproduce the issue. Keep recordings, transcripts, contact details, and credentials private.</p>
+        <ul>
+          <li><a class="text-link" href={`${siteConfig.repositoryUrl}/issues`}>Open a GitHub issue</a></li>
+          <li><a class="text-link" href={`${siteConfig.repositoryUrl}/blob/main/SECURITY.md`}>Report a security issue privately</a></li>
+        </ul>
+      </section>
+    </div>
+  </div>
 </SiteLayout>
+<style>
+  .support-heading {
+    padding-block: clamp(2.75rem, 6vw, 5rem) clamp(1.75rem, 4vw, 3.5rem);
+  }
+
+  .support-heading h1 {
+    margin-bottom: .875rem;
+    letter-spacing: -.04em;
+    text-wrap: balance;
+  }
+
+  .support-heading p {
+    max-width: 57ch;
+    margin-bottom: 0;
+    font-size: clamp(1rem, 1.5vw, 1.125rem);
+  }
+
+  .support-heading .button {
+    margin-top: 1.25rem;
+  }
+
+  .help-topics,
+  .support-options {
+    display: grid;
+    gap: clamp(1.75rem, 4vw, 4rem);
+  }
+
+  .help-topics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding-bottom: clamp(2.75rem, 6vw, 5rem);
+  }
+
+  .help-topics section {
+    padding-top: 1.375rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .help-topics h2,
+  .support-options h2 {
+    margin-bottom: .625rem;
+    font-size: clamp(1.375rem, 2vw, 1.625rem);
+    letter-spacing: -.03em;
+  }
+
+  .help-topics p,
+  .support-options p {
+    max-width: 57ch;
+    margin-bottom: .875rem;
+  }
+
+  .help-topics ul,
+  .support-options ul {
+    display: grid;
+    gap: .125rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .help-topics li a,
+  .support-options li a {
+    display: inline-block;
+    padding-block: .1875rem;
+  }
+
+  .support-strip {
+    padding-block: clamp(2.5rem, 5vw, 4rem);
+    border-top: 1px solid var(--line);
+    background: var(--archive);
+  }
+
+  .support-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @media (max-width: 760px) {
+    .help-topics,
+    .support-options {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .support-options {
+      gap: 1.75rem;
+    }
+  }
+</style>

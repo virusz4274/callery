@@ -1,0 +1,237 @@
+---
+interface Props {
+  journey: 'setup' | 'import';
+  heading: string;
+  intro: string;
+  groups: { name: string; id: string }[];
+}
+const { journey, heading, intro, groups } = Astro.props;
+const setup = journey === 'setup';
+---
+
+<section class="container page-heading directory-intro">
+  <h1>{heading}</h1>
+  <p>{intro}</p>
+</section>
+
+<nav class="container guide-journey" aria-label="Guide sections">
+  <a href="/call-recording" aria-current={setup ? 'page' : undefined}>
+    <strong>Set up recording</strong>
+    <span>Check your dialer and its recording folder</span>
+  </a>
+  <a href="/guides" aria-current={setup ? undefined : 'page'}>
+    <strong>Import recordings</strong>
+    <span>Copy, back up, and import your original files</span>
+  </a>
+</nav>
+
+<div class="container guide-directory">
+  <aside class="directory-sidebar">
+    <nav aria-label={setup ? 'Setup guide manufacturers' : 'Guide manufacturers'}>
+      <span>{setup ? 'Find your phone' : 'Browse import guides'}</span>
+      <ul role="list">
+        {groups.map(group => <li><a href={`#${group.id}`}>{group.name}</a></li>)}
+        {!setup && <li><a href="#unsupported-workflows">Unsupported workflows</a></li>}
+      </ul>
+    </nav>
+    <a class="text-link compatibility-link" href="/phone-compatibility">Check phone compatibility</a>
+  </aside>
+  <div class="directory-content">
+    <slot />
+  </div>
+</div>
+
+<style>
+  .directory-intro {
+    max-width: none;
+    padding-block: clamp(2.5rem, 5.2vw, 5rem) clamp(1.5rem, 3vw, 2.75rem);
+  }
+
+  .directory-intro h1 {
+    max-width: 20ch;
+    margin-bottom: 1rem;
+    font-size: clamp(2.375rem, 5vw, 4.5rem);
+    letter-spacing: -.04em;
+    line-height: 1.08;
+    text-wrap: balance;
+  }
+
+  .directory-intro > p {
+    max-width: 62ch;
+    margin: 0;
+  }
+
+  .guide-journey {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .375rem;
+    margin-bottom: clamp(1.75rem, 4vw, 3.5rem);
+    padding: .375rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--archive);
+  }
+
+  .guide-journey a {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 2.75rem;
+    padding: .75rem 1rem;
+    border-radius: 8px;
+    color: var(--ink);
+    text-decoration: none;
+  }
+
+  .guide-journey strong {
+    font-size: 1rem;
+    font-weight: 750;
+    line-height: 1.4;
+  }
+
+  .guide-journey span {
+    margin-top: .25rem;
+    color: var(--muted);
+    font-size: .875rem;
+  }
+
+  .guide-journey a[aria-current] {
+    background: var(--white);
+    box-shadow: inset 0 0 0 1px var(--line);
+    color: var(--blue);
+  }
+
+  .guide-journey a:hover strong {
+    text-decoration: underline;
+  }
+
+  .guide-directory {
+    display: grid;
+    grid-template-columns: minmax(10rem, 1fr) minmax(0, 3fr);
+    gap: clamp(2rem, 5vw, 5rem);
+    padding-bottom: clamp(3.5rem, 8vw, 6.25rem);
+  }
+
+  .directory-sidebar nav > span {
+    display: block;
+    margin-bottom: .375rem;
+    color: var(--ink);
+    font-weight: 750;
+  }
+
+  .directory-sidebar ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem .875rem;
+    margin: 0 0 .875rem;
+    padding: 0;
+    list-style: none;
+  }
+
+  .directory-sidebar li {
+    width: 100%;
+  }
+
+  .directory-sidebar nav a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    color: var(--muted);
+    font-size: .9375rem;
+    font-weight: 650;
+  }
+
+  .directory-sidebar nav a:hover {
+    color: var(--blue);
+  }
+
+  .compatibility-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    border-top: 1px solid var(--line);
+    font-size: .9375rem;
+  }
+
+  .directory-content :global(.guide-group) {
+    margin-bottom: clamp(1.75rem, 4vw, 3rem);
+  }
+
+  .directory-content :global(.guide-group > h2) {
+    margin: 0 0 .875rem;
+    font-size: clamp(1.5rem, 2.6vw, 2rem);
+    letter-spacing: -.035em;
+  }
+
+  .directory-content :global(.guide-group > p),
+  .directory-content :global(.guide-list article p) {
+    max-width: 68ch;
+  }
+
+  .directory-content :global(.guide-list article) {
+    padding-block: 1rem 1.25rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .directory-content :global(.guide-list article h3) {
+    max-width: 48ch;
+    margin: 0 0 .5rem;
+    font-size: clamp(1.125rem, 1.9vw, 1.375rem);
+    font-weight: 700;
+    line-height: 1.35;
+    letter-spacing: -.025em;
+  }
+
+  .directory-content :global(.guide-list article h3 a) {
+    color: var(--blue);
+    text-decoration-thickness: 1px;
+  }
+
+  .directory-content :global(.guide-list article h3 a:hover) {
+    color: var(--ink);
+  }
+
+  .directory-content :global(.guide-list article p) {
+    margin-bottom: 0;
+  }
+
+  .directory-content :global(.guide-list article .guide-access) {
+    margin-top: .625rem;
+    color: var(--muted);
+    font-size: .875rem;
+    font-weight: 650;
+  }
+
+  @media (max-width: 760px) {
+    .guide-directory {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 1.5rem;
+    }
+
+    .directory-sidebar li {
+      width: auto;
+    }
+
+    .directory-sidebar ul {
+      margin-bottom: .25rem;
+    }
+
+    .compatibility-link {
+      display: flex;
+    }
+  }
+
+  @media (max-width: 520px) {
+    .guide-journey a {
+      padding: .5rem;
+    }
+
+    .guide-journey strong {
+      font-size: .9375rem;
+    }
+
+    .guide-journey span {
+      display: none;
+    }
+  }
+</style>

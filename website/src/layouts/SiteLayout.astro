@@ -66,13 +66,13 @@ const navigation = [
         </nav>
         <div class="header-actions">{siteConfig.comingSoon ? <LaunchStatus small /> : <><a class="login-link" href={appUrl('/login')}>Log in</a><a class="button button-small" href={appUrl('/signup')}>Get started</a></>}</div>
         <details class="mobile-navigation">
-          <summary aria-label="Open navigation"><span></span><span></span><span></span></summary>
+          <summary aria-label="Navigation menu"><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span></summary>
           <nav aria-label="Mobile navigation">
             {navigation.map(link => <a href={link.href} aria-current={activeNavigation === link.href ? 'page' : undefined}>{link.label}</a>)}
             <a href="/search-call-recordings" aria-current={pagePath === '/search-call-recordings' ? 'page' : undefined}>Search call recordings</a>
-            <a href="/phone-compatibility">Phone compatibility</a>
-            <a href="/docs">Documentation</a>
-            <a href="/self-host">Self-hosting</a>
+            <a href="/phone-compatibility" aria-current={pagePath === '/phone-compatibility' ? 'page' : undefined}>Phone compatibility</a>
+            <a href="/docs" aria-current={pagePath === '/docs' ? 'page' : undefined}>Documentation</a>
+            <a href="/self-host" aria-current={pagePath === '/self-host' ? 'page' : undefined}>Self-hosting</a>
             {!siteConfig.comingSoon && <a href={appUrl('/login')}>Log in</a>}
           </nav>
         </details>
@@ -95,11 +95,147 @@ const navigation = [
         menu.addEventListener('keydown', event => {
           if (event.key === 'Escape') { menu.open = false; menu.querySelector('summary')?.focus(); }
         });
+        menu.addEventListener('focusout', event => {
+          if (menu.open && event.relatedTarget instanceof Node && !menu.contains(event.relatedTarget)) menu.open = false;
+        });
         menu.querySelectorAll('a').forEach(link => link.addEventListener('click', () => { menu.open = false; }));
       });
     </script>
   </body>
 </html>
 <style>
-@media(min-width:761px) and (max-width:1080px){.desktop-navigation,.login-link{display:none}.header-actions{margin-left:auto}.mobile-navigation{display:block}.mobile-navigation summary{width:36px;height:40px;list-style:none;display:flex;flex-direction:column;justify-content:center;gap:5px;padding:6px}.mobile-navigation summary::-webkit-details-marker{display:none}.mobile-navigation summary span{height:2px;width:22px;background:#152541;display:block}.mobile-navigation[open] nav{position:absolute;top:85px;left:0;right:0;background:#fff;border-bottom:1px solid #dce3ee;padding:16px 28px 24px;display:grid}.mobile-navigation nav a{padding:11px 0;text-decoration:none;font-size:15px}}
+.desktop-navigation a,
+.login-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  font-size: .875rem;
+}
+
+.desktop-navigation a[aria-current="page"] {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: .45em;
+}
+
+.header-actions :global(.launch-status) {
+  min-height: auto;
+  padding: .4375rem .6875rem;
+  border: 0;
+  border-radius: 99px;
+  background: var(--blue-light);
+  color: var(--ink);
+  font-size: .8125rem;
+  white-space: nowrap;
+}
+
+.footer-top nav h2,
+.footer-top nav a {
+  font-size: .875rem;
+}
+
+.footer-bottom {
+  font-size: .8125rem;
+}
+
+@media (max-width: 1080px) {
+  .desktop-navigation,
+  .login-link {
+    display: none;
+  }
+
+  .header-inner {
+    gap: clamp(.5rem, 3vw, 1.25rem);
+  }
+
+  .header-actions {
+    margin-left: auto;
+  }
+
+  .mobile-navigation {
+    display: block;
+  }
+
+  .mobile-navigation summary {
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    list-style: none;
+  }
+
+  .mobile-navigation summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .mobile-navigation summary span {
+    width: 22px;
+    height: 2px;
+    background: var(--ink);
+  }
+
+  .mobile-navigation summary:hover,
+  .mobile-navigation[open] summary {
+    background: var(--blue-light);
+  }
+
+  .mobile-navigation[open] summary span:first-child {
+    transform: translateY(7px) rotate(45deg);
+  }
+
+  .mobile-navigation[open] summary span:nth-child(2) {
+    visibility: hidden;
+  }
+
+  .mobile-navigation[open] summary span:last-child {
+    transform: translateY(-7px) rotate(-45deg);
+  }
+
+  .mobile-navigation[open] nav {
+    position: absolute;
+    inset: 100% 0 auto;
+    display: grid;
+    gap: .125rem;
+    padding: .875rem max(1.25rem, calc((100% - 45rem) / 2));
+    border-bottom: 1px solid var(--line);
+    background: var(--white);
+    scroll-padding-block: .875rem;
+  }
+
+  .mobile-navigation nav a {
+    padding: .625rem .75rem;
+    border-radius: 7px;
+    text-decoration: none;
+    font-size: .9375rem;
+    font-weight: 650;
+  }
+
+  .mobile-navigation nav a:hover,
+  .mobile-navigation nav a[aria-current="page"] {
+    background: var(--blue-light);
+    color: var(--blue);
+  }
+}
+
+@media (max-width: 360px) {
+  .header-inner .brand {
+    gap: .25rem;
+    font-size: 1.3125rem;
+  }
+
+  .header-inner .brand img {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+
+  .header-actions :global(.launch-status) {
+    padding-inline: .4375rem;
+    font-size: .75rem;
+  }
+}
 </style>

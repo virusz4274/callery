@@ -11,11 +11,28 @@ import { documentationPages } from '../src/lib/documentation';
 const source = fileURLToPath(new URL('../', import.meta.url));
 const astroManifest = JSON.parse(readFileSync(new URL('../node_modules/astro/package.json', import.meta.url), 'utf8'));
 const astroCli = fileURLToPath(new URL(`../node_modules/astro/${astroManifest.bin.astro}`, import.meta.url));
+const gibibyte = 1024 ** 3;
+const meteredUsage = {
+    providers: [
+        { id: 'soniox', name: 'Soniox', multiplier: 1, usdPerMinute: '0.035' },
+        { id: 'gemini', name: 'Gemini', multiplier: 2, usdPerMinute: '0.07' },
+    ],
+    storageUsdPerGiB: '0.075', minimumRecordingUsd: '0',
+};
 const fixture = {
     version: 1, sourceAppOrigin: 'https://app.fixture-callery.com', generatedAt: '2026-11-12T00:00:00.000Z',
-    pricing: { trial: null, plans: [{ key: 'standard', name: 'Standard', description: 'Test-only public plan.',
-        price: 12, currency: 'USD', interval: 'monthly', storageBytes: 1024, weightedMinutes: 60,
-        available: true, usage: null }] },
+    pricing: {
+        trial: { key: 'free-trial', name: 'Free trial', description: 'Test-only trial.', price: 0,
+            currency: 'USD', durationDays: 14, storageBytes: 128 * 1024 ** 2, weightedMinutes: 15 },
+        plans: [
+            { key: 'standard', name: 'Standard', description: 'Test-only Standard plan.', price: 12, currency: 'USD',
+                interval: 'monthly', storageBytes: 4 * gibibyte, weightedMinutes: 90, available: true, usage: null },
+            { key: 'pro', name: 'Pro', description: 'Test-only Pro plan.', price: 24, currency: 'USD', interval: 'monthly',
+                storageBytes: 8 * gibibyte, weightedMinutes: 180, available: false, overageBilling: 'metered', usage: meteredUsage },
+            { key: 'lifetime', name: 'Lifetime', description: 'Test-only Lifetime plan.', price: 175, currency: 'USD',
+                interval: 'lifetime', storageBytes: 0, weightedMinutes: 0, available: true, overageBilling: 'metered', usage: meteredUsage },
+        ],
+    },
 };
 
 test('offline publication preserves content and enforces launch, pricing, and preview boundaries', async () => {
@@ -216,10 +233,39 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         await assert.rejects(readFile(path.join(destination, 'dist/guides/unpublished-vivo-guide.html')));
         const pricing = await readFile(path.join(destination, 'dist/pricing.html'), 'utf8');
         assert.ok(pricing.includes('rel="canonical" href="https://www.fixture-callery.com/pricing"'));
-        assert.match(pricing, /\$12/);
+        const planCards = [...pricing.matchAll(/<article\b[^>]*>[\s\S]*?<\/article>/g)].map(([card]) => card);
+        assert.equal(planCards.length, 3);
+        const [standardCard, proCard, lifetimeCard] = planCards;
+        assert.match(standardCard, /\$12/);
+        assert.match(standardCard, /4 GiB/);
+        assert.match(standardCard, /90 weighted transcription minutes/);
+        assert.match(standardCard, /prepaid|prepay/i);
+        assert.ok(standardCard.includes(`href="${fixture.sourceAppOrigin}/pricing"`));
+        assert.match(proCard, /\$24/);
+        assert.match(proCard, /renewal/i);
+        assert.doesNotMatch(proCard, /<a\b[^>]*href=/, 'Unavailable plans have no purchase button');
+        const lifetimeText = lifetimeCard.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+        assert.match(lifetimeText, /\$175\s+once\s*\+\s*usage/i);
+        assert.doesNotMatch(lifetimeText, /0 MiB|0 weighted transcription minutes/);
+        const trial = /<(?:section|aside)\b[^>]*class="[^"]*\btrial-offer\b[^"]*"[^>]*>[\s\S]*?<\/(?:section|aside)>/.exec(pricing)?.[0];
+        assert.ok(trial, 'The free trial belongs in a separate section');
+        assert.match(trial, /14 days/);
+        assert.ok(trial.includes(`href="${fixture.sourceAppOrigin}/signup"`));
+        assert.ok(planCards.every(card => !/Free trial/i.test(card)));
+        const usage = /<section\b[^>]*id="usage-rates"[^>]*>[\s\S]*?<\/section>/.exec(pricing)?.[0];
+        assert.ok(usage);
+        assert.match(usage, /per audio minute/i);
+        assert.match(usage, /\$0\.075\b/, 'Storage rates preserve fractional cents');
+        const geminiRow = [...usage.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map(([row]) => row)
+            .find(row => /<th\b[^>]*>\s*Gemini\s*<\/th>/.test(row));
+        assert.ok(geminiRow);
+        assert.match(geminiRow, /\$0\.07\b/, 'The catalog rate already accounts for the provider weight');
+        assert.match(geminiRow, /2\s*(?:×|&times;|&#215;)/);
+        assert.match(pricing, /id="pricing-faq"/);
         const schemaText = /<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/.exec(pricing)![1];
         const application = JSON.parse(schemaText)['@graph'].find((node: { '@type': string }) => node['@type'] === 'SoftwareApplication');
-        assert.equal(application.offers[0].price, fixture.pricing.plans[0].price);
+        assert.deepEqual(application.offers.map((offer: { price: number }) => offer.price), [12, 175],
+            'Structured data lists the prices of available plans');
         const notFound = await readFile(path.join(destination, 'dist/404.html'), 'utf8');
         assert.match(notFound, /name="robots" content="noindex, nofollow"/);
 
@@ -237,7 +283,16 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         const comingSoonPricing = await readFile(path.join(destination, 'dist/pricing.html'), 'utf8');
         assert.match(comingSoonPricing, /name="robots" content="noindex, nofollow"/);
         assert.match(comingSoonPricing, /announced/i);
-        assert.doesNotMatch(comingSoonPricing, /\$12/);
+        const previews = [...comingSoonPricing.matchAll(/<article\b[^>]*>[\s\S]*?<\/article>/g)].map(([card]) => card);
+        assert.equal(previews.length, 3);
+        const previewHeadings = previews.map(card => /<h[23]\b[^>]*>([\s\S]*?)<\/h[23]>/.exec(card)?.[1].trim());
+        assert.deepEqual(previewHeadings, ['Standard', 'Pro', 'Founder Lifetime Access']);
+        assert.doesNotMatch(comingSoonPricing, /\$\s*\d|trial-offer|id="usage-rates"/,
+            'The launch stage must withhold both draft terms and saved pricing');
+        assert.doesNotMatch(comingSoonPricing, /\b(?:300|600)\s+weighted|\b(?:10|30)\s+GiB/i,
+            'Unpublished subscriptions make no claims about draft allowances');
+        assert.doesNotMatch(comingSoonPricing, /\b(?:50\s+licen[cs]es|30\s+days)\b/i,
+            'An unconfigured founder campaign makes no claims about capacity or duration');
         const comingSoonSchema = JSON.parse(/<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/.exec(comingSoonPricing)![1]);
         for (const node of comingSoonSchema['@graph']) assert.equal('offers' in node, false);
         const comingSoonSitemap = await readFile(path.join(destination, 'dist/sitemap-0.xml'), 'utf8');

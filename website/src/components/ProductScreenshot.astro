@@ -16,13 +16,50 @@ const screenshots = {
 interface Props { kind: keyof typeof screenshots; wide?: boolean }
 const { kind, wide = false } = Astro.props;
 const screenshot = screenshots[kind];
+const mobileSize = '(max-width: 760px) calc(100vw - 40px)';
+const sizes = wide
+  ? `${mobileSize}, (max-width: 916px) calc(100vw - 56px), 860px`
+  : `${mobileSize}, 395px`;
 ---
 <figure class="product-screenshot" data-product-screenshot={kind}>
   <a href={screenshot.image.src} aria-label={`Open full-size screenshot: ${screenshot.alt}`}>
-    <Image src={screenshot.image} alt={screenshot.alt} widths={[480, 900, 1728]} sizes={wide ? '(max-width: 760px) calc(100vw - 40px), 1100px' : '(max-width: 760px) calc(100vw - 40px), 380px'} format="webp" loading="lazy" decoding="async" />
+    <Image src={screenshot.image} alt={screenshot.alt} widths={[480, 900, 1728]} sizes={sizes} format="webp" loading="lazy" decoding="async" />
+    <span>Open full-size screenshot</span>
   </a>
-  <figcaption>{screenshot.caption} <span>Open image for a closer look.</span></figcaption>
+  <figcaption>{screenshot.caption}</figcaption>
 </figure>
 <style>
-.product-screenshot{margin:0;min-width:0}.product-screenshot>a{display:block;overflow:hidden;border:1px solid #dce3ee;border-radius:10px;background:#15181c}.product-screenshot img{display:block;width:100%;height:auto}.product-screenshot figcaption{font-size:11px;line-height:1.8;color:#52637a;margin-top:13px}.product-screenshot figcaption span{display:block;color:#245be8}
+.product-screenshot {
+  min-width: 0;
+  margin: 0;
+}
+
+.product-screenshot a {
+  display: block;
+  color: var(--blue);
+  font-size: .875rem;
+  font-weight: 700;
+}
+
+.product-screenshot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--ink);
+}
+
+.product-screenshot a span {
+  display: inline-block;
+  margin-block: .5rem .25rem;
+  text-decoration: underline;
+}
+
+.product-screenshot figcaption {
+  max-width: 72ch;
+  color: var(--muted);
+  font-size: .875rem;
+  line-height: 1.6;
+}
 </style>

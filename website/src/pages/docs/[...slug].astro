@@ -22,10 +22,13 @@ interface Props {
 const { page } = Astro.props;
 const document = documents[`../../../../docs/${page.slug}.md`];
 if (!document) throw new Error(`Missing public documentation source: ${page.slug}.md`);
-const { Content } = document;
 const headings = document.getHeadings();
+const html = await document.compiledContent();
+const title = html.match(/^\s*<h1\b[^>]*>[\s\S]*?<\/h1>/)?.[0];
+if (!title) throw new Error(`Public documentation must begin with a title: ${page.slug}.md`);
 ---
 
 <DocumentationLayout page={page} headings={headings}>
-  <Content />
+  <Fragment slot="title" set:html={title} />
+  <Fragment set:html={html.slice(title.length)} />
 </DocumentationLayout>

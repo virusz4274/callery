@@ -6,7 +6,12 @@ test('representative pages render their content and local resources without erro
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
     page.on('requestfailed', request => errors.push(`Failed resource: ${request.url()}`));
     page.on('response', response => { if (response.status() >= 400) errors.push(`Resource ${response.status()}: ${response.url()}`); });
-    for (const route of ['/', '/search-call-recordings', '/phone-compatibility', '/guides/enable-call-recording-xiaomi-hyperos', '/docs/setup-guide']) {
+    const routes = [
+        '/', '/pricing', '/search-call-recordings', '/samsung-call-recording-organizer',
+        '/call-recording', '/phone-compatibility', '/guides', '/guides/enable-call-recording-xiaomi-hyperos',
+        '/docs', '/docs/setup-guide', '/developers', '/self-host', '/support', '/privacy-policy',
+    ];
+    for (const route of routes) {
         const response = await page.goto(route);
         expect(response?.status()).toBe(200);
         await expect(page.getByRole('main')).toBeVisible();
@@ -20,6 +25,32 @@ test('representative pages render their content and local resources without erro
     const missing = await page.request.get(`${staticOrigin}/missing-static-page`);
     expect(missing.status()).toBe(404);
     expect(await missing.text()).toContain('That page isn’t here.');
+});
+
+test('launch pricing previews the three plans and its FAQ works with the keyboard', async ({ page }) => {
+    await page.goto('/pricing');
+    const plans = page.locator('.plan-grid article');
+    await expect(plans).toHaveCount(3);
+    for (const planName of ['Standard', 'Pro', 'Founder Lifetime Access']) {
+        await expect(page.getByRole('heading', { name: planName, exact: true })).toBeVisible();
+    }
+    await expect(page.locator('.trial-offer')).toHaveCount(0);
+    await expect(page.locator('a[href^="https://app.getcallery.com/"]')).toHaveCount(0);
+
+    const question = page.locator('#pricing-faq details').first();
+    const toggle = question.locator('summary');
+    const answer = question.locator('summary + *');
+    await toggle.focus();
+    await expect(toggle).toBeFocused();
+    await expect(answer).toBeHidden();
+    await toggle.press('Enter');
+    await expect(question).toHaveAttribute('open', '');
+    await expect(answer).toBeVisible();
+    await expect(toggle).toBeFocused();
+    await toggle.press('Space');
+    await expect(question).not.toHaveAttribute('open');
+    await expect(answer).toBeHidden();
+    await expect(toggle).toBeFocused();
 });
 
 test('mobile menu supports keyboard access, scrolling, navigation, and Escape', async ({ page }, testInfo) => {
@@ -39,7 +70,14 @@ test('mobile menu supports keyboard access, scrolling, navigation, and Escape', 
     await page.keyboard.press('Escape');
     await expect(menu).not.toHaveAttribute('open');
     await expect(toggle).toBeFocused();
-    await page.keyboard.press('Enter');
+    await toggle.press('Enter');
+    await lastLink.focus();
+    await page.keyboard.press('Tab');
+    await expect(menu).not.toHaveAttribute('open');
+    const firstContentLink = page.getByRole('main').getByRole('link', { name: 'Watch the demo', exact: true });
+    await expect(firstContentLink).toBeFocused();
+    await expect(firstContentLink).toBeInViewport();
+    await toggle.press('Enter');
     await lastLink.click();
     await expect(page).toHaveURL(/\/self-host$/);
 });

@@ -2,5 +2,28 @@
 import SiteLayout from '../layouts/SiteLayout.astro';
 ---
 <SiteLayout title="Page not found" description="This Callery page could not be found. Return to the homepage or browse the phone recording guides." noIndex>
-  <section class="container reading-page prose"><p class="note">Page not found</p><h1>That page isn’t here.</h1><p>The address may have changed. The homepage and phone guides are good places to find your way back.</p><div class="actions"><a class="button" href="/">Go to Callery home</a><a class="button button-secondary" href="/guides">Browse phone guides</a></div></section>
+  <section class="container page-heading">
+    <h1>That page isn’t here.</h1>
+    <p>The address may have changed. Go back to the homepage or find instructions for your phone.</p>
+    <div class="actions">
+      <a class="button" href="/">Go to Callery home</a>
+      <a class="button button-secondary" href="/guides">Browse phone guides</a>
+    </div>
+  </section>
 </SiteLayout>
+<style>
+  .page-heading {
+    padding-block: clamp(3.25rem, 8vw, 7rem);
+  }
+
+  .page-heading h1 {
+    margin-bottom: .875rem;
+    letter-spacing: -.04em;
+    text-wrap: balance;
+  }
+
+  .page-heading p {
+    max-width: 48ch;
+    margin-bottom: 1.5rem;
+  }
+</style>

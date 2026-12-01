@@ -28,21 +28,72 @@ const schema = [
 <SiteLayout title={data.title} seoTitle={data.seoTitle} description={data.description} type="article" schema={schema} guideCategory={data.category}>
   <article class="container reading-page guide-article">
     <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/">Callery</a><span aria-hidden="true">/</span><a href={guideIndex}>{guideSection}</a><span aria-hidden="true">/</span><span>{data.manufacturer}</span></nav>
-    <header class="article-heading"><span class="guide-task">{data.manufacturer} · {data.task}</span><h1>{data.title}</h1><p>{data.description}</p>{reviewed && <p class="reviewed">Sources reviewed <time datetime={data.verifiedAt?.toISOString()}>{reviewed}</time>. {data.verification === 'limited' ? 'Documentation-based guidance; device behavior may vary.' : 'See the scope and sources below.'}</p>}</header>
+    <header class="article-heading">
+      <h1>{data.title}</h1>
+      <p class="guide-description">{data.description}</p>
+      <p class="guide-task">{data.task}</p>
+      {reviewed && <p class="reviewed">Sources reviewed <time datetime={data.verifiedAt?.toISOString()}>{reviewed}</time>. {data.verification === 'limited' ? 'Documentation-based guidance; device behavior may vary.' : 'See the scope and sources below.'}</p>}
+    </header>
+    {showTableOfContents && <details class="guide-toc"><summary>On this page</summary><nav aria-label="On this page"><ul>{tableOfContents.map(({ depth, slug, text }) => <li class:list={{ 'subsection-link': depth === 3 }}><a href={`#${slug}`}>{text}</a></li>)}</ul></nav></details>}
     <GuideAssistant title={data.title} manufacturer={data.manufacturer} guidePath={`/guides/${guide.id}`} archiveWorkflow={data.archiveWorkflow} />
     <aside class="workflow-requirement" data-archive-workflow={data.archiveWorkflow} aria-label="Callery compatibility"><h2>{workflowLabels[data.archiveWorkflow]}</h2><p>{data.archiveWorkflow === 'unsupported' ? 'A recording that can only be shared individually from the dialer does not meet Callery’s archive requirements. Your device may have an OEM dialer setup option for future recordings; check the model and firmware guide. Callery cannot retrieve private dialer files or recover caller details missing from a filename.' : 'Use original recordings visible in your phone’s file manager. Copy them in bulk without renaming them, then check caller and date recognition with a small import. A recording button alone does not establish compatibility.'}</p></aside>
-    <details class="guide-scope"><summary>Check that this guide applies to your phone<span aria-hidden="true">+</span></summary><dl><div><dt>Devices</dt><dd>{data.devices}</dd></div><div><dt>Region</dt><dd>{data.region}</dd></div><div><dt>Dialer</dt><dd>{data.dialer}</dd></div><div><dt>Software</dt><dd>{data.osVersion}</dd></div><div><dt>Recording access</dt><dd>{accessLabels[data.access]}</dd></div><div><dt>Callery audio formats</dt><dd>{data.formats.join(', ')}. File access and filename requirements also apply.</dd></div><div><dt>Filename recognition</dt><dd>{data.metadataRecognition}</dd></div></dl></details>
-    {showTableOfContents && <details class="guide-toc"><summary>On this page</summary><nav aria-label="On this page"><ul>{tableOfContents.map(({ depth, slug, text }) => <li class:list={{ 'subsection-link': depth === 3 }}><a href={`#${slug}`}>{text}</a></li>)}</ul></nav></details>}
-    <div class="prose"><Content /></div>
+    <details class="guide-scope"><summary>Check that this guide applies to your phone</summary><dl><div><dt>Devices</dt><dd>{data.devices}</dd></div><div><dt>Region</dt><dd>{data.region}</dd></div><div><dt>Dialer</dt><dd>{data.dialer}</dd></div><div><dt>Software</dt><dd>{data.osVersion}</dd></div><div><dt>Recording access</dt><dd>{accessLabels[data.access]}</dd></div><div><dt>Callery audio formats</dt><dd>{data.formats.join(', ')}. File access and filename requirements also apply.</dd></div><div><dt>Filename recognition</dt><dd>{data.metadataRecognition}</dd></div></dl></details>
+    <div class="prose guide-body"><Content /></div>
     <section class="guide-sources" aria-labelledby="sources-title"><h2 id="sources-title">Sources and further reading</h2><ul>{data.sources.map(source => <li><a href={source.url}>{source.title}</a></li>)}</ul></section>
     {data.archiveWorkflow === 'unsupported' ? <aside class="guide-next"><div><h2>Check an OEM recording setup</h2><p>Find a compatible dialer setup that saves original files to accessible storage.</p></div><a class="button" href="/phone-compatibility">Check compatibility</a></aside> : data.category === 'setup' ? <aside class="guide-next"><div><h2>Can you copy the originals?</h2><p>Confirm file-manager access and unchanged filenames, then check caller and date recognition in a small import.</p></div><a class="button" href="/guides">Find a folder-copy guide</a></aside> : <aside class="guide-next"><div><h2>Original files ready?</h2><p>{siteConfig.comingSoon ? 'Managed hosting is launching soon. Self-host Callery to try a small import and review the caller and call date.' : 'Try a few unchanged files and review the caller and call date before importing your archive.'}</p></div>{siteConfig.comingSoon ? <div class="guide-launch-actions"><LaunchStatus small /><a class="text-link" href="/self-host">Explore self-hosting</a></div> : <a class="button" href={appUrl('/signup')}>Get started with Callery</a>}</aside>}
     <a class="text-link back-guides" href={guideIndex}>{data.archiveWorkflow === 'unsupported' ? 'Browse compatibility limitations' : data.category === 'setup' ? 'Browse call recording setup guides' : 'Browse all import guides'}</a>
   </article>
 </SiteLayout>
+<script>
+  for (const example of document.querySelectorAll<HTMLElement>('.guide-body pre, .guide-body table')) {
+    example.tabIndex = 0;
+    if (example.tagName === 'PRE') example.setAttribute('aria-label', 'Command example');
+  }
+</script>
 <style>
-.workflow-requirement{border-left:3px solid #245be8;background:#eaf0ff;padding:22px 24px;margin-bottom:25px;border-radius:0 8px 8px 0}.workflow-requirement h2{font-size:20px;line-height:1.5;margin-bottom:10px}.workflow-requirement p{font-size:13px;line-height:1.9;margin:0}.workflow-requirement[data-archive-workflow="unsupported"]{background:#fff5e9;border-color:#95601a}
-.guide-launch-actions{display:flex;align-items:flex-start;flex-direction:column;gap:10px;flex-shrink:0}.guide-launch-actions .text-link{font-size:12px}
-.guide-toc{border-block:1px solid #dce3ee;margin-bottom:30px;font-size:13px}.guide-toc summary{padding:14px 2px;font-weight:700}.guide-toc nav{padding-bottom:20px}.guide-toc ul{list-style:none;margin:0;padding:0 0 0 19px}.guide-toc li{padding-block:5px;line-height:1.65}.guide-toc .subsection-link{padding-left:18px}.guide-toc a{color:#52637a;text-decoration:none;overflow-wrap:anywhere}.guide-toc a:hover{color:#245be8;text-decoration:underline}.guide-article .prose :global(h2),.guide-article .prose :global(h3){scroll-margin-top:115px}
-.article-heading h1{font-size:clamp(36px,4.5vw,55px);max-width:23ch;line-height:1.15;margin:17px 0 23px}.guide-task{font-size:11px;font-weight:650;color:#245be8}.article-heading>p{font-size:18px;line-height:1.85;max-width:65ch;margin-bottom:20px}.article-heading .reviewed{font-size:11px;color:#52637a;line-height:1.8;margin-bottom:32px}.guide-scope{background:#f6f8fc;border:1px solid #dce3ee;border-radius:10px;margin:0 0 35px}.guide-scope summary{padding:19px 23px;display:flex;justify-content:space-between;align-items:center;gap:15px;list-style:none;font-size:12px;font-weight:700}.guide-scope summary::-webkit-details-marker{display:none}.guide-scope summary>span{font-size:20px;font-weight:400;color:#245be8}.guide-scope[open] summary>span{transform:rotate(45deg)}.guide-scope dl{padding:0 23px 12px;margin:0}.guide-scope dl>div{display:grid;grid-template-columns:140px 1fr;gap:16px;padding:13px 0;border-top:1px solid #dce3ee;font-size:11px;line-height:1.8}.guide-scope dt{font-weight:650;color:#152541}.guide-scope dd{margin:0;color:#52637a}.guide-sources{margin-top:45px;padding-top:30px;border-top:1px solid #dce3ee}.guide-sources h2{font-size:23px;margin-bottom:18px}.guide-sources ul{padding-left:19px;font-size:13px;line-height:1.9;color:#245be8}.guide-sources li{padding-left:3px;margin-block:8px}.guide-next{display:flex;align-items:center;justify-content:space-between;gap:25px;background:#eaf0ff;border-radius:12px;padding:29px;margin-top:40px}.guide-next h2{font-size:22px;margin-bottom:10px}.guide-next p{font-size:12px;margin:0;max-width:34ch}.guide-next .button{font-size:11px;min-height:45px;padding:12px 17px;flex-shrink:0}.back-guides{display:inline-block;margin-top:30px;font-size:12px}
-@media(max-width:760px){.article-heading h1{font-size:36px;max-width:23ch}.article-heading>p{font-size:16px}.guide-scope summary{padding:17px}.guide-scope dl{padding-inline:17px}.guide-scope dl>div{grid-template-columns:1fr;gap:4px}.guide-toc{font-size:12px;margin-bottom:27px}.guide-article .prose :global(h2),.guide-article .prose :global(h3){scroll-margin-top:95px}.guide-next{align-items:flex-start;flex-direction:column;padding:24px}.guide-next p{max-width:none}}
+  .guide-article { padding-top: clamp(1.75rem, 4.5vw, 3.5rem); }
+  .article-heading { margin-bottom: 1.7rem; }
+  .article-heading h1 { font-size: clamp(2rem, 4.5vw, 3.5rem); max-width: 30ch; line-height: 1.13; letter-spacing: -.035em; text-wrap: balance; margin-bottom: 1rem; }
+  .guide-description { font-size: clamp(1rem, 1.8vw, 1.125rem); line-height: 1.7; max-width: 65ch; margin-bottom: .9rem; }
+  .guide-task, .reviewed { font-size: .875rem; line-height: 1.6; margin-bottom: .35rem; }
+  .guide-task { font-weight: 700; color: var(--ink); }
+  .guide-toc, .guide-scope { font-size: 1rem; }
+  .guide-toc { border-block: 1px solid var(--line); margin-bottom: 1.75rem; }
+  .guide-toc summary, .guide-scope summary { padding: .75rem .2rem; font-weight: 750; }
+  .guide-toc summary::marker, .guide-scope summary::marker { color: var(--blue); }
+  .guide-toc nav { padding-bottom: 1rem; }
+  .guide-toc ul { list-style: none; margin: 0; padding: 0 0 0 1.15rem; }
+  .guide-toc .subsection-link { padding-left: 1.15rem; }
+  .guide-toc a { display: block; padding-block: .4rem; font-size: .9375rem; color: var(--muted); text-decoration-thickness: 1px; overflow-wrap: anywhere; }
+  .guide-toc a:hover { color: var(--blue); }
+  .workflow-requirement { border: 1px solid var(--line); border-radius: var(--radius); background: var(--blue-light); padding: clamp(1rem, 3.25vw, 1.6rem); margin-bottom: 1.5rem; }
+  .workflow-requirement h2, .guide-next h2 { font-size: 1.375rem; line-height: 1.35; margin-bottom: .5rem; }
+  .workflow-requirement p, .guide-next p { font-size: 1rem; margin: 0; max-width: 68ch; }
+  .workflow-requirement[data-archive-workflow="unsupported"] { background: #fff5e9; border-color: #dec8aa; }
+  .guide-scope { background: var(--archive); border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 2rem; }
+  .guide-scope summary { padding: .9rem clamp(1rem, 3.25vw, 1.6rem); }
+  .guide-scope dl { padding: 0 clamp(1rem, 3.25vw, 1.6rem) .7rem; margin: 0; }
+  .guide-scope dl > div { display: grid; grid-template-columns: minmax(9rem, 1fr) 3fr; gap: 1rem; padding: .75rem 0; border-top: 1px solid var(--line); font-size: .9375rem; }
+  .guide-scope dt { font-weight: 750; }
+  .guide-scope dd { margin: 0; color: var(--muted); }
+  .guide-body :global(h2[id]), .guide-body :global(h3[id]) { scroll-margin-top: .75rem; }
+  .guide-body :global(pre), .guide-body :global(table) { font-size: .875rem; overscroll-behavior-x: contain; }
+  .guide-body :global(pre code) { font-size: 1em; white-space: pre; }
+  .guide-body :global(.astro-code span[style="color:#6A737D"]) { color: #aeb8c3 !important; }
+  .guide-sources { margin-top: 2.75rem; padding-top: 1.75rem; border-top: 1px solid var(--line); }
+  .guide-sources h2 { font-size: 1.5rem; margin-bottom: .75rem; }
+  .guide-sources ul { padding-left: 1.25rem; color: var(--blue); }
+  .guide-sources li { margin-block: .55rem; overflow-wrap: anywhere; }
+  .guide-next { display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; background: var(--blue-light); border-radius: var(--radius); padding: clamp(1.25rem, 3.25vw, 2rem); margin-top: 2.5rem; }
+  .guide-next .button { flex-shrink: 0; }
+  .guide-launch-actions { display: flex; align-items: flex-start; flex-direction: column; gap: .65rem; flex-shrink: 0; }
+  .guide-launch-actions .text-link, .back-guides { font-size: .9375rem; }
+  .back-guides { display: inline-block; margin-top: 1.75rem; }
+
+  @media (max-width: 760px) {
+    .article-heading h1 { text-wrap: unset; }
+    .guide-scope dl > div { grid-template-columns: 1fr; gap: .2rem; }
+    .guide-next { align-items: flex-start; flex-direction: column; }
+    .guide-next .button { flex-shrink: 1; }
+  }
 </style>
