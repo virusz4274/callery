@@ -29,13 +29,35 @@ test('representative pages render their content and local resources without erro
 
 test('launch pricing previews the three plans and its FAQ works with the keyboard', async ({ page }) => {
     await page.goto('/pricing');
+    await expect(page.getByText('Planned launch pricing', { exact: true })).toBeVisible();
     const plans = page.locator('.plan-grid article');
     await expect(plans).toHaveCount(3);
-    for (const planName of ['Standard', 'Pro', 'Founder Lifetime Access']) {
-        await expect(page.getByRole('heading', { name: planName, exact: true })).toBeVisible();
+    for (const { name, price } of [
+        { name: 'Standard', price: '$10 per month' },
+        { name: 'Pro', price: '$20 per month' },
+        { name: 'Founder Lifetime Access', price: '$200 once + usage' },
+    ]) {
+        const heading = page.getByRole('heading', { name, exact: true });
+        await expect(heading).toBeVisible();
+        await expect(plans.filter({ has: heading })).toContainText(price);
     }
     await expect(page.locator('.trial-offer')).toHaveCount(0);
     await expect(page.locator('a[href^="https://app.getcallery.com/"]')).toHaveCount(0);
+
+    const ratesLink = page.getByRole('link', { name: 'Compare transcription rates' });
+    await ratesLink.press('Enter');
+    await expect(page).toHaveURL(/#usage-rates$/);
+    const rateTable = page.locator('#usage-rates').getByRole('table');
+    await expect(rateTable).toBeVisible();
+    for (const { provider, rates } of [
+        { provider: 'Soniox 1×', rates: ['$0.05', '$0.04', '$0.035'] },
+        { provider: 'ElevenLabs 2×', rates: ['$0.10', '$0.08', '$0.07'] },
+        { provider: 'Gemini 3×', rates: ['$0.15', '$0.12', '$0.105'] },
+    ]) {
+        const header = page.getByRole('rowheader', { name: provider, exact: true });
+        const row = rateTable.getByRole('row').filter({ has: header });
+        await expect(row.getByRole('cell')).toHaveText(rates);
+    }
 
     const question = page.locator('#pricing-faq details').first();
     const toggle = question.locator('summary');

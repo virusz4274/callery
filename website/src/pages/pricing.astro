@@ -7,30 +7,45 @@ const pricing = siteConfig.comingSoon ? undefined : pricingSnapshot?.pricing;
 const plans = pricing?.plans ?? [];
 const trial = pricing?.trial;
 type Plan = typeof plans[number];
+type PlanDetails = Pick<Plan, 'key' | 'name' | 'description' | 'price' | 'currency' | 'interval' | 'storageBytes' | 'weightedMinutes'>;
 
+// Show the planned launch terms only in the public preview. Open pricing uses
+// the validated app export, including provider rates and purchase availability.
+const gibibyte = 1024 ** 3;
 const plannedPlans = [
   {
     key: 'standard', name: 'Standard', description: 'For a personal archive and occasional transcription.',
-    cadence: 'Monthly subscription', storage: 'Included archive capacity', transcription: 'Included minutes each month',
+    price: 10, currency: 'USD', interval: 'monthly', storageBytes: 10 * gibibyte, weightedMinutes: 300,
+    tariff: { weightedMinute: 0.05, storageGiB: 0.10 },
   },
   {
     key: 'pro', name: 'Pro', description: 'For a growing archive and regular transcription.',
-    cadence: 'Monthly subscription', storage: 'More included archive capacity', transcription: 'More included minutes each month',
+    price: 20, currency: 'USD', interval: 'monthly', storageBytes: 30 * gibibyte, weightedMinutes: 600,
+    tariff: { weightedMinute: 0.04, storageGiB: 0.075 },
   },
   {
     key: 'lifetime', name: 'Founder Lifetime Access', description: 'Support Callery’s early development with a one-time access purchase.',
-    cadence: 'One-time access + usage', storage: 'Pay for retained recordings', transcription: 'Pay as you transcribe',
+    price: 200, currency: 'USD', interval: 'lifetime', storageBytes: 0, weightedMinutes: 0,
+    tariff: { weightedMinute: 0.035, storageGiB: 0.05 },
   },
-];
+] satisfies (PlanDetails & { tariff: { weightedMinute: number; storageGiB: number } })[];
 
+const plannedProviders = [
+  { name: 'Soniox', weight: 1 },
+  { name: 'ElevenLabs', weight: 2 },
+  { name: 'Gemini', weight: 3 },
+];
+const formatPlannedRate = new Intl.NumberFormat('en-US', {
+  style: 'currency', currency: 'USD', maximumFractionDigits: 3,
+}).format;
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const weight = new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 });
 const usd = (value: string) => `$${value.replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')}`;
 const cadence = (interval: Plan['interval']) => interval === 'lifetime' ? 'once + usage' : interval === 'yearly' ? 'per year' : 'per month';
-const storage = (plan: Plan) => plan.storageBytes === null ? 'See plan details in Callery'
+const storage = (plan: PlanDetails) => plan.storageBytes === null ? 'See plan details in Callery'
   : plan.interval === 'lifetime' && plan.storageBytes === 0 ? 'Pay for retained recordings'
   : `${formatStorage(plan.storageBytes)} included`;
-const transcription = (plan: Plan) => plan.weightedMinutes === null ? 'See plan details in Callery'
+const transcription = (plan: PlanDetails) => plan.weightedMinutes === null ? 'See plan details in Callery'
   : plan.interval === 'lifetime' && plan.weightedMinutes === 0 ? 'Pay as you transcribe'
   : `${number.format(plan.weightedMinutes)} weighted transcription minutes per month`;
 const usageBilling = (plan: Plan) => plan.interval === 'lifetime'
@@ -40,12 +55,7 @@ const usageBilling = (plan: Plan) => plan.interval === 'lifetime'
   : plan.overageBilling === 'metered'
     ? 'Extra usage is billed at renewal when enabled.'
     : 'Extra usage draws from prepaid credit.';
-const cards = siteConfig.comingSoon
-  ? plannedPlans.map(plan => ({ ...plan, offer: undefined }))
-  : plans.map(plan => ({
-    key: plan.key, name: plan.name, description: plan.description,
-    cadence: cadence(plan.interval), storage: storage(plan), transcription: transcription(plan), offer: plan,
-  }));
+const cards = siteConfig.comingSoon ? plannedPlans : plans;
 
 const plansWithRates = plans.flatMap(plan => plan.usage ? [{ plan, usage: plan.usage }] : []);
 const meteredSubscriptions = plans.some(plan => plan.interval !== 'lifetime' && plan.overageBilling === 'metered');
@@ -56,11 +66,17 @@ const hasSubscriptions = siteConfig.comingSoon || plans.some(plan => plan.interv
 const faqs = [
   {
     question: 'How do weighted minutes work?',
-    answer: 'Transcription options can use your allowance at different rates. Callery rounds the audio duration up to the next 15 seconds, then applies the provider’s weight. If your plan includes minutes, all providers draw from that one allowance.',
+    answer: siteConfig.comingSoon
+      ? 'On Standard and Pro, all providers draw from one pool of included minutes. One minute of audio with a provider weighted 2× uses two minutes from that pool.'
+      : 'Transcription options can use your allowance at different rates. Callery rounds the audio duration up to the next 15 seconds, then applies the provider’s weight. If your plan includes minutes, all providers draw from that one allowance.',
   },
   ...(hasSubscriptions ? [{
     question: 'How much storage can I keep?',
     answer: 'A subscription includes space for the recordings you keep in your archive. Your transcription allowance resets each month. The included storage is the total capacity covered by your plan.',
+  }] : []),
+  ...(siteConfig.comingSoon ? [{
+    question: 'How will extra usage be billed?',
+    answer: 'The planned model bills usage after you use it. On Standard and Pro, you use your included allowances first and choose whether to enable extra usage. Founder Lifetime charges for transcription and retained storage from the first minute and first GiB. Payment timing and usage controls will be shown before purchase.',
   }] : []),
   ...(hasLifetime ? [
     {
@@ -91,7 +107,7 @@ const offers = plans.filter(plan => plan.available).map(plan => ({
   description: `Base price ${cadence(plan.interval)}. ${usageBilling(plan)}`,
 }));
 const description = siteConfig.comingSoon
-  ? 'Preview the planned Callery options for your personal call archive. Managed pricing will be announced when signup opens.'
+  ? 'Preview Callery’s planned launch pricing, included storage and transcription, and usage rates for Standard, Pro, and Founder Lifetime Access.'
   : 'Compare managed Callery plans for your personal call archive, including storage, transcription allowances, and usage rates.';
 const schema = {
   '@type': 'SoftwareApplication', name: 'Callery', url: siteUrl('/'), operatingSystem: 'Web',
@@ -106,14 +122,14 @@ const schema = {
         <h1 id="pricing-title">Plans for your<br class="desktop-break" /> call archive</h1>
         <p>
           {siteConfig.comingSoon
-            ? 'We’re planning monthly subscriptions with included storage and transcription, plus a one-time option with separate usage charges.'
+            ? 'Compare monthly plans with included storage and transcription and one-time Founder Lifetime Access with usage billed separately.'
             : 'Compare what’s included and how much it costs to store and transcribe your recordings with managed Callery.'}
         </p>
       </div>
       {siteConfig.comingSoon && (
         <div class="launch-note">
-          <strong>Managed hosting is coming soon</strong>
-          <p>Prices and allowances will be announced when signup opens.</p>
+          <strong>Planned launch pricing</strong>
+          <p>Managed signup is coming soon. These prices are in USD and may change before launch.</p>
         </div>
       )}
     </section>
@@ -125,17 +141,27 @@ const schema = {
             <article class:list={['plan', { 'plan-featured': plan.key === 'pro' }]} aria-labelledby={`plan-${plan.key}`}>
               <h2 id={`plan-${plan.key}`}>{plan.name}</h2>
               <p class="plan-description">{plan.description}</p>
-              {plan.offer
-                ? <p class="plan-price"><strong>{formatPrice(plan.offer.price, plan.offer.currency)}</strong> <span>{plan.cadence}</span></p>
-                : <p class="plan-model">{plan.cadence}</p>}
+              <p class="plan-price"><strong>{formatPrice(plan.price, plan.currency)}</strong> <span>{cadence(plan.interval)}</span></p>
               <dl class="plan-inclusions">
-                <div><dt>Storage</dt><dd>{plan.storage}</dd></div>
-                <div><dt>Transcription</dt><dd>{plan.transcription}</dd></div>
+                <div>
+                  <dt>Storage</dt>
+                  <dd>{storage(plan)}</dd>
+                  {'tariff' in plan && (
+                    <dd class="plan-rate">{formatPlannedRate(plan.tariff.storageGiB)} per {plan.interval === 'lifetime' ? 'GiB' : 'additional GiB'} per month</dd>
+                  )}
+                </div>
+                <div>
+                  <dt>Transcription</dt>
+                  <dd>{transcription(plan)}</dd>
+                  {'tariff' in plan && (
+                    <dd class="plan-rate">{formatPlannedRate(plan.tariff.weightedMinute)} per {plan.interval === 'lifetime' ? 'weighted minute' : 'extra weighted minute'}</dd>
+                  )}
+                </div>
               </dl>
-              {plan.offer && (
+              {'available' in plan && (
                 <>
-                  <p class="plan-billing">{usageBilling(plan.offer)}</p>
-                  {plan.offer.available
+                  <p class="plan-billing">{usageBilling(plan)}</p>
+                  {plan.available
                     ? <a class:list={['button', { 'button-secondary': plan.key !== 'pro' }]} href={appPricing}>Choose {plan.name}</a>
                     : <p class="plan-unavailable">Currently unavailable</p>}
                 </>
@@ -152,7 +178,7 @@ const schema = {
       )}
       <div class="pricing-note">
         <p>Managed plans are for individual accounts.{!siteConfig.comingSoon && plans.length > 0 && ' Check Callery for current availability and your final price.'}</p>
-        {plansWithRates.length > 0 && <a class="text-link" href="#usage-rates">Compare usage rates</a>}
+        {(siteConfig.comingSoon || plansWithRates.length > 0) && <a class="text-link" href="#usage-rates">Compare transcription rates</a>}
       </div>
     </section>
 
@@ -171,6 +197,31 @@ const schema = {
       </section>
     )}
   </div>
+
+  {siteConfig.comingSoon && (
+    <section id="usage-rates" class="container section pricing-split" aria-labelledby="planned-rates-title">
+      <div class="split-intro">
+        <h2 id="planned-rates-title">Transcription rates by provider</h2>
+        <p>These planned prices are per minute of audio, with the provider’s weight already applied. Standard and Pro rates apply beyond the included minutes. Founder Lifetime rates apply from the first minute.</p>
+      </div>
+      <table class="rates-comparison" aria-label="Planned transcription prices per audio minute">
+        <thead>
+          <tr>
+            <th scope="col">Provider</th>
+            {plannedPlans.map(plan => <th scope="col">{plan.key === 'lifetime' ? 'Founder Lifetime' : plan.name}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {plannedProviders.map(provider => (
+            <tr>
+              <th scope="row">{provider.name} <span>{provider.weight}×</span></th>
+              {plannedPlans.map(plan => <td>{formatPlannedRate(plan.tariff.weightedMinute * provider.weight)}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  )}
 
   {plansWithRates.length > 0 && (
     <section id="usage-rates" class="container section pricing-split" aria-labelledby="usage-title">
@@ -322,7 +373,6 @@ const schema = {
     margin-bottom: 1.25rem;
   }
 
-  .plan-model,
   .plan-price {
     display: flex;
     align-items: baseline;
@@ -330,11 +380,6 @@ const schema = {
     column-gap: .45rem;
     margin-bottom: .875rem;
     font-size: 1rem;
-    font-weight: 750;
-    color: var(--blue);
-  }
-
-  .plan-price {
     color: var(--ink);
     line-height: 1.25;
     font-weight: 650;
@@ -366,6 +411,13 @@ const schema = {
     margin: 0;
     font-weight: 650;
     font-variant-numeric: tabular-nums;
+  }
+
+  .plan-inclusions .plan-rate {
+    margin-top: .25rem;
+    color: var(--muted);
+    font-size: .875rem;
+    font-weight: 550;
   }
 
   .plan-billing {
@@ -438,6 +490,35 @@ const schema = {
   .pricing-split + .pricing-split { border-top: 1px solid var(--line); }
   .split-intro h2 { margin-bottom: 0; }
   .split-intro p { margin: 1rem 0 0; }
+
+  .rates-comparison {
+    align-self: start;
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    font-size: clamp(.875rem, 1.25vw, 1rem);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rates-comparison th,
+  .rates-comparison td {
+    padding: .75rem clamp(.25rem, 1vw, .75rem);
+    border-bottom: 1px solid var(--line);
+    text-align: end;
+  }
+
+  .rates-comparison thead { background: var(--archive); }
+
+  .rates-comparison th:first-child {
+    width: 32%;
+    text-align: start;
+  }
+
+  .rates-comparison th span {
+    display: block;
+    color: var(--muted);
+    font-weight: 600;
+  }
 
   .disclosures {
     min-width: 0;
@@ -544,4 +625,11 @@ const schema = {
     .plan:only-child { border-radius: var(--radius); }
     .plan-description { margin-bottom: .75rem; }
   }
+
+  @media (max-width: 420px) {
+    .rates-comparison thead th { overflow-wrap: anywhere; }
+    .rates-comparison thead th:nth-child(2) { width: 27%; }
+    .rates-comparison thead th:last-child { width: 22%; }
+  }
+
 </style>

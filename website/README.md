@@ -42,7 +42,7 @@ pnpm website:build:production
 
 This command fixes canonical URLs, structured data, sitemap URLs, and future app links to the production domains. It defaults to an indexable `coming-soon` site and does not edit or load the app's root `.env` or change self-host defaults. Cloudflare branch previews stay non-indexable. The ordinary `website:build` command continues to accept generic development or self-host origins and does not enable indexing by default.
 
-In `coming-soon`, the site displays a non-clickable **Launching soon** status instead of managed signup/login/purchase links. Demo, documentation, compatibility, and self-host links remain active. No waitlist form or email collection is enabled. Pricing says it will be announced, remains non-indexable, and is excluded from the sitemap even if a catalog exists. The 404 page is always excluded from the sitemap.
+In `coming-soon`, the site displays a non-clickable **Launching soon** status instead of managed signup/login/purchase links. Demo, documentation, compatibility, and self-host links remain active. No waitlist form or email collection is enabled. Pricing shows the planned launch terms and remains non-indexable and excluded from the sitemap. The 404 page is always excluded from the sitemap.
 
 The launch homepage and reviewed guides can be indexed before managed app services and prices are ready. `open` builds restore app links and require a valid matching pricing snapshot before an indexable publication. Any present snapshot must match the app origin for an indexable build, and malformed snapshots fail in either stage.
 
@@ -68,7 +68,7 @@ Use the managed app origin. The command validates the response before replacing 
 
 The snapshot is intended to be reviewed and committed with website content. Builds read that saved file offline. Publishing new app prices does not update an already deployed static website: synchronize, review, and republish it. Checkout always opens the app's live pricing flow, which resolves current terms.
 
-A missing snapshot is allowed for the `coming-soon` website. Indexable `open` builds require a valid managed snapshot matching the configured app origin. Coming-soon pages never expose saved prices or offers. Do not publish installation-default or test-fixture amounts as real offers.
+A missing snapshot is allowed for the `coming-soon` website. Indexable `open` builds require a valid managed snapshot matching the configured app origin. The launch preview uses display-only terms in the pricing page. Purchase availability and real offer data come from the validated catalog in the open stage.
 
 For the managed production launch, publish the reviewed app pricing first, then synchronize its public snapshot:
 
