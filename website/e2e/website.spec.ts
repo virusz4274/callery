@@ -92,6 +92,10 @@ test('mobile menu supports keyboard access, scrolling, navigation, and Escape', 
     await page.keyboard.press('Escape');
     await expect(menu).not.toHaveAttribute('open');
     await expect(toggle).toBeFocused();
+    await toggle.click();
+    await expect(menu).toHaveAttribute('open', '');
+    await page.locator('.header-actions').getByText('Launching soon', { exact: true }).click();
+    await expect(menu).not.toHaveAttribute('open');
     await toggle.press('Enter');
     await lastLink.focus();
     await page.keyboard.press('Tab');

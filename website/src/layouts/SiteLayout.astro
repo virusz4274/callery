@@ -26,6 +26,7 @@ const nodes = [
 ];
 const navigation = [
   { href: '/pricing', label: 'Pricing' },
+  { href: '/phone-compatibility', label: 'Phone compatibility' },
   { href: '/call-recording', label: 'Call recording setup' },
   { href: '/guides', label: 'Import guides' },
 ];
@@ -70,7 +71,6 @@ const navigation = [
           <nav aria-label="Mobile navigation">
             {navigation.map(link => <a href={link.href} aria-current={activeNavigation === link.href ? 'page' : undefined}>{link.label}</a>)}
             <a href="/search-call-recordings" aria-current={pagePath === '/search-call-recordings' ? 'page' : undefined}>Search call recordings</a>
-            <a href="/phone-compatibility" aria-current={pagePath === '/phone-compatibility' ? 'page' : undefined}>Phone compatibility</a>
             <a href="/docs" aria-current={pagePath === '/docs' ? 'page' : undefined}>Documentation</a>
             <a href="/self-host" aria-current={pagePath === '/self-host' ? 'page' : undefined}>Self-hosting</a>
             {!siteConfig.comingSoon && <a href={appUrl('/login')}>Log in</a>}
@@ -93,10 +93,16 @@ const navigation = [
     <script>
       document.querySelectorAll<HTMLDetailsElement>('.mobile-navigation').forEach(menu => {
         menu.addEventListener('keydown', event => {
-          if (event.key === 'Escape') { menu.open = false; menu.querySelector('summary')?.focus(); }
+          if (menu.open && event.key === 'Escape') {
+            menu.open = false;
+            menu.querySelector('summary')?.focus();
+          }
         });
         menu.addEventListener('focusout', event => {
           if (menu.open && event.relatedTarget instanceof Node && !menu.contains(event.relatedTarget)) menu.open = false;
+        });
+        document.addEventListener('click', event => {
+          if (menu.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
         });
         menu.querySelectorAll('a').forEach(link => link.addEventListener('click', () => { menu.open = false; }));
       });
@@ -176,7 +182,7 @@ const navigation = [
   .mobile-navigation summary span {
     width: 22px;
     height: 2px;
-    background: var(--ink);
+    border-top: 2px solid currentColor;
   }
 
   .mobile-navigation summary:hover,
@@ -220,6 +226,10 @@ const navigation = [
     background: var(--blue-light);
     color: var(--blue);
   }
+
+  .mobile-navigation nav a[aria-current="page"] {
+    text-decoration: underline;
+  }
 }
 
 @media (max-width: 360px) {
@@ -236,6 +246,41 @@ const navigation = [
   .header-actions :global(.launch-status) {
     padding-inline: .4375rem;
     font-size: .75rem;
+  }
+}
+
+@container (width < 20rem) {
+  .site-header {
+    position: relative;
+  }
+
+  .header-inner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    height: auto;
+    gap: .125rem .5rem;
+    padding-block: .375rem;
+  }
+
+  .header-actions {
+    grid-column: 1 / -1;
+    margin-left: 0;
+  }
+
+  .header-actions :global(.launch-status) {
+    white-space: normal;
+  }
+
+  .mobile-navigation {
+    grid-area: 1 / 2;
+  }
+
+  .mobile-navigation[open] nav {
+    max-height: calc(100dvh - 5rem);
+  }
+
+  .footer-top {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

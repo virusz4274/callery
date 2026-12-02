@@ -145,7 +145,11 @@ test('offline publication preserves content and enforces launch, pricing, and pr
             const guide = await readFile(path.join(destination, 'dist/guides', file), 'utf8');
             const callout = /<aside\b[^>]*data-guide-assistant\b[^>]*>[\s\S]*?<\/aside>/.exec(guide)?.[0];
             assert.ok(callout, `${file} must offer AI instructions`);
-            assert.ok(guide.indexOf(callout) < guide.indexOf('data-archive-workflow='), `${file} must offer the choice near the top`);
+            const compatibility = guide.indexOf('data-archive-workflow=');
+            const assistant = guide.indexOf(callout);
+            const procedure = guide.indexOf('class="prose guide-body"');
+            assert.ok(compatibility >= 0 && compatibility < assistant && assistant < procedure,
+                `${file} must show compatibility first and offer AI instructions before the guide procedure`);
             assert.match(callout, /Copy AI instructions/);
             assert.match(callout, /data-assistant-prompt\b/);
             assert.ok(callout.includes(`https://www.fixture-callery.com/guides/${file.slice(0, -5)}`),
