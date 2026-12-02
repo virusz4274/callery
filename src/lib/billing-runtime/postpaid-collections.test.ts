@@ -34,7 +34,7 @@ async function fixture({ baseMinor = 1_000, usageMinor = 0, erased = false, canc
     ledger.postpaidUsage = state;
     updatePostpaidUsage(state, { accrue: micros(usageMinor), at: inside });
     const baseline = contractFixture();
-    const localBilling = contractFixture({ contractId: 'contract', customer, offer, subscription: undefined,
+    const localBilling = contractFixture({ contractId: 'contract', customer, offer,
         source: baseMinor ? 'subscription' : 'lifetime', initialPayment: deposit, activatedAt: January, cancelAtPeriodEnd: canceled,
         paidThrough: baseMinor ? { start: January, end: February, payment: deposit } : undefined,
         ...(baseMinor ? {} : { lifetimeUsageOffer: offer }),

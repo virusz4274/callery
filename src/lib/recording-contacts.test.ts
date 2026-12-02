@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ObjectId, type Db, type AnyBulkWriteOperation } from 'mongodb';
 import { S3Client } from '@aws-sdk/client-s3';
-import { parseContactFromFilename } from './utils/filename-parser';
+import { parseUploadContactFromFilename } from './utils/filename-parser';
 import { buildFileSystemTree } from './file-system-tree';
 import { createRecordingContactResolver, buildRecordingContactUpdate } from './db/contacts/resolve-recording-contact';
 import { applyCurrentContactNames } from './db/recordings/hydrate-contacts';
@@ -31,22 +31,21 @@ export function recordingFixture(overrides: Partial<Recording> = {}): Recording 
 
 test('filename parser accepts prefixes and formatted callers without including timestamps in names', () => {
     for (const prefix of ['Call ', 'Call recording ', 'CALL RECORDING ', 'call ']) {
-        const named = parseContactFromFilename(`${prefix}John_Doe_260627_053508.m4a`);
+        const named = parseUploadContactFromFilename(`${prefix}John_Doe_260627_053508.m4a`);
         assert.equal(named.name, 'John Doe');
         assert.equal(named.phoneNumber, null);
         assert.equal(named.date?.getHours(), 5);
         assert.equal(named.date?.getDate(), 27);
-        const numeric = parseContactFromFilename(`${prefix}+91_(944)-6710273_260627_131155.mp3`);
+        const numeric = parseUploadContactFromFilename(`${prefix}+91_(944)-6710273_260627_131155.mp3`);
         assert.equal(numeric.name, null);
         assert.equal(numeric.phoneNumber, '+91(944)-6710273');
     }
     for (const tail of ['260230_053508', '261327_053508', '260627_253508', '260627_056108']) {
-        const result = parseContactFromFilename(`Call achan_${tail}.m4a`);
-        assert.equal(result.name, 'achan');
-        assert.equal(result.date, null);
+        const result = parseUploadContactFromFilename(`Call achan_${tail}.m4a`);
+        assert.deepEqual(result, { name: null, phoneNumber: null, date: null });
     }
-    assert.deepEqual(parseContactFromFilename('Meeting notes.mp3'), { name: 'Meeting notes', phoneNumber: null, date: null });
-    assert.deepEqual(parseContactFromFilename('Call planning notes.mp3'), { name: 'Call planning notes', phoneNumber: null, date: null });
+    assert.deepEqual(parseUploadContactFromFilename('Meeting notes.mp3'), { name: null, phoneNumber: null, date: null });
+    assert.deepEqual(parseUploadContactFromFilename('Call planning notes.mp3'), { name: null, phoneNumber: null, date: null });
 });
 
 test('name identity survives renames while phone links follow unique current numbers', () => {

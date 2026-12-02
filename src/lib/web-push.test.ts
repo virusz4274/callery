@@ -10,7 +10,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
     if (context.parentURL?.endsWith('/lib/web-push.ts')) {
         const source = specifier === 'web-push'
             ? `export default {setVapidDetails(){},async sendNotification(){const state=${reference};state.calls++;if(state.error)throw state.error;return {statusCode:202};}};`
-            : specifier === '@/lib/env' ? `export const env=new Proxy({},{get(_target,key){return ${reference}.environment[key];}});`
+            : specifier === '@/lib/config' ? `export const serverEnv=new Proxy({},{get(_target,key){return ${reference}.environment[key];}});`
                 : specifier === '@/lib/logger' ? `export const logger={warn(...args){${reference}.logs.push(args);}};` : undefined;
         if (source) return { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true };
     }

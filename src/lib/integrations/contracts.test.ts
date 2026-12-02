@@ -25,7 +25,8 @@ test('idempotency fingerprints ignore JSON field order but include values', () =
 });
 test('credentials are random, non-recoverable through DTOs, and obey account revocation', () => {
     const one = newCredential(); const two = newCredential();
-    assert.match(one.secret, /^vst_[A-Za-z0-9_-]{43}$/); assert.notEqual(one.secret, two.secret);
+    assert.match(one.secret, /^callery_[A-Za-z0-9_-]{43}$/); assert.notEqual(one.secret, two.secret);
+    assert.equal(one.prefix, one.secret.slice(0, 16));
     assert.notEqual(one.hash, one.secret);
     const now = new Date(); const token: ApiToken = { _id: 'token', owner: 'owner', integrationId: 'client', name: 'Sync', hash: one.hash, prefix: one.prefix, scopes: ['recordings:upload'], createdAt: now, credentialIssuedAt: now, expiresAt: new Date(now.getTime() + 1000) };
     const user = { authSubject: 'owner' } as User;
@@ -60,6 +61,7 @@ test('OpenAPI documents every implemented public operation and valid schema refe
     assert.equal('source' in document.components.schemas.TranscriptSegment.properties, false);
     assert.ok(document.paths['/recordings'].get.parameters.some(parameter => parameter.name === 'tags' && 'explode' in parameter && parameter.explode));
     assert.ok('archiveState' in document.components.schemas.RecordingSearchInput.properties);
+    assert.equal(document.components.securitySchemes.apiToken.bearerFormat, 'callery_...');
 });
 
 test('audio validation distinguishes an interrupted storage read from invalid content', async t => {

@@ -4,8 +4,7 @@ import type { ApiActor } from '@/lib/integrations/tokens';
 import { ApiError } from '@/lib/integrations/contracts';
 import { createCalleryMcpHandler, invokeCalleryTool, MCP_TOOLS, personalMcpActor } from './server';
 
-const actor = { token: { owner: 'owner', scopes: ['recordings:read', 'company:recordings:read'] },
-    principal: { kind: 'api-key', owner: 'owner', scopes: ['recordings:read', 'company:recordings:read'] } } as ApiActor;
+const actor = { principal: { kind: 'api-key', owner: 'owner', scopes: ['recordings:read', 'company:recordings:read'] } } as ApiActor;
 async function call(method: string, params: unknown, id = 1) {
     const handler = createCalleryMcpHandler(actor);
     const response = await handler.fetch(new Request('https://app.test/mcp/v1', { method: 'POST',
@@ -50,12 +49,12 @@ test('upload handoff returns only an app link without starting an upload', async
 
 test('MCP strips company privileges and enforces write/read scopes at invocation', async () => {
     const personal = personalMcpActor(actor);
-    assert.deepEqual(personal.token.scopes, ['recordings:read']);
-    assert.deepEqual(personal.principal!.scopes, ['recordings:read']);
-    assert.equal(actor.token.scopes.length, 2);
+    assert.deepEqual(personal.principal.scopes, ['recordings:read']);
+    assert.equal(actor.principal.scopes.length, 2);
     await assert.rejects(invokeCalleryTool(actor, 'request_transcription', { recordingId: '012345678901234567890123' }),
         (error: unknown) => error instanceof ApiError && error.status === 403);
-    await assert.rejects(invokeCalleryTool({ token: { owner: 'owner', scopes: ['company:recordings:read'] } } as ApiActor, 'search_recordings', { query: 'delivery' }),
+    const companyOnly = { ...actor, principal: { ...actor.principal, scopes: ['company:recordings:read'] } } satisfies ApiActor;
+    await assert.rejects(invokeCalleryTool(companyOnly, 'search_recordings', { query: 'delivery' }),
         (error: unknown) => error instanceof ApiError && error.status === 403);
     const response = await call('tools/call', { name: 'request_transcription', arguments: { recordingId: '012345678901234567890123' } });
     assert.equal(response.result.isError, true);

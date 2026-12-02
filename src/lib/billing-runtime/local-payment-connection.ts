@@ -5,8 +5,6 @@ import { assertProviderReference, PaymentProviderError, type ExternalReference, 
 export interface LocalPaymentConnection {
     adapter: PaymentProviderAdapter;
     collectionEnabled: boolean;
-    manualWalletOffer?: ExternalReference<'offer'>;
-    automaticTopupOffer?: ExternalReference<'offer'>;
 }
 
 export type ResolveLocalPaymentConnection = (db: Db, customer: ExternalReference<'customer'>) => Promise<LocalPaymentConnection>;

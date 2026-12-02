@@ -33,6 +33,7 @@ test('Gemini staging requests bounded audio ranges and finalizes the resumable u
         const command = headers.get('x-goog-upload-command');
         events.push(command || 'no-command');
         if (command === 'start') {
+            assert.equal(url, 'https://generativelanguage.googleapis.com/upload/v1beta/files');
             assert.equal(headers.get('x-goog-api-key'), 'synthetic-key');
             assert.equal(headers.get('x-goog-upload-header-content-length'), String(audioSize));
             return new Response(null, { headers: { 'x-goog-upload-url': uploadUrl } });

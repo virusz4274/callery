@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { TagsSchema, organizationFilter } from './recording-metadata';
 import { buildRecordingsQuery } from './db/recordings/query-utils';
 
-test('archive selectors retain legacy behavior and override it explicitly', () => {
+test('archive selectors default to active and can select archived or all recordings', () => {
     assert.deepEqual(organizationFilter(), { isArchived: { $ne: true } });
-    assert.deepEqual(organizationFilter({ includeArchived: true }), {});
-    assert.deepEqual(organizationFilter({ includeArchived: true, archiveState: 'archived' }), { isArchived: true });
+    assert.deepEqual(organizationFilter({ archiveState: 'active' }), { isArchived: { $ne: true } });
+    assert.deepEqual(organizationFilter({ archiveState: 'archived' }), { isArchived: true });
+    assert.deepEqual(organizationFilter({ archiveState: 'all' }), {});
     assert.deepEqual(organizationFilter({ archiveState: 'all', isStarred: false }), { isStarred: false });
 });
 test('tags are bounded, trimmed and deduplicated and every filter tag is literal', () => {

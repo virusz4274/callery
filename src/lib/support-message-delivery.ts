@@ -1,6 +1,5 @@
 import { Resend } from 'resend';
-import { emailFrom, emailProvider, resendApiKey, smtpConfig } from './config';
-import { env } from './env';
+import { emailFrom, emailProvider, resendApiKey, serverEnv, smtpConfig } from './config';
 import { siteProfile } from './site-profile';
 import type { SupportDelivery } from './db/support-messages';
 
@@ -16,9 +15,8 @@ export class SupportDeliveryError extends Error {
 
 export function supportDeliveryConfiguration() {
     const provider = emailProvider();
-    const to = siteProfile.supportEmail?.trim() || env.SUPPORT_EMAIL?.trim();
-    if (provider === 'none' || !to) return null;
-    return { provider, to, from: emailFrom() };
+    if (provider === 'none') return null;
+    return { provider, to: serverEnv.SUPPORT_EMAIL || siteProfile.supportEmail, from: emailFrom() };
 }
 
 export function sameSupportConfiguration(delivery: SupportDelivery, current: ReturnType<typeof supportDeliveryConfiguration>): boolean {

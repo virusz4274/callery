@@ -130,11 +130,8 @@ export async function updateGoogleSyncState(
     if (patch.refreshToken !== undefined) {
         if (patch.refreshToken === null) {
             unsetData['googleSync.refreshTokenCiphertext'] = '';
-            unsetData['googleSync.refreshTokenKeyVersion'] = '';
         } else {
-            const encryptedRefreshToken = encryptGoogleRefreshToken(patch.refreshToken);
-            setData['googleSync.refreshTokenCiphertext'] = encryptedRefreshToken.refreshTokenCiphertext;
-            setData['googleSync.refreshTokenKeyVersion'] = encryptedRefreshToken.refreshTokenKeyVersion;
+            setData['googleSync.refreshTokenCiphertext'] = encryptGoogleRefreshToken(patch.refreshToken);
         }
     }
 

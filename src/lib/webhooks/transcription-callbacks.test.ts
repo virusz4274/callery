@@ -54,7 +54,7 @@ const modules: Record<string, string> = {
         const current = state(); current.enrichCalls++; if (current.failEnrichment) throw new Error('Fixture AI busy');
         await current.save(owner, id, execution, { transcriptionStatus: 'completed', transcriptionEnrichmentPending: false, summary: 'Saved summary', transcriptionEnrichmentSteps: { summary: true, transliteration: true, embedding: true } });
     }`,
-    '@/lib/integrations/jobs': `export async function adoptLegacyTranscriptionExecution(){throw new Error('Unexpected legacy adoption');} export async function queueDeferredTranscriptionCompletion(){state().jobState='pending';delete state().recording.transcriptionCompletionPending;} export async function assertQueuedWebhookExecution() {}
+    '@/lib/integrations/jobs': `export async function queueDeferredTranscriptionCompletion(){state().jobState='pending';delete state().recording.transcriptionCompletionPending;} export async function assertQueuedWebhookExecution() {}
         export async function settleQueuedTranscription() { const current = state(); current.settled++; current.slotHeld = false; current.jobState = current.recording.transcriptionStatus === 'completed' ? 'completed' : 'needs_review'; }
         export async function processTranscriptionJobs() { throw new Error('Background dispatcher must not execute in route unit tests'); }`,
     '@/lib/webhooks/transcription-events': `export async function claimTranscriptionWebhookEvent() { const current = state(); if (current.event === 'processed') return 'already_processed'; if (current.event === 'processing') return 'in_progress'; current.event = 'processing'; return 'claimed'; }
@@ -94,7 +94,13 @@ function fixture(t: TestContext, provider: Provider): CallbackState {
     t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
         assert.equal(provider, 'soniox', 'ElevenLabs callbacks already include transcript bytes');
         assert.equal(String(url), 'https://soniox.fixture.test/v1/transcriptions/external-fixture/transcript');
-        return Response.json({ detected_language: 'en', tokens: [{ text: 'Hello', speaker: 0, start_ms: 0, end_ms: 1000 }] });
+        return Response.json({
+            id: 'external-fixture', text: 'Hello',
+            tokens: [
+                { text: 'Hel', speaker: '0', language: 'en', start_ms: 0, end_ms: 500 },
+                { text: 'lo', speaker: '0', language: 'en', start_ms: 500, end_ms: 1000 },
+            ],
+        });
     });
     const recording: Recording = {
         _id: new ObjectId(), authSubject: 'owner', contactId: null, contactName: 'Caller', phoneNumber: '', normalizedPhoneNumber: '',
@@ -244,6 +250,9 @@ for (const source of ['webhook', 'reconciliation'] as const) test(`Soniox ${sour
     assert.equal(await processSonioxCallbackInbox(state.db as unknown as Db), 0);
     assert.deepEqual(remoteCalls, [...(source === 'reconciliation' ? ['STATUS'] : []), 'GET', 'DELETE']);
     assert.equal(state.usageIncrements, 1);
+    assert.equal(state.recording.fullTranscript?.[0].text, 'Hello');
+    assert.equal(state.recording.fullTranscript?.[0].end, 1);
+    assert.equal(state.recording.languageCode, 'en');
 });
 
 for (const provider of ['soniox', 'elevenlabs'] as const) {

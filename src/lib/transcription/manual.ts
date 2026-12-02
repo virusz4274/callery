@@ -14,7 +14,7 @@ import { TranscriptionFactory, type TranscriptionProviderId } from '@/services/t
 import { checkUserAccess, checkTranscriptionAccess } from '@/lib/access-control';
 import { resolveTranscriptionProvider } from '@/services/transcription';
 import { calculateBilledDuration, isKnownAudioDuration } from '@/lib/utils/billing';
-import { billingEnabled } from '@/lib/config';
+import { billingEnabled, serverEnv } from '@/lib/config';
 import { findUserByAuthSubject } from '@/lib/db/users';
 import { logger } from '@/lib/logger';
 import { createTranscriptionReceipt, rememberProviderReference, rememberProviderUsage, releaseTranscriptionReservation, type TranscriptionReceipt } from '@/lib/billing-runtime/transcription-receipt';
@@ -30,7 +30,6 @@ import { assertProcessingAvailable } from '@/lib/processing-availability';
 import { getTeamSettings } from '@/lib/team-policy';
 import { advanceAudioAdmissionPhase } from '@/lib/processing-coordinator';
 import { asynchronousTranscriptionProvider } from './provider-dispatch';
-import { env } from '@/lib/env';
 
 
 const ManualTranscriptionOptionsSchema = z.object({
@@ -42,7 +41,7 @@ const ManualTranscriptionOptionsSchema = z.object({
 
 export type ManualTranscriptionOptions = z.infer<typeof ManualTranscriptionOptionsSchema>;
 
-export interface TranscriptionExecution { jobId: string; attemptId: string; slotId?: number; fundingResumption?: boolean }
+export interface TranscriptionExecution { jobId: string; attemptId: string; slotId?: number }
 export interface TranscriptionRequestResult {
     success?: boolean; error?: string; jobId?: string; recordingId?: string; state?: 'queued';
     processingStatus?: import('./processing-errors').ProcessingStatus; providerOutcomeUncertain?: boolean; requiresReview?: boolean;
@@ -157,14 +156,13 @@ export async function validateTranscriptionRequest(uid: string, recordingId: str
     }
 
     const team = await getTeamSettings();
-    const companyModel = team.transcriptionModel || defaultTranscriptionModel(team.transcriptionProvider);
+    const managed = billingEnabled();
+    const companyModel = team.enabled ? team.transcriptionModel || defaultTranscriptionModel(team.transcriptionProvider) : undefined;
     if (team.enabled && team.transcriptionMode === 'off') throw new Error('Transcription is disabled by your company administrator.');
     if (team.enabled && ((optionsResult.data.provider && optionsResult.data.provider !== team.transcriptionProvider) ||
         (optionsResult.data.model && optionsResult.data.model !== companyModel))) {
         throw new Error('Transcription settings are managed by your company administrator.');
     }
-    let model = team.enabled ? companyModel : optionsResult.data.model;
-
     if (!uid) {
         throw new Error('Unauthorized');
     }
@@ -185,10 +183,14 @@ export async function validateTranscriptionRequest(uid: string, recordingId: str
             throw new Error('This transcript has saved corrections or speaker names. Open the recording in the app and confirm replacing the current edits before transcribing again.');
         }
     }
+    const accountProvider = team.enabled ? team.transcriptionProvider : resolveTranscriptionProvider(user);
     const providerId = recording.transcriptionEnrichmentPending
-        ? recording.transcriptionProvider || resolveTranscriptionProvider(user)
-        : team.enabled ? team.transcriptionProvider : optionsResult.data.provider || resolveTranscriptionProvider(user);
-    if (billingEnabled() && !recording.transcriptionEnrichmentPending) model = managedProvider(providerId, model || defaultTranscriptionModel(providerId)).model;
+        ? recording.transcriptionProvider || accountProvider
+        : team.enabled ? accountProvider : optionsResult.data.provider || accountProvider;
+    const preferredModel = !managed && providerId === accountProvider ? user.transcriptionSettings?.defaultModel?.trim() : undefined;
+    const requestedModel = team.enabled ? companyModel : optionsResult.data.model || preferredModel;
+    const model = recording.transcriptionEnrichmentPending ? recording.transcriptionModel
+        : managed ? managedProvider(providerId, requestedModel).model : requestedModel || defaultTranscriptionModel(providerId);
 
     const access = checkUserAccess(user);
     if (!access.allowed) {
@@ -200,7 +202,7 @@ export async function validateTranscriptionRequest(uid: string, recordingId: str
     }
     if (!recording.transcriptionEnrichmentPending) {
         const asyncProvider = asynchronousTranscriptionProvider(providerId, recording.duration);
-        if ((asyncProvider === 'soniox' && !env.SONIOX_WEBHOOK_SECRET) || (asyncProvider === 'elevenlabs' && !env.ELEVENLABS_WEBHOOK_SECRET)) {
+        if ((asyncProvider === 'soniox' && !serverEnv.SONIOX_WEBHOOK_SECRET) || (asyncProvider === 'elevenlabs' && !serverEnv.ELEVENLABS_WEBHOOK_SECRET)) {
             throw new ProcessingError('The transcription provider callback is not configured.', {
                 stage: 'transcription', state: 'blocked', code: 'provider_configuration', retryAction: 'contact_admin', providerOutcome: 'not_started',
             });
@@ -214,13 +216,13 @@ export async function validateTranscriptionRequest(uid: string, recordingId: str
     if (!isTranscriptionFileSizeAllowed(recording.fileSize)) {
         throw new Error(buildTranscriptionFileSizeError(recording.fileSize));
     }
-    if (billingEnabled() && !recording.transcriptionEnrichmentPending && !isKnownAudioDuration(recording.duration)) {
+    if (managed && !recording.transcriptionEnrichmentPending && !isKnownAudioDuration(recording.duration)) {
         throw new Error('The recording duration could not be verified. Re-upload a supported audio file before starting managed transcription.');
     }
 
-    if (billingEnabled() && !recording.transcriptionEnrichmentPending) assertManagedTranscriptionLimits(providerId, model, recording.duration, recording.fileSize);
+    if (managed && !recording.transcriptionEnrichmentPending) assertManagedTranscriptionLimits(providerId, model, recording.duration, recording.fileSize);
     const multiplier = recording.transcriptionEnrichmentPending ? recording.transcriptionCostMultiplier || 1
-        : billingEnabled() ? managedProvider(providerId, model).multiplier : await getProviderMultiplier(providerId);
+        : managed ? managedProvider(providerId, model).multiplier : await getProviderMultiplier(providerId);
     const costDuration = Math.ceil(calculateBilledDuration(recording.duration) * multiplier);
     const acceptedEnrichment = recording.transcriptionEnrichmentPending && !recording.transcriptRefresh
         && recording.transcriptionReceipt?.readyAt && recording.transcriptionResultAttemptId
@@ -277,8 +279,8 @@ export async function executeTranscription(uid: string, recordingId: string, opt
         if (billingEnabled() && execution.slotId !== undefined && !recording.transcriptionEnrichmentPending
             && !await advanceAudioAdmissionPhase(db, execution, 'reserving')) throw new Error('Transcription execution is no longer authorized.');
         const receipt = billingEnabled() && !recording.transcriptionEnrichmentPending
-            ? await createTranscriptionReceipt(user, validatedRecordingId, execution.attemptId, providerId, model, recording.duration, recording.fileSize,
-                db, execution.slotId === undefined ? undefined : execution) : undefined;
+            ? await createTranscriptionReceipt(user, validatedRecordingId, execution.attemptId, providerId, model, recording.duration, recording.fileSize, db)
+            : undefined;
         const claimed = await claimRecordingForTranscription(validatedRecordingId, uid, {
             transcriptionProvider: providerId,
             transcriptionModel: model,

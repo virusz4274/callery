@@ -9,12 +9,13 @@ import { matchesPostpaidOwner, samePostpaidCycle, type PostpaidCharge, type Post
     type PostpaidUsage } from '@/lib/billing/postpaid-usage';
 import { assertProviderReference, PaymentProviderError, type ExternalReference, type PaymentProviderAdapter,
     type PaymentSnapshot, type ProviderScope } from '@/lib/billing/providers/contract';
-import { assertWalletAmount } from '@/lib/billing/retail-wallet';
+import { assertBillingQuantity } from '@/lib/billing/amounts';
 import type { Recording, User } from '@/lib/db/types';
 import { Collections } from '@/lib/mongodb';
 import { ledgerKey, mutateBillingAccount } from './account-ledger';
 import { billingFence, BillingBusyError, withBillingLease } from './account-lock';
 import { reopenLocalAccountCloseout } from './local-account-closeout';
+import { recordReplacedSubscriptionPayment } from './replacement-subscription';
 
 const RECHECK_MS = 60_000;
 const CLOCK_TOLERANCE_MS = 5 * RECHECK_MS;
@@ -91,7 +92,7 @@ function applyReversal(state: PostpaidUsage, user: User, receipt: PostpaidReceip
     if (reversal === 'none') throw new Error('No postpaid reversal was supplied.');
     keepAdverseEvidence(receipt, payment);
     if (verifiedFullRefund(receipt, payment) && !receipt.restored) {
-        if (wasApplied) state.outstandingMicros = assertWalletAmount(state.outstandingMicros + receipt.usageMinor * MICROS_PER_CENT);
+        if (wasApplied) state.outstandingMicros = assertBillingQuantity(state.outstandingMicros + receipt.usageMinor * MICROS_PER_CENT);
         receipt.restored = true;
     }
     if (!receipt.reversal || !['full', 'partial'].includes(receipt.reversal)) receipt.reversal = reversal;
@@ -125,7 +126,10 @@ export async function reconcilePostpaidPayment(db: Db, adapter: PaymentProviderA
         { [`${ledgerPath}.receipts.${key}.operationId`]: operationId }, { [`${ledgerPath}.failedAttempts.${key}.operationId`]: operationId }] };
     const active = await users(db).findOne(filter);
     const owner = active ?? await users(db, true).findOne(filter);
-    if (!owner) return true;
+    if (!owner) {
+        await recordReplacedSubscriptionPayment(db, payment);
+        return true;
+    }
     const erased = !active || Boolean(owner.softDelete?.isDeleted);
     const changed = await mutateBillingAccount(owner.authSubject, async (ledger, user) => {
         const state = ledger.postpaidUsage;
@@ -206,7 +210,7 @@ export async function reconcilePostpaidPayment(db: Db, adapter: PaymentProviderA
             paidAt: Number.isFinite(capturedAt) ? new Date(capturedAt) : now, grossMinor: payment.total.amountMinor };
         delete receipt.retryable;
         if (payment.reversals === 'none') {
-            state.outstandingMicros = assertWalletAmount(state.outstandingMicros - charge.usageMinor * MICROS_PER_CENT);
+            state.outstandingMicros = assertBillingQuantity(state.outstandingMicros - charge.usageMinor * MICROS_PER_CENT);
             const remainingReview = outstandingPaymentReview(state);
             if (remainingReview) state.issue = remainingReview;
             else delete state.issue;

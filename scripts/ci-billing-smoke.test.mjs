@@ -17,8 +17,7 @@ function fixture(billing = true, readiness = false) {
     calls.push({ pathname, body, token });
     if (pathname === '/api/health') return Response.json({ status: 'ok' });
     if (pathname === '/api/billing/status') return Response.json({ processing: { ready: true }, collection: 'paused', usageReady: false,
-      billingSyncPending: false, capabilities: { manualTopUps: false, automaticTopUps: false, portal: false, planChanges: false },
-      prepaid: { fundedMicros: 0, spentMicros: 0, reservedMicros: 0, availableMicros: 0, autoTopup: { enabled: false, paymentPending: false } } });
+      billingSyncPending: false, capabilities: { portal: false } });
     if (pathname === '/api/billing/webhooks/dodo') return new Response(null, { status: 401 });
     if (pathname === '/pricing') return new Response(billing ? '<article data-plan-key="free-trial">Free trial</article>' : 'Not Found', { status: billing ? 200 : 404 });
     const error = billing ? 'Publish approved offers before checking out.' : 'Billing is disabled on this instance.';
@@ -46,7 +45,7 @@ test('fresh-seed smoke refuses manufactured offers, ownership or funding', async
     f => { f.counts.set('billing_offer_publications', 1); },
     f => { f.counts.set('billing_offer_pointers', 1); },
     f => { f.user.localBilling = { source: 'lifetime' }; },
-    f => { f.user.billingAccount = { prepaidFundedMicros: 5_000_000 }; },
+    f => { f.user.billingAccount = { postpaidUsage: { outstandingMicros: 5_000_000 } }; },
     f => { f.counts.set('billing_provider_purchases', 1); },
     f => { f.user.planKey = 'internal'; },
   ];
@@ -102,7 +101,7 @@ test('managed smoke fails on false readiness, missing Dodo configuration, or pay
     ['/api/health', () => Response.json({ status: 'unavailable' }, { status: 503 }), /database must be ready/],
     ['/api/billing/status', () => Response.json({ error: 'Unauthorized' }, { status: 401 }), /managed billing status/],
     ['/api/billing/status', body => Response.json({ ...body, collection: 'ready' }), /show collection paused/],
-    ['/api/billing/status', body => Response.json({ ...body, prepaid: { ...body.prepaid, fundedMicros: 1 } }), /zero prepaid/],
+    ['/api/billing/status', body => Response.json({ ...body, postpaidOverage: { unpaidMinor: 100 } }), /must not create a postpaid/],
     ['/api/billing/webhooks/dodo', () => new Response(null, { status: 404 }), /reach signature verification/],
     ['/api/billing/webhooks/dodo', () => new Response(null, { status: 503 }), /reach signature verification/],
     ['/api/billing/checkout', () => Response.json({ error: 'New purchases with Dodo are paused.' }, { status: 409 }), /configured Dodo Test Mode/],

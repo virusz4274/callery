@@ -9,7 +9,7 @@ export async function withDodoFixtureBrowser({ base, email, password, proxyAddre
   const database = URL.parse(process.env.VOSIFT_TEST_API_MONGODB_URI ?? '');
   assert.ok(['127.0.0.1', 'localhost'].includes(loopback.hostname) && loopback.protocol === 'http:'
     && !loopback.username && !loopback.password && loopback.pathname === '/' && !loopback.search && !loopback.hash
-    && ['127.0.0.1', 'localhost'].includes(database?.hostname) && /^\/vosift_api_[a-f0-9]{32}$/.test(database?.pathname ?? '')
+    && ['127.0.0.1', 'localhost'].includes(database?.hostname) && /^\/callery_api_[a-f0-9]{32}$/.test(database?.pathname ?? '')
     && process.env.NEXT_PUBLIC_APP_URL === dodoFixture.appOrigin && process.env.DODO_PAYMENTS_API_KEY === dodoFixture.apiKey
     && email?.endsWith('@acceptance.invalid') && password && (proxyAddress === undefined || proxyAddress === '192.0.2.2'),
   'Use the isolated loopback deployment and a verified synthetic account.');
@@ -70,36 +70,9 @@ export async function assertPaidDodoBillingUi(page, storedBytes) {
   await expect(page.getByText('Included usage', { exact: true })).toBeVisible();
   await expect(page.getByRole('meter', { name: /^Storage usage(?: Storage usage)?$/ })).toContainText(`${formatBytes(storedBytes)} / 2 GiB`);
   await expect(page.getByRole('meter', { name: /^Weighted transcription minutes(?: Weighted transcription minutes)?$/ })).toContainText('0 mins / 60 mins');
-  await expect(page.getByRole('heading', { name: 'Prepaid usage credit', exact: true })).toBeVisible();
-  await expect(page.getByText('$5.00 available · $0.00 reserved for accepted work', { exact: true })).toBeVisible();
-  await expect(page.getByText(/Credit is added after payment confirmation\. Base plan fees are separate\./)).toBeVisible();
-  await expect(page.getByText('Automatic top-up settings', { exact: true })).toHaveCount(0);
-
-  const statement = page.getByRole('region', { name: 'Usage statement', exact: true });
-  await expect(statement).toHaveCount(1);
-  await statement.getByRole('button', { name: 'View statement', exact: true }).click();
-  const entries = statement.getByRole('list', { name: 'Usage statement entries', exact: true }).getByRole('listitem');
-  await expect(entries).toHaveCount(1);
-  await expect(entries).toContainText('Usage credit added');
-  await expect(entries).toContainText('+$5.00');
-
-  const overage = page.getByRole('switch', { name: 'Allow pay per usage', exact: true });
-  const automaticSettings = page.getByText('Automatic top-up settings', { exact: true });
-  await expect(page.getByText('Prepaid credit funds usage beyond your plan limits. New usage pauses when credit runs out.', { exact: true })).toBeVisible();
-  await expect(overage).not.toBeChecked();
-  for (const enabled of [true, false]) {
-    const saved = page.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === '/api/billing/settings');
-    await overage.press('Space');
-    assert.equal((await saved).status(), 200, 'The fixture must save its overage choice through the billing settings route.');
-    await expect(overage).toBeChecked({ checked: enabled });
-    if (enabled) {
-      await automaticSettings.click();
-      const consent = page.getByRole('checkbox', { name: /^I authorize charging my saved payment method/ });
-      await expect(consent).toBeVisible();
-      await expect(consent).not.toBeChecked();
-      await expect(page.getByText(/limits are for usage credit before applicable tax/)).toBeVisible();
-    }
-  }
-  await expect(automaticSettings).toHaveCount(0);
-  await expect(page.getByText('$5.00 available · $0.00 reserved for accepted work', { exact: true })).toBeVisible();
+  const charges = page.getByRole('region', { name: 'Extra usage charges' });
+  await expect(charges.getByText('Unpaid usage before tax')).toBeVisible();
+  await expect(charges.getByText('$0.00', { exact: true })).toBeVisible();
+  await expect(charges.getByText('Includes $10.00 base price')).toBeVisible();
+  await expect(page.getByRole('switch', { name: 'Allow extra usage', exact: true })).not.toBeChecked();
 }

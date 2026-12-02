@@ -12,7 +12,6 @@ import { revokeExportObjects } from '@/lib/export-processor/object-lifecycle';
 import { AccountClosurePolicyError } from '@/lib/account-closure';
 import { logger } from '@/lib/logger';
 import { removeAccountDerivedData } from './recording-derived-data';
-import { retainLocalContractClosure } from '@/lib/billing-runtime/contract-closures';
 
 export interface DeleteUserDataResult {
     authSubject: string;
@@ -86,13 +85,7 @@ async function deleteUserDataUnlocked(subject: string, dependencies: CleanupDepe
         revokeUserSessions(subject, db),
         db.collection(IntegrationCollections.tokens).updateMany({ owner: subject }, { $set: { revokedAt: now } }),
     ]);
-    if (billingEnabled()) {
-        await retainFinancialSettlement(user, db);
-        if (user.localBilling?.subscription) await retainLocalContractClosure(db, user.localBilling.subscription, user.localBilling.customer);
-        if (user.localBilling?.lifetimeUsage) {
-            await retainLocalContractClosure(db, user.localBilling.lifetimeUsage.subscription, user.localBilling.customer);
-        }
-    }
+    if (billingEnabled()) await retainFinancialSettlement(user, db);
     // Let an already claimed completion settle before deleting its archive;
     // subsequent cleanup attempts are retried by the existing account cron.
     if (await db.collection<UploadSession>(IntegrationCollections.uploads).findOne({ owner: subject, leaseUntil: { $gt: now } }) ||
@@ -149,17 +142,9 @@ async function deleteUserDataUnlocked(subject: string, dependencies: CleanupDepe
     for (let attempt = 0; attempt < 10; attempt++) {
         const latest = await db.collection<User>(Collections.USERS).findOne({ authSubject: subject });
         if (!latest) break;
-        if (billingEnabled()) {
-            await retainFinancialSettlement(latest, db);
-            if (latest.localBilling?.subscription) await retainLocalContractClosure(db, latest.localBilling.subscription, latest.localBilling.customer);
-            if (latest.localBilling?.lifetimeUsage) {
-                await retainLocalContractClosure(db, latest.localBilling.lifetimeUsage.subscription, latest.localBilling.customer);
-            }
-        }
-        const account = (latest as User & { billingAccount?: unknown }).billingAccount;
-        const deleted = await db.collection(Collections.USERS).deleteOne({ authSubject: subject, billingAccount: account ?? { $exists: false },
-            localBilling: latest.localBilling ?? { $exists: false }, localAutomaticTopup: latest.localAutomaticTopup ?? { $exists: false },
-            billingImmediateUpgrade: latest.billingImmediateUpgrade ?? { $exists: false },
+        if (billingEnabled()) await retainFinancialSettlement(latest, db);
+        const deleted = await db.collection(Collections.USERS).deleteOne({ authSubject: subject,
+            billingAccount: latest.billingAccount ?? { $exists: false }, localBilling: latest.localBilling ?? { $exists: false },
             billingReview: latest.billingReview ?? { $exists: false } });
         if (deleted.deletedCount) break;
         if (attempt === 9) return result;

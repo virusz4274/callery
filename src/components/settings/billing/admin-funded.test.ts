@@ -67,7 +67,7 @@ test('Internal financial review remains visible and blocks new work', t => {
 test('the billing screen for an administrator-funded user does not show customer wallet controls', () => {
     const settings = renderToStaticMarkup(createElement(ToastProvider, null,
         createElement(BillingSettings, { userProfile: profile(), billingAccountStatus: {
-            collection: 'ready', prepaid: { availableMicros: 0, reservedMicros: 0 },
+            collection: 'ready',
         } })));
     assert.match(settings, /Administrator funded/);
     assert.doesNotMatch(settings, /Prepaid usage credit|Add usage credit|Automatic top-up settings|Choose a plan/);
@@ -75,7 +75,7 @@ test('the billing screen for an administrator-funded user does not show customer
 
 test('a trial with no paid contract can choose an offer or continue its own checkout', () => {
     const trial = toUserResponse(userFixture(), 'Free Trial');
-    const status = { paymentProvider: 'dodo' as const, collection: 'ready' as const, prepaid: { availableMicros: 0, reservedMicros: 0 } };
+    const status = { paymentProvider: 'dodo' as const, collection: 'ready' as const, };
     const purchase = { operationId: 'checkout-operation', status: 'checkout_ready' as const, url: 'https://checkout.example.test' };
     const render = (operationId?: string) => renderToStaticMarkup(createElement(ToastProvider, null,
         createElement(BillingSettings, { userProfile: trial, providerPurchase: operationId ? purchase : undefined,

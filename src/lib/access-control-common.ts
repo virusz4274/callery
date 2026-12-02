@@ -36,6 +36,6 @@ export function hasBillingIssue(user: User, now = new Date()): AccessResult | nu
         : blocked('Your billing entitlement needs verification. Contact support before starting new usage.');
 }
 
-export function canUsePrepaidOverage(user: User): boolean {
+export function canUsePaidOverage(user: User): boolean {
     return Boolean(user.localBilling && user.billingSettings.allowOverage && !hasBillingIssue(user));
 }

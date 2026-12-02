@@ -73,7 +73,6 @@ googleSync: {
   lastAttemptAt?: Date;
   lastSyncedAt?: Date;
   refreshTokenCiphertext?: string;
-  refreshTokenKeyVersion?: string;
   lastError?: string | null;
 }
 ```
@@ -374,8 +373,8 @@ contains the raw secret; it is not persisted.
 Durable upload sessions contain the owner/integration identity, hashed
 `requestKey`, metadata fingerprint, validated input/prepared metadata, staging and
 final object keys, storage upload ID, reservation/lease state, expiry, and eventual
-recording ID. Browser and mobile uploads use `integrationId: 'legacy'` in the same
-collection. States are `initializing`, `uploading`, `finalizing`, `completed`,
+recording ID. Browser and mobile uploads use `integrationId` values of `browser`
+and `mobile` in the same collection. States are `initializing`, `uploading`, `finalizing`, `completed`,
 `cancelled`, and `expired`. Cleanup is explicit rather than TTL deletion, so object
 references and capacity holds survive until recovery finishes. Completed sessions
 retain idempotency keys for at least seven days; cleaned terminal sessions can be
@@ -436,7 +435,7 @@ The current init code creates:
 - unique API token hashes, upload request keys by owner/integration, recording ingestion IDs, and recording source/external IDs by owner
 - unique team invitation emails; processing and batch work/owner indexes
 - sort/filter indexes for recordings, contacts, notifications, logs, export jobs, and incidents
-- payment scope and operation indexes for renewal, wallet funding, and settlement recovery
+- payment scope and operation indexes for checkout, collections, and settlement recovery
 - a receipt-time TTL on transcription callback history
 - TTL on `rate_limit_buckets.expiresAt`
 
@@ -488,17 +487,16 @@ Installation creates plan templates and indexes. Reviewed publication and author
 | Collection or field | Purpose |
 | --- | --- |
 | `billing_offer_publications`, `billing_offer_pointers` | Versioned offer snapshots and the active publication scoped to the Dodo business and mode |
-| `users.localBilling` | Verified provider references, paid-through dates, allowances, tariffs, native meter assignments, and Lifetime usage setup |
-| `users.billingAccount` | Revision-fenced usage reservations, periods, receipts, outbox entries, and legacy prepaid funds |
+| `users.localBilling` | Verified provider references, paid-through dates, allowances, tariffs, and Lifetime usage setup |
+| `users.billingAccount` | Revision-fenced usage reservations, periods, receipts, and postpaid collection state |
 | `users.billingAccount.postpaidUsage` | Scoped Dodo authorization, monthly billing boundary, reserved exposure, earned unpaid usage, pending collection and payment allocations |
 | `billing_provider_purchases`, `billing_provider_payment_claims` | Recoverable purchase requests and unique verified payment claims |
 | `billing_provider_event_inbox`, `billing_provider_reversal_cursors` | Durable signed deliveries, discovered reversals, and retry checkpoints |
-| `billing_usage_receipts`, `billing_financial_archive`, `billing_wallet_archive` | Usage evidence and compacted accounting history |
-| `billing_metered_usage_events` | Idempotent Dodo usage events, delivery leases, and accepted or review evidence |
-| `billing_local_tariff_campaigns`, `billing_local_tariff_notices` | Customer notices and scheduled adoption of matching published usage rates |
-| `billing_deleted_accounts`, `billing_settlements`, `billing_local_contract_closures` | Minimal records for payment and contract closeout after account erasure |
+| `billing_usage_receipts`, `billing_financial_archive` | Usage evidence and compacted accounting history |
+| `billing_retired_postpaid_contracts`, `billing_retired_postpaid_payments` | Prior contracts and any late payment evidence after a replacement checkout |
+| `billing_deleted_accounts`, `billing_settlements` | Minimal records for payment and contract closeout after account erasure |
 
-Verified audio usage uses integer weighted 15-second blocks. Storage measures the monthly chargeable peak above allowance in milliGiB. Accepted work pins its tariff and usage period. Payment and resource reservations are atomically fenced on the account. Deletion frees current capacity while the usage ledger preserves the period's peak. Native contracts record chargeable quantities and report them to Dodo for invoicing. [Usage accounting](billing.md#customer-prices-and-usage)
+Verified audio usage uses integer weighted 15-second blocks. Storage measures the monthly chargeable peak above allowance in milliGiB. Accepted work pins its tariff and usage period. Payment and resource reservations are atomically fenced on the account. Deletion frees current capacity while the usage ledger preserves the period's peak. [Usage accounting](billing.md#customer-prices-and-usage)
 
 Processing policies and saved checkpoints preserve the limits and evidence of current jobs across retries. Notifications may include an `eventKey`. A partial unique index scopes those keys to `userId` for deduplicated delivery.
 

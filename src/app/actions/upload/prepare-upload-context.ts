@@ -22,7 +22,7 @@ export interface PreparedUploadContext {
 type PrepareUploadContextDependencies = {
     resolveUploadMimeType: typeof resolveUploadMimeType;
     validateAudioMimeType: typeof validateAudioMimeType;
-    parseContactFromFilename: (fileName: string) => ParsedContactInfo;
+    parseUploadContactFromFilename: (fileName: string) => ParsedContactInfo;
     extractFileExtension: typeof extractFileExtension;
     findContactByPhone: typeof findContactByPhone;
     findContactByName: typeof findContactByName;
@@ -48,7 +48,7 @@ export async function prepareUploadContextWithDependencies(
         return { error: `Invalid MIME type: ${normalizedMimeType}` };
     }
 
-    const contactInfo = dependencies.parseContactFromFilename(fileName);
+    const contactInfo = dependencies.parseUploadContactFromFilename(fileName);
     const extension = dependencies.extractFileExtension(fileName);
 
     const caller = await resolveUploadContactWithDependencies(authSubject, contactInfo, dependencies);
@@ -80,7 +80,7 @@ export async function prepareUploadContext(
     return prepareUploadContextWithDependencies(authSubject, fileName, mimeType, {
         resolveUploadMimeType,
         validateAudioMimeType,
-        parseContactFromFilename: parseUploadContactFromFilename,
+        parseUploadContactFromFilename,
         extractFileExtension,
         findContactByPhone,
         findContactByName,

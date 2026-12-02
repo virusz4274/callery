@@ -78,7 +78,6 @@ export async function simpleUpload(request: Request, actor: ApiActor, key: strin
         return completeUpload(session);
     } catch (error) {
         await task?.catch(() => {});
-        if (session?.state === 'waiting_for_funding' && failure instanceof ApiError && failure.code === 'automatic_funding_pending') return session;
         if (failure instanceof ApiError) throw failure;
         if (error instanceof ApiError) throw error;
         throw new ApiError(400, 'upload_interrupted', 'Upload interrupted. Retry with the same Idempotency-Key.');

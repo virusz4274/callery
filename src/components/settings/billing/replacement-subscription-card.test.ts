@@ -19,7 +19,7 @@ test('only confirmed replacement availability offers new subscription selection'
     assert.equal(render({ replacement: { available: false } }), '');
     const markup = render({ replacement: { available: true } });
     assert.match(markup, /Choose a new subscription/);
-    assert.match(markup, /prepaid usage credit and your billing history carry forward/);
+    assert.match(markup, /Your billing history carries forward/);
     assert.match(markup, /starts after payment is verified/);
 });
 
@@ -42,7 +42,7 @@ test('ended recovery in Billing & Plans requires server checkout availability', 
         hasPaidAccount: true, canCancelSubscription: true, paidThrough: '2026-11-01T00:00:00Z' };
     const settings = (available: boolean) => renderToStaticMarkup(createElement(ToastProvider, null, createElement(BillingSettings, {
         userProfile: user,
-        billingAccountStatus: { collection: 'ready', prepaid: { availableMicros: 1_000_000, reservedMicros: 0 },
+        billingAccountStatus: { collection: 'ready',
             replacementSubscription: { available } },
     })));
     const unavailable = settings(false);

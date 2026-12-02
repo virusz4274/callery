@@ -13,9 +13,9 @@ for (const theme of ['light', 'dark']) for (const width of [375, 1280]) {
             const request = route.request();
             if (request.method() === 'POST') {
                 created = request.postDataJSON();
-                const token = { id: 'fixture-token', name: 'CRM test', prefix: 'vst_fixture', scopes: created!.scopes, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 90 * 86400_000).toISOString(), revokedAt: null, lastUsedAt: null };
+                const token = { id: 'fixture-token', name: 'CRM test', prefix: 'callery_fixture0', scopes: created!.scopes, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 90 * 86400_000).toISOString(), revokedAt: null, lastUsedAt: null };
                 tokens.push(token);
-                return route.fulfill({ json: { success: true, data: { ...token, secret: 'vst_fixture_secret_shown_once' } } });
+                return route.fulfill({ json: { success: true, data: { ...token, secret: 'callery_fixture0_secret_shown_once' } } });
             }
             if (request.method() === 'DELETE') {
                 tokens[0].revokedAt = new Date().toISOString();
@@ -30,10 +30,10 @@ for (const theme of ['light', 'dark']) for (const width of [375, 1280]) {
         await expect(page.getByLabel('Read recordings and transcripts', { exact: true })).toBeChecked();
         await expect(page.getByLabel('Request transcription', { exact: true })).not.toBeChecked();
         await page.getByRole('button', { name: 'Create token', exact: true }).click();
-        await expect(page.getByText('vst_fixture_secret_shown_once', { exact: true })).toBeVisible();
+        await expect(page.getByText('callery_fixture0_secret_shown_once', { exact: true })).toBeVisible();
         expect(created?.scopes).toEqual(['recordings:upload', 'recordings:read']);
         await page.getByRole('button', { name: 'I’ve saved it' }).click();
-        await expect(page.getByText('vst_fixture_secret_shown_once', { exact: true })).toHaveCount(0);
+        await expect(page.getByText('callery_fixture0_secret_shown_once', { exact: true })).toHaveCount(0);
         page.once('dialog', dialog => dialog.accept());
         await page.getByRole('button', { name: 'Revoke token', exact: true }).click();
         await expect(page.getByText('Revoked', { exact: true })).toBeVisible();

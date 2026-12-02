@@ -251,20 +251,13 @@ token. They are limited to 30 credential operations per owner per minute.
 
 | Method | Path | Purpose |
 | :--- | :--- | :--- |
-| `POST` | `/api/billing/checkout` | starts Dodo checkout for a published `planKey` and `catalogVersion` |
+| `POST` | `/api/billing/checkout` | starts Dodo checkout for a published `planKey` and `catalogVersion`. Send `replacementSubscription: true` to start an eligible new monthly plan after closeout |
 | `GET` | `/api/billing/purchases/[id]` | reads the signed-in customer's purchase status |
 | `POST` | `/api/billing/subscription/cancel` | requests subscription cancellation at renewal |
-| `GET`, `POST` | `/api/billing/subscription/recovery` | reads and advances supported renewal recovery |
 | `POST` | `/api/billing/portal` | opens the current customer's available payment portal |
 | `GET` | `/api/billing/invoices` | lists the signed-in customer's scoped Dodo payment history |
-| `GET` | `/api/billing/usage-statement` | reads the account's prepaid usage statement |
+| `GET` | `/api/billing/usage-statement` | reads the customer's itemized usage statement |
 | `GET` | `/api/billing/status` | returns billing and processing status, including postpaid balances, pending payments and itemized receipts where applicable |
-| `POST` | `/api/billing/plan-change/preview` | previews an eligible plan change |
-| `POST`, `DELETE` | `/api/billing/plan-change` | requests a plan change or cancels a scheduled change |
-| `GET` | `/api/billing/plan-change/[id]` | reads an owned change operation |
-| `GET`, `POST` | `/api/billing/immediate-upgrade` | reads and advances a supported immediate upgrade |
-| `GET`, `POST` | `/api/billing/lifetime-conversion` | reads and advances a supported Lifetime conversion |
-| `GET`, `POST`, `PATCH` | `/api/billing/usage-topup` | reads prepaid state, creates a top-up, or updates automatic top-up settings for legacy prepaid accounts |
 | `PATCH` | `/api/billing/settings` | updates overage consent, opens Lifetime usage setup, or confirms the exact amount of an eligible postpaid retry |
 | `POST` | `/api/billing/webhooks/dodo` | verifies and persists signed payment events for reconciliation |
 
@@ -302,7 +295,7 @@ Security:
 | `GET` | `/api/cron/cleanup-recordings` | enforces cleanup and retention rules |
 | `GET` | `/api/cron/process-ingestion` | recovers uploads and persisted transcription work |
 | `GET` | `/api/cron/process-usage` | reconciles managed billing and retries persisted usage delivery |
-| `GET` | `/api/cron/process-support` | retries newly queued managed support email delivery; legacy requests require explicit queueing |
+| `GET` | `/api/cron/process-support` | sends queued support email and retries eligible failed deliveries on the managed service |
 | `GET` | `/api/cron/digest` | sends eligible weekly/monthly activity digests |
 
 All cron routes require:
@@ -339,7 +332,7 @@ On the managed site (`NEXT_PUBLIC_ENABLE_BILLING=true`), it:
 - rejects cross-origin submissions that do not match the public app origin
 - rate limits by client IP
 - stores every accepted request in `support_messages`
-- resolves the recipient from `siteProfile.supportEmail`, falling back to `SUPPORT_EMAIL`
+- resolves the recipient from `SUPPORT_EMAIL`, falling back to the site's support address
 - stores `pending` delivery state only when that recipient exists and `EMAIL_PROVIDER` is not `none`, otherwise `skipped`
 - sends eligible support email after the response with Next.js `after(...)`
 
@@ -358,9 +351,10 @@ Better Auth serves `/api/auth/*` for every deployment. Browser API requests send
 are `soniox`, `elevenlabs`, `gemini` and `openai_compat`. Successful scheduling returns 202.
 
 `GET /api/recordings` accepts `page`, `limit`, and `search` for owner-scoped search
-with Atlas/regex fallback and inclusive full-day date filters.
+with Atlas/regex fallback and inclusive full-day date filters. Set `archiveState`
+to `active`, `archived`, or `all`. The default is `active`.
 `GET /api/recordings/[id]/play` returns a public-host signed playback URL, valid for
 five minutes in company mode or one hour otherwise. API v1 download links have
 their separate five-minute lifetime.
 
-`GET /api/health` checks process/database readiness. `GET /api/cron/process-usage` reconciles managed payment events and repairs usage receipts. `GET /api/cron/process-metered-usage` runs postpaid collection and existing native meter delivery. See [scheduled jobs](cron-jobs.md).
+`GET /api/health` checks process/database readiness. `GET /api/cron/process-usage` reconciles managed payment events and repairs usage receipts. `GET /api/cron/process-postpaid-usage` runs postpaid collection and end-of-term settlement. See [scheduled jobs](cron-jobs.md).

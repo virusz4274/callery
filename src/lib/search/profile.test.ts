@@ -13,12 +13,21 @@ test('embedding space pins model, dimensions, task adapter and chunker instead o
     const a = embeddingProfile({ provider: 'gemini', model: 'a' }), b = embeddingProfile({ provider: 'gemini', model: 'b' });
     assert.notEqual(a.id, b.id);
     assert.equal(a.countBasis, 'provider_tokenizer');
+    const originalGemini = embeddingProfile({ provider: 'gemini', model: 'gemini-embedding-001' });
+    for (const model of ['gemini-embedding-2', 'models/gemini-embedding-2']) {
+        const v2 = embeddingProfile({ provider: 'gemini', model, countBasis: 'provider_tokenizer' });
+        assert.equal(v2.model, model);
+        assert.equal(v2.dimensions, 2);
+        assert.equal(v2.countBasis, 'utf8_byte_bound');
+        assert.notEqual(v2.id, originalGemini.id);
+    }
     assert.throws(() => validateEmbedding([1], a), /2 finite values/);
     assert.throws(() => validateEmbedding([0, 0], a), /2 finite values/);
     assert.throws(() => validateEmbedding([NaN, 1], a), /2 finite values/);
     assert.doesNotThrow(() => validateEmbedding([1, 0], a));
     delete process.env.SEARCH_EMBEDDING_DIMENSIONS;
     assert.equal(searchEmbeddingDimensions('gemini', 'gemini-embedding-001'), 3072);
+    assert.throws(() => embeddingProfile({ provider: 'gemini', model: 'gemini-embedding-2' }), /SEARCH_EMBEDDING_DIMENSIONS/);
     assert.throws(() => searchEmbeddingDimensions('gemini', 'custom-model'), /SEARCH_EMBEDDING_DIMENSIONS/);
     assert.throws(() => searchEmbeddingDimensions('openai_compat', 'custom-model'), /SEARCH_EMBEDDING_DIMENSIONS/);
 });

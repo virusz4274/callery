@@ -16,7 +16,7 @@ export async function apiRecording(actor: ApiActor, id: string, purpose: 'read' 
     if (!/^[a-f\d]{24}$/i.test(id)) throw new ApiError(404, 'not_found', 'Recording not found.');
     const company = purpose !== 'transcribe' && await companyScope(actor, purpose === 'read' ? 'company:recordings:read' : 'company:recordings:download');
     if (!company) requireScope(actor, purpose === 'read' ? 'recordings:read' : purpose === 'download' ? 'recordings:download' : 'recordings:transcribe');
-    const recording = await (await integrationDb()).collection<Recording>(Collections.RECORDINGS).findOne({ _id: new ObjectId(id), ...(!company ? { authSubject: actor.token.owner } : {}) });
+    const recording = await (await integrationDb()).collection<Recording>(Collections.RECORDINGS).findOne({ _id: new ObjectId(id), ...(!company ? { authSubject: actor.principal.owner } : {}) });
     if (!recording) throw new ApiError(404, 'not_found', 'Recording not found.');
     return recording;
 }
@@ -26,15 +26,11 @@ export async function listRecordings(actor: ApiActor, params: URLSearchParams) {
     const limit = Number(params.get('limit') || 20); const page = Number(params.get('page') || 1);
     if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isInteger(page) || page < 1 || page > 100000) throw new ApiError(400, 'invalid_query', 'limit must be 1–100 and page 1–100000.');
     const starred = params.get('isStarred');
-    const includeArchived = params.get('includeArchived');
-    if ((starred !== null && !['true', 'false'].includes(starred)) || (includeArchived !== null && !['true', 'false'].includes(includeArchived))) {
-        throw new ApiError(400, 'invalid_query', 'isStarred and includeArchived must be true or false.');
-    }
     const organization = OrganizationFilterSchema.safeParse({ archiveState: params.get('archiveState') ?? undefined,
-        isStarred: starred === null ? undefined : starred === 'true', tags: params.has('tags') ? params.getAll('tags') : undefined });
+        isStarred: starred === 'true' ? true : starred === 'false' ? false : starred ?? undefined,
+        tags: params.has('tags') ? params.getAll('tags') : undefined });
     if (!organization.success) throw new ApiError(400, 'invalid_query', 'Use active, archived or all, a boolean star filter, and at most 20 nonempty tags of 64 characters.');
-    const filter: Filter<Recording> = { ...(!company ? { authSubject: actor.token.owner } : {}),
-        ...organizationFilter({ ...organization.data, includeArchived: includeArchived === 'true' }) };
+    const filter: Filter<Recording> = { ...(!company ? { authSubject: actor.principal.owner } : {}), ...organizationFilter(organization.data) };
     const source = params.get('source'); const externalId = params.get('externalId');
     if (source) filter['integration.source'] = source;
     if (externalId) filter['integration.externalId'] = externalId;

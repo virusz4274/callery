@@ -72,18 +72,16 @@ test('paid postpaid checkout recovers a lost response and activates one locally 
     const user = await memory.collection('users').findOne({ authSubject: subject }) as unknown as typeof fixture;
     assert.equal(calls, 1);
     assert.equal(user.localBilling?.terms.postpaid, true);
-    assert.equal(user.localBilling?.subscription, undefined);
     assert.deepEqual(user.localBilling?.paidThrough, { start, end: utcMonthBoundary(start, 1), payment });
     assert.equal(user.billingSettings.allowOverage, false);
     assert.deepEqual(user.billingAccount?.postpaidUsage?.authorization, authorization);
-    assert.equal(user.billingAccount?.prepaidFundedMicros, 0);
 });
 
 test('Lifetime usage activation requires the exact mandate and does not alter ownership', async () => {
     const subject = 'lifetime-owner', operationId = 'lifetime-setup';
     const start = new Date(), memory = new MemoryBillingDatabase();
     const account = contractFixture({ source: 'lifetime', activatedAt: new Date(+start - 3000), initialPayment: payment,
-        lifetimeUsageOffer: offer, customer, subscription: undefined, paidThrough: undefined,
+        lifetimeUsageOffer: offer, customer, paidThrough: undefined,
         lifetimeUsageCheckout: { operationId, startedAt: start }, terms: { ...contractFixture().terms, interval: 'lifetime', postpaid: true } });
     const owner = userFixture({ authSubject: subject, localBilling: account });
     await memory.collection('users').insertOne({ ...owner });
@@ -112,7 +110,7 @@ test('postpaid retained storage survives a full deletion before the window sampl
     const calendar = new Date('2026-02-28T10:00:00Z'), end = utcMonthBoundary(calendar, 1), subject = 'storage-owner';
     const { offers: [terms] } = prepareOfferPublication(draft, scope);
     const local = contractFixture({ activatedAt: calendar, customer, offer, terms, tariffs: terms.tariffs,
-        allowance: terms.allowance, paidThrough: { start: calendar, end, payment }, subscription: undefined });
+        allowance: terms.allowance, paidThrough: { start: calendar, end, payment } });
     const account = getBillingAccount({});
     account.postpaidUsage = createPostpaidUsage({ contractId: local.contractId, customer, offer, authorization, purchaseOperationId: 'setup',
         baseMinor: 1000, cycle: { start: calendar, end } });

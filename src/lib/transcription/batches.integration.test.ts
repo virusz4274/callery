@@ -182,12 +182,17 @@ test('persistent transcription batches reserve, recover and pause safely on stan
                 for (const [provider, approved] of Object.entries(MANAGED_TRANSCRIPTION_PROVIDERS)) {
                     const owner = `managed-${provider}`;
                     const [recording] = await fixture(db, owner, 1);
+                    await db.collection('users').updateOne({ authSubject: owner }, { $set: {
+                        'transcriptionSettings.defaultProvider': provider, 'transcriptionSettings.defaultModel': 'self-host-model',
+                    } });
                     await db.collection('recordings').updateOne({ _id: recording._id }, { $set: { duration: 61 } });
                     const workspace = await listTranscriptionWorkspace(owner, {}, db);
                     assert.deepEqual(Object.fromEntries(workspace.providers.map(entry => [entry.id, entry.multiplier])), { soniox: 1, elevenlabs: 5, gemini: 3 });
                     await assert.rejects(createTranscriptionBatch(owner, { recordingIds: [recording._id.toHexString()], provider, model: 'unpriced-model' }, db), /not in the priced managed catalog/);
                     await assert.rejects(createTranscriptionBatch(owner, { recordingIds: [recording._id.toHexString()], provider: 'openai_compat', model: 'whisper' }, db), /not available in the managed catalog/);
-                    const batch = await createTranscriptionBatch(owner, { recordingIds: [recording._id.toHexString()], provider, model: approved.model }, db);
+                    const batch = await createTranscriptionBatch(owner, { recordingIds: [recording._id.toHexString()] }, db);
+                    assert.equal(batch.provider, provider);
+                    assert.equal(batch.model, approved.model);
                     const weightedSeconds = 75 * approved.multiplier;
                     await db.collection('users').updateOne({ authSubject: owner }, { $set: { transcriptionAllocation: weightedSeconds - 1 } });
                     await assert.rejects(updateTranscriptionBatch(owner, batch.id, { action: 'start' }, db), /transcription quota is exhausted|limit exceeded/i);

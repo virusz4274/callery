@@ -1,8 +1,8 @@
-import { env as validatedEnv } from './env';
+import { serverEnv } from './config';
 
 type EnvPrimitive = string | boolean | number | undefined;
 
-type EnvLike = Partial<typeof validatedEnv> & {
+type EnvLike = Partial<typeof serverEnv> & {
     VERCEL_ENV?: string;
     [key: string]: EnvPrimitive;
 };
@@ -54,7 +54,7 @@ function readBooleanFlag(value: EnvPrimitive): boolean {
     return value === true || value === 'true';
 }
 
-export function isCspReportOnlyMode(env: EnvLike = validatedEnv): boolean {
+export function isCspReportOnlyMode(env: EnvLike = serverEnv): boolean {
     if (env.NODE_ENV !== 'production') {
         return false;
     }
@@ -66,7 +66,7 @@ export function isCspReportOnlyMode(env: EnvLike = validatedEnv): boolean {
     return Boolean(env.VERCEL_ENV && env.VERCEL_ENV !== 'production');
 }
 
-export function buildContentSecurityPolicy(env: EnvLike = validatedEnv): string {
+export function buildContentSecurityPolicy(env: EnvLike = serverEnv): string {
     const connectSrc = [...DEFAULT_CSP_DIRECTIVES.connectSrc];
     const frameSrc = [...DEFAULT_CSP_DIRECTIVES.frameSrc];
     const mediaSrc = [...DEFAULT_CSP_DIRECTIVES.mediaSrc];
@@ -96,7 +96,7 @@ export function buildContentSecurityPolicy(env: EnvLike = validatedEnv): string 
 }
 
 export function getContentSecurityPolicyHeader(
-    env: EnvLike = validatedEnv
+    env: EnvLike = serverEnv
 ): { key: 'Content-Security-Policy' | 'Content-Security-Policy-Report-Only'; value: string } | null {
     if (env.NODE_ENV !== 'production') {
         return null;

@@ -24,10 +24,10 @@ export const websitePricingSchema = z.strictObject({
         plans: z.array(z.strictObject({
             key: z.enum(['standard', 'pro', 'lifetime']), name: text, description: text,
             price: z.number().positive(), currency,
-            interval: z.enum(['monthly', 'yearly', 'lifetime']),
+            interval: z.enum(['monthly', 'lifetime']),
             storageBytes: amount.nullable(), weightedMinutes: amount.nullable(),
             available: z.boolean(),
-            overageBilling: z.enum(['metered', 'postpaid']).optional(),
+            overageBilling: z.literal('postpaid').optional(),
             usage: z.strictObject({
                 providers: z.array(z.strictObject({
                     id: z.enum(['soniox', 'gemini', 'elevenlabs']), name: text,

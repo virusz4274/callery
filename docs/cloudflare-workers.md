@@ -29,8 +29,8 @@ The 2026-11-01 cleanup additionally verified a fresh, unpatched dependency insta
 
 ## Configuration and lifecycle verification
 
-Server defaults live in the lazy `src/lib/config.ts` implementation; `env.ts`
-is a compatibility export and `public-env.ts` is independent of server secrets.
+Server defaults live in the lazy `src/lib/config.ts` implementation. The
+`public-env.ts` module contains browser-safe settings only.
 Both runtime builds must run in separate temporary source snapshots, excluding
 saved environment files and generated `.next`, `.vinext`, `.cloudflare` and
 `dist` output. Do not run concurrent builds against the shared checkout or reuse
@@ -53,7 +53,11 @@ the existing MongoDB job state and recovery schedules remain necessary.
 
 Set `CALLERY_WORKER_BACKGROUND=true` and `CALLERY_WORKER_MEDIA_BUCKET` to the name of the same private bucket used by the `R2_*` settings. A staging build also needs a public HTTPS `NEXT_PUBLIC_APP_URL` and `NEXT_PUBLIC_ENABLE_BILLING=true`. The production wrapper supplies the canonical origin. Keep staging credentials and buckets separate from production. Initialize MongoDB before deployment, including new indexes, and validate Atlas connectivity from the deployed Worker.
 
-The launch profile declares Soniox and its webhook secret, the Gemini key, and the administrator bootstrap setting. Set `CALLERY_WORKER_ELEVENLABS=true` to declare ElevenLabs credentials and its webhook secret. For an isolated `callery-preview` Worker, build with `CALLERY_WORKER_BACKGROUND=true`, `NEXT_PUBLIC_ENABLE_BILLING=true`, `CALLERY_WORKER_DODO_TEST=true`, and the staging HTTPS origin and bucket. Supply the Test Mode API key, webhook signing secret, business ID, and brand ID through the staging Worker secret store. Live flags are disabled in preview builds. Set `DODO_PAYMENTS_TEST_PORTAL_REVIEWED=true` for the staging build when exercising the reviewed portal. Run `pnpm build:runtimes --target=vinext-worker-dodo-test` to verify the preview bundle and binding declarations using fixtures. [Test Mode setup](billing.md#dodo-test-mode-integration)
+The launch profile declares Soniox and its webhook secret, the Gemini key, and the administrator bootstrap setting. Set `TRANSCRIPTION_PROVIDER` before the build to choose the installation default. It defaults to `soniox`. Set `CALLERY_WORKER_ELEVENLABS=true` to declare ElevenLabs credentials and its webhook secret. Supply `ELEVENLABS_WEBHOOK_ID` before the build when selecting a specific ElevenLabs webhook for submissions.
+
+Both billing modes accept `GEMINI_MODEL_SUMMARY`, `GEMINI_MODEL_TRANSLITERATION`, `GEMINI_MODEL_EMBEDDING`, and `SEARCH_EMBEDDING_DIMENSIONS` from the build environment as Worker text bindings. Self-hosted Workers also accept `SONIOX_MODEL_ID`, `GEMINI_MODEL_TRANSCRIPTION`, and `ELEVENLABS_MODEL_ID` when ElevenLabs is enabled. Managed transcription uses the models in the [managed catalog](../src/lib/billing/catalog.ts).
+
+For an isolated `callery-preview` Worker, build with `CALLERY_WORKER_BACKGROUND=true`, `NEXT_PUBLIC_ENABLE_BILLING=true`, `CALLERY_WORKER_DODO_TEST=true`, and the staging HTTPS origin and bucket. Supply the Test Mode API key, webhook signing secret, business ID, and brand ID through the staging Worker secret store. Live flags are disabled in preview builds. Set `DODO_PAYMENTS_TEST_PORTAL_REVIEWED=true` for the staging build when exercising the reviewed portal. Run `pnpm build:runtimes --target=vinext-worker-dodo-test` to verify the preview bundle and binding declarations using fixtures. [Test Mode setup](billing.md#dodo-test-mode-integration)
 
 Declare and verify additional integrations as described in the [managed hosting runbook](managed-hosting.md). Native runtime bindings are scoped to each invocation. For CPU investigation, `CALLERY_WORKER_CPU_MS` optionally sets the Workers Paid CPU limit. Measure CPU separately from elapsed time and choose the limit after profiling.
 
@@ -81,7 +85,7 @@ Start with the default two active jobs, then compare with the settings you plan 
 
 - Browser installation, push delivery, and offline behavior on a deployed Worker still require staging verification.
 - Google Contacts now uses function-form `next/server.after`, matching other post-response entry points. A narrow lifecycle test verifies the installed Next request context and the installed vinext shim on real local workerd: a deferred callback completes once after the response closes, and its failure handling also runs. This does not certify whole-application request lifetime, SMTP, or long-running Contacts imports.
-- The launch profile streams ZIP64 through R2 multipart uploads. The legacy Node route writes archive parts to temporary files. Hosted Workflow runs and the largest supported recordings still require staging verification.
+- The launch profile streams ZIP64 through R2 multipart uploads. The Node route writes archive parts to temporary files. Hosted Workflow runs and the largest supported recordings still require staging verification.
 - The Worker launch profile uses native schedules. Deployments without that profile need an HTTP scheduler as described in [scheduled jobs](cron-jobs.md).
 - Some routes are reported as unclassified. Routing and auth require a deployment test after resolving the local request cancellations.
 

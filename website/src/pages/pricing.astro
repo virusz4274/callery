@@ -41,30 +41,19 @@ const formatPlannedRate = new Intl.NumberFormat('en-US', {
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const weight = new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 });
 const usd = (value: string) => `$${value.replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')}`;
-const cadence = (interval: Plan['interval']) => interval === 'lifetime' ? 'once + usage' : interval === 'yearly' ? 'per year' : 'per month';
+const cadence = (interval: Plan['interval']) => interval === 'lifetime' ? 'once + usage' : 'per month';
 const storage = (plan: PlanDetails) => plan.storageBytes === null ? 'See plan details in Callery'
   : plan.interval === 'lifetime' && plan.storageBytes === 0 ? 'Pay for retained recordings'
   : `${formatStorage(plan.storageBytes)} included`;
 const transcription = (plan: PlanDetails) => plan.weightedMinutes === null ? 'See plan details in Callery'
   : plan.interval === 'lifetime' && plan.weightedMinutes === 0 ? 'Pay as you transcribe'
   : `${number.format(plan.weightedMinutes)} weighted transcription minutes per month`;
-const usageBilling = (plan: Plan) => {
-  if (plan.overageBilling === 'postpaid') return plan.interval === 'lifetime'
-    ? 'Pay after you use transcription and storage. No recurring base fee.'
-    : 'Pay after you use extra storage or transcription when enabled.';
-  if (plan.interval === 'lifetime') return plan.overageBilling === 'metered'
-    ? 'Set up monthly billing for transcription and retained storage.'
-    : 'Transcription and retained storage are charged separately.';
-  return plan.overageBilling === 'metered' ? 'Extra usage is billed at renewal when enabled.' : 'Extra usage draws from prepaid credit.';
-};
+const usageBilling = (plan: Plan) => plan.interval === 'lifetime'
+  ? 'Pay after you use transcription and storage.'
+  : 'Pay after you use extra storage or transcription when enabled.';
 const cards = siteConfig.comingSoon ? plannedPlans : plans;
 
 const plansWithRates = plans.flatMap(plan => plan.usage ? [{ plan, usage: plan.usage }] : []);
-const postpaidSubscriptions = plans.some(plan => plan.interval !== 'lifetime' && plan.overageBilling === 'postpaid');
-const meteredSubscriptions = plans.some(plan => plan.interval !== 'lifetime' && plan.overageBilling === 'metered');
-const prepaidSubscriptions = plans.some(plan => plan.interval !== 'lifetime' && !plan.overageBilling);
-const isLifetimeMetered = plans.some(plan => plan.interval === 'lifetime' && plan.overageBilling === 'metered');
-const isLifetimePostpaid = plans.some(plan => plan.interval === 'lifetime' && plan.overageBilling === 'postpaid');
 const hasLifetime = siteConfig.comingSoon || plans.some(plan => plan.interval === 'lifetime');
 const hasSubscriptions = siteConfig.comingSoon || plans.some(plan => plan.interval !== 'lifetime');
 const faqs = [
@@ -91,7 +80,7 @@ const faqs = [
     },
     {
       question: 'Can I still have storage charges on Lifetime?',
-      answer: `Yes. Keeping recordings in your archive can incur storage charges each month, even when you haven’t transcribed a new recording.${isLifetimePostpaid ? ' We collect usage in $5 payments, with any remaining payable balance due monthly.' : isLifetimeMetered ? ' Monthly usage billing also covers any transcription you use.' : ''}`,
+      answer: `Yes. Keeping recordings in your archive can incur storage charges each month, even when you haven’t transcribed a new recording.${siteConfig.comingSoon ? '' : ' We collect usage in $5 payments, with any remaining payable balance due monthly.'}`,
     },
     {
       question: 'Can Lifetime usage prices change?',
@@ -233,10 +222,8 @@ const schema = {
         <h2 id="usage-title">How usage is charged</h2>
         {hasSubscriptions && (
           <p>
-            Subscription plans use included allowances first.
-            {postpaidSubscriptions && ' With extra usage enabled on postpaid plans, we charge $5 each time unpaid usage reaches $5. The remaining balance is added to your monthly payment.'}
-            {meteredSubscriptions && ' When extra usage is enabled on metered plans, it’s billed at renewal.'}
-            {prepaidSubscriptions && ' Prepaid plans use credit for extra usage.'}
+            Pay the subscription base fee upfront. Included allowances apply first.
+            {' With extra usage enabled, we charge $5 each time unpaid usage reaches $5. The remaining balance is added to your monthly payment.'}
           </p>
         )}
         {hasLifetime && <p>Lifetime has a one-time access fee. Retained recordings can incur storage charges each month.</p>}

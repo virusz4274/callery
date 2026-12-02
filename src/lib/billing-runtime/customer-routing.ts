@@ -7,7 +7,14 @@ import { PaymentProviderError } from '@/lib/billing/providers/contract';
 import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { withBillingLease } from './account-lock';
 import { loadConfiguredDodoRuntime } from './dodo-config';
-import { paymentOperationUrl } from './local-wallet-checkout';
+
+function paymentOperationUrl(url: string, operationId: string) {
+    const result = new URL(url);
+    result.searchParams.delete('success');
+    result.searchParams.delete('canceled');
+    result.searchParams.set('paymentOperation', operationId);
+    return result.href;
+}
 
 type CheckoutUrls = { success: string; cancel: string };
 
@@ -21,18 +28,17 @@ export async function startDodoPlanCheckout(
             throw new PaymentProviderError('unsupported', 'This account already has billing or needs review before changing plans.');
         }
         const runtime = await loadConfiguredDodoRuntime(db);
-        if (!runtime?.collectionEnabled) {
-            const pending = await findActiveProviderPurchase(subject, 'base', db);
-            if (pending && pending.status !== 'paid') return { operationId: pending.operationId, status: pending.status };
+        if (runtime && !runtime.publication) throw new PaymentProviderError('unsupported', 'Publish approved offers before checking out.');
+        if (!runtime?.collectionEnabled || !runtime.publication) {
+            const pending = await findActiveProviderPurchase(subject, db);
+            if (pending) return { operationId: pending.operationId, status: pending.status };
             throw new PaymentProviderError('unsupported', 'New purchases with Dodo are paused.');
         }
-        if (!runtime.publication) throw new PaymentProviderError('unsupported', 'Publish approved offers before checking out.');
         const terms = findPublishedOffer(runtime.publication, planKey, catalogVersion);
         const operationId = randomUUID();
-        const interval = terms.interval === 'lifetime' ? undefined : terms.interval;
+        const interval = terms.interval === 'month' ? 'month' : undefined;
         return startProviderPurchase({ subject, offerVersion: terms.catalogVersion, terms, request: {
             operationId, purpose: interval ? 'subscription' : 'lifetime', offer: terms.offer, price: terms.price, interval,
-            ...(interval && terms.usageMeters ? { usageMeters: terms.usageMeters } : {}),
             customer: { email: user.email, name: user.name || undefined },
             returnUrl: paymentOperationUrl(urls.success, operationId), cancelUrl: paymentOperationUrl(urls.cancel, operationId),
         } }, { db, adapter: runtime.adapter });

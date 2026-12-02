@@ -11,30 +11,19 @@ import {
 
 const TEST_ENV = {
     GOOGLE_TOKEN_ENCRYPTION_KEY: 'unit-test-google-token-secret',
-    GOOGLE_TOKEN_ENCRYPTION_KEY_VERSION: 'test-v1',
 };
 
-test('encrypts and decrypts Google refresh tokens with version metadata', () => {
-    const encrypted = encryptGoogleRefreshToken('refresh-token-123', TEST_ENV);
-
-    assert.equal(encrypted.refreshTokenKeyVersion, 'test-v1');
-    assert.notEqual(encrypted.refreshTokenCiphertext, 'refresh-token-123');
-    assert.equal(
-        decryptGoogleRefreshToken(encrypted.refreshTokenCiphertext, TEST_ENV),
-        'refresh-token-123'
-    );
+test('encrypts and decrypts Google refresh tokens using the AES-GCM envelope', () => {
+    const ciphertext = encryptGoogleRefreshToken('refresh-token-123', TEST_ENV);
+    assert.match(ciphertext, /^gcm-v1:[\w-]+:[\w-]+:[\w-]+$/);
+    assert.notEqual(ciphertext, encryptGoogleRefreshToken('refresh-token-123', TEST_ENV));
+    assert.equal(decryptGoogleRefreshToken(ciphertext, TEST_ENV), 'refresh-token-123');
 });
 
-test('reads encrypted Google refresh tokens without requiring migration', () => {
-    const encrypted = encryptGoogleRefreshToken('encrypted-token', TEST_ENV);
-
-    assert.equal(
-        readStoredGoogleRefreshToken({
-            refreshTokenCiphertext: encrypted.refreshTokenCiphertext,
-            refreshTokenKeyVersion: encrypted.refreshTokenKeyVersion,
-        }, TEST_ENV),
-        'encrypted-token'
-    );
+test('reads the stored ciphertext using the configured key', () => {
+    const refreshTokenCiphertext = encryptGoogleRefreshToken('encrypted-token', TEST_ENV);
+    assert.equal(readStoredGoogleRefreshToken({ refreshTokenCiphertext }, TEST_ENV), 'encrypted-token');
+    assert.throws(() => decryptGoogleRefreshToken(refreshTokenCiphertext, { GOOGLE_TOKEN_ENCRYPTION_KEY: 'different-fixture-key' }));
 });
 
 test('returns null when no encrypted Google refresh token is stored', () => {
@@ -42,9 +31,9 @@ test('returns null when no encrypted Google refresh token is stored', () => {
 });
 
 test('rejects encrypted token usage when the encryption key is missing', () => {
-    const encrypted = encryptGoogleRefreshToken('refresh-token-123', TEST_ENV);
+    const refreshTokenCiphertext = encryptGoogleRefreshToken('refresh-token-123', TEST_ENV);
     assert.throws(
-        () => readStoredGoogleRefreshToken({ refreshTokenCiphertext: encrypted.refreshTokenCiphertext }, {}),
+        () => readStoredGoogleRefreshToken({ refreshTokenCiphertext }, {}),
         new RegExp(getGoogleTokenEncryptionErrorMessage().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
     );
 });

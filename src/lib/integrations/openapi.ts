@@ -1,18 +1,15 @@
-import { MAX_FILE_BYTES, PART_BYTES, SCOPES, simpleUploadLimit } from './contracts';
+import { API_TOKEN_PREFIX, MAX_FILE_BYTES, PART_BYTES, SCOPES, simpleUploadLimit } from './contracts';
 
 export function openApiDocument() {
     const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
     const json = (schema: unknown) => ({ 'application/json': { schema } });
     const response = (schema: unknown, description = 'Success') => ({ description, content: json({ type: 'object', required: ['success', 'data', 'requestId'], properties: { success: { const: true }, data: schema, requestId: { type: 'string' } } }) });
     const operation = (summary: string, scope: string | null, schema: unknown, body?: unknown, status = '200') => ({ summary, ...(scope ? { security: [{ apiToken: [] }, { oauth2: [] }], 'x-required-scope': scope } : { security: [] }), responses: { [status]: response(schema), default: { description: 'Error (400, 401, 402, 403, 404, 409, 410, 413, 429, 500, 503)', content: json(ref('Error')) } }, ...(body ? { requestBody: { required: true, content: json(body) } } : {}) });
-    const startUpload = (summary: string, body?: unknown) => {
-        const route = operation(summary, 'recordings:upload', ref('UploadSession'), body, '201');
-        return { ...route, responses: { ...route.responses, '202': response(ref('UploadSession'), 'Waiting for confirmed wallet credit. Poll the upload session before sending or retrying file content.') } };
-    };
+    const startUpload = (summary: string, body?: unknown) => operation(summary, 'recordings:upload', ref('UploadSession'), body, '201');
     const id = { name: 'id', in: 'path', required: true, schema: { type: 'string' } };
     const idem = { name: 'Idempotency-Key', in: 'header', required: true, description: 'Stable unique key for retries of the same request; retained for at least seven days.', schema: { type: 'string', minLength: 1, maxLength: 200 } };
     const organization = {
-        archiveState: { type: 'string', enum: ['active', 'archived', 'all'], description: 'Defaults to active; overrides legacy includeArchived when present.' },
+        archiveState: { type: 'string', enum: ['active', 'archived', 'all'], default: 'active' },
         isStarred: { type: 'boolean', description: 'Filter starred or unstarred recordings.' },
         tags: { type: 'array', maxItems: 20, items: { type: 'string', minLength: 1, maxLength: 64 }, description: 'All tags must match, ignoring case and surrounding whitespace. Use repeated tags query parameters for GET requests.' },
     };
@@ -34,7 +31,6 @@ export function openApiDocument() {
             '/recordings': {
                 get: { ...operation('List accessible recordings', 'recordings:read or company:recordings:read', { type: 'object', properties: { recordings: { type: 'array', items: ref('Recording') }, page: { type: 'integer' }, limit: { type: 'integer' }, totalCount: { type: 'integer' }, totalPages: { type: 'integer' } } }), parameters: [
                     ...['page', 'limit', 'search', 'source', 'externalId', 'startDate', 'endDate'].map(name => ({ name, in: 'query', schema: name === 'page' || name === 'limit' ? { type: 'integer', minimum: 1, maximum: name === 'limit' ? 100 : 100000 } : { type: 'string' } })),
-                    { name: 'includeArchived', in: 'query', deprecated: true, schema: { type: 'boolean', default: false } },
                     ...Object.entries(organization).map(([name, schema]) => ({ name, in: 'query', schema, ...(name === 'tags' ? { style: 'form', explode: true } : {}) })),
                 ] },
                 post: { ...startUpload('Upload one file through the server'), parameters: [idem], requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['metadata', 'file'], properties: { metadata: { type: 'string', description: 'UploadInput serialized as JSON. This field MUST precede file.' }, file: { type: 'string', format: 'binary', description: `Maximum ${simpleUploadLimit()} bytes; runtime body limits may be lower.` } } } } } } },
@@ -50,7 +46,7 @@ export function openApiDocument() {
             '/recordings/{id}/transcribe': { parameters: [id], post: operation('Queue transcription of an owned recording', 'recordings:transcribe', { type: 'object', properties: { jobId: { type: 'string' }, recordingId: { type: 'string' }, state: { const: 'queued' } } }, { type: 'object', additionalProperties: false, properties: { provider: { enum: ['soniox', 'elevenlabs', 'gemini', 'openai_compat'] }, model: { type: 'string', minLength: 1, maxLength: 120 }, acknowledgeProviderOutcome: { type: 'boolean', description: 'Explicitly confirm that an uncertain previous provider outcome has been reviewed before retrying.' } } }, '202') },
             '/openapi.json': { get: { summary: 'OpenAPI contract', security: [], responses: { '200': { description: 'OpenAPI 3.1 document', content: json({ type: 'object' }) } } } },
         },
-        components: { securitySchemes: { apiToken: { type: 'http', scheme: 'bearer', bearerFormat: 'vst_...', description: `Available scopes: ${SCOPES.join(', ')}` }, oauth2: { type: 'oauth2', flows: { authorizationCode: {
+        components: { securitySchemes: { apiToken: { type: 'http', scheme: 'bearer', bearerFormat: `${API_TOKEN_PREFIX}...`, description: `Available scopes: ${SCOPES.join(', ')}` }, oauth2: { type: 'oauth2', flows: { authorizationCode: {
             authorizationUrl: '/api/auth/oauth2/authorize', tokenUrl: '/api/auth/oauth2/token', scopes: {
                 'recordings:read': 'Read personal recordings and transcripts', 'recordings:upload': 'Upload recordings',
                 'recordings:download': 'Download personal audio', 'recordings:transcribe': 'Request transcription', offline_access: 'Refresh this connection',
@@ -88,11 +84,11 @@ export function openApiDocument() {
                 type: 'object', properties: {
                     summary: { type: ['string', 'null'] }, transcript: { type: ['array', 'null'], items: ref('TranscriptSegment') },
                     languageCode: { type: ['string', 'null'] }, transcriptionProvider: { type: ['string', 'null'] }, transcriptionModel: { type: ['string', 'null'] },
-                    processing: { type: ['object', 'null'], description: 'Jobs waiting for funding are reconsidered after wallet credit is confirmed.',
-                        properties: { state: { enum: ['pending', 'running', 'submitted', 'waiting_for_funding', 'completed', 'failed', 'needs_review'] }, error: { type: ['string', 'null'] } } },
+                    processing: { type: ['object', 'null'],
+                        properties: { state: { enum: ['pending', 'running', 'submitted', 'completed', 'failed', 'needs_review'] }, error: { type: ['string', 'null'] } } },
                 },
             }] },
-            UploadSession: { type: 'object', properties: { id: { type: 'string' }, state: { enum: ['initializing', 'waiting_for_funding', 'uploading', 'finalizing', 'completed', 'cancelled', 'expired'] }, fileSize: { type: 'integer' }, partSize: { const: PART_BYTES }, partCount: { type: 'integer' }, expiresAt: { type: 'string', format: 'date-time' }, recordingId: { type: ['string', 'null'] }, errorCode: { type: 'string' }, funding: { type: 'object', properties: { operationId: { type: 'string' }, expiresAt: { type: 'string', format: 'date-time' } } }, parts: { type: 'array', items: { type: 'object', properties: { partNumber: { type: 'integer' }, etag: { type: 'string' }, size: { type: 'integer' } } } } } },
+            UploadSession: { type: 'object', properties: { id: { type: 'string' }, state: { enum: ['initializing', 'uploading', 'finalizing', 'completed', 'cancelled', 'expired'] }, fileSize: { type: 'integer' }, partSize: { const: PART_BYTES }, partCount: { type: 'integer' }, expiresAt: { type: 'string', format: 'date-time' }, recordingId: { type: ['string', 'null'] }, errorCode: { type: 'string' }, parts: { type: 'array', items: { type: 'object', properties: { partNumber: { type: 'integer' }, etag: { type: 'string' }, size: { type: 'integer' } } } } } },
             Error: { type: 'object', required: ['success', 'error', 'requestId'], properties: { success: { const: false }, requestId: { type: 'string' }, error: { type: 'object', required: ['code', 'message'], properties: { code: { type: 'string' }, message: { type: 'string' } } } } },
         } },
     };

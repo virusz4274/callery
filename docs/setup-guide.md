@@ -135,10 +135,11 @@ docker compose --profile scheduler up --build -d
 docker compose --profile scheduler ps -a
 ```
 
-The `scheduler` profile runs only the app and cron sidecar. Create the external
-bucket before the first upload. When changing public configuration, rebuild with
-`--build`. Runtime credentials are excluded from the Docker build context and
-provided by Compose at startup.
+The `scheduler` profile runs the app and cron sidecar. Create the external
+bucket before the first upload. For self-hosting, set
+`NEXT_PUBLIC_ENABLE_BILLING=false` and leave the Dodo settings blank. When changing
+public configuration, rebuild with `--build`. Compose reads runtime settings from
+the deployment's `.env` file, which is excluded from the Docker build context.
 
 If you initialized the external database with `pnpm run db:init` on the host,
 run only the last two Compose commands.
@@ -406,8 +407,8 @@ configured providers in **Settings → Processing** when company policy permits.
 
 | Provider | Configuration |
 | --- | --- |
-| `soniox` (default) | Set `SONIOX_API_KEY`. Set `SONIOX_MODEL_ID` to a model your account supports. Callery defaults to `stt-async-v4`. [Soniox models](https://docs.soniox.com/stt/models) |
-| `elevenlabs` | Set `ELEVENLABS_API_KEY`. `ELEVENLABS_MODEL_ID` defaults to `scribe_v2`. |
+| `soniox` (default) | Set `SONIOX_API_KEY`. Set `SONIOX_MODEL_ID` to a model your account supports. Callery defaults to `stt-async-v6`. [Soniox models](https://docs.soniox.com/stt/models) |
+| `elevenlabs` | Set `ELEVENLABS_API_KEY`. `ELEVENLABS_MODEL_ID` defaults to `scribe_v3`. Choose a supported batch model for your workspace. [ElevenLabs models](https://elevenlabs.io/docs/overview/models) |
 | `gemini` | Set `GOOGLE_GENERATIVE_AI_API_KEY`. `GEMINI_MODEL_TRANSCRIPTION` defaults to `gemini-3.8-flash`. |
 | `openai_compat` | Set `TRANSCRIPTION_COMPAT_BASE_URL` (including `/v1`) and `TRANSCRIPTION_COMPAT_MODEL`. Set `TRANSCRIPTION_COMPAT_API_KEY` if the server requires it. |
 
@@ -421,7 +422,9 @@ completion notifications.
 - **ElevenLabs**. In **Developers → Webhooks**, register
   `https://your-app.example.com/api/webhooks/elevenlabs` with HMAC
   authentication and the **Transcription completed** event. Set
-  `ELEVENLABS_WEBHOOK_SECRET` to that webhook's signing secret.
+  `ELEVENLABS_WEBHOOK_SECRET` to that webhook's signing secret. Set
+  `ELEVENLABS_WEBHOOK_ID` to direct results to this endpoint when the workspace
+  has multiple transcription webhooks. Enable webhook retries in ElevenLabs.
   [ElevenLabs speech-to-text webhooks](https://elevenlabs.io/docs/eleven-api/guides/how-to/speech-to-text/batch/webhooks)
 
 `TRANSCRIPTION_PRICING_JSON` supplies their multiplier defaults
@@ -477,6 +480,16 @@ Changing the embedding model requires re-embedding recordings and matching the
 Atlas vector index dimensions. The model settings do not expose Gemini's full
 generation API: task prompts, response formats, and native transcription options
 are defined in code.
+
+To use Gemini Embedding 2, set `GEMINI_MODEL_EMBEDDING=gemini-embedding-2` and
+`SEARCH_EMBEDDING_DIMENSIONS` to a supported output width that matches your Atlas
+index. Callery applies separate retrieval instructions to queries and passages
+for this model. [Gemini embedding models](https://aistudio.google.com/docs/embeddings#task-types-embeddings-2)
+
+Callery uses the Google Gen AI JavaScript SDK with the Gemini Developer API
+`v1beta` endpoint for native audio transcription. This version supports the
+speaker and timestamp configuration used by `gemini-3.5-transcribe`.
+[Gemini API versions](https://aistudio.google.com/api-reference/api-versions)
 
 Fully-local example: [Ollama](https://ollama.com) with a chat model plus an
 embedding model covers summaries, transliteration, and embeddings; pair it
@@ -717,8 +730,7 @@ All of these can be absent — the app stays fully usable:
 
 *   **Google Contacts sync** — configure `NEXT_PUBLIC_GOOGLE_CLIENT_ID`,
     `GOOGLE_CLIENT_SECRET`, and `GOOGLE_TOKEN_ENCRYPTION_KEY` together in the
-    template's Google section. `GOOGLE_TOKEN_ENCRYPTION_KEY_VERSION` defaults
-    to `v1`. The callback is `${NEXT_PUBLIC_APP_URL}/api/auth/google/callback`
+    template's Google section. The callback is `${NEXT_PUBLIC_APP_URL}/api/auth/google/callback`
     unless `NEXT_PUBLIC_GOOGLE_REDIRECT_URI` is set; register the exact callback
     URL in your Google OAuth client. Keep the encryption key stable or reconnect
     Google accounts after replacing it. Authorization requires both OAuth

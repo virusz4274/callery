@@ -9,7 +9,6 @@ type UpgradePlanModalProps = {
     isCheckingOut: boolean;
     onOpen: () => void;
     onCheckout: (planKey: string) => void;
-    onImmediateEstimate?: (planKey: string) => void;
     replacement?: boolean;
 };
 
@@ -19,7 +18,6 @@ export function UpgradePlanModal({
     isCheckingOut,
     onOpen,
     onCheckout,
-    onImmediateEstimate,
     replacement = false,
 }: UpgradePlanModalProps) {
     return (
@@ -58,7 +56,7 @@ export function UpgradePlanModal({
                                                     style: 'currency', currency: plan.currency,
                                                 }).format(plan.price) : `$${plan.price}`}{' '}
                                                 <span className="text-sm font-normal text-muted">{replacement
-                                                    ? `per ${plan.interval === 'yearly' ? 'year' : 'month'} before tax`
+                                                    ? 'per month before tax'
                                                     : `/${plan.interval}`}</span>
                                             </div>
                                             {replacement ? <p className="mb-6 text-sm text-muted">{formatBytes(plan.storageBytes ?? 0)} storage and {plan.weightedMinutes ?? 0} weighted minutes included each month.</p> : <ul className="space-y-2 mb-6">
@@ -84,13 +82,6 @@ export function UpgradePlanModal({
                                                     'Checkout unavailable'
                                                 )}
                                             </Button>
-                                            {plan.immediateEstimateAvailable && onImmediateEstimate && <Button
-                                                slot="close"
-                                                className="mt-2 w-full"
-                                                variant="secondary"
-                                                onPress={() => onImmediateEstimate(plan.key)}
-                                                isDisabled={isCheckingOut}
-                                            >Review immediate upgrade</Button>}
                                             {!plan.isPurchasable && (
                                                 <p className="mt-2 text-xs text-muted">
                                                     This plan is visible here, but checkout is not configured yet.

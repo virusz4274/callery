@@ -39,7 +39,6 @@ export interface AtlasSearchOptions extends OrganizationFilters {
     contactId?: string;
     limit?: number;
     skip?: number;
-    includeArchived?: boolean;
     contactName?: string;
     sortBy?: 'date' | 'duration' | 'relevance';
     sortOrder?: 'asc' | 'desc';

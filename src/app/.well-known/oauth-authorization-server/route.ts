@@ -1,1 +1,1 @@
-export { GET, OPTIONS, runtime } from './api/auth/route';
+export { GET, OPTIONS } from './api/auth/route';

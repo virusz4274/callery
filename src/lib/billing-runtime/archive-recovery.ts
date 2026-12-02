@@ -89,7 +89,7 @@ async function claimProviderTrialArchive(db: Db, expected: User) {
             if (!expiredTrialStart(latest) || latest.localBilling
                 || Object.keys(latest.uploadReservations || {}).length || !isDeepStrictEqual(recoveryEntitlementFence(expected), recoveryEntitlementFence(latest))
                 || !isDeepStrictEqual(expected.billingRecovery, latest.billingRecovery) || !isDeepStrictEqual(expected.billingAccount, latest.billingAccount)) return false;
-            const purchase = await findActiveProviderPurchase(latest.authSubject, 'base', db);
+            const purchase = await findActiveProviderPurchase(latest.authSubject, db);
             if (purchase) return false;
             return Boolean((await db.collection<User>(Collections.USERS).updateOne({
                 ...billingFence(latest, owner), ...recoveryEntitlementFence(latest), billingRecovery: latest.billingRecovery,
@@ -121,7 +121,6 @@ export async function deleteRecoveryArchive(db: Db, expected: User, removeObject
         return await withBillingLease(db, expected.authSubject, async (user, owner) => {
             const recovery = user.billingRecovery;
             if (!recovery?.purgingAt || recovery.purgedAt || +recovery.startedAt !== +expected.billingRecovery!.startedAt
-                || recovery.localContractId !== expected.billingRecovery?.localContractId
                 || user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending
                 || hasBlockingBillingReview(user.billingReview)) return 'deferred';
             return purgeClaimedArchive(db, user, owner, removeObject);

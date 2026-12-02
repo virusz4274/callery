@@ -12,13 +12,13 @@ const stateSource = `const state=()=>globalThis[Symbol.for('vosift.test.callback
 const stubs: Record<string, string> = {
     'next/server': `export const NextResponse={json(value,init){return Response.json(value,init)}};export function after(){}`,
     '@/lib/integrations/dispatch-wake': `export function wakeRecordingJobs(){}`,
-    '@/lib/env': `export const env={SONIOX_WEBHOOK_SECRET:'fixture-signature',SONIOX_API_KEY:'fixture-key',SONIOX_API_BASE_URL:'https://provider.invalid',ELEVENLABS_WEBHOOK_SECRET:'fixture-signature'};`,
+    '@/lib/config': `export const serverEnv={SONIOX_WEBHOOK_SECRET:'fixture-signature',SONIOX_API_KEY:'fixture-key',SONIOX_API_BASE_URL:'https://provider.invalid',ELEVENLABS_WEBHOOK_SECRET:'fixture-signature'}; export function billingEnabled(){return false;}`,
     '@/lib/logger': `export const logger={info(){},warn(){},error(){}};`,
     '@/lib/mongodb': `export const Collections={RECORDINGS:'recordings'}; export async function getMongoDb(){return {collection(){return {async findOne(){return structuredClone(state().recording)}}}};}`,
     '@/lib/db/recordings': `export async function getRecordingById(){return structuredClone(state().recording);} export async function updateRecording(id,owner,patch){state().writes.push(patch);Object.assign(state().recording,patch);} export async function markTranscriptionUsageReported(){state().billed++;}`,
     '@/lib/transcription/execution': `export async function saveAcceptedTranscriptionResult(){throw new Error('An oversized transcript cannot be accepted');} export async function updateDeferredTranscriptionResult(owner,id,previous,execution,patch){state().writes.push(patch);Object.assign(state().recording,patch);} export async function updateTranscriptionAttempt(owner,id,execution,patch){state().writes.push(patch);Object.assign(state().recording,patch);}`,
     '@/lib/transcription/enrichment': `export async function finishTranscriptionEnrichment(){state().enriched++;}`,
-    '@/lib/integrations/jobs': `export async function adoptLegacyTranscriptionExecution(){const execution={jobId:'legacy-envelope',attemptId:'provider:owned-provider-result'};Object.assign(state().recording,{transcriptionJobId:execution.jobId,transcriptionAttemptId:execution.attemptId});return execution;} export async function queueDeferredTranscriptionCompletion(){} export async function settleQueuedTranscription(){state().settled++;} export async function processTranscriptionJobs(){} export async function assertQueuedWebhookExecution(){}`,
+    '@/lib/integrations/jobs': `export async function queueDeferredTranscriptionCompletion(){} export async function settleQueuedTranscription(){state().settled++;} export async function processTranscriptionJobs(){} export async function assertQueuedWebhookExecution(){}`,
     '@/lib/billing-runtime/historical-usage': `export async function reportHistoricalUsage(){state().billed++;} export async function drainHistoricalMeterOutbox(){}`,
     '@/lib/billing-runtime/transcription-receipt': `export async function settleCanonicalTranscription(){state().billed++;} export async function settleRemovedRecording(){} export async function settleFailedTranscription(){state().billed++;}`,
     '@/lib/db/users': `export async function incrementTranscriptionUsed(){state().billed++;} export async function findUserByAuthSubject(){return null;}`,
@@ -41,7 +41,8 @@ for (const provider of ['soniox', 'elevenlabs'] as const) test(`${provider} over
             maxResponseBytes: 4096, maxSourceTextBytes: 4, maxSegments: 10, maxWords: 10,
         } } } as Recording['transcriptionReceipt'] }, writes: [], processed: 0, failed: 0, billed: 0, enriched: 0, settled: 0 };
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = async () => Response.json({ tokens: [{ text: 'Oversized transcript', speaker: 1, start_ms: 0, end_ms: 1000 }] });
+    globalThis.fetch = async () => Response.json({ id: 'owned-provider-result', text: 'Oversized transcript',
+        tokens: [{ text: 'Oversized transcript', speaker: '1', language: 'en', start_ms: 0, end_ms: 1000 }] });
     t.after(() => { globalThis.fetch = originalFetch; });
     let response: Response;
     if (provider === 'soniox') {

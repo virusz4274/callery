@@ -4,8 +4,6 @@ import { authFetch } from '@/lib/api-client';
 import type { UsageStatementEntry, UsageStatementResponse } from '@/lib/billing/public-types';
 
 const titles: Record<UsageStatementEntry['kind'], string> = {
-    wallet_funded: 'Usage credit added',
-    wallet_refunded: 'Usage credit refunded',
     storage: 'Storage usage',
     transcription: 'Transcription usage',
     transcription_released: 'Transcription hold released',
@@ -15,11 +13,6 @@ function usd(micros: number) {
     const remainder = String(micros % 1_000_000).padStart(6, '0');
     const fraction = remainder.slice(0, 2) + remainder.slice(2).replace(/0+$/, '');
     return `$${Math.floor(micros / 1_000_000).toLocaleString()}.${fraction}`;
-}
-
-function statementAmount(entry: UsageStatementEntry) {
-    const sign = entry.kind === 'wallet_funded' ? '+' : entry.kind === 'transcription_released' ? '' : '−';
-    return `${sign}${usd(entry.amountMicros)}`;
 }
 
 function StatementEntry({ entry }: { entry: UsageStatementEntry }) {
@@ -32,14 +25,12 @@ function StatementEntry({ entry }: { entry: UsageStatementEntry }) {
                 {entry.kind === 'storage' ? <><time dateTime={entry.date}>{windowDate(entry.date)}</time> to <time dateTime={entry.periodEnd}>{windowDate(entry.periodEnd)}</time> (UTC)</> : <time dateTime={entry.date}>{date}</time>}
                 {'weightedSeconds' in entry && ` · ${Math.floor(entry.weightedSeconds / 60)}m ${entry.weightedSeconds % 60}s weighted`}
             </p>
-            {entry.kind === 'wallet_funded' && entry.otherReversedMicros !== undefined &&
-                <p className="text-sm text-muted">{usd(entry.otherReversedMicros)} of this credit was reversed.</p>}
         </div>
-        <p className="text-right font-medium tabular-nums">{statementAmount(entry)}</p>
+        <p className="text-right font-medium tabular-nums">{usd(entry.amountMicros)}</p>
     </li>;
 }
 
-export function UsageStatementCard({ historical = false }: { historical?: boolean }) {
+export function UsageStatementCard() {
     const [pages, setPages] = useState<string[]>([]);
     const [expanded, setExpanded] = useState(false);
     const [refresh, setRefresh] = useState(0);
@@ -67,7 +58,7 @@ export function UsageStatementCard({ historical = false }: { historical?: boolea
 
     return <section aria-labelledby="usage-statement-title" className="space-y-4 rounded-xl border border-border p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-            <h4 id="usage-statement-title" className="font-semibold">{historical ? 'Previous prepaid usage' : 'Usage statement'}</h4>
+            <h4 id="usage-statement-title" className="font-semibold">Usage statement</h4>
             <Button variant="secondary" aria-expanded={expanded} onPress={() => {
                 if (!expanded) reloadRecent();
                 setExpanded(value => !value);
@@ -80,7 +71,7 @@ export function UsageStatementCard({ historical = false }: { historical?: boolea
                     <Button variant="secondary" onPress={reloadRecent}>Reload recent activity</Button>
                 </div>
                 : active.data && <>
-                    <p className="text-sm tabular-nums"><span className="font-medium">{usd(active.data.availableMicros)}</span> available · <span className="font-medium">{usd(active.data.reservedMicros)}</span> reserved</p>
+                    <p className="text-sm tabular-nums"><span className="font-medium">{usd(active.data.outstandingMicros)}</span> outstanding · <span className="font-medium">{usd(active.data.reservedMicros)}</span> reserved</p>
                     {active.data.entries.length
                         ? <>
                             <p className="text-sm text-muted">Recording dates show when work was accepted. Storage is grouped by usage window.</p>
@@ -88,7 +79,7 @@ export function UsageStatementCard({ historical = false }: { historical?: boolea
                                 {active.data.entries.map(entry => <StatementEntry key={entry.id} entry={entry} />)}
                             </ul>
                         </>
-                        : <p className="text-sm text-muted">No prepaid usage activity on this page.</p>}
+                        : <p className="text-sm text-muted">No usage activity on this page.</p>}
                     {(pages.length > 0 || active.data.nextCursor) && <nav aria-label="Usage statement pages" className="flex flex-wrap gap-2">
                         {pages.length > 0 && <Button variant="secondary" onPress={() => setPages(value => value.slice(0, -1))}>Newer activity</Button>}
                         {active.data.nextCursor && <Button variant="secondary" onPress={() => {

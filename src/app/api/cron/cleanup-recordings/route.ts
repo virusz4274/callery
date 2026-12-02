@@ -4,7 +4,7 @@ import { deleteFromR2 } from '@/lib/r2';
 import { decrementStorageUsed } from '@/lib/db/users';
 import { purgeExpiredSoftDeletedUsers } from '@/lib/db/users/soft-delete';
 import { logger } from '@/lib/logger';
-import { env } from '@/lib/env';
+import { serverEnv } from '@/lib/config';
 import { isAuthorizedCronRequest } from '@/lib/cron-auth';
 
 /**
@@ -20,7 +20,7 @@ import { isAuthorizedCronRequest } from '@/lib/cron-auth';
  * - Manual: request this endpoint using the configured cron authorization header.
  */
 export async function GET(request: NextRequest) {
-    if (!isAuthorizedCronRequest(request.headers.get('authorization'), env.CRON_SECRET)) {
+    if (!isAuthorizedCronRequest(request.headers.get('authorization'), serverEnv.CRON_SECRET)) {
         logger.warn('[cleanup-recordings] Unauthorized cron request');
         return NextResponse.json(
             { success: false, error: 'Unauthorized' },

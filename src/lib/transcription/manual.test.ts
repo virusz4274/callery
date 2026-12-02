@@ -2,10 +2,11 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { ObjectId } from 'mongodb';
-import type { Recording, UpdateRecordingInput } from '@/lib/db/types';
+import type { Recording, UpdateRecordingInput, User } from '@/lib/db/types';
 import type { TranscriptionReceipt } from '@/lib/billing-runtime/transcription-receipt';
 import { ProcessingError } from './processing-errors';
 import type { TranscriptionResult, TranscribeOptions } from '@/services/transcription/types';
+import type { TranscriptionProvider } from '@/lib/config';
 
 type Fixture = {
     recording: Partial<Recording>;
@@ -27,6 +28,9 @@ type Fixture = {
     localBilling?: boolean;
     providerFenceLost?: boolean;
     phases?: string[];
+    selfhost?: boolean;
+    installationProvider?: TranscriptionProvider;
+    preferences?: User['transcriptionSettings'];
 };
 const stateKey = Symbol.for('vosift.test.manual-transcription');
 const shared = globalThis as typeof globalThis & { [stateKey]: Fixture };
@@ -48,7 +52,7 @@ const sources: Record<string, string> = {
     '@/lib/mongodb': `
         export const Collections = { RECORDINGS: 'recordings' };
         export async function getMongoDb() { return { collection() { return { async updateOne() { return { matchedCount: 1 }; } }; } }; }`,
-    './model': `export function defaultTranscriptionModel() { return 'approved-model'; }`,
+    './model': `export function defaultTranscriptionModel(provider) { return state().selfhost ? provider + '-default' : 'approved-model'; }`,
     './execution': `export async function saveAcceptedTranscriptionResult(owner,id,previous,execution,patch){if(previous.transcriptionReceipt)patch={...patch,transcriptionReceipt:{...previous.transcriptionReceipt,readyAt:previous.transcriptionReceipt.readyAt??new Date()}};await updateTranscriptionAttempt(owner,id,execution,patch);return true;} export async function updateTranscriptionAttempt(owner, id, execution, patch) {
         state().writes.push(structuredClone(patch));
         Object.assign(state().recording, patch);
@@ -70,16 +74,14 @@ const sources: Record<string, string> = {
     };`,
     '@/lib/access-control': `export function checkUserAccess() { return { allowed: true }; }
         export function checkTranscriptionAccess() { return { allowed: true }; }`,
-    '@/services/transcription': `export function resolveTranscriptionProvider() { return 'gemini'; }`,
-    '@/lib/config': `export function billingEnabled() { return true; }`,
+    '@/services/transcription': `export function resolveTranscriptionProvider(user) { return user?.transcriptionSettings?.defaultProvider || state().installationProvider || 'gemini'; }`,
+    '@/lib/config': `export function billingEnabled() { return !state().selfhost; } export const serverEnv = {};`,
     '@/lib/db/users': `export async function findUserByAuthSubject(authSubject) {
-        return { _id: 'user', authSubject, planId: 'internal', transcriptionAllocation: 3600, localBilling: state().localBilling ? {} : undefined };
+        return { _id: 'user', authSubject, planId: 'internal', transcriptionAllocation: 3600, localBilling: state().localBilling ? {} : undefined, transcriptionSettings: state().preferences };
     }
         export async function incrementTranscriptionUsed() {}`,
     '@/lib/logger': `export const logger = { info() {}, error() {} };`,
-    '@/lib/billing-runtime/historical-usage': `export async function reportHistoricalUsage() {} export async function drainHistoricalMeterOutbox() {}`,
     '@/lib/billing-runtime/transcription-receipt': `
-        export function captureTranscriptionBilling() { return null; }
         export async function createTranscriptionReceipt() {
             if (state().localBilling) state().phases.push('receipt');
             state().receiptCalls++;
@@ -91,8 +93,9 @@ const sources: Record<string, string> = {
         export async function rememberProviderUsage() {}
         export async function settleCanonicalTranscription() { state().usageSettlements=(state().usageSettlements||0)+1; }`,
     '@/lib/billing/catalog': `
-        export function managedProvider() {
+        export function managedProvider(provider, model) {
             if (state().configurationError) throw state().configurationError;
+            if (model && model !== 'approved-model') throw new Error('This model is not in the priced managed catalog.');
             return { model: 'approved-model', multiplier: 3 };
         }
         export function assertManagedTranscriptionLimits() {}`,
@@ -290,6 +293,34 @@ test('request validation reads eligibility without claims, reservations, provide
     assert.deepEqual(state.writes, []);
 });
 
+test('manual self-host requests use the installation default and the matching account model', async () => {
+    const state = setup();
+    state.selfhost = true;
+    state.installationProvider = 'elevenlabs';
+    const id = state.recording._id!.toHexString();
+    const installation = await validateTranscriptionRequest('owner', id);
+    assert.equal(installation.providerId, 'elevenlabs');
+    assert.equal(installation.model, 'elevenlabs-default');
+
+    state.preferences = { autoTranscribe: true, defaultProvider: 'gemini', defaultModel: ' saved-gemini ' };
+    const account = await validateTranscriptionRequest('owner', id);
+    assert.equal(account.providerId, 'gemini');
+    assert.equal(account.model, 'saved-gemini');
+
+    const providerOverride = await validateTranscriptionRequest('owner', id, { provider: 'elevenlabs' });
+    assert.equal(providerOverride.model, 'elevenlabs-default');
+    const modelOverride = await validateTranscriptionRequest('owner', id, { model: 'requested-gemini' });
+    assert.equal(modelOverride.model, 'requested-gemini');
+});
+
+test('manual managed requests use the approved model when the account carries a self-host model preference', async () => {
+    const state = setup();
+    state.preferences = { autoTranscribe: true, defaultProvider: 'gemini', defaultModel: 'custom-model' };
+    const id = state.recording._id!.toHexString();
+    assert.equal((await validateTranscriptionRequest('owner', id)).model, 'approved-model');
+    await assert.rejects(validateTranscriptionRequest('owner', id, { model: 'custom-model' }), /not in the priced managed catalog/);
+});
+
 
 for (const boundary of ['signed URL', 'Gemini download']) test(`${boundary} failure releases unused retail allowance without provider outcome acknowledgement`, async () => {
     const state = setup();
@@ -327,7 +358,11 @@ test('saved corrected-source enrichment does not require permission to replace t
     state.recording.transcriptEdit = { version: 1, updatedAt: new Date(), updatedBy: 'owner' };
     state.recording.speakerNames = { A: 'Fictional caller' };
     state.recording.transcriptionEnrichmentPending = true;
-    await validateTranscriptionRequest('owner', state.recording._id!.toHexString(), { provider: 'gemini' });
+    state.recording.transcriptionProvider = 'soniox';
+    state.recording.transcriptionModel = 'accepted-soniox-model';
+    const checked = await validateTranscriptionRequest('owner', state.recording._id!.toHexString(), { provider: 'gemini' });
+    assert.equal(checked.providerId, 'soniox');
+    assert.equal(checked.model, 'accepted-soniox-model');
     assert.equal(state.providerCalls + state.claims + state.receiptCalls, 0);
 });
 

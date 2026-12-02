@@ -19,8 +19,9 @@ upload a file.
 
 ## Credentials and permissions
 
-Send `Authorization: Bearer <token>` on authenticated `/api/v1` requests. Never send
-the Callery token to a returned storage URL. Tokens default to 90 days; users can
+Send `Authorization: Bearer <token>` on authenticated `/api/v1` requests. Named API
+tokens begin with `callery_`. Never send the Callery token to a returned storage
+URL. Tokens default to 90 days. Users can
 choose a date or no expiration. The secret is displayed once and only its hash is
 stored. Rotation immediately invalidates the previous credential while preserving
 the integration identity and upload sessions. Revocation prevents further API
@@ -273,11 +274,9 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/jso
 List results support `page` (default 1), `limit` (default 20, max 100), `search`,
 `source`, `externalId`, `startDate`, `endDate`, `archiveState=active|archived|all`,
 `isStarred=true|false`, and repeated `tags` parameters. Every requested tag must
-match, ignoring case and surrounding whitespace; use at most 20 tags of 64
-characters. Legacy `includeArchived=true` remains supported when `archiveState`
-is absent. Recording
-lists are newest first, use literal case-insensitive keyword matching rather than
-Atlas semantic search, and exclude archived recordings by default. `page` is capped
+match, ignoring case and surrounding whitespace. Use at most 20 tags of 64
+characters. Recording lists are newest first and use literal case-insensitive
+keyword matching. The default `archiveState` is `active`. `page` is capped
 at 100000 and `search` at 200 characters. Date-only end bounds include the whole UTC
 day. Company read scope makes the list cover the company archive; without it,
 results belong to the token creator. Recording
@@ -407,7 +406,7 @@ service through its `VOSIFT_TEST_STORAGE_*` process variables.
 `http.integration.test.ts` exercises the actual Next route with
 `VOSIFT_TEST_API_BASE_URL` and `VOSIFT_TEST_API_MONGODB_URI`. Start a separate app
 process with that database first. Both targets must use loopback hosts, and the
-database name must start with `vosift_api_`. The test removes only its fixtures.
+database name must start with `callery_api_`. The test removes only its fixtures.
 The browser test is `e2e/integration-settings.spec.ts`; `TEST_BASE_URL` may point
 to an isolated preview with process-only configuration.
 

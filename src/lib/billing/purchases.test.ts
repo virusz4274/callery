@@ -7,7 +7,7 @@ import {
     findActiveProviderPurchase, getProviderPurchaseStatus, providerPurchaseReceiptId, reconcilePendingProviderPurchases,
     reconcileProviderPayment, reconcileProviderPurchase, startProviderPurchase, type VerifiedProviderPurchase,
 } from './purchases';
-import { externalReference, PaymentProviderError, type CheckoutRequest, type PaymentProviderAdapter, type PaymentSnapshot, type ProviderEvent, type SubscriptionSnapshot } from './providers/contract';
+import { externalReference, PaymentProviderError, type CheckoutRequest, type PaymentProviderAdapter, type PaymentSnapshot, type ProviderEvent } from './providers/contract';
 import { createUsageTariffSnapshot } from './usage-tariff';
 import type { LocalBillingOffer } from './local-account';
 
@@ -16,19 +16,27 @@ const customer = externalReference(scope, 'customer', 'buyer-fixture');
 const offer = externalReference(scope, 'offer', 'offer-fixture');
 const checkout = externalReference(scope, 'checkout', 'checkout-fixture');
 const payment = externalReference(scope, 'payment', 'payment-fixture');
-const subscription = externalReference(scope, 'subscription', 'recurring-fixture');
 const url = 'https://checkout.example.test/order';
 const validDates = { startsAt: '2026-11-01T00:00:00.000Z', endsAt: '2026-12-01T00:00:00.000Z' };
 const request: CheckoutRequest = {
-    operationId: 'mock-operation', purpose: 'wallet_topup', price: { amountMinor: 500, currency: 'USD' }, offer,
+    operationId: 'mock-operation', purpose: 'lifetime', price: { amountMinor: 500, currency: 'USD' }, offer,
     customer: { email: 'first@example.test', name: 'Synthetic' },
     returnUrl: 'https://app.example.test/settings', cancelUrl: 'https://app.example.test/settings',
 };
-const start = { subject: 'local-owner', offerVersion: 'published-1', request };
+const offerVersion = 'published-1';
+const tariff = { catalogVersion: offerVersion, usageTier: 'lifetime' as const, currency: 'usd' as const };
+const terms: LocalBillingOffer = {
+    planKey: 'lifetime', catalogVersion: offerVersion, offer, price: request.price, interval: 'lifetime', postpaid: true,
+    allowance: { storageBytes: 0, transcriptionSeconds: 0 }, tariffs: {
+        storage: createUsageTariffSnapshot({ ...tariff, kind: 'storage', quantityUnit: 'milliGiB', unitAmountDecimal: '1', minimumChargeMicros: 0 }),
+        transcription: createUsageTariffSnapshot({ ...tariff, kind: 'transcription', quantityUnit: 'weighted_15s_block', unitAmountDecimal: '1', minimumChargeMicros: 0 }),
+    },
+};
+const start = { subject: 'local-owner', offerVersion, request, terms };
 const paymentSnapshot: PaymentSnapshot = {
     payment, customer, checkout, kind: 'one_time', status: 'succeeded', total: { currency: 'USD', amountMinor: 550 },
     taxMinor: 50, netMinor: 500, reversals: 'none', products: [{ offer, quantity: 1 }], servicePeriods: [],
-    correlation: { operationId: request.operationId, purpose: 'wallet_topup' },
+    correlation: { operationId: request.operationId, purpose: 'lifetime' },
 };
 
 function provider(overrides: Partial<PaymentProviderAdapter> = {}): PaymentProviderAdapter {
@@ -94,7 +102,7 @@ test('holds the slot after a lost response without starting a replacement checko
     assert.equal(result.status, 'needs_review');
     assert.deepEqual(await startProviderPurchase(start, { db, adapter }), result);
     assert.deepEqual(await startProviderPurchase({ ...start, request: { ...request, operationId: 'new-topup' } }, { db, adapter }), result);
-    assert.deepEqual(await findActiveProviderPurchase(start.subject, 'wallet', db), result);
+    assert.deepEqual(await findActiveProviderPurchase(start.subject, db), result);
     assert.equal(calls, 1);
 });
 
@@ -102,7 +110,7 @@ test('releases the purchase slot when preflight failed before sending checkout',
     const db = database().asDb();
     const adapter = provider({ startCheckout: async () => { throw new PaymentProviderError('preflight_failed', 'Product read unavailable'); } });
     assert.equal((await startProviderPurchase(start, { db, adapter })).status, 'failed');
-    assert.equal(await findActiveProviderPurchase(start.subject, 'wallet', db), null);
+    assert.equal(await findActiveProviderPurchase(start.subject, db), null);
     assert.equal((await startProviderPurchase({ ...start, request: { ...request, operationId: 'new-operation' } },
         { db, adapter: provider() })).status, 'checkout_ready');
 });
@@ -132,7 +140,7 @@ test('releases only an expired checkout with no payment ever observed', async ()
     const closedDb = database().asDb(), closed = { db: closedDb, fulfill, adapter: provider({ retrieveCheckout: async () => expired }) };
     await startProviderPurchase(start, closed);
     assert.equal((await reconcileProviderPurchase(start.subject, request.operationId, closed))?.status, 'canceled');
-    assert.equal(await findActiveProviderPurchase(start.subject, 'wallet', closedDb), null);
+    assert.equal(await findActiveProviderPurchase(start.subject, closedDb), null);
 
     const pendingDb = database().asDb(), statuses = [{ checkout, status: 'pending' as const, payment }, expired];
     const pending = { db: pendingDb, fulfill, adapter: provider({
@@ -141,7 +149,7 @@ test('releases only an expired checkout with no payment ever observed', async ()
     await startProviderPurchase(start, pending);
     assert.equal((await reconcileProviderPurchase(start.subject, request.operationId, pending))?.status, 'pending');
     assert.equal((await reconcileProviderPurchase(start.subject, request.operationId, pending))?.status, 'pending');
-    assert.equal((await findActiveProviderPurchase(start.subject, 'wallet', pendingDb))?.status, 'pending');
+    assert.equal((await findActiveProviderPurchase(start.subject, pendingDb))?.status, 'pending');
 });
 
 test('a failed or canceled checkout resumes its exact payment without a replacement and clears the link after payment', async () => {
@@ -161,14 +169,14 @@ test('a failed or canceled checkout resumes its exact payment without a replacem
         const expected = { operationId: request.operationId, status: refused, url: customerActionUrl };
         assert.deepEqual(await reconcileProviderPurchase(start.subject, request.operationId, deps), expected);
         assert.deepEqual(await startProviderPurchase({ ...start, request: { ...request, operationId: 'another-click' } }, deps), expected);
-        assert.deepEqual(await findActiveProviderPurchase(start.subject, 'wallet', db), expected);
+        assert.deepEqual(await findActiveProviderPurchase(start.subject, db), expected);
         assert.equal(await getProviderPurchaseStatus('different-owner', request.operationId, db), null);
         assert.deepEqual(receipts, []);
         status = 'succeeded';
         assert.deepEqual(await reconcileProviderPayment(payment, deps), { operationId: request.operationId, status: 'paid' });
         assert.equal(submissions, 1);
         assert.equal(receipts.length, 1);
-        assert.equal(await findActiveProviderPurchase(start.subject, 'wallet', db), null);
+        assert.equal(await findActiveProviderPurchase(start.subject, db), null);
     }
 });
 
@@ -187,7 +195,7 @@ test('withholds a consumed checkout URL or inconsistent payment offer and preser
         await startProviderPurchase(start, deps);
         const expected = { operationId: request.operationId, status: 'failed' };
         assert.deepEqual(await reconcileProviderPurchase(start.subject, request.operationId, deps), expected);
-        assert.deepEqual(await findActiveProviderPurchase(start.subject, 'wallet', db), expected);
+        assert.deepEqual(await findActiveProviderPurchase(start.subject, db), expected);
     }
 });
 
@@ -234,11 +242,11 @@ test('poll and signed-event paths post a single receipt for the saved checkout',
     ]);
     assert.equal((await reconcileProviderPurchase(start.subject, request.operationId, deps))?.status, 'paid');
     assert.equal(await reconcileProviderPayment(payment, deps), null);
-    assert.equal(await findActiveProviderPurchase(start.subject, 'wallet', db), null);
+    assert.equal(await findActiveProviderPurchase(start.subject, db), null);
     assert.equal(receipts.length, 1);
-    assert.equal(receipts[0].purpose, 'wallet_topup');
-    assert.equal(receipts[0].amountMicros, 5_000_000);
-    assert.equal(receipts[0].receiptId, providerPurchaseReceiptId(payment, 'wallet_topup'));
+    assert.equal(receipts[0].purpose, 'lifetime');
+    assert.deepEqual(receipts[0].price, request.price);
+    assert.equal(receipts[0].receiptId, providerPurchaseReceiptId(payment));
     assert.deepEqual(receipts[0].customer, customer);
 });
 
@@ -248,7 +256,7 @@ test('withholds receipts after another customer or checkout appears', async () =
     await startProviderPurchase({ ...start, request: { ...request, customer } }, { db, adapter });
     const fulfill = async () => { throw new Error('Unexpected fulfillment'); };
     await assert.rejects(reconcileProviderPayment(payment, { db, adapter, fulfill }), /current payment does not match/);
-    assert.deepEqual(await findActiveProviderPurchase(start.subject, 'wallet', db), { operationId: request.operationId, status: 'needs_review' });
+    assert.deepEqual(await findActiveProviderPurchase(start.subject, db), { operationId: request.operationId, status: 'needs_review' });
 });
 
 test('the prepared payment claim retries fulfillment with the same stable receipt', async () => {
@@ -261,121 +269,7 @@ test('the prepared payment claim retries fulfillment with the same stable receip
     await startProviderPurchase(start, deps);
     await assert.rejects(reconcileProviderPurchase(start.subject, request.operationId, deps), /worker interrupted/);
     assert.equal((await reconcilePendingProviderPurchases(deps)).paid, 1);
-    assert.deepEqual(receipts, [providerPurchaseReceiptId(payment, 'wallet_topup'), providerPurchaseReceiptId(payment, 'wallet_topup')]);
-});
-
-function subscriptionTerms(interval: 'month' | 'year'): LocalBillingOffer {
-    const tariff = { catalogVersion: start.offerVersion, usageTier: 'recurring' as const, currency: 'usd' as const };
-    return {
-        planKey: 'fixture-plan', catalogVersion: start.offerVersion, offer, price: request.price, interval,
-        tariffs: {
-            storage: createUsageTariffSnapshot({ ...tariff, kind: 'storage', quantityUnit: 'milliGiB', unitAmountDecimal: '1', minimumChargeMicros: 0 }),
-            transcription: createUsageTariffSnapshot({ ...tariff, kind: 'transcription', quantityUnit: 'weighted_15s_block', unitAmountDecimal: '1', minimumChargeMicros: 0 }),
-        },
-        allowance: { storageBytes: 1024 * 1024 * 1024, transcriptionSeconds: 60 },
-    };
-}
-
-test('subscription checkout grants its frozen terms and verifies service dates and scheduled cancellation', async () => {
-    const db = database().asDb(), purpose = 'subscription';
-    const terms = subscriptionTerms('month');
-    const adapter = provider({
-        retrievePayment: async () => ({
-            ...paymentSnapshot, correlation: { operationId: request.operationId, purpose }, kind: 'subscription_start',
-            products: [], servicePeriods: [{ subscription, ...validDates }],
-        }),
-        recurring: {
-            retrieve: async () => ({ subscription, customer, offer, status: 'active', cancelAtPeriodEnd: true, nextBillingAt: validDates.endsAt }),
-            cancelAtPeriodEnd: async () => { throw new Error('Unexpected cancellation'); },
-        },
-    });
-    let verified: VerifiedProviderPurchase | undefined;
-    const deps = { db, adapter, fulfill: async (proof: VerifiedProviderPurchase) => { verified = proof; } };
-    await startProviderPurchase({ ...start, request: { ...request, purpose, interval: 'month' }, terms }, deps);
-    assert.equal((await reconcileProviderPurchase(start.subject, request.operationId, deps))?.status, 'paid');
-    assert.equal(verified?.purpose, 'subscription');
-    assert.equal(verified.periodStart.toISOString(), validDates.startsAt);
-    assert.equal(verified.periodEnd.toISOString(), validDates.endsAt);
-    assert.equal(verified.cancelAtPeriodEnd, true);
-    assert.deepEqual(verified.terms, terms);
-    const staleRequest: CheckoutRequest = { ...request, operationId: 'stale-new-purchase', purpose, interval: 'month' };
-    assert.deepEqual(await startProviderPurchase({ ...start, request: staleRequest, terms }, deps),
-        { operationId: request.operationId, status: 'paid' });
-});
-
-test('initial recurring checkout verifies exact calendar terms with separate tax, including delayed fulfillment', async t => {
-    const cases = [
-        { name: 'month-end crossing leap February', interval: 'month', startsAt: '2028-01-31T15:24:36.429Z', endsAt: '2028-02-29T15:24:36.429Z' },
-        { name: 'annual leap-day anchor', interval: 'year', startsAt: '2028-02-29T17:23:54.000Z', endsAt: '2029-02-28T17:23:54.000Z' },
-        { name: 'delayed initial payment reconciliation after one or more provider renewals', interval: 'month', ...validDates,
-            currentStart: '2027-01-01T00:00:00.000Z', nextBilling: '2027-02-01T00:00:00.000Z' },
-    ] as const;
-    for (const sample of cases) await t.test(sample.name, async () => {
-        const { interval, startsAt, endsAt } = sample;
-        const saved = { ...start, request: { ...request, purpose: 'subscription' as const, interval }, terms: subscriptionTerms(interval) };
-        const db = database().asDb();
-        const adapter = provider({
-            retrievePayment: async () => ({ ...paymentSnapshot, kind: 'subscription_start', subscription, products: [],
-                correlation: { purpose: 'subscription', operationId: request.operationId },
-                servicePeriods: [{ subscription, startsAt, endsAt, prorationFactor: '1.0' }] }),
-            recurring: {
-                retrieve: async () => ({ subscription, customer, offer, interval, status: 'active', cancelAtPeriodEnd: true,
-                    currentPeriodStartsAt: 'currentStart' in sample ? sample.currentStart : startsAt,
-                    nextBillingAt: 'nextBilling' in sample ? sample.nextBilling : endsAt }),
-                cancelAtPeriodEnd: async () => { throw new Error('Unexpected cancellation'); },
-            },
-        });
-        const observed: VerifiedProviderPurchase[] = [];
-        let at = new Date(startsAt);
-        const deps = { db, adapter, now: () => at, fulfill: async (proof: VerifiedProviderPurchase) => { observed.push(proof); } };
-        assert.equal((await startProviderPurchase(saved, deps)).status, 'checkout_ready');
-        if ('currentStart' in sample) at = new Date('2027-01-10T00:00:00.000Z');
-        assert.equal((await reconcileProviderPurchase(start.subject, request.operationId, deps))?.status, 'paid');
-        assert.equal((await reconcileProviderPurchase(start.subject, request.operationId, deps))?.status, 'paid');
-        const [proof] = observed;
-        assert.equal(observed.length, 1);
-        assert.equal(proof.purpose, 'subscription');
-        assert.equal(proof.periodStart.toISOString(), startsAt);
-        assert.equal(proof.periodEnd.toISOString(), endsAt);
-        assert.equal(proof.cancelAtPeriodEnd, true);
-        assert.deepEqual(proof.price, { currency: 'USD', amountMinor: 500 });
-    });
-});
-
-test('initial recurring checkout sends unsupported dates, interval or original subscription evidence to review', async t => {
-    const coverage: PaymentSnapshot['servicePeriods'][number] = { subscription, ...validDates };
-    const contract: SubscriptionSnapshot = { subscription, customer, offer, interval: 'month', status: 'active', cancelAtPeriodEnd: false,
-        currentPeriodStartsAt: validDates.startsAt, nextBillingAt: validDates.endsAt };
-    const cases = [
-        { name: 'one charge grants two months', service: { endsAt: '2027-01-01T00:00:00.000Z' }, remote: { nextBillingAt: '2027-01-01T00:00:00.000Z' } },
-        { name: 'shorter service term', service: { endsAt: '2026-11-30T00:00:00.000Z' } },
-        { name: 'fractional proration', service: { prorationFactor: '0.5' } },
-        { name: 'different payment subscription', paymentSubscription: externalReference(scope, 'subscription', 'different') },
-        { name: 'different recurring interval', remote: { interval: 'year' as const } },
-        { name: 'provider boundary precedes paid end', remote: { nextBillingAt: '2026-11-30T00:00:00.000Z' } },
-        { name: 'provider active period overlaps but was not the paid window after an interrupted first settlement',
-            remote: { currentPeriodStartsAt: '2026-11-02T00:00:00.000Z' }, interrupted: true },
-    ];
-    for (const sample of cases) await t.test(sample.name, async () => {
-        const db = database().asDb();
-        const saved = { ...start, terms: subscriptionTerms('month'), request: { ...request, purpose: 'subscription' as const, interval: 'month' as const } };
-        let remote = contract;
-        const adapter = provider({
-            retrievePayment: async () => ({ ...paymentSnapshot, kind: 'subscription_start', subscription: sample.paymentSubscription ?? subscription,
-                products: [], correlation: { purpose: 'subscription', operationId: request.operationId }, servicePeriods: [{ ...coverage, ...sample.service }] }),
-            recurring: { retrieve: async () => remote, cancelAtPeriodEnd: async () => assert.fail() },
-        });
-        const deps = { db, adapter, fulfill: async () => assert.fail('A conflicting initial payment cannot grant paid access') };
-        await startProviderPurchase(saved, deps);
-        if (sample.interrupted) {
-            await assert.rejects(reconcileProviderPurchase(start.subject, request.operationId, {
-                ...deps, fulfill: async () => { throw new Error('Interrupted fulfillment'); },
-            }), /Interrupted fulfillment/);
-        }
-        remote = { ...contract, ...sample.remote };
-        await assert.rejects(reconcileProviderPurchase(start.subject, request.operationId, deps), { code: 'invalid_request' });
-        assert.equal((await getProviderPurchaseStatus(start.subject, request.operationId, db))?.status, 'needs_review');
-    });
+    assert.deepEqual(receipts, [providerPurchaseReceiptId(payment), providerPurchaseReceiptId(payment)]);
 });
 
 test('the inbox persists a signed event once and retries a failed reconciliation with a backoff', async () => {

@@ -17,7 +17,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
 } });
 const { recordingResponse, listRecordings } = await import('./recordings');
 hook.deregister();
-const actor = { token: { owner: 'synthetic-owner', scopes: ['recordings:read'] } } as ApiActor;
+const actor = { principal: { owner: 'synthetic-owner', scopes: ['recordings:read'] } } as ApiActor;
 
 test('recording detail is a reader projection with corrected content and explicit AI staleness', () => {
     const date = new Date();
@@ -32,10 +32,10 @@ test('recording detail is a reader projection with corrected content and explici
     for (const secret of ['Private original', 'Old private summary', 'private-editor-id', 'private-lease', '"source":{']) assert.equal(serialized.includes(secret), false);
 });
 
-test('API organization filters keep account ownership and legacy archive defaults', async () => {
+test('API organization filters keep account ownership and default to active recordings', async () => {
     await listRecordings(actor, new URLSearchParams());
     assert.deepEqual(state.filter, { authSubject: 'synthetic-owner', isArchived: { $ne: true } });
-    await listRecordings(actor, new URLSearchParams('includeArchived=true&archiveState=archived&isStarred=false&tags=%20Sales.*%20&tags=Review&tags=sales.*'));
+    await listRecordings(actor, new URLSearchParams('archiveState=archived&isStarred=false&tags=%20Sales.*%20&tags=Review&tags=sales.*'));
     assert.deepEqual(state.filter, { authSubject: 'synthetic-owner', isArchived: true, isStarred: false, $and: [
         { tags: { $regex: '^sales\\.\\*$', $options: 'i' } }, { tags: { $regex: '^Review$', $options: 'i' } },
     ] });
@@ -46,7 +46,7 @@ test('API organization filters keep account ownership and legacy archive default
 
 test('invalid organization query parameters fail before accessing recordings', async () => {
     state.queries = 0;
-    for (const query of ['isStarred=1', 'includeArchived=maybe', 'archiveState=trash', 'tags=', `tags=${'x'.repeat(65)}`]) {
+    for (const query of ['isStarred=1', 'archiveState=', 'archiveState=trash', 'tags=', `tags=${'x'.repeat(65)}`]) {
         await assert.rejects(listRecordings(actor, new URLSearchParams(query)), (error: unknown) => error instanceof ApiError && error.status === 400);
     }
     assert.equal(state.queries, 0);

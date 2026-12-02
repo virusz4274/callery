@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { contractFixture, MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
+import { contractFixture, MemoryBillingDatabase, postpaidLedgerFixture, userFixture } from '@/test/billing-fixtures';
 import type { User } from '@/lib/db/types';
 import { cancelUnsubmittedAudio, createTranscriptionReceipt, releaseTranscriptionReservation, settleCanonicalTranscription } from './transcription-receipt';
 import { completeLocalUploadUsage, reserveLocalUploadUsage } from './local-usage-ledger';
-import { createUsageTariffSnapshot } from '@/lib/billing/usage-tariff';
 
 function fixture(overrides: Partial<User> = {}) {
     const memory = new MemoryBillingDatabase();
@@ -60,34 +59,23 @@ test('settling accepted trial work after Dodo activation leaves the new paid quo
     assert.equal(Object.keys(memory.user().billingAccount!.receipts).length, 1);
 });
 
-test('metered transcription and retained storage report only settled overage and never debit a wallet', async () => {
+test('postpaid transcription and storage each accrue on successful delivery', async () => {
     const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 15 } });
-    contract.terms.usageMeters = {
-        storage: { meterId: 'storage', unitAmountDecimal: contract.tariffs.storage.unitAmountDecimal },
-        transcription: { meterId: 'audio', unitAmountDecimal: contract.tariffs.transcription.unitAmountDecimal },
-    };
-    const { id: _id, minimumQuantity: _minimumQuantity, unitPriceAtoms: _atoms, ...rate } = contract.tariffs.transcription;
-    contract.tariffs.transcription = createUsageTariffSnapshot({ ...rate, minimumChargeMicros: 0 });
-    const { db, memory } = fixture({ localBilling: contract, billingSettings: { allowOverage: true } });
-    const receipt = await createTranscriptionReceipt(memory.user(), 'recording', 'metered', 'soniox', undefined, 45, 500, db);
+    const { db, memory } = fixture({ localBilling: contract, billingSettings: { allowOverage: true },
+        billingAccount: postpaidLedgerFixture(contract) });
+    const receipt = await createTranscriptionReceipt(memory.user(), 'recording', 'postpaid', 'soniox', undefined, 45, 500, db);
     assert.equal(receipt.includedSeconds, 15);
-    assert.equal(receipt.retailMicros, 0);
+    assert.equal(receipt.retailMicros, 5000);
     const readyAt = new Date();
     await Promise.all([settleCanonicalTranscription('owner', { ...receipt, readyAt }, db), settleCanonicalTranscription('owner', { ...receipt, readyAt }, db)]);
+    assert.equal(memory.user().billingAccount?.postpaidUsage?.outstandingMicros, 5000);
     await reserveLocalUploadUsage('owner', 'upload-one', 10, readyAt, db);
-    assert.equal(Object.values(memory.user().billingAccount!.meteredUsageEvents!).length, 1);
+    assert.equal(memory.user().billingAccount?.postpaidUsage?.reservedMicros, 200);
     await completeLocalUploadUsage('owner', 'upload-one', 10, 0, readyAt, db);
     await completeLocalUploadUsage('owner', 'upload-one', 10, 0, readyAt, db);
     const account = memory.user().billingAccount!;
-    assert.equal(account.prepaidFundedMicros, 0);
-    assert.equal(account.prepaidReservedMicros, 0);
-    assert.equal(account.prepaidSpentMicros, 0);
-    const events = Object.values(account.meteredUsageEvents!);
-    assert.deepEqual(events.map(event => [event.eventName, event.quantity, event.timestamp]), [
-        ['callery.transcription.overage', 2, readyAt.toISOString()],
-        ['callery.storage.overage', 1, readyAt.toISOString()],
-    ]);
+    assert.equal(account.postpaidUsage?.reservedMicros, 0);
+    assert.equal(account.postpaidUsage?.outstandingMicros, 5200);
     memory.user().billingSettings.allowOverage = false;
     await assert.rejects(createTranscriptionReceipt(memory.user(), 'other-recording', 'unapproved', 'soniox', undefined, 15, 500, db), /allowance is exhausted/);
-    assert.equal(Object.values(memory.user().billingAccount!.meteredUsageEvents!).length, 2);
 });

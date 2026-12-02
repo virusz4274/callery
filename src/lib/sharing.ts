@@ -8,6 +8,7 @@ export interface ShareTokenClaims {
 }
 
 const validId = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
+const audience = 'callery:share';
 
 /** A token identifies one revocable grant; it never grants access by itself. */
 export async function generateShareToken(claims: ShareTokenClaims): Promise<string> {
@@ -17,7 +18,7 @@ export async function generateShareToken(claims: ShareTokenClaims): Promise<stri
     }
     return new SignJWT({ shareId: claims.shareId })
         .setProtectedHeader({ alg: 'HS256' })
-        .setAudience('vosift:share')
+        .setAudience(audience)
         .setIssuedAt(claims.issuedAt)
         .setExpirationTime(claims.expiresAt)
         .sign(featureSigningKey('SHARE_LINK_SECRET', 'share'));
@@ -26,7 +27,7 @@ export async function generateShareToken(claims: ShareTokenClaims): Promise<stri
 export async function verifyShareToken(token: string, now = new Date()): Promise<ShareTokenClaims | null> {
     try {
         const { payload } = await jwtVerify(token, featureSigningKey('SHARE_LINK_SECRET', 'share'), {
-            algorithms: ['HS256'], audience: 'vosift:share', currentDate: now,
+            algorithms: ['HS256'], audience, currentDate: now,
         });
         if (!validId(payload.shareId) || !Number.isSafeInteger(payload.iat) || !Number.isSafeInteger(payload.exp) ||
             payload.exp! <= payload.iat! || payload.iat! > Math.floor(now.getTime() / 1000) ||

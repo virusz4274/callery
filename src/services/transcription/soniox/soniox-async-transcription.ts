@@ -5,18 +5,17 @@ import { resolveExternalServiceIncident, safelyReportExternalServiceIncident } f
 import { getConfiguredPublicAppOrigin } from '@/lib/public-url';
 import type { TranscribeAsyncOptions, TranscribeAsyncResult } from '../types';
 import type { SonioxConfig } from './soniox-api-types';
-import { env } from '@/lib/env';
+import { serverEnv } from '@/lib/config';
 import { readBoundedTranscriptionText } from '../response';
 
 export async function startAsyncTranscription(
     config: SonioxConfig,
     fileUrl: string,
-    options?: TranscribeAsyncOptions,
-    model?: string
+    model: string,
+    options?: TranscribeAsyncOptions
 ): Promise<TranscribeAsyncResult> {
-    const modelToUse = options?.model || model;
     const appUrl = getConfiguredPublicAppOrigin();
-    const webhookSecret = env.SONIOX_WEBHOOK_SECRET;
+    const webhookSecret = serverEnv.SONIOX_WEBHOOK_SECRET;
 
     if (!webhookSecret) {
         throw new Error('SONIOX_WEBHOOK_SECRET must be configured for async Soniox transcription');
@@ -38,8 +37,9 @@ export async function startAsyncTranscription(
     const requestBody: Record<string, unknown> = {
         audio_url: fileUrl,
         ...(reference ? { client_reference_id: reference } : {}),
-        model: modelToUse,
+        model,
         enable_speaker_diarization: true,
+        enable_language_identification: true,
         webhook_url: webhookUrl,
     };
 
@@ -72,7 +72,7 @@ export async function startAsyncTranscription(
                 operation: 'start_async_transcription',
                 error: apiError,
                 context: {
-                    model: modelToUse,
+                    model,
                 },
                 notifyAdmins: true,
             });
@@ -103,7 +103,7 @@ export async function startAsyncTranscription(
                 operation: 'start_async_transcription',
                 error,
                 context: {
-                    model: modelToUse,
+                    model,
                 },
                 notifyAdmins: true,
             });

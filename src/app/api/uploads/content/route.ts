@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { env } from '@/lib/env';
+import { serverEnv } from '@/lib/config';
 import { getAuthSubjectFromSession, getUserFromRequest } from '@/lib/auth-utils';
 import { isOriginAllowed, consumeRateLimit } from '@/lib/rate-limit';
 import { verifyUploadSessionToken } from '@/lib/upload-session-token';
@@ -12,7 +12,7 @@ export const runtime = 'nodejs';
 export const maxDuration = 300;
 
 export async function PUT(request: NextRequest) {
-    if (!request.headers.get('origin') || !isOriginAllowed(request.headers.get('origin'), new URL(env.NEXT_PUBLIC_APP_URL).origin)) return NextResponse.json({ error: 'Invalid request origin.' }, { status: 403 });
+    if (!request.headers.get('origin') || !isOriginAllowed(request.headers.get('origin'), new URL(serverEnv.NEXT_PUBLIC_APP_URL).origin)) return NextResponse.json({ error: 'Invalid request origin.' }, { status: 403 });
     const subject = await getAuthSubjectFromSession() || await getUserFromRequest(request);
     const token = await verifyUploadSessionToken(request.headers.get('x-upload-token') || '');
     if (!subject || !token?.uploadId || token.authSubject !== subject) return NextResponse.json({ error: 'Invalid upload authorization.' }, { status: 401 });

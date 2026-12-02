@@ -13,7 +13,7 @@ import { currentSummary } from '@/lib/transcript-content';
 const id = z.string().regex(/^[a-f\d]{24}$/i);
 const ListSchema = OrganizationFilterSchema.extend({ page: z.number().int().min(1).max(100_000).default(1), limit: z.number().int().min(1).max(100).default(20),
     search: z.string().max(200).optional(), source: z.string().max(100).optional(), externalId: z.string().max(255).optional(),
-    startDate: z.iso.date().optional(), endDate: z.iso.date().optional(), includeArchived: z.boolean().default(false) }).strict();
+    startDate: z.iso.date().optional(), endDate: z.iso.date().optional() }).strict();
 const TranscriptionSchema = z.object({ recordingId: id, provider: TranscribeSchema.shape.provider, model: TranscribeSchema.shape.model }).strict();
 
 export const MCP_TOOLS = [
@@ -27,9 +27,8 @@ export const MCP_TOOLS = [
 
 /** MCP never widens a personal call to company access, including API-key callers. */
 export function personalMcpActor(actor: ApiActor): ApiActor {
-    const scopes = actor.token.scopes.filter(scope => !scope.startsWith('company:'));
-    return { ...actor, token: { ...actor.token, scopes },
-        ...(actor.principal ? { principal: { ...actor.principal, scopes } } : {}) };
+    const scopes = actor.principal.scopes.filter(scope => !scope.startsWith('company:'));
+    return { ...actor, principal: { ...actor.principal, scopes } };
 }
 
 export async function invokeCalleryTool(actor: ApiActor, name: string, raw: unknown, onQueued?: () => void) {
@@ -53,7 +52,7 @@ export async function invokeCalleryTool(actor: ApiActor, name: string, raw: unkn
         case 'get_recording': {
             const recording = await apiRecording(personal, String(args.recordingId), 'read');
             return { ...recordingResponse(recording), summary: currentSummary(recording) ?? null,
-                processing: await recordingJobStatus(personal.token.owner, recording._id.toString()) };
+                processing: await recordingJobStatus(personal.principal.owner, recording._id.toString()) };
         }
         case 'get_transcript': {
             const { recordingId, ...page } = args;
@@ -63,7 +62,7 @@ export async function invokeCalleryTool(actor: ApiActor, name: string, raw: unkn
         case 'request_transcription': {
             const { recordingId, ...options } = args;
             const recording = await apiRecording(personal, String(recordingId), 'transcribe');
-            const result = await requestTranscription(personal.token.owner, recording, TranscribeSchema.parse(options));
+            const result = await requestTranscription(personal.principal.owner, recording, TranscribeSchema.parse(options));
             onQueued?.();
             return { ...result, url: recordingResponse(recording).url };
         }

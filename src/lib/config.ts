@@ -145,14 +145,6 @@ export function compatTranscriptionConfig(): CompatTranscriptionConfig | undefin
     };
 }
 
-/** Emails granted the admin role after verified authentication. */
-export function adminEmails(): string[] {
-    return (process.env.ADMIN_EMAILS ?? '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-}
-
 export interface StorageConfig {
     endpoint: string;
     accessKeyId: string;
@@ -271,8 +263,8 @@ function smtpPort(): number {
     return port;
 }
 
-// Existing env imports delegate to these getters. Optional services remain lazy:
-// reading the public origin never requires SMTP, object storage or Dodo credentials.
+// Optional services remain lazy. Reading the public origin does not require
+// SMTP, object storage or payment credentials.
 export const serverEnv = {
     get S3_PUBLIC_ENDPOINT() { return process.env.S3_PUBLIC_ENDPOINT || ''; },
     get VERCEL_ENV() { return process.env.VERCEL_ENV || ''; },
@@ -289,7 +281,6 @@ export const serverEnv = {
     get UPLOAD_SESSION_SECRET() { return process.env.UPLOAD_SESSION_SECRET || ''; },
     get SHARE_LINK_SECRET() { return process.env.SHARE_LINK_SECRET || ''; },
     get MOBILE_SYNC_SESSION_SECRET() { return process.env.MOBILE_SYNC_SESSION_SECRET || ''; },
-    get GOOGLE_TOKEN_ENCRYPTION_KEY() { return process.env.GOOGLE_TOKEN_ENCRYPTION_KEY || ''; },
     get NEXT_PUBLIC_GOOGLE_CLIENT_ID() { return publicEnv.NEXT_PUBLIC_GOOGLE_CLIENT_ID; },
     get GOOGLE_CLIENT_SECRET() { return process.env.GOOGLE_CLIENT_SECRET || ''; },
     get NEXT_PUBLIC_GOOGLE_REDIRECT_URI() { return publicEnv.NEXT_PUBLIC_GOOGLE_REDIRECT_URI; },
@@ -300,10 +291,10 @@ export const serverEnv = {
     get GEMINI_MODEL_EMBEDDING() { return geminiModel('embedding'); },
     get SONIOX_API_KEY() { return process.env.SONIOX_API_KEY || ''; },
     get SONIOX_API_BASE_URL() { return process.env.SONIOX_API_BASE_URL || 'https://api.soniox.com/v1'; },
-    get SONIOX_MODEL_ID() { return process.env.SONIOX_MODEL_ID || 'stt-async-v4'; },
+    get SONIOX_MODEL_ID() { return process.env.SONIOX_MODEL_ID?.trim() || 'stt-async-v6'; },
     get ELEVENLABS_API_KEY() { return process.env.ELEVENLABS_API_KEY || ''; },
     get ELEVENLABS_API_BASE_URL() { return process.env.ELEVENLABS_API_BASE_URL || 'https://api.elevenlabs.io/v1'; },
-    get ELEVENLABS_MODEL_ID() { return process.env.ELEVENLABS_MODEL_ID || 'scribe_v2'; },
+    get ELEVENLABS_MODEL_ID() { return process.env.ELEVENLABS_MODEL_ID?.trim() || 'scribe_v3'; },
     get NEXT_PUBLIC_VAPID_PUBLIC_KEY() { return publicEnv.NEXT_PUBLIC_VAPID_PUBLIC_KEY; },
     get VAPID_PRIVATE_KEY() { return process.env.VAPID_PRIVATE_KEY || ''; },
     get VAPID_CONTACT_EMAIL() { return process.env.VAPID_CONTACT_EMAIL || ''; },
@@ -316,9 +307,9 @@ export const serverEnv = {
     get SOFT_DELETE_RESTORE_DAYS() { return numberSetting('SOFT_DELETE_RESTORE_DAYS', 30); },
     get SONIOX_WEBHOOK_SECRET() { return process.env.SONIOX_WEBHOOK_SECRET || ''; },
     get ELEVENLABS_WEBHOOK_SECRET() { return process.env.ELEVENLABS_WEBHOOK_SECRET || ''; },
-    get SUPPORT_EMAIL() { return process.env.SUPPORT_EMAIL || process.env.EMAIL_FROM || ''; },
+    get ELEVENLABS_WEBHOOK_ID() { return process.env.ELEVENLABS_WEBHOOK_ID?.trim() || ''; },
+    get SUPPORT_EMAIL() { return process.env.SUPPORT_EMAIL?.trim() || ''; },
     get CRON_SECRET() { return process.env.CRON_SECRET || ''; },
-    get GOOGLE_TOKEN_ENCRYPTION_KEY_VERSION() { return process.env.GOOGLE_TOKEN_ENCRYPTION_KEY_VERSION || 'v1'; },
     get NEXT_PUBLIC_ENABLE_BILLING() { return publicEnv.NEXT_PUBLIC_ENABLE_BILLING; },
     get NEXT_PUBLIC_SHOW_MOBILE_BURGER_MENU() { return publicEnv.NEXT_PUBLIC_SHOW_MOBILE_BURGER_MENU; },
     get CSP_REPORT_ONLY() { return process.env.CSP_REPORT_ONLY === 'true'; },

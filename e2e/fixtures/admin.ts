@@ -61,6 +61,9 @@ export async function mockAdmin(page: Page, url = '/admin', action?: (name: stri
         if (parsed.pathname === '/api/system-settings/public') return route.fulfill({ json: { maintenanceMode: false, ...(team ? { team: teamSettings } : {}) } });
         if (parsed.pathname === '/api/user/profile') return route.fulfill({ json: { profile: adminProfile } });
         if (parsed.pathname === '/api/billing/invoices') return route.fulfill({ json: { invoices: [] } });
+        if (parsed.pathname === '/api/billing/usage-statement') return route.fulfill({
+            json: { currency: 'USD', outstandingMicros: 2_400_000, reservedMicros: 0, entries: [] },
+        });
         if (parsed.pathname === '/api/billing/portal') {
             calls.push({ name: 'openBillingPortal', args: [] });
             return route.fulfill({ json: { url: '/admin/billing-fixture?lifetime&usage=ready' } });

@@ -96,21 +96,19 @@ async function withConfiguration(values: Record<string, string | undefined>, wor
     }
 }
 
-test('legacy env is the canonical lazy configuration and needs no unrelated integration', async () => {
+test('public settings do not require unrelated services for lazy server configuration', async () => {
     await withConfiguration({
         MONGODB_URI: undefined, SMTP_HOST: undefined, SMTP_PORT: 'invalid',
         NEXT_PUBLIC_APP_URL: 'https://configured.invalid', NEXT_PUBLIC_ENABLE_BILLING: 'false',
         NEXT_PUBLIC_MARKETING_URL: 'https://website.invalid',
     }, async () => {
         const { serverEnv, billingEnabled, smtpConfig, mongoUri } = await import('./config');
-        const { env } = await import('./env');
-        assert.equal(env, serverEnv, 'Compatibility imports must share one set of defaults and validation.');
-        assert.equal(env.NEXT_PUBLIC_APP_URL, 'https://configured.invalid');
-        assert.equal(env.NEXT_PUBLIC_MARKETING_URL, 'https://website.invalid');
+        assert.equal(serverEnv.NEXT_PUBLIC_APP_URL, 'https://configured.invalid');
+        assert.equal(serverEnv.NEXT_PUBLIC_MARKETING_URL, 'https://website.invalid');
         assert.equal(billingEnabled(), false);
         assert.throws(mongoUri, /Missing MONGODB_URI/);
         assert.throws(smtpConfig, /Missing SMTP_HOST/);
-        assert.throws(() => env.SMTP_PORT, /Invalid SMTP_PORT/);
+        assert.throws(() => serverEnv.SMTP_PORT, /Invalid SMTP_PORT/);
     });
 });
 
@@ -119,28 +117,29 @@ test('server configuration preserves defaults and remains lazy after an override
         NODE_ENV: undefined, NEXT_PUBLIC_APP_URL: undefined, NEXT_PUBLIC_ENABLE_BILLING: undefined,
         NEXT_PUBLIC_SHOW_MOBILE_BURGER_MENU: undefined, EXPORT_JOB_STALE_MINUTES: undefined,
         SOFT_DELETE_RESTORE_DAYS: undefined, SONIOX_API_BASE_URL: undefined, SONIOX_MODEL_ID: undefined,
-        ELEVENLABS_API_BASE_URL: undefined, ELEVENLABS_MODEL_ID: undefined,
+        ELEVENLABS_API_BASE_URL: undefined, ELEVENLABS_MODEL_ID: undefined, ELEVENLABS_WEBHOOK_ID: undefined,
     }, async () => {
-        const { env } = await import('./env');
+        const { serverEnv } = await import('./config');
         const { publicEnv } = await import('./public-env');
-        assert.equal(env.NODE_ENV, 'development');
-        assert.equal(env.NEXT_PUBLIC_APP_URL, 'http://localhost:9000');
+        assert.equal(serverEnv.NODE_ENV, 'development');
+        assert.equal(serverEnv.NEXT_PUBLIC_APP_URL, 'http://localhost:9000');
         assert.equal(publicEnv.NEXT_PUBLIC_APP_URL, '', 'Browser configuration preserves its explicit-origin default.');
-        assert.equal(env.NEXT_PUBLIC_ENABLE_BILLING, false);
-        assert.equal(env.NEXT_PUBLIC_SHOW_MOBILE_BURGER_MENU, true);
-        assert.equal(env.EXPORT_JOB_STALE_MINUTES, 30);
-        assert.equal(env.SOFT_DELETE_RESTORE_DAYS, 30);
-        assert.equal(env.SONIOX_API_BASE_URL, 'https://api.soniox.com/v1');
-        assert.equal(env.SONIOX_MODEL_ID, 'stt-async-v4');
-        assert.equal(env.ELEVENLABS_API_BASE_URL, 'https://api.elevenlabs.io/v1');
-        assert.equal(env.ELEVENLABS_MODEL_ID, 'scribe_v2');
+        assert.equal(serverEnv.NEXT_PUBLIC_ENABLE_BILLING, false);
+        assert.equal(serverEnv.NEXT_PUBLIC_SHOW_MOBILE_BURGER_MENU, true);
+        assert.equal(serverEnv.EXPORT_JOB_STALE_MINUTES, 30);
+        assert.equal(serverEnv.SOFT_DELETE_RESTORE_DAYS, 30);
+        assert.equal(serverEnv.SONIOX_API_BASE_URL, 'https://api.soniox.com/v1');
+        assert.equal(serverEnv.SONIOX_MODEL_ID, 'stt-async-v6');
+        assert.equal(serverEnv.ELEVENLABS_API_BASE_URL, 'https://api.elevenlabs.io/v1');
+        assert.equal(serverEnv.ELEVENLABS_MODEL_ID, 'scribe_v3');
+        assert.equal(serverEnv.ELEVENLABS_WEBHOOK_ID, '');
         process.env.NEXT_PUBLIC_APP_URL = 'https://preserved-origin.invalid';
         process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
         process.env.EXPORT_JOB_STALE_MINUTES = '45';
-        assert.equal(env.NEXT_PUBLIC_APP_URL, 'https://preserved-origin.invalid');
-        assert.equal(publicEnv.NEXT_PUBLIC_APP_URL, env.NEXT_PUBLIC_APP_URL);
-        assert.equal(env.NEXT_PUBLIC_ENABLE_BILLING, true);
-        assert.equal(env.EXPORT_JOB_STALE_MINUTES, 45);
+        assert.equal(serverEnv.NEXT_PUBLIC_APP_URL, 'https://preserved-origin.invalid');
+        assert.equal(publicEnv.NEXT_PUBLIC_APP_URL, serverEnv.NEXT_PUBLIC_APP_URL);
+        assert.equal(serverEnv.NEXT_PUBLIC_ENABLE_BILLING, true);
+        assert.equal(serverEnv.EXPORT_JOB_STALE_MINUTES, 45);
     });
 });
 

@@ -4,10 +4,10 @@ const paidPlanKeys = ['standard', 'pro', 'lifetime'];
 const financialCollections = [
   'billing_usage_receipts', 'billing_financial_archive', 'billing_settlements',
   'billing_offer_publications', 'billing_offer_pointers', 'billing_provider_purchases', 'billing_provider_payment_claims',
-  'billing_provider_event_inbox', 'billing_provider_reversal_cursors', 'billing_wallet_archive',
-  'billing_customer_alerts', 'billing_local_contract_closures', 'billing_deleted_accounts',
+  'billing_provider_event_inbox', 'billing_provider_reversal_cursors',
+  'billing_customer_alerts', 'billing_retired_postpaid_contracts', 'billing_retired_postpaid_payments', 'billing_deleted_accounts',
 ];
-const accountBillingFields = ['localBilling', 'billingAccount', 'localAutomaticTopup', 'billingImmediateUpgrade'];
+const accountBillingFields = ['localBilling', 'billingAccount'];
 
 /** Read-only checks, invoked only by the disposable acceptance deployment. */
 export async function assertFreshBillingBootstrap({ db, request, token, subject, billing }) {
@@ -66,14 +66,8 @@ export async function assertFreshDodoBillingBootstrap({ db, request, token, subj
   assert.equal(state.usageReady, false, 'A trial must have no paid usage.');
   assert.equal(state.billingSyncPending, false);
   assert.equal(state.purchase, undefined);
-  const { autoTopup, ...prepaid } = state.prepaid ?? {};
-  assert.deepEqual(prepaid, { fundedMicros: 0, spentMicros: 0, reservedMicros: 0, availableMicros: 0 },
-    'A trial must have zero prepaid funds and reservations.');
-  assert.equal(autoTopup?.enabled, false, 'A trial must not have automatic funding enabled.');
-  assert.equal(autoTopup?.paymentPending, false);
-  for (const capability of ['manualTopUps', 'automaticTopUps', 'portal', 'planChanges']) {
-    assert.equal(state.capabilities?.[capability], false, `Unpublished Dodo billing must disable ${capability}.`);
-  }
+  assert.equal(state.postpaidOverage, undefined, 'Trial signup must not create a postpaid account.');
+  assert.equal(state.capabilities?.portal, false, 'A trial without a payment account must not open the provider portal.');
 
   const webhook = await request('/api/billing/webhooks/dodo', {});
   assert.equal(webhook.status, 401, 'The configured Dodo webhook must reach signature verification.');

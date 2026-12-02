@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import type { ApiActor } from '@/lib/integrations/tokens';
 
-const state = { audience: '', calls: 0, limited: false, actor: { token: { owner: 'owner', scopes: ['recordings:read'] } } as ApiActor };
+const state = { audience: '', calls: 0, limited: false, actor: { principal: { owner: 'owner', scopes: ['recordings:read'] } } as ApiActor };
 (globalThis as Record<symbol, unknown>)[Symbol.for('callery.test.mcp-route')] = state;
 registerHooks({ resolve(specifier, context, next) {
     if (context.parentURL?.endsWith('/app/mcp/v1/route.ts')) {

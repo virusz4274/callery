@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { getAuthSubjectFromSession, getUserFromRequest } from '@/lib/auth-utils';
 import type { User } from '@/lib/db/types';
 import { findUserByAuthSubject } from '@/lib/db/users';
-import { env } from '@/lib/env';
+import { serverEnv as env } from '@/lib/config';
 import { logger } from '@/lib/logger';
 import { getMongoDb } from '@/lib/mongodb';
 import { getPublicAppOrigin } from '@/lib/public-url';

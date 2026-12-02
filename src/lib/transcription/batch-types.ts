@@ -16,7 +16,7 @@ export interface WaitingRecording {
 
 export interface BatchRecording extends WaitingRecording {
     status: 'pending' | 'processing' | 'completed' | 'failed';
-    jobState?: 'pending' | 'running' | 'submitted' | 'waiting_for_funding' | 'completed' | 'failed' | 'needs_review';
+    jobState?: 'pending' | 'running' | 'submitted' | 'completed' | 'failed' | 'needs_review';
     error?: string;
     processingStatus?: ProcessingStatus;
     processingProgress?: import('./progress').ProcessingProgress;

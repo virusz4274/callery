@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-export type MaintenanceTask = 'ingestion' | 'uploads' | 'payment-events' | 'billing' | 'metered-usage' | 'support' | 'exports' | 'retention' | 'digest';
+export type MaintenanceTask = 'ingestion' | 'uploads' | 'payment-events' | 'billing' | 'postpaid-usage' | 'support' | 'exports' | 'retention' | 'digest';
 
 export type WorkerJobMessage = { task: 'recordings'; fillCapacity?: true; recoverCallbacks?: true }
     | { task: MaintenanceTask };

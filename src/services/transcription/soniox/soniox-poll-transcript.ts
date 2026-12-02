@@ -1,8 +1,8 @@
 import { transcriptionProviderV1Url } from '../provider-url';
 import { logger } from '@/lib/logger';
 import { resolveExternalServiceIncident, safelyReportExternalServiceIncident } from '@/lib/external-service-incidents';
-import type { SonioxPollResponse } from '../types';
-import type { SonioxConfig } from './soniox-api-types';
+import type { SonioxConfig, SonioxTranscriptionStatus } from './soniox-api-types';
+import { parseSonioxTranscript } from './processing';
 import { defaultTranscriptEnvelope } from '@/lib/transcription/ai-work-plan';
 import { readBoundedTranscriptionText } from '../response';
 import { ProcessingError } from '@/lib/transcription/processing-errors';
@@ -12,7 +12,7 @@ export async function pollCompletedTranscript(
     transcriptionId: string,
     durationSeconds?: number,
     maximumResponseBytes?: number,
-): Promise<SonioxPollResponse> {
+): Promise<ReturnType<typeof parseSonioxTranscript>> {
     const initialWaitMs = durationSeconds ? Math.min(durationSeconds * 0.3 * 1000, 30000) : 2000;
     const safeWaitMs = Math.max(initialWaitMs, 2000);
 
@@ -20,8 +20,7 @@ export async function pollCompletedTranscript(
         `[Soniox] Smart Polling: Waiting ${safeWaitMs}ms before first check (Duration: ${durationSeconds || '?'}s)`
     );
 
-    let resultData: SonioxPollResponse | null = null;
-    let status = 'QUEUED';
+    let resultData: ReturnType<typeof parseSonioxTranscript> | null = null;
     let attempts = 0;
     const maxAttempts = 500;
 
@@ -46,10 +45,9 @@ export async function pollCompletedTranscript(
                 continue;
             }
 
-            const data = JSON.parse(await readBoundedTranscriptionText(pollResponse, 64 * 1024)) as SonioxPollResponse;
-            status = (data.status || 'UNKNOWN').toUpperCase();
+            const { status } = JSON.parse(await readBoundedTranscriptionText(pollResponse, 64 * 1024)) as { status: SonioxTranscriptionStatus };
 
-            if (status === 'COMPLETED') {
+            if (status === 'completed') {
                 logger.info(`[Soniox] Transcription status is COMPLETED at attempt ${attempts}. Fetching full transcript...`);
 
                 const transcriptResponse = await fetch(transcriptionProviderV1Url(config.baseUrl, `transcriptions/${encodeURIComponent(transcriptionId)}/transcript`), {
@@ -79,8 +77,9 @@ export async function pollCompletedTranscript(
                     throw apiError;
                 }
 
-                resultData = JSON.parse(await readBoundedTranscriptionText(transcriptResponse, maximumResponseBytes || defaultTranscriptEnvelope(durationSeconds || 60).maxResponseBytes)) as SonioxPollResponse;
-                logger.info(`[Soniox] Successfully fetched transcript data. Tokens: ${resultData.tokens?.length || 0}`);
+                const responseLimit = maximumResponseBytes || defaultTranscriptEnvelope(durationSeconds || 60).maxResponseBytes;
+                resultData = parseSonioxTranscript(JSON.parse(await readBoundedTranscriptionText(transcriptResponse, responseLimit)), transcriptionId);
+                logger.info(`[Soniox] Successfully fetched transcript data. Segments: ${resultData.segments.length}`);
                 await resolveExternalServiceIncident({
                     provider: 'soniox',
                     operation: 'poll_transcript',
@@ -88,7 +87,7 @@ export async function pollCompletedTranscript(
                 break;
             }
 
-            if (status === 'ERROR' || status === 'FAILED') {
+            if (status === 'error') {
                 const pollingError = new ProcessingError('Soniox reported a terminal transcription error.', {
                     stage: 'transcription', state: 'failed', code: 'provider_rejected', retryAction: 'retry_transcription', providerOutcome: 'responded',
                 }) as ProcessingError & { incidentReported?: boolean };

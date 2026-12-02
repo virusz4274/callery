@@ -1,6 +1,5 @@
 import 'server-only';
-import { z } from 'zod';
-import { createDodoAdapter, DODO_TEST_HOSTED_INVOICE_ORIGINS } from '@/lib/billing/providers/dodo';
+import { createDodoAdapter } from '@/lib/billing/providers/dodo';
 import { PaymentProviderError, type PaymentProviderAdapter, type ProviderScope } from '@/lib/billing/providers/contract';
 import { assertLocalLaunchAccepted, type LocalLaunchTarget } from '@/lib/billing/launch-acceptance';
 import { DODO_LIVE_APP_ORIGIN, getDodoCatalogScope } from './dodo-settings';
@@ -8,41 +7,11 @@ import { DODO_LIVE_APP_ORIGIN, getDodoCatalogScope } from './dodo-settings';
 type Settings = Readonly<Record<string, string | undefined>>;
 type DodoConfig = Parameters<typeof createDodoAdapter>[0];
 
-interface TestFeatures {
-    manualWalletTopupsEnabled?: boolean;
-    automaticTopupsEnabled?: boolean;
-    customerPortalEnabled?: boolean;
-    newCollectionEnabled?: boolean;
-}
-
-const TestUpgradeAcceptance = z.strictObject({
-    schemaVersion: z.literal(1),
-    scope: z.strictObject({ provider: z.literal('dodo'), environment: z.literal('test'), merchantAccount: z.string() }),
-    appOrigin: z.string(), paymentBrandId: z.string(),
-    hostedInvoiceOrigin: z.enum(DODO_TEST_HOSTED_INVOICE_ORIGINS),
-    reviewedAt: z.iso.datetime({ offset: true }), evidenceReference: z.string().trim().min(1).max(200),
-    checks: z.strictObject({
-        fixedUsdGross: z.literal(true), manualCollectionOnly: z.literal(true), hostedDeadlineAndVoid: z.literal(true),
-        scopedCashSettlement: z.literal(true), noChargeSwitchSameRenewal: z.literal(true),
-    }),
-});
-
-function readTestUpgradeAcceptance(settings: Settings, configured: DodoConfig): DodoConfig['upgradeInvoiceAcceptance'] {
-    let value: unknown;
-    try { value = JSON.parse(settings.DODO_PAYMENTS_TEST_IMMEDIATE_UPGRADES_ACCEPTANCE_JSON ?? 'null'); }
-    catch { return; }
-    const parsed = TestUpgradeAcceptance.safeParse(value);
-    if (!parsed.success) return;
-    const acceptance = parsed.data;
-    if (configured.environment !== 'test' || acceptance.scope.merchantAccount !== configured.merchantAccount
-        || acceptance.appOrigin !== configured.appOrigin || acceptance.paymentBrandId !== configured.brandId
-        || Date.parse(acceptance.reviewedAt) > Date.now()) return;
-    return { hostedInvoiceOrigin: acceptance.hostedInvoiceOrigin };
-}
+type TestFeatures = Pick<DodoConfig, 'customerPortalEnabled' | 'newCollectionEnabled'>;
 
 type ReviewedLaunch = {
     enabled: true;
-    publication: Pick<LocalLaunchTarget, 'publicationId' | 'bindings' | 'features' | 'engine'>;
+    publication: Pick<LocalLaunchTarget, 'publicationId' | 'bindings' | 'features'>;
     evidence: unknown;
     configured: Omit<DodoConfig, 'environment'>;
 };
@@ -65,7 +34,7 @@ export function scopedDodoConfiguration(scope: ProviderScope, settings: Settings
 export function initializeTestDodoAdapter(scope: ProviderScope, settings: Settings, features: TestFeatures = {}) {
     if (scope.environment !== 'test') throw new PaymentProviderError('unsupported', 'A test key is required.');
     const configured = scopedDodoConfiguration(scope, settings);
-    return createDodoAdapter({ ...configured, ...features, upgradeInvoiceAcceptance: readTestUpgradeAcceptance(settings, configured) });
+    return createDodoAdapter({ ...configured, ...features });
 }
 
 export function createDodoSettlementAdapter(settings: Settings = process.env, expectedScope?: ProviderScope) {
@@ -96,54 +65,25 @@ export function initializeReviewedDodoAdapter(scope: ProviderScope, launch?: Rev
     });
     const policy = launch.configured.collectionPolicy;
     const features = launch.publication.features;
-    if (policy && launch.publication.engine === 'dodo_postpaid') {
+    if (policy) {
         const acceptedProducts = new Set(launch.publication.bindings.map(binding => binding.productId));
-        const lifetimeUsage = features?.lifetimeUsageProductId;
+        const lifetimeUsage = features.lifetimeUsageProductId;
         const postpaid = policy.postpaidOffers ?? [];
         const bound = [...policy.offers, ...postpaid.filter(offer => !offer.mandateOnly)];
         const setup = postpaid.filter(offer => offer.mandateOnly);
         const matchingScope = ({ offer }: (typeof bound)[number]) => offer.kind === 'offer' && offer.provider === scope.provider
             && offer.merchantAccount === scope.merchantAccount && offer.environment === scope.environment;
-        if (!features || features.manualWalletProductId !== null || features.automaticTopupProductId !== null || features.scheduledPlanChanges
-            || policy.walletProductId || policy.mandateProductId || policy.scheduledPlanChanges || bound.length !== acceptedProducts.size
-            || new Set(bound.map(offer => offer.offer.id)).size !== bound.length
+        if (bound.length !== acceptedProducts.size || new Set(bound.map(offer => offer.offer.id)).size !== bound.length
             || bound.some(offer => !matchingScope(offer) || !acceptedProducts.has(offer.offer.id) || offer.price.currency !== 'USD'
                 || !Number.isSafeInteger(offer.price.amountMinor) || offer.price.amountMinor <= 0)
-            || policy.offers.some(offer => offer.purpose !== 'lifetime' || offer.interval || offer.usageMeters)
-            || postpaid.some(offer => offer.interval !== 'month') || setup.length !== (lifetimeUsage ? 1 : 0)
-            || Boolean(policy.offers.length) !== Boolean(lifetimeUsage)
+            || setup.length !== (lifetimeUsage ? 1 : 0) || Boolean(policy.offers.length) !== Boolean(lifetimeUsage)
             || setup.some(offer => !matchingScope(offer) || offer.offer.id !== lifetimeUsage || acceptedProducts.has(offer.offer.id)
                 || offer.price.currency !== 'USD' || offer.price.amountMinor !== 0)) {
             throw new PaymentProviderError('unsupported', 'The configured postpaid Dodo products differ from verified launch acceptance.');
         }
-    } else if (policy) {
-        const acceptedProducts = new Set(launch.publication.bindings.map(binding => binding.productId));
-        if (features?.lifetimeUsageProductId) {
-            if (acceptedProducts.has(features.lifetimeUsageProductId) || launch.publication.engine !== 'dodo_metered') {
-                throw new PaymentProviderError('unsupported', 'The Lifetime usage product needs a distinct reviewed binding.');
-            }
-            acceptedProducts.add(features.lifetimeUsageProductId);
-        }
-        const fundingProducts = [policy.walletProductId, policy.mandateProductId].filter((id): id is string => Boolean(id));
-        if (!features || policy.offers.length !== acceptedProducts.size
-            || new Set(policy.offers.map(offer => offer.offer.id)).size !== acceptedProducts.size
-            || policy.offers.some(offer => !acceptedProducts.has(offer.offer.id) || offer.offer.provider !== scope.provider
-                || offer.offer.merchantAccount !== scope.merchantAccount || offer.offer.environment !== scope.environment
-                || offer.offer.kind !== 'offer' || (offer.purpose === 'lifetime' ? offer.interval !== undefined : !offer.interval)
-                || offer.price.currency !== 'USD' || !Number.isSafeInteger(offer.price.amountMinor)
-                || (offer.offer.id === features.lifetimeUsageProductId
-                    ? offer.price.amountMinor !== 0 || offer.purpose !== 'subscription' || offer.interval !== 'month' || !offer.usageMeters
-                    : offer.price.amountMinor <= 0))
-            || fundingProducts.some(id => acceptedProducts.has(id)) || fundingProducts.length !== new Set(fundingProducts).size
-            || policy.walletProductId !== (features.manualWalletProductId ?? undefined)
-            || policy.mandateProductId !== (features.automaticTopupProductId ?? undefined)
-            || policy.scheduledPlanChanges !== features.scheduledPlanChanges) {
-            throw new PaymentProviderError('unsupported', 'The configured Dodo payment products differ from verified launch acceptance.');
-        }
     }
     const adapter = createDodoAdapter({ ...launch.configured, environment: 'live', newCollectionEnabled: Boolean(policy),
         collectionPolicy: policy && { ...policy, validUntil: acceptance.validUntil },
-        manualWalletTopupsEnabled: Boolean(policy?.walletProductId), automaticTopupsEnabled: Boolean(policy?.mandateProductId),
-        customerPortalEnabled: Boolean(policy && features?.customerPortal) });
+        customerPortalEnabled: Boolean(policy && features.customerPortal) });
     return { adapter, acceptance };
 }

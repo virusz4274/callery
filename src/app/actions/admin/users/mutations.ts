@@ -67,8 +67,7 @@ async function toggleUserStatusUnlocked(userId: string, disabled: boolean) {
     const user = await db.collection<User>(Collections.USERS).findOne({ _id: userObjectId });
     if (!user) throw new Error('User not found');
     if (disabled) await assertNotLastAdmin(user, db);
-    // A previous cleanup may have failed, or this may be a legacy disabled
-    // account. Never enable it until old credentials are permanently revoked.
+    // Finish revoking old credentials before enabling the account, including after partial cleanup.
     if (!disabled && user.disabled) {
         await db.collection<User>(Collections.USERS).updateOne({ _id: userObjectId }, {
             $max: { accessRevokedAt: new Date() },
@@ -271,7 +270,7 @@ async function restoreUserUnlocked(userId: string) {
         throw new Error('Restore window expired; user was permanently deleted');
     }
 
-    // Fence legacy deletions and any credentials left by a partial cleanup.
+    // Fence credentials left by a partial cleanup before restoring access.
     // Keeping the account deleted until this finishes makes retries fail closed.
     await db.collection<User>(Collections.USERS).updateOne({ _id: userObjectId }, {
         $max: { accessRevokedAt: now },

@@ -54,15 +54,22 @@ test('planned Gemini requests transmit the pinned model, exact prompt, output an
     const generate = t.mock.method(client.models, 'generateContent', async () => ({ text: 'Complete summary', candidates: [{ finishReason: 'STOP' }],
         usageMetadata: { promptTokenCount: 27, candidatesTokenCount: 4, thoughtsTokenCount: 2 } }));
     const service = new GeminiService();
-    assert.equal(await service.countInputTokens('gemini-3.1-flash-lite-preview', 'EXACT SOURCE'), 27);
-    assert.deepEqual(count.mock.calls[0].arguments[0], { model: 'gemini-3.1-flash-lite-preview', contents: 'EXACT SOURCE' });
-    await service.generateSummary('unused legacy input', 'en', { throwOnError: true, plannedRequest: { version: 1, id: 'call', provider: 'gemini', model: 'gemini-3.1-flash-lite-preview',
-        prompt: 'EXACT SOURCE', promptVersion: 'v1', inputTokens: 27, maxOutputTokens: 192, thinking: 'minimal' } });
-    const request = generate.mock.calls[0].arguments[0];
-    assert.ok(request);
-    assert.equal(request.model, 'gemini-3.1-flash-lite-preview'); assert.equal(request.contents, 'EXACT SOURCE');
-    assert.equal(request.config?.maxOutputTokens, 192); assert.equal(request.config?.thinkingConfig?.thinkingLevel, 'MINIMAL');
-    assert.equal(request.config?.automaticContinuation, false);
+    assert.equal(await service.countInputTokens('gemini-3.5-flash-lite', 'EXACT SOURCE'), 27);
+    assert.deepEqual(count.mock.calls[0].arguments[0], { model: 'gemini-3.5-flash-lite', contents: 'EXACT SOURCE' });
+    for (const [model, thinking, level] of [
+        ['gemini-3.5-flash-lite', 'minimal', 'MINIMAL'],
+        ['gemini-3.8-flash', 'low', 'LOW'],
+    ] as const) {
+        await service.generateSummary('unplanned source', 'en', { throwOnError: true, plannedRequest: { version: 1, id: 'call', provider: 'gemini', model,
+            prompt: 'EXACT SOURCE', promptVersion: 'v1', inputTokens: 27, maxOutputTokens: 192, thinking } });
+        const request = generate.mock.calls.at(-1)?.arguments[0];
+        assert.ok(request);
+        assert.equal(request.model, model);
+        assert.equal(request.contents, 'EXACT SOURCE');
+        assert.equal(request.config?.maxOutputTokens, 192);
+        assert.equal(request.config?.thinkingConfig?.thinkingLevel, level);
+        assert.equal(request.config?.automaticContinuation, false);
+    }
 });
 
 test('planned Gemini truncation records incurred usage but cannot complete a checkpoint', async t => {

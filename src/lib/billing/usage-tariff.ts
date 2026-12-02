@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { UsagePricingTier } from './catalog';
 
-/** Store exact rates in units of 10⁻¹² USD cents and settled wallet amounts in USD microdollars. */
+/** Store exact rates in units of 10⁻¹² USD cents and settled amounts in USD microdollars. */
 export const ATOMS_PER_MICRO = BigInt('100000000');
 export const ATOMS_PER_CENT = BigInt('1000000000000');
 export interface UsageTariffSnapshot {

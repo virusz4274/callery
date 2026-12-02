@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { parseContactFromFilename } from '@/lib/utils/filename-parser';
+import { parseUploadContactFromFilename } from '@/lib/utils/filename-parser';
 import { ensureTestEnv } from '@/test/env-test-setup';
 import { prepareUploadContextWithDependencies, resolveUploadContactWithDependencies, refreshUploadSessionContactWithDependencies } from '@/app/actions/upload/prepare-upload-context';
 
@@ -22,7 +22,7 @@ test('prepareUploadContext links uploads to an existing Google contact by phone'
         {
             resolveUploadMimeType: () => 'audio/mpeg',
             validateAudioMimeType: () => true,
-            parseContactFromFilename: () => ({
+            parseUploadContactFromFilename: () => ({
                 name: null,
                 phoneNumber: '+91 93530 96358',
                 date: recordedAt,
@@ -74,7 +74,7 @@ test('prepareUploadContext leaves uploads unlinked when no Google contact matche
         {
             resolveUploadMimeType: () => 'audio/mpeg',
             validateAudioMimeType: () => true,
-            parseContactFromFilename: () => ({
+            parseUploadContactFromFilename: () => ({
                 name: 'achan',
                 phoneNumber: null,
                 date: recordedAt,
@@ -109,7 +109,7 @@ test('reported Call filenames resolve both calls to one contact and preserve the
     for (const fileName of ['Call achan_260627_053508.m4a', 'Call achan_260627_131155.m4a', 'Call 09947555123_260627_181347.m4a']) {
         const result = await prepareUploadContextWithDependencies('user-1', fileName, 'audio/mp4', {
             resolveUploadMimeType: () => 'audio/mp4', validateAudioMimeType: () => true,
-            parseContactFromFilename, extractFileExtension: () => 'm4a',
+            parseUploadContactFromFilename, extractFileExtension: () => 'm4a',
             findContactByName: async (owner, name) => { assert.equal(owner, 'user-1'); assert.equal(name, 'achan'); return achan; },
             findContactByPhone: async (owner, phone) => { assert.equal(owner, 'user-1'); assert.equal(phone, '09947555123'); return null; },
             generateRecordingKey: (_owner, id) => `stable/${id || 'unknown'}/object.m4a`,
@@ -126,7 +126,7 @@ test('reported Call filenames resolve both calls to one contact and preserve the
 });
 
 test('upload completion retains name-matched identity through a rename and phone change', async () => {
-    const caller = parseContactFromFilename('Call achan_260627_053508.m4a');
+    const caller = parseUploadContactFromFilename('Call achan_260627_053508.m4a');
     const current = { ...achan, name: 'Dad', phoneNumbers: ['+919999999999'] };
     const result = await resolveUploadContactWithDependencies('user-1', caller, {
         findContactById: async (owner, id) => { assert.equal(owner, 'user-1'); assert.equal(id, 'contact-1'); return current; },
@@ -140,7 +140,7 @@ test('upload completion retains name-matched identity through a rename and phone
 });
 
 test('upload completion reevaluates phone matches and handles a deleted contact', async () => {
-    const result = await resolveUploadContactWithDependencies('user-1', parseContactFromFilename('Call 09947555123_260627_181347.m4a'), {
+    const result = await resolveUploadContactWithDependencies('user-1', parseUploadContactFromFilename('Call 09947555123_260627_181347.m4a'), {
         findContactById: async () => { throw new Error('phone matching must be reevaluated'); },
         findContactByName: async () => { throw new Error('numeric caller must not be looked up by name'); },
         findContactByPhone: async () => null,

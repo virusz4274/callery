@@ -16,7 +16,8 @@ function adapter(patch: Partial<PaymentSnapshot> = {}): PaymentProviderAdapter {
             return { payments: [payment], nextPage: 2 };
         } },
         retrievePayment: async () => ({
-            payment, customer, kind: 'renewal', status: 'succeeded', total: { currency: 'USD', amountMinor: 1000 },
+            payment, customer, kind: 'on_demand', status: 'succeeded', total: { currency: 'USD', amountMinor: 1000 },
+            postpaidCorrelation: { operationId: 'collection-fixture', purpose: 'charge' },
             createdAt: '2026-11-01T00:00:00.000Z', reversals: 'none', products: [], servicePeriods: [], ...patch,
         }),
     };
@@ -33,4 +34,9 @@ test('Dodo history returns a paginated display row for an owned payment', async 
 test('Dodo history rejects a payment owned by another customer', async () => {
     const wrong = externalReference(scope, 'customer', 'unrelated-customer');
     await assert.rejects(listCustomerPaymentHistory(adapter({ customer: wrong }), customer, 12, 1), /could not be verified/);
+});
+
+test('Dodo history excludes payment-method authorizations and preserves pagination', async () => {
+    const result = await listCustomerPaymentHistory(adapter({ kind: 'authorization' }), customer, 12, 1);
+    assert.deepEqual(result, { invoices: [], nextPage: 2 });
 });

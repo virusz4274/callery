@@ -27,10 +27,8 @@ export interface GoogleSyncDuplicatePhoneIssue {
 export interface User {
     billingAccount?: import('@/lib/billing-runtime/account-ledger').BillingAccount;
     localBilling?: import('@/lib/billing/local-account').LocalBillingAccount;
-    billingImmediateUpgrade?: import('@/lib/billing/immediate-upgrade-state').ImmediateUpgradeRecord;
     localRenewalCheckedAt?: Date;
-    localAutomaticTopup?: import('@/lib/billing/automatic-topup').LocalAutomaticTopup;
-    billingRecovery?: { startedAt: Date; purgeAt: Date; warnings: number[]; purgingAt?: Date; purgedAt?: Date; exportJobId?: string; localReason?: 'storage' | 'contract_ended'; localContractId?: string };
+    billingRecovery?: { startedAt: Date; purgeAt: Date; warnings: number[]; purgingAt?: Date; purgedAt?: Date; exportJobId?: string };
     billingRecoveryCheckedAt?: Date;
     _id: ObjectId;
     authSubject: string;
@@ -67,7 +65,7 @@ export interface User {
     storageAllocation: number;
     storagePeakUsed: number;
     storagePeakPeriodEnd?: Date | null;
-    meteredStorageCheckAt?: Date;
+    postpaidStorageCheckAt?: Date;
     transcriptionUsed: number;
     transcriptionAllocation: number;
     totalContacts: number;
@@ -102,7 +100,6 @@ export interface User {
         lastError?: string | null;
         lastImportedCount?: number;
         refreshTokenCiphertext?: string;
-        refreshTokenKeyVersion?: string;
         scopes?: string[];
         tokenExpiresAt?: Date;
         duplicatePhoneIssueCount?: number;
@@ -170,8 +167,7 @@ export interface UserResponse {
         needsAttention: boolean;
         hasPaidAccount: boolean;
         paymentPastDue: boolean;
-        scheduledPlanChange?: { id: string; targetPlanKey: string; effectiveAt: string; state: 'scheduled' | 'needs_review'; canCancel: boolean };
-        recoveryReason?: 'storage' | 'contract_ended';
+        recoveryReason?: 'contract_ended';
         canCancelSubscription?: boolean;
         cancelAtPeriodEnd?: boolean;
         paidThrough?: string;

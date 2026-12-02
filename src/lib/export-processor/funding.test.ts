@@ -1,20 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { ObjectId } from 'mongodb';
 import { contractFixture, MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { createExportJob } from '@/lib/db/export-jobs';
 import type { User } from '@/lib/db/types';
 
-const hook = registerHooks({ resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith('/export-processor/policy.ts')) {
-        const source = specifier === '@/lib/config' ? `export function billingEnabled(){return true;}` : undefined;
-        if (source) return { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true };
-    }
-    return next(specifier, context);
-} });
-const { assertFreshExportWindow, reserveExportBudget, finishExportBudget, exportBudgetFields, linkRecoveryExportBudget, getRecoveryExport, withExportRequestLease } = await import('./policy');
-test.after(() => hook.deregister());
+import { assertFreshExportWindow, reserveExportBudget, finishExportBudget, exportBudgetFields, linkRecoveryExportBudget, getRecoveryExport, withExportRequestLease } from './policy';
+
+const originalBilling = process.env.NEXT_PUBLIC_ENABLE_BILLING;
+process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
+test.after(() => {
+    if (originalBilling === undefined) delete process.env.NEXT_PUBLIC_ENABLE_BILLING;
+    else process.env.NEXT_PUBLIC_ENABLE_BILLING = originalBilling;
+});
 const snapshot = { revision: 'immutable-source', bytes: 100, estimatedArchiveBytes: 1024 ** 3, count: 1 };
 
 function setup(source: 'trial' | 'grant' | 'internal' | 'customer' | 'recovery') {
@@ -38,6 +36,37 @@ test('managed exports use entitlement and physical limits without monetary admis
         assert.equal(memory.collection('export_recovery_pools').values.length, 0);
         await assert.rejects(reserveExportBudget('owner', { ...snapshot, estimatedArchiveBytes: 2 * 1024 ** 4 + 1 }, db), /supported export size/);
     }
+});
+
+test('a customer with an ended postpaid subscription can export under the normal limits', async () => {
+    const { db, memory, user } = setup('customer'), now = new Date();
+    const contract = user.localBilling!;
+    contract.state = 'ended';
+    contract.paidThrough!.end = new Date(now.getTime() - 1000);
+    assert.equal((await reserveExportBudget('owner', snapshot, db))?.source, 'customer');
+    assert.equal(user.billingRecovery, undefined);
+    assert.equal(memory.collection('export_recovery_claims').values.length, 0);
+    await assert.rejects(reserveExportBudget('owner', { ...snapshot, estimatedArchiveBytes: 2 * 1024 ** 4 + 1 }, db), /supported export size/);
+    memory.collection('export_jobs').values.push({ authSubject: 'owner', createdAt: now, exportAccessSource: 'customer' });
+    await assert.rejects(assertFreshExportWindow('owner', db, now), /per 24 hours/);
+    user.disabled = true;
+    await assert.rejects(reserveExportBudget('owner', snapshot, db), /generation is unavailable/);
+});
+
+test('an unresolved payment does not open an ended-subscription export exception', async () => {
+    const { user, db } = setup('customer');
+    user.localBilling!.state = 'review';
+    await assert.rejects(reserveExportBudget('owner', snapshot, db), /Paid service for this usage window/);
+});
+
+test('self-host exports need no managed entitlement and still reject an inactive account', async t => {
+    t.after(() => { process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true'; });
+    process.env.NEXT_PUBLIC_ENABLE_BILLING = 'false';
+    const { db, user } = setup('trial');
+    delete user.billingEntitlement;
+    assert.equal(await reserveExportBudget('owner', snapshot, db), undefined);
+    user.disabled = true;
+    await assert.rejects(reserveExportBudget('owner', snapshot, db), /generation is unavailable/);
 });
 
 test('changing content does not mint another fresh export inside 24 hours', async () => {

@@ -28,10 +28,12 @@ export async function jsonBody<T>(request: Request, schema: z.ZodType<T>): Promi
     } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 export async function apiRateLimit(actor: ApiActor, newUpload = false) {
+    const { kind, connectionId, credentialId, owner } = actor.principal;
+    const rateLimitId = kind === 'oauth' ? connectionId : credentialId;
     const checks = [
-        { key: `api:token:${actor.token._id}`, limit: 120, windowMs: 60_000 },
-        { key: `api:owner:${actor.token.owner}`, limit: 600, windowMs: 60_000 },
-        ...(newUpload ? [{ key: `api:upload:${actor.token._id}`, limit: 10, windowMs: 60_000 }] : []),
+        { key: `api:token:${rateLimitId}`, limit: 120, windowMs: 60_000 },
+        { key: `api:owner:${owner}`, limit: 600, windowMs: 60_000 },
+        ...(newUpload ? [{ key: `api:upload:${rateLimitId}`, limit: 10, windowMs: 60_000 }] : []),
     ];
     for (const check of checks) {
         const result = await consumeRateLimit(check);

@@ -27,7 +27,7 @@ const targets = [
 if (!targets.length) throw new Error('Use --target=all, next-selfhost, next-managed, vinext, vinext-managed, vinext-worker-launch or vinext-worker-dodo-test.');
 const files = [...new Set(execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' })
   .split('\0').filter(file => file && sourceFileAllowed(file)))];
-const temporary = await mkdtemp(path.join(tmpdir(), 'vosift-runtime-builds-'));
+const temporary = await mkdtemp(path.join(tmpdir(), 'callery-runtime-builds-'));
 const keep = process.argv.includes('--keep');
 try {
   // Snapshot every target before the first build so no generated declarations,

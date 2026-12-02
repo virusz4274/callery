@@ -5,7 +5,7 @@ import { submissionThrottle } from '@/lib/transcription/provider-cooldowns';
 import { ITranscriptionService, TranscriptionResult, TranscribeOptions, TranscribeAsyncOptions, TranscribeAsyncResult } from './types';
 import { TranscriptionSegment, TranscriptionWord } from '@/lib/db/types';
 import { resolveExternalServiceIncident, safelyReportExternalServiceIncident } from '@/lib/external-service-incidents';
-import { env } from '@/lib/env';
+import { serverEnv } from '@/lib/config';
 import { logger } from '@/lib/logger';
 
 interface ElevenLabsWord {
@@ -24,9 +24,9 @@ export class ElevenLabsService implements ITranscriptionService {
     public readonly provider = 'elevenlabs';
 
     constructor() {
-        this.apiKey = env.ELEVENLABS_API_KEY;
-        this.baseUrl = env.ELEVENLABS_API_BASE_URL;
-        this.model = env.ELEVENLABS_MODEL_ID;
+        this.apiKey = serverEnv.ELEVENLABS_API_KEY;
+        this.baseUrl = serverEnv.ELEVENLABS_API_BASE_URL;
+        this.model = serverEnv.ELEVENLABS_MODEL_ID;
     }
 
     async transcribe(fileUrl: string, options?: TranscribeOptions): Promise<TranscriptionResult> {
@@ -50,9 +50,8 @@ export class ElevenLabsService implements ITranscriptionService {
 
             const formData = new FormData();
             formData.append('model_id', modelToUse);
-            formData.append('cloud_storage_url', fileUrl);
+            formData.append('source_url', fileUrl);
             formData.append('diarize', 'true');
-            // formData.append('timestamps_granularity', 'word'); // default is word
 
             const response = await fetch(transcriptionProviderV1Url(this.baseUrl, 'speech-to-text'), {
                 method: 'POST',
@@ -139,9 +138,11 @@ export class ElevenLabsService implements ITranscriptionService {
 
             const formData = new FormData();
             formData.append('model_id', modelToUse);
-            formData.append('cloud_storage_url', fileUrl);
+            formData.append('source_url', fileUrl);
             formData.append('diarize', 'true');
-            formData.append('webhook', 'true'); // Enable async mode
+            formData.append('webhook', 'true');
+            const webhookId = serverEnv.ELEVENLABS_WEBHOOK_ID;
+            if (webhookId) formData.append('webhook_id', webhookId);
 
             // Include metadata for webhook correlation
             if (options?.webhookMetadata) {
@@ -198,13 +199,9 @@ export class ElevenLabsService implements ITranscriptionService {
         }
     }
 
-    async deleteTranscript(transcriptionId: string): Promise<void> {
-        // ElevenLabs doesn't have a specific "delete transcript" endpoint for the Sync/Scribe API
-        // unless we used stored storage. If we use logging=false (default is true), it stores it.
-        // We might want to use GET /v1/speech-to-text/transcripts/{transcription_id} to check existence,
-        // but DELETE endpoint documentation wasn't provided in the snippet.
-        // For now, we'll log.
-        logger.debug(`[ElevenLabs] Delete requested for ${transcriptionId} - Not implemented (API limitation or zero-retention mode used)`);
+    async deleteTranscript(): Promise<void> {
+        // Provider deletion requires a verified transcript ID. The local reference
+        // can instead be an async request ID or a generated sync result ID.
     }
 
     private formatSpeakerId(speakerId: string | undefined): string {

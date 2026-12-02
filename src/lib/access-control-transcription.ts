@@ -1,6 +1,6 @@
 import type { User } from './db/types';
 import type { AccessResult } from './access-control-types';
-import { hasBillingIssue, isTrialExpired, isBillingEnabled, checkUserAccess, canUsePrepaidOverage } from './access-control-common';
+import { hasBillingIssue, isTrialExpired, isBillingEnabled, checkUserAccess, canUsePaidOverage } from './access-control-common';
 import { isFreeTrialPlanKey } from './plans';
 import { getTranscriptionAllowanceUsed, hasUnlimitedTranscription } from './transcription/quota-policy';
 
@@ -43,7 +43,7 @@ export function checkTranscriptionAccess(user: User, secondsToAdd: number): Acce
         return { allowed: true };
     }
 
-    const allowOverage = canUsePrepaidOverage(user);
+    const allowOverage = canUsePaidOverage(user);
     if (!allowOverage && newUsage > allocation) {
         const remaining = Math.max(0, allocation - currentUsage);
         return {

@@ -3,7 +3,7 @@
 import { useState, useTransition } from 'react';
 import { Button, Card } from '@heroui/react';
 import { useRouter } from 'next/navigation';
-import { publishLocalOffers, schedulePublishedLocalUsageRates, type getLocalOfferReview } from '@/app/actions/admin-local-offers';
+import { publishLocalOffers, type getLocalOfferReview } from '@/app/actions/admin-local-offers';
 
 type Review = NonNullable<Awaited<ReturnType<typeof getLocalOfferReview>>>;
 const template = JSON.stringify({
@@ -21,7 +21,6 @@ export function LocalOffersPanel({ review }: { review: Review }) {
     const router = useRouter();
     const [input, setInput] = useState(review.source ?? template);
     const [reviewed, setReviewed] = useState(false);
-    const [rolloutApproval, setRolloutApproval] = useState<string | null>(null);
     const [error, setError] = useState('');
     const [message, setMessage] = useState('');
     const [pending, startTransition] = useTransition();
@@ -64,26 +63,6 @@ export function LocalOffersPanel({ review }: { review: Review }) {
             </label>
             <Button type="submit" variant="primary" isDisabled={!reviewed || pending}>Verify and publish {review.environment} catalog</Button>
         </form>
-        {review.activeId && review.offers.some(offer => !offer.metered) && <div className="space-y-2 border-t border-border pt-4">
-            <p className="text-sm text-muted">Existing customers keep their paid terms. A tariff rollout gives matching accounts at least 30 days’ notice before applying the published usage rates.</p>
-            <label className="flex items-start gap-3 text-sm">
-                <input type="checkbox" className="mt-1" checked={rolloutApproval === review.activeId} disabled={pending}
-                    onChange={event => setRolloutApproval(event.target.checked ? review.activeId : null)} />
-                I reviewed the published usage rates shown above for existing customers.
-            </label>
-            <Button variant="secondary" isDisabled={rolloutApproval !== review.activeId || pending} onPress={() => {
-                setError(''); setMessage('');
-                startTransition(async () => {
-                    try {
-                        await schedulePublishedLocalUsageRates(review.activeId!, review.reviewScope);
-                        setRolloutApproval(null);
-                        setMessage('Usage-rate notices queued for existing customers.');
-                    } catch (failure) {
-                        setError(failure instanceof Error ? failure.message : 'Could not schedule usage-rate notices.');
-                    }
-                });
-            }}>Schedule rollout of published usage rates</Button>
-        </div>}
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         {message && <p role="status" className="text-sm text-success">{message}</p>}
     </Card>;

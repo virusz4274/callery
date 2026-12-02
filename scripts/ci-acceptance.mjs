@@ -12,7 +12,7 @@ import { dodoFixture } from './dodo-acceptance-transport.mjs';
 
 export function sourceFileAllowed(file) {
   return !file.split('/').some(part => /^\.+(?:env|dev\.vars)(?:[.\s]|$)/.test(part)
-    || /^(?:\.git|node_modules|\.next|release-artifacts|test-results|playwright-report)$/.test(part))
+    || /^(?:\.git|node_modules|\.next|\.wrangler|private-business|release-artifacts|test-results|playwright-report)$/.test(part))
     && !/(?:^|\/)service-account[^/]*\.json$|\.(?:pem|key|p12|pfx)$/.test(file);
 }
 
@@ -30,10 +30,6 @@ export function dodoAcceptanceEnvironment() {
     DODO_PAYMENTS_BRAND_ID: dodoFixture.brandId,
     DODO_PAYMENTS_LIVE_ENABLED: 'false',
     DODO_PAYMENTS_LIVE_COLLECTION_ENABLED: 'false',
-    DODO_PAYMENTS_TEST_MANUAL_TOPUPS_ENABLED: 'true',
-    DODO_PAYMENTS_TEST_WALLET_PRODUCT_ID: dodoFixture.walletProductId,
-    DODO_PAYMENTS_TEST_AUTOMATIC_TOPUPS_ENABLED: 'true',
-    DODO_PAYMENTS_TEST_MANDATE_PRODUCT_ID: dodoFixture.mandateProductId,
     GOOGLE_GENERATIVE_AI_API_KEY: 'synthetic-acceptance-preflight',
   };
 }
@@ -102,11 +98,11 @@ async function main() {
     const ports = new Set();
     const appPort = await unusedPort(ports); const storagePort = await unusedPort(ports);
     const base = `http://127.0.0.1:${appPort}`; const storage = `http://127.0.0.1:${storagePort}`;
-    const database = `vosift_api_${randomUUID().replaceAll('-', '')}`;
+    const database = `callery_api_${randomUUID().replaceAll('-', '')}`;
     const fixture = {
       NEXT_PUBLIC_APP_URL: base, NEXT_PUBLIC_ENABLE_BILLING: billing,
       BETTER_AUTH_SECRET: randomBytes(32).toString('hex'), GOOGLE_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
-      GOOGLE_TOKEN_ENCRYPTION_KEY_VERSION: 'v1', SHARE_LINK_SECRET: randomBytes(32).toString('hex'),
+      SHARE_LINK_SECRET: randomBytes(32).toString('hex'),
       ADMIN_EMAILS: 'operator@acceptance.invalid', CRON_SECRET: randomBytes(32).toString('hex'),
       MONGODB_URI: `mongodb://mongo:27017/${database}`, MONGODB_CONNECTION_MODE: 'default',
       R2_ENDPOINT: 'http://minio:9000', S3_PUBLIC_ENDPOINT: storage,
@@ -155,6 +151,8 @@ async function main() {
     created = true;
     await compose('up', '--build', '-d');
     await waitUntil(async () => (await fetch(`${base}/api/health`)).ok, 'application health', 180_000);
+    await compose('run', '--rm', '--no-deps', 'db-init', 'pnpm', 'db:init', '--dry-run');
+    await compose('run', '--rm', '--no-deps', 'db-init');
     const portOf = (service, port) => Number(capturedCompose('port', service, String(port)).split(':').at(-1));
     const mongoUri = `mongodb://127.0.0.1:${portOf('mongo', 27017)}/${database}`;
     const mailpit = `http://127.0.0.1:${portOf('mailpit', 8025)}`;
@@ -174,10 +172,10 @@ async function main() {
       await command(process.execPath, ['--test', 'scripts/release-tooling.test.mjs'], { env: checksEnv });
     }
     if (managed) {
-      await command(process.execPath, ['--import', 'tsx', 'scripts/ci-smoke.mjs', 'dodo-readiness'], {
+      await command(process.execPath, ['--import', 'tsx', 'scripts/ci-smoke.mjs', 'dodo-postpaid'], {
         env: { ...hostEnv, CALLERY_DODO_PAID_SMOKE_STATE_DIR: dodoStateDir },
       });
-      console.log('Managed Dodo acceptance passed with admin catalog publication, synthetic checkout, paid billing UI, included storage upload, capped automatic top-ups, early renewal, refunds, period-end cancellation, and restart after expiry.');
+      console.log('Managed Dodo acceptance passed with catalog publication, upfront checkout, included upload, signed overage settlement, combined renewal, cancellation, replacement, and Lifetime authorization.');
       return;
     }
     await command(process.execPath, ['--import', 'tsx', 'scripts/ci-smoke.mjs', 'seed'], { env: hostEnv });

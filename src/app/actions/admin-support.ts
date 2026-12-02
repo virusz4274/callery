@@ -27,9 +27,7 @@ export async function getSupportMessages(input: { page?: number; status?: string
     await authorizeSupport();
     const { page, status } = listSchema.parse(input);
     const db = await getMongoDb();
-    const filter: Filter<SupportMessageDocument> = status === 'all' ? {} : status === 'needs_review' ? { $or: [
-        { deliveryStatus: 'needs_review' }, { 'delivery.version': { $ne: 1 }, deliveryStatus: { $in: ['pending', 'sending', 'failed'] } },
-    ] } : { deliveryStatus: status };
+    const filter: Filter<SupportMessageDocument> = status === 'all' ? {} : { deliveryStatus: status };
     const messages = db.collection<SupportMessageDocument>(Collections.SUPPORT_MESSAGES);
     const [rows, total] = await Promise.all([
         messages.find(filter, { projection: { message: 0, 'delivery.html': 0, deliveryHistory: 0, ipAddress: 0, userAgent: 0 } })

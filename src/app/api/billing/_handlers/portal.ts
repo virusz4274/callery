@@ -5,7 +5,6 @@ import { resolveLocalPaymentConnection } from '@/lib/billing-runtime/local-payme
 import { assertProviderReference, PaymentProviderError } from '@/lib/billing/providers/contract';
 import { getMongoDb } from '@/lib/mongodb';
 import { withBillingLease } from '@/lib/billing-runtime/account-lock';
-import { publicRenewalRecovery } from '@/lib/billing-runtime/renewal-recovery';
 
 export async function POST(req: NextRequest) {
     try {
@@ -23,9 +22,6 @@ export async function POST(req: NextRequest) {
             const customer = latest.localBilling?.customer;
             if (!customer || latest.disabled || latest.softDelete?.isDeleted || latest.teamInvitationPending) {
                 throw new PaymentProviderError('unsupported', 'The billing portal is unavailable for this account.');
-            }
-            if (publicRenewalRecovery(latest, false)?.state === 'pending') {
-                throw new PaymentProviderError('unsupported', 'Check the pending renewal payment before changing your payment method.');
             }
             const { adapter } = await resolveLocalPaymentConnection(db, customer);
             if (!adapter.customerPortal) throw new PaymentProviderError('unsupported', 'The billing portal is unavailable for this account.');

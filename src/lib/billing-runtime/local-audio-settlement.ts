@@ -1,7 +1,6 @@
 import type { Db } from 'mongodb';
 import { currentLocalUsagePeriod, settleLocalAudio } from '@/lib/billing/local-usage';
 import { ledgerKey, mutateBillingAccount } from './account-ledger';
-import { recordMeteredUsage } from './metered-usage-events';
 
 export interface LocalTranscriptionDelivery {
     id: string;
@@ -27,13 +26,6 @@ export async function settleCanonicalLocalTranscription(subject: string, receipt
             throw new Error('The accepted local transcription receipt does not match its reservation.');
         }
         const result = settleLocalAudio(account, receipt.id, context.periodId, receipt.readyAt);
-        if (period.meteringCustomer && result.quantity > 0) {
-            if (!receipt.readyAt) throw new Error('Metered transcription requires its durable delivery timestamp.');
-            recordMeteredUsage(account, { subject, customer: period.meteringCustomer, contractId: period.contractId }, {
-                kind: 'transcription', sourceId: receipt.id, quantity: result.quantity, occurredAt: receipt.readyAt,
-                ...(user.localBilling?.contractId !== period.contractId ? { reviewReason: 'metered_contract_changed' } as const : {}),
-            });
-        }
         if (user.localBilling?.contractId === context.contractId) {
             const current = currentLocalUsagePeriod(account, user.localBilling);
             if (current?.id === context.periodId) user.transcriptionUsed = current.consumedSeconds;

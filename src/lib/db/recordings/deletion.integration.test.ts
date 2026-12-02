@@ -4,10 +4,11 @@ import test from 'node:test';
 import { Collection, ObjectId, type Document, type UpdateResult } from 'mongodb';
 import { repairErasedUsageDelivery } from '@/lib/billing-runtime/erased-usage-delivery';
 import { prepareOfferPublication } from '@/lib/billing/offer-catalog';
+import { utcMonthBoundary } from '@/lib/billing/calendar';
+import { createPostpaidUsage } from '@/lib/billing/postpaid-usage';
 import { externalReference } from '@/lib/billing/providers/contract';
 import { Collections, getMongoClient, getMongoDb } from '@/lib/mongodb';
-import { creditPrepaidFunds } from '@/test/billing-fixtures';
-import { getPrepaidState, ledgerKey } from '@/lib/billing-runtime/account-ledger';
+import { getBillingAccount, ledgerKey } from '@/lib/billing-runtime/account-ledger';
 import { userFixture } from '@/test/billing-fixtures';
 import { createTranscriptionReceipt } from '@/lib/billing-runtime/transcription-receipt';
 import type { User } from '../types';
@@ -24,21 +25,28 @@ test('recording deletion preserves current delivery proof and counts each winnin
         const now = new Date(), scope = { provider: 'dodo', merchantAccount: 'fixture', environment: 'test' } as const;
         const { offers: [terms] } = prepareOfferPublication({ offers: [{
             key: 'standard', name: 'Fixture', description: '', features: [], interval: 'month', amountMinor: 1000,
-            storageBytes: 10_000, weightedSeconds: 0, storageCentsPerMilliGiB: '0.02', transcriptionCentsPerWeightedBlock: '0.25',
+            storageBytes: 10_000, weightedSeconds: 0, storageCentsPerMilliGiB: '0.02', transcriptionCentsPerWeightedBlock: '0.25', postpaid: true,
         }], bindings: [{ key: 'standard', productId: 'offer-fixture' }] }, scope);
         const payment = externalReference(scope, 'payment', 'payment-fixture');
+        const customer = externalReference(scope, 'customer', 'customer-fixture');
+        const offer = externalReference(scope, 'offer', 'offer-fixture');
+        const authorization = externalReference(scope, 'authorization', 'authorization-fixture');
+        const start = new Date(+now - 1_000), end = utcMonthBoundary(start, 1);
+        const billingAccount = getBillingAccount({});
+        billingAccount.postpaidUsage = createPostpaidUsage({
+            contractId: 'deletion-contract', customer, offer, authorization, purchaseOperationId: 'deletion-contract',
+            baseMinor: terms.price.amountMinor, cycle: { start, end },
+        });
         const user = userFixture({ authSubject: 'deletion-owner', planKey: 'standard',
-            storageUsed: 0, totalRecordings: 3, totalDuration: 45, billingSettings: { allowOverage: true }, localBilling: {
+            storageUsed: 0, totalRecordings: 3, totalDuration: 45, billingSettings: { allowOverage: true }, billingAccount, localBilling: {
                 version: 1, source: 'subscription', contractId: 'deletion-contract', state: 'active',
-                customer: externalReference(scope, 'customer', 'customer-fixture'), offer: externalReference(scope, 'offer', 'offer-fixture'),
-                subscription: externalReference(scope, 'subscription', 'subscription-fixture'), initialPayment: payment,
-                terms, tariffs: terms.tariffs, allowance: terms.allowance, activatedAt: new Date(+now - 1_000),
-                paidThrough: { start: new Date(+now - 1_000), end: new Date(+now + 86_400_000), payment },
+                customer, offer, initialPayment: payment, terms,
+                tariffs: terms.tariffs, allowance: terms.allowance, activatedAt: start,
+                paidThrough: { start, end, payment },
             },
         });
         const subject = user.authSubject, users = db.collection<User>(Collections.USERS);
         await users.insertOne(user);
-        await creditPrepaidFunds(subject, { id: 'credit-fixture', reference: 'paid-fixture', source: 'dodo', amountMicros: 5_000_000 }, db);
         const recordings = db.collection(Collections.RECORDINGS);
         const contactId = new ObjectId(), bulkContactId = new ObjectId();
         const single = new ObjectId(), concurrent = new ObjectId(), bulkOnly = new ObjectId(), foreign = new ObjectId();
@@ -87,13 +95,15 @@ test('recording deletion preserves current delivery proof and counts each winnin
         const outbox = await db.collection('billing_local_erased_audio').find({ subject }).toArray();
         assert.equal(outbox.length, 2);
         assert.ok(outbox.every(row => !Object.hasOwn(row, 'fullTranscript') && !Object.hasOwn(row, 'r2Key')));
-        assert.equal(getPrepaidState(afterDelete).reservedMicros, soloReceipt.retailMicros! + concurrentReceipt.retailMicros!);
+        const reservedMicros = soloReceipt.retailMicros! + concurrentReceipt.retailMicros!;
+        assert.equal(afterDelete.billingAccount?.postpaidUsage?.reservedMicros, reservedMicros);
+        assert.equal(afterDelete.billingAccount?.postpaidUsage?.outstandingMicros, 0);
 
         const results = await Promise.all([repairErasedUsageDelivery(db), repairErasedUsageDelivery(db)]);
         assert.equal(results.reduce((sum, result) => sum + result.settled, 0), 2);
         const afterRepair = (await users.findOne({ _id: user._id }))!;
-        assert.equal(getPrepaidState(afterRepair).reservedMicros, 0);
-        assert.equal(getPrepaidState(afterRepair).spentMicros, soloReceipt.retailMicros! + concurrentReceipt.retailMicros!);
+        assert.equal(afterRepair.billingAccount?.postpaidUsage?.reservedMicros, 0);
+        assert.equal(afterRepair.billingAccount?.postpaidUsage?.outstandingMicros, reservedMicros);
         assert.ok(afterRepair.billingAccount?.receipts[ledgerKey(soloReceipt.id)]);
         assert.ok(afterRepair.billingAccount?.receipts[ledgerKey(concurrentReceipt.id)]);
     } finally {

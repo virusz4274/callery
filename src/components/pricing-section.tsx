@@ -20,7 +20,7 @@ type PricingSectionProps = {
 
 const count = (value: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(value);
 const dollars = (value: string) => `$${value.includes('.') ? value.replace(/0+$/, '').replace(/\.$/, '') : value}`;
-const cadence = (interval: MarketingPlan['interval']) => interval === 'lifetime' ? 'once' : interval === 'yearly' ? '/ year' : '/ month';
+const cadence = (interval: MarketingPlan['interval']) => interval === 'lifetime' ? 'once' : '/ month';
 
 function storageAllowance(plan: MarketingPlan) {
   if (plan.storageBytes === null) return 'Contact us for details';
@@ -35,9 +35,7 @@ function transcriptionAllowance(plan: MarketingPlan) {
 }
 
 function extraUsage(plan: MarketingPlan) {
-  if (plan.overageBilling === 'postpaid') return plan.interval === 'lifetime' ? 'Pay after you use it' : 'Pay after you use it if enabled';
-  if (plan.overageBilling !== 'metered') return 'Prepaid credit';
-  return plan.interval === 'lifetime' ? 'Usage billed monthly' : 'Billed at renewal if enabled';
+  return plan.interval === 'lifetime' ? 'Pay after you use it' : 'Pay after you use it if enabled';
 }
 
 export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
@@ -46,8 +44,6 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
   const [checkoutError, setCheckoutError] = useState<{ key: string; message: string } | null>(null);
   const usagePlans = pricing.plans.filter(plan => plan.usage);
   const postpaidRecurring = pricing.plans.some(plan => plan.interval !== 'lifetime' && plan.overageBilling === 'postpaid');
-  const meteredRecurring = pricing.plans.some(plan => plan.interval !== 'lifetime' && plan.overageBilling === 'metered');
-  const prepaidRecurring = pricing.plans.some(plan => plan.interval !== 'lifetime' && !plan.overageBilling);
   const lifetime = pricing.plans.find(plan => plan.interval === 'lifetime');
   const planCount = pricing.plans.length + (pricing.trial ? 1 : 0);
 
@@ -121,7 +117,7 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
               <ul className={styles.allowances}>
                 <li><Check aria-hidden="true" /><span>{storageAllowance(plan)}</span></li>
                 <li><Check aria-hidden="true" /><span>{transcriptionAllowance(plan)}</span></li>
-                <li><Check aria-hidden="true" /><span>{plan.overageBilling ? extraUsage(plan) : plan.interval === 'lifetime' ? 'No monthly hosting minimum' : 'Add prepaid credit for extra usage'}</span></li>
+                <li><Check aria-hidden="true" /><span>{extraUsage(plan)}</span></li>
               </ul>
               {checkoutError?.key === plan.key && <p className={styles.checkoutError} role="alert">{checkoutError.message}</p>}
             </article>
@@ -151,7 +147,7 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
                 <tr><th scope="row">Storage</th>{pricing.trial && <td>{formatMarketingStorage(pricing.trial.storageBytes)}</td>}{pricing.plans.map(plan => <td key={plan.key}>{plan.storageBytes === null ? 'Contact us' : plan.interval === 'lifetime' && plan.storageBytes === 0 ? 'Paid as you use it' : formatMarketingStorage(plan.storageBytes)}</td>)}</tr>
                 <tr><th scope="row">Transcription minutes</th>{pricing.trial && <td>{count(pricing.trial.weightedMinutes)} for the trial</td>}{pricing.plans.map(plan => <td key={plan.key}>{plan.weightedMinutes === null ? 'Contact us' : plan.interval === 'lifetime' && plan.weightedMinutes === 0 ? 'Paid as you use it' : `${count(plan.weightedMinutes)} per month`}</td>)}</tr>
                 <tr><th scope="row">Extra usage</th>{pricing.trial && <td>Choose a paid plan</td>}{pricing.plans.map(plan => <td key={plan.key}>{extraUsage(plan)}</td>)}</tr>
-                <tr><th scope="row">Payment</th>{pricing.trial && <td>Free for {pricing.trial.durationDays} days</td>}{pricing.plans.map(plan => <td key={plan.key}>{plan.interval === 'lifetime' ? 'One-time access purchase' : plan.interval === 'yearly' ? 'Yearly' : 'Monthly'}</td>)}</tr>
+                <tr><th scope="row">Payment</th>{pricing.trial && <td>Free for {pricing.trial.durationDays} days</td>}{pricing.plans.map(plan => <td key={plan.key}>{plan.interval === 'lifetime' ? 'One-time access purchase' : 'Monthly'}</td>)}</tr>
               </tbody>
             </table>
           </div>
@@ -162,15 +158,8 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
         <section className={styles.usage} aria-labelledby="usage-heading">
           <div className={styles.sectionHeading}>
             <h2 id="usage-heading">Understand what you use.</h2>
-            <p>{(postpaidRecurring || meteredRecurring || prepaidRecurring) && 'Subscription plans use included allowances first. '}
-              {postpaidRecurring && 'With extra usage enabled on postpaid plans, we charge $5 each time unpaid usage reaches $5. Any balance left is added to your monthly payment. '}
-              {meteredRecurring && 'On metered subscriptions, extra storage and transcription are billed at renewal when enabled. '}
-              {prepaidRecurring && 'Prepaid plans use credit for extra usage. '}
-              {lifetime && (lifetime.overageBilling === 'postpaid'
-                ? 'Lifetime has no recurring base fee. Usage is billed in $5 payments, with any remaining payable balance due monthly.'
-                : lifetime.overageBilling === 'metered'
-                ? 'Lifetime has no recurring base fee. Storage and transcription are billed monthly based on usage.'
-                : 'Lifetime includes access, with storage and transcription paid separately from prepaid credit.')}</p>
+            <p>{postpaidRecurring && 'Subscription plans use included allowances first. With extra usage enabled, we charge $5 each time unpaid usage reaches $5. Any balance left is added to your monthly payment. '}
+              {lifetime && 'Lifetime has no recurring base fee. Usage is billed in $5 payments, with any remaining payable balance due monthly.'}</p>
           </div>
           <div className={styles.usageExplanation}>
             <p>Audio time is rounded up to the next 15 seconds. Your transcription choice changes how quickly included minutes are used.</p>

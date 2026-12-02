@@ -24,6 +24,8 @@ test('acceptance snapshots exclude deployment configuration and generated state'
     '.dev.vars', '.dev.vars.staging', '.dev.vars.production.local',
     'nested/.dev.vars', 'nested/.dev.vars.preview', 'nested/.dev.vars.preview.local',
     'service-account.json', 'tls.key', '.next/server.js', 'node_modules/a.js', '.git/config',
+    '.wrangler/state/example', 'website/node_modules/dependency.js',
+    'private-business/.git/config', 'private-business/internal/example.md',
   ]) assert.equal(sourceFileAllowed(file), false, file);
   for (const file of ['package.json', 'Dockerfile', 'src/app/page.tsx', 'scripts/ci-smoke.mjs']) assert.equal(sourceFileAllowed(file), true, file);
   const safe = isolatedEnvironment({ PATH: '/usr/bin', HOME: '/fixture', DODO_PAYMENTS_API_KEY: 'private-value', MONGODB_URI: 'private-uri', NEXT_PUBLIC_APP_URL: 'https://shared.invalid' });
@@ -31,6 +33,14 @@ test('acceptance snapshots exclude deployment configuration and generated state'
   assert.equal('DODO_PAYMENTS_API_KEY' in safe, false);
   assert.equal('MONGODB_URI' in safe, false);
   assert.equal('NEXT_PUBLIC_APP_URL' in safe, false);
+});
+
+test('Docker contexts and Git source archives exclude the private planning checkout', () => {
+  const dockerIgnore = readFileSync(new URL('../.dockerignore', import.meta.url), 'utf8');
+  assert.match(dockerIgnore, /^private-business\/$/m);
+  const attributes = readFileSync(new URL('../.gitattributes', import.meta.url), 'utf8');
+  assert.match(attributes, /^\/private-business export-ignore$/m);
+  assert.match(attributes, /^\/private-business\/\*\* export-ignore$/m);
 });
 
 test('scanner requires explicit historical review, never suppresses current findings, and hides raw scanner output', () => {

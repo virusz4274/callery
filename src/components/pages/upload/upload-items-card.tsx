@@ -9,7 +9,7 @@ import type { BrowserUploadStatus } from '@/lib/browser-uploads-contract';
 import type { UploadItem } from './types';
 
 const labels: Record<BrowserUploadStatus, string> = {
-    pending: 'Ready to upload', queued: 'Queued', 'waiting-for-funding': 'Waiting for storage credit', uploading: 'Uploading', paused: 'Paused', offline: 'Waiting for connection',
+    pending: 'Ready to upload', queued: 'Queued', uploading: 'Uploading', paused: 'Paused', offline: 'Waiting for connection',
     'needs-file': 'Select original file', finalizing: 'Finishing upload', success: 'Uploaded', error: 'Needs attention', cancelled: 'Cancelled', expired: 'Expired',
 };
 const size = (bytes: number) => `${(bytes / 1024 ** 2).toFixed(1)} MB`;
@@ -34,7 +34,7 @@ export function UploadItemsCard({ uploadItems, isUploading, onClearAll, onUpload
     const duplicateCount = uploadItems.filter(item => item.isDuplicate).length;
     const errorCount = uploadItems.filter(item => item.status === 'error' || item.status === 'needs-file').length;
     const finalizing = uploadItems.some(item => item.status === 'finalizing');
-    const canUpload = uploadItems.some(item => !item.isDuplicate && ['pending', 'error', 'paused', 'needs-file', 'waiting-for-funding'].includes(item.status));
+    const canUpload = uploadItems.some(item => !item.isDuplicate && ['pending', 'error', 'paused', 'needs-file'].includes(item.status));
     const actions = <>
         <Button variant="ghost" className="min-h-11" isDisabled={finalizing} onPress={onClearAll}>Clear All</Button>
         <Button className="min-h-11 flex-1 md:flex-none" isDisabled={isUploading || !canUpload} onPress={onUploadAll}>{isUploading ? 'Uploading…' : 'Upload All'}</Button>
@@ -66,7 +66,6 @@ export function UploadItemsCard({ uploadItems, isUploading, onClearAll, onUpload
                             <div className="flex flex-wrap items-center gap-2">
                                 {running && <Button size="sm" variant="secondary" className="min-h-11" onPress={() => onPauseFile(item.id)}><Pause className="size-4" />Pause</Button>}
                                 {['paused', 'error'].includes(item.status) && <Button size="sm" variant="secondary" className="min-h-11" onPress={() => onResumeFile(item.id)}><Play className="size-4" />{item.status === 'error' ? 'Retry' : 'Resume'}</Button>}
-                                {item.status === 'waiting-for-funding' && <Button size="sm" variant="secondary" className="min-h-11" onPress={() => onResumeFile(item.id)}>Check funding</Button>}
                                 {item.status === 'needs-file' && <label className="relative inline-flex min-h-11 cursor-pointer items-center rounded-lg bg-surface-secondary px-3 text-sm font-medium focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent">Select original file
                                     <input type="file" aria-label={`Select original file for ${item.fileName}`} className="absolute inset-0 w-full cursor-pointer opacity-0" accept={UPLOAD_AUDIO_ACCEPT_ATTRIBUTE} onChange={event => { const file = event.target.files?.[0]; if (file) onReselectFile(item.id, file); event.target.value = ''; }} />
                                 </label>}

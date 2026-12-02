@@ -10,7 +10,8 @@ const fixture = {
       const app = URL.parse(env.FIXTURE_APP_ORIGIN);
       if (!app || app.protocol !== 'https:' || ['app.getcallery.com', 'www.getcallery.com', 'getcallery.com'].includes(app.hostname)
           || !callback || callback.origin !== app.origin || callback.pathname !== '/api/webhooks/soniox'
-          || body.webhook_auth_header_name !== 'X-Soniox-Secret' || !body.webhook_auth_header_value) {
+          || body.webhook_auth_header_name !== 'X-Soniox-Secret' || !body.webhook_auth_header_value
+          || body.enable_language_identification !== true) {
         return Response.json({ error: 'invalid fixture destination' }, { status: 400 });
       }
       const id = crypto.randomUUID();
@@ -32,7 +33,8 @@ const fixture = {
     }
     const job = url.pathname.match(/^\/v1\/transcriptions\/([a-f0-9-]{36})(\/transcript)?$/);
     if (job && request.method === 'GET') return Response.json(job[2] ? {
-      detected_language: 'en', tokens: [{ text: 'Synthetic recording for staging.', start_ms: 0, end_ms: 750, speaker: 1, confidence: 1 }],
+      id: job[1], text: 'Synthetic recording for staging.',
+      tokens: [{ text: 'Synthetic recording for staging.', start_ms: 0, end_ms: 750, speaker: '1', language: 'en', confidence: 1 }],
     } : { id: job[1], status: 'completed', audio_duration_ms: 1000 });
     if (job && !job[2] && request.method === 'DELETE') return new Response(null, { status: 204 });
     return new Response(null, { status: 404 });

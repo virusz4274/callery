@@ -116,7 +116,7 @@ export async function getCompanyRecordings(input: { page?: number; employeeId?: 
     const users = await db.collection<User>(Collections.USERS).find({}).toArray();
     const employee = options.employeeId ? users.find(u => u._id.toString() === options.employeeId) : null;
     if (options.employeeId && !employee) throw new Error('Employee not found');
-    const query = buildRecordingsQuery(employee?.authSubject || '', { ...options, includeArchived: true });
+    const query = buildRecordingsQuery(employee?.authSubject || '', { ...options, archiveState: 'all' });
     if (!employee) delete query.authSubject;
     const limit = 25;
     const [rows, total] = await Promise.all([

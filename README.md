@@ -85,11 +85,12 @@ docker compose --profile selfhost up --build -d
 docker compose --profile selfhost ps -a
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Compose waits for MongoDB
-and initializes its indexes and plans before starting the app, and bundles
-MinIO for object storage (bucket auto-created; point R2_ENDPOINT elsewhere
-for R2/AWS/external MinIO). The app health check verifies the server and
-database; test upload, playback, and transcription after setup.
+Open [http://localhost:3000](http://localhost:3000). Compose initializes MongoDB
+and creates the private MinIO bucket before starting the app. For external
+MongoDB and storage, initialize the database and start the app and scheduler
+with the [external services recipe](docs/setup-guide.md#external-mongodb-and-storage).
+The app health check verifies the server and database. Test upload, playback,
+and transcription after setup.
 
 Ports bind to loopback by default. Put an HTTPS reverse proxy or tunnel in front of the app and any local storage endpoint browsers need to reach. Configure SMTP or Resend before opening signup to other people. [Remote access and external storage](docs/setup-guide.md)
 

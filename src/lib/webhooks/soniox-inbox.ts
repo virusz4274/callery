@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { MongoServerError, ObjectId, type Db } from 'mongodb';
-import type { SonioxWebhookPayload } from '@/app/api/webhooks/soniox/helpers';
-import { billingEnabled } from '@/lib/config';
+import type { SonioxWebhookPayload } from '@/services/transcription/soniox/soniox-api-types';
+import { billingEnabled, serverEnv } from '@/lib/config';
 import type { Recording } from '@/lib/db/types';
-import { env } from '@/lib/env';
 import type { IngestionJob } from '@/lib/integrations/jobs';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import { readProcessingCoordinator } from '@/lib/processing-coordinator';
@@ -94,7 +93,7 @@ export async function processSonioxCallbackInbox(database: Db, limit = 1): Promi
 
 /** A missed callback is recovered by fetching the submitted provider ID. No new audio is sent. */
 export async function reconcileSonioxProviderWaits(db: Db, limit = 4): Promise<number> {
-    const apiKey = env.SONIOX_API_KEY;
+    const apiKey = serverEnv.SONIOX_API_KEY;
     if (!billingEnabled() || !apiKey) return 0;
     const jobs = db.collection<IngestionJob>(JOBS);
     const now = new Date();
@@ -123,7 +122,7 @@ export async function reconcileSonioxProviderWaits(db: Db, limit = 4): Promise<n
             || (accepted?.externalIds?.length === 1 ? accepted.externalIds[0] : undefined);
         if (!providerId) continue;
         try {
-            const response = await fetch(transcriptionProviderV1Url(env.SONIOX_API_BASE_URL, `transcriptions/${encodeURIComponent(providerId)}`), {
+            const response = await fetch(transcriptionProviderV1Url(serverEnv.SONIOX_API_BASE_URL, `transcriptions/${encodeURIComponent(providerId)}`), {
                 headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(5000),
             });
             if (!response.ok) {
@@ -142,7 +141,7 @@ export async function reconcileSonioxProviderWaits(db: Db, limit = 4): Promise<n
 
 /** Retire the remote copy after the local inbox has committed its authoritative outcome. */
 export async function cleanupSonioxProviderResults(db: Db, limit = 2): Promise<void> {
-    const apiKey = env.SONIOX_API_KEY;
+    const apiKey = serverEnv.SONIOX_API_KEY;
     if (!apiKey) return;
     const inbox = db.collection<InboxEntry>(INBOX);
     for (let index = 0; index < limit; index++) {
@@ -152,7 +151,7 @@ export async function cleanupSonioxProviderResults(db: Db, limit = 2): Promise<v
         }, { sort: { deleteProviderResultAt: 1, _id: 1 }, returnDocument: 'after' });
         if (!entry) break;
         try {
-            const response = await fetch(transcriptionProviderV1Url(env.SONIOX_API_BASE_URL, `transcriptions/${encodeURIComponent(entry.payload.id)}`), {
+            const response = await fetch(transcriptionProviderV1Url(serverEnv.SONIOX_API_BASE_URL, `transcriptions/${encodeURIComponent(entry.payload.id)}`), {
                 method: 'DELETE', headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(5000),
             });
             await response.body?.cancel();

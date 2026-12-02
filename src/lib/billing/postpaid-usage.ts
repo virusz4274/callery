@@ -2,7 +2,7 @@ import { utcMonthBoundary } from './calendar';
 import { MICROS_PER_CENT } from './catalog';
 import { sameExternalReference } from './local-account';
 import { assertProviderReference, type ExternalReference, type PaymentSnapshot } from './providers/contract';
-import { assertWalletAmount } from './retail-wallet';
+import { assertBillingQuantity } from './amounts';
 
 export const POSTPAID_THRESHOLD_MINOR = 500;
 export const POSTPAID_MINIMUM_MINOR = 100;
@@ -70,7 +70,7 @@ export function createPostpaidUsage(input: PostpaidOwner & { baseMinor: number; 
     assertProviderReference(customer, 'customer', customer);
     assertProviderReference(customer, 'offer', offer);
     assertProviderReference(customer, 'authorization', authorization);
-    assertWalletAmount(baseMinor * MICROS_PER_CENT);
+    assertBillingQuantity(baseMinor * MICROS_PER_CENT);
     if (customer.provider !== 'dodo' || !contractId || !purchaseOperationId || !Number.isSafeInteger(baseMinor)
         || (baseMinor > 0 && baseMinor < POSTPAID_MINIMUM_MINOR)
         || !Number.isFinite(+cycle.start) || +utcMonthBoundary(cycle.start, 1) !== +cycle.end) {
@@ -99,8 +99,8 @@ export function updatePostpaidUsage(state: PostpaidUsage, { reserveDelta = 0, ac
     reserveDelta?: number; accrue?: number; at?: Date;
 }) {
     if (!Number.isSafeInteger(reserveDelta) || !Number.isFinite(+at)) throw new Error('Invalid postpaid usage adjustment.');
-    const reserved = assertWalletAmount(state.reservedMicros + reserveDelta);
-    const outstanding = assertWalletAmount(state.outstandingMicros + assertWalletAmount(accrue));
+    const reserved = assertBillingQuantity(state.reservedMicros + reserveDelta);
+    const outstanding = assertBillingQuantity(state.outstandingMicros + assertBillingQuantity(accrue));
     if (state.closedAt && (reserveDelta || accrue)) throw new Error('The postpaid account is already financially closed.');
     state.reservedMicros = reserved;
     state.outstandingMicros = outstanding;

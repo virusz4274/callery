@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { env } from '@/lib/env';
+import { serverEnv as env } from '@/lib/config';
 import { getAuthSubjectFromSession, getUserFromRequest } from '@/lib/auth-utils';
 import { findUserByAuthSubject } from '@/lib/db/users';
 import { isOriginAllowed } from '@/lib/rate-limit';

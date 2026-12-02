@@ -3,20 +3,13 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import { MongoClient, ObjectId, type Db } from 'mongodb';
-import type { Recording, User } from '@/lib/db/types';
+import type { Recording } from '@/lib/db/types';
 import type { ManualTranscriptionOptions, TranscriptionExecution } from '@/lib/transcription/manual';
 import type { TranscriptionBatch } from '@/lib/transcription/batch-types';
 import type { IngestionJob } from './jobs';
 import { createTranscriptionBatch, updateTranscriptionBatch } from '@/lib/transcription/batches';
-import { advanceAudioAdmissionPhase, readProcessingCoordinator, releaseProcessingSlot, reserveProcessingSlot, updateProcessingLimits } from '@/lib/processing-coordinator';
-import { automaticTopupDefaults } from '@/lib/billing/automatic-topup';
-import { externalReference, type PaymentProviderAdapter, type PaymentSnapshot } from '@/lib/billing/providers/contract';
-import { sweepAutomaticTopups } from '@/lib/billing-runtime/automatic-topups';
-import { creditPrepaidFunds } from '@/test/billing-fixtures';
-import { getPrepaidState } from '@/lib/billing-runtime/account-ledger';
-import { createTranscriptionReceipt, settleCanonicalTranscription } from '@/lib/billing-runtime/transcription-receipt';
-import { fixtureUsageTariffs } from '@/test/billing-fixtures';
-import { processingFailure, type ProcessingStatus } from '@/lib/transcription/processing-errors';
+import { readProcessingCoordinator, releaseProcessingSlot, reserveProcessingSlot, updateProcessingLimits } from '@/lib/processing-coordinator';
+import type { ProcessingStatus } from '@/lib/transcription/processing-errors';
 
 type RunnerResult = { success: true } | { error: string; processingStatus?: ProcessingStatus };
 interface RunnerState {
@@ -39,7 +32,6 @@ const hook = registerHooks({
     },
 });
 const { batchJobId, enqueueTranscription, processTranscriptionJobs, queueDeferredTranscriptionCompletion, resetBatchJobsForRetry, settleQueuedTranscription } = await import('./jobs');
-const { processIngestion } = await import('./worker');
 hook.deregister();
 
 function deferred() {
@@ -91,131 +83,6 @@ test('the durable transcription dispatcher serializes approved work and reconcil
     await client.connect();
     const db = client.db(`vt_dispatch_${randomUUID().replaceAll('-', '').slice(0, 20)}`);
     try {
-        await t.test('ingestion after restart resumes the same batch job exactly once after two confirmed wallet charges', async subtest => {
-            const previousBilling = process.env.NEXT_PUBLIC_ENABLE_BILLING;
-            process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
-            subtest.after(() => {
-                if (previousBilling === undefined) delete process.env.NEXT_PUBLIC_ENABLE_BILLING;
-                else process.env.NEXT_PUBLIC_ENABLE_BILLING = previousBilling;
-            });
-            const fixture = await reset(db);
-            await updateProcessingLimits(serialLimits, db);
-            const owner = 'funding-fixture';
-            const [recording] = await recordingFixture(db, owner, 1, true);
-            const recordingId = recording._id.toHexString(), batchId = 'funding-batch', jobId = batchJobId(batchId, recordingId);
-            const scope = { provider: 'dodo', environment: 'test', merchantAccount: 'fixture' } as const;
-            const customer = externalReference(scope, 'customer', 'customer'), offer = externalReference(scope, 'offer', 'offer');
-            const authorization = externalReference(scope, 'authorization', 'mandate');
-            const users = db.collection<User>('users'), jobs = db.collection<IngestionJob>('integration_jobs');
-            const batches = db.collection<TranscriptionBatch>('transcription_batches');
-            const now = new Date(), tick = (minutes: number) => new Date(+now + minutes * 60_000);
-            await users.updateOne({ authSubject: owner }, { $set: {
-                storageUsed: 0, billingSettings: { allowOverage: true },
-                localBilling: { version: 1, state: 'active', source: 'lifetime', contractId: 'contract', customer, offer,
-                    initialPayment: externalReference(scope, 'payment', 'initial'), activatedAt: new Date('2025-01-01'),
-                    allowance: { storageBytes: 0, transcriptionSeconds: 0 },
-                    terms: { planKey: 'lifetime', catalogVersion: 'fixture', interval: 'lifetime', price: { currency: 'USD', amountMinor: 10_000 } },
-                    tariffs: fixtureUsageTariffs('lifetime', 'fixture', { transcription: '75' }) },
-                localAutomaticTopup: { ...automaticTopupDefaults, enabled: true, coverRequestedUsage: true, authorization, revision: 1 },
-            } });
-            await creditPrepaidFunds(owner, { id: 'confirmed-opening', amountMicros: 2_000_000, source: 'fixture', reference: 'opening' }, db);
-            await batches.insertOne({ _id: batchId, owner, name: 'Funding fixture', status: 'running', recordingIds: [recordingId],
-                createdAt: now, updatedAt: now, provider: 'gemini', model: 'gemini-3.5-transcribe', dateKey: recording.recordingDateKey!, totalDuration: 60 });
-            const recordings = db.collection<Recording>('recordings');
-            await recordings.updateOne({ _id: recording._id }, { $set: { transcriptionBatchId: batchId } });
-            let audioSubmissions = 0;
-            fixture.run = async (subject, id, options, execution) => {
-                assert.equal(subject, owner);
-                assert.equal(id, recordingId);
-                assert.equal(execution.jobId, jobId);
-                assert.equal(options.provider, 'gemini');
-                assert.equal(options.model, 'gemini-3.5-transcribe');
-                fixture.calls.push({ owner: subject, recordingId: id, execution });
-                assert.equal(await advanceAudioAdmissionPhase(db, execution, 'reserving'), true);
-                let receipt;
-                try {
-                    receipt = await createTranscriptionReceipt((await users.findOne({ authSubject: owner }))!, id, execution.attemptId,
-                        options.provider, options.model, recording.duration, recording.fileSize, db, execution);
-                } catch (error) {
-                    return { error: (error as Error).message, processingStatus: processingFailure(error, 'transcription', 'not_started') };
-                }
-                assert.equal(execution.fundingResumption, true);
-                assert.equal(receipt.retailMicros, 9_000_000);
-                assert.equal(await advanceAudioAdmissionPhase(db, execution, 'submitting'), true);
-                audioSubmissions++;
-                await settleCanonicalTranscription(owner, receipt, db);
-                await recordings.updateOne({ _id: recording._id, authSubject: owner }, { $set: {
-                    transcriptionStatus: 'completed', transcriptionJobId: execution.jobId, transcriptionAttemptId: execution.attemptId,
-                } });
-                return { success: true };
-            };
-
-            let submissions = 0;
-            const evidence = new Map<string, PaymentSnapshot>();
-            const adapter: PaymentProviderAdapter = {
-                scope, startCheckout: async () => { throw new Error('Unexpected checkout'); },
-                retrieveCheckout: async () => { throw new Error('Unexpected checkout'); },
-                verifyWebhook: async () => { throw new Error('Unexpected webhook'); },
-                retrievePayment: async ref => evidence.get(ref.id)!,
-                automaticTopups: {
-                    retrieve: async () => ({ authorization, customer, offer, status: 'ready' }), revoke: async () => {},
-                    charge: async input => {
-                        const payment = externalReference(scope, 'payment', `block-${++submissions}`);
-                        evidence.set(payment.id, { payment, authorization, customer, kind: 'on_demand', status: 'pending',
-                            correlation: { purpose: 'wallet_topup', operationId: input.operationId }, total: input.amount, netMinor: input.amount.amountMinor,
-                            reversals: 'none', products: [], servicePeriods: [] });
-                        return payment;
-                    },
-                },
-            };
-            const fund = (number: number) => { evidence.get(`block-${number}`)!.status = 'succeeded'; };
-            const waitDue = () => jobs.updateOne({ _id: jobId, state: 'waiting_for_funding' }, { $set: { leaseUntil: new Date(0) } });
-            assert.equal((await processIngestion(20, db)).transcriptionJobs, 1);
-            const blocked = await jobs.findOne({ _id: jobId });
-            assert.equal(blocked?.state, 'waiting_for_funding');
-            assert.equal(blocked?.processingStatus?.code, 'automatic_funding_pending');
-            assert.equal((await readProcessingCoordinator(db)).slots.length, 0);
-            assert.equal((await recordings.findOne({ _id: recording._id }))?.processingLease, undefined);
-            assert.equal(audioSubmissions, 0);
-
-            await sweepAutomaticTopups(db, adapter, true, tick(1));
-            assert.equal(submissions, 1);
-            assert.equal((await processIngestion(20, db)).transcriptionJobs, 0);
-            assert.equal(audioSubmissions, 0);
-            fund(1);
-            await sweepAutomaticTopups(db, adapter, true, tick(2));
-            await batches.updateOne({ _id: batchId }, { $set: { status: 'paused' } });
-            await sweepAutomaticTopups(db, adapter, true, tick(3));
-            await waitDue();
-            assert.equal((await processIngestion(20, db)).transcriptionJobs, 0);
-            assert.equal(submissions, 1);
-            await batches.updateOne({ _id: batchId }, { $set: { status: 'running' } });
-            await sweepAutomaticTopups(db, adapter, true, tick(4));
-            assert.equal(submissions, 2);
-            await waitDue();
-            assert.equal((await processIngestion(20, db)).transcriptionJobs, 0);
-            assert.equal(audioSubmissions, 0);
-            fund(2);
-            await sweepAutomaticTopups(db, adapter, true, tick(5));
-            assert.equal(getPrepaidState((await users.findOne({ authSubject: owner }))!).availableMicros, 12_000_000);
-            await waitDue();
-            const restarted = new MongoClient(process.env.VOSIFT_TEST_MONGODB_URI!);
-            try {
-                await restarted.connect();
-                const fresh = restarted.db(db.databaseName);
-                const results = await Promise.all([processIngestion(20, db), processIngestion(20, fresh)]);
-                assert.equal(results.reduce((sum, result) => sum + result.transcriptionJobs, 0), 1);
-            } finally { await restarted.close(); }
-            assert.equal(audioSubmissions, 1);
-            assert.equal(fixture.calls.length, 2);
-            const completed = await jobs.findOne({ _id: jobId });
-            assert.equal(completed?.state, 'completed');
-            assert.equal(completed?.attemptHistory?.[0]?.attemptId, blocked?.attemptId);
-            assert.notEqual(completed?.attemptId, blocked?.attemptId);
-            assert.equal((await batches.findOne({ _id: batchId }))?.status, 'completed');
-            assert.equal(getPrepaidState((await users.findOne({ authSubject: owner }))!).spentMicros, 9_000_000);
-        });
-
         await t.test('a late result durably hands enrichment back to the queue without taking another account slot', async () => {
             const fixture = await reset(db);
             const [recording] = await recordingFixture(db, 'late-fixture', 1);

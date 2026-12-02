@@ -186,13 +186,3 @@ export function parseUploadContactFromFilename(filename: string): ParsedContactI
     if (parsed.status !== 'recognized') return { name: null, phoneNumber: null, date: null };
     return { name: parsed.name, phoneNumber: parsed.phoneNumber, date: parsed.timestampMeaning === 'call' ? parsed.date : null };
 }
-
-/** Compatibility adapter for callers that historically used arbitrary filenames as labels. */
-export function parseContactFromFilename(filename: string): ParsedContactInfo {
-    const parsed = parseRecordingFilename(filename);
-    if (parsed.format) return { name: parsed.name, phoneNumber: parsed.phoneNumber, date: parsed.date };
-    if (parsed.status === 'invalid') return { name: null, phoneNumber: null, date: null };
-    const stem = filename.trim().replace(/\.[a-z0-9]{1,10}$/i, '');
-    const name = stem.replace(/^Call recording\s+/i, '');
-    return { name: name || null, phoneNumber: null, date: null };
-}

@@ -27,7 +27,6 @@ export function PostpaidUsageCard({ status, overage, lifetime, onRefresh, onPort
     onRetry: (retry: NonNullable<PostpaidOverageStatus['retry']>) => void;
     isRetrying: boolean;
 }) {
-    const { availableMicros, reservedMicros } = status.prepaid;
     const { retry, actionUrl } = overage;
     const needsAttention = Boolean(overage.issue || overage.usageNeedsAttention || retry || actionUrl);
     return <section aria-label={lifetime ? 'Usage charges' : 'Extra usage charges'} className="space-y-4 rounded-xl border border-border p-5">
@@ -89,8 +88,5 @@ export function PostpaidUsageCard({ status, overage, lifetime, onRefresh, onPort
                 </li>)}
             </ul>
         </div>}
-        {(availableMicros > 0 || reservedMicros > 0) && <p className="text-sm text-muted">
-            Previous prepaid credit remains on your account. {usd.format(availableMicros / 1_000_000)} available · {usd.format(reservedMicros / 1_000_000)} reserved for earlier work.
-        </p>}
     </section>;
 }

@@ -4,7 +4,6 @@ export type SupportMessageDeliveryStatus = 'pending' | 'sending' | 'sent' | 'fai
 
 /** Non-secret, immutable email content for one explicitly queued delivery. */
 export interface SupportDelivery {
-    version: 1;
     generation: string;
     provider: 'resend' | 'smtp';
     to: string;

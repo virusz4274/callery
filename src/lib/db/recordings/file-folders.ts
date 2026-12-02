@@ -47,8 +47,7 @@ export async function listFileFolder(owner: string, path: string[], cursor: Curs
     const [group, year, month] = path;
 
     if (!group) {
-        // Collapse repeated caller identities in Mongo. NFKC and the legacy
-        // phone normalization run on the remaining distinct identities.
+        // Collapse repeated caller identities in Mongo, then normalize the remaining identities.
         const rows = await collection.aggregate<FileTreeRecording>([
             { $match: active }, { $sort: { recordedAt: -1, _id: -1 } }, { $project: FILE_TREE_PROJECTION },
             { $group: { _id: { contactId: '$contactId', raw: { $cond: [{ $ifNull: ['$contactId', false] }, null,

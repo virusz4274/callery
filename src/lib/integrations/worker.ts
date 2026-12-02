@@ -1,7 +1,7 @@
 import { Collections } from '@/lib/mongodb';
 import type { Db, Filter, Sort } from 'mongodb';
 import { IntegrationCollections, integrationDb } from './database';
-import { cleanupUpload, completeUpload, resumeStorageFundingUploads, UPLOAD_MAINTENANCE_RETRY_MS, type UploadSession } from './uploads';
+import { cleanupUpload, completeUpload, UPLOAD_MAINTENANCE_RETRY_MS, type UploadSession } from './uploads';
 import { processTranscriptionJobs } from './jobs';
 
 export async function processUploadMaintenance(limit = 20, database?: Db) {
@@ -30,10 +30,6 @@ export async function processUploadMaintenance(limit = 20, database?: Db) {
     const expiredFilter: Filter<UploadSession> = { state: { $in: ['initializing', 'uploading'] }, expiresAt: { $lte: now }, leaseUntil: { $lte: now }, ...due };
     const expired = await page(expiredFilter, { expiresAt: 1 });
     if (expired.length) await uploads.updateMany({ ...expiredFilter, _id: { $in: expired.map(session => session._id) } }, { $set: { state: 'expired', cleanupPending: true } });
-
-    const funding = await resumeStorageFundingUploads(db, limit, now);
-    failed += funding.failed;
-    more ||= funding.more;
 
     await visit(await page({ state: 'finalizing', leaseUntil: { $lte: now } }, { expiresAt: 1 }), async session => {
         await completeUpload(session, db);

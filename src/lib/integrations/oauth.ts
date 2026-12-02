@@ -15,7 +15,7 @@ export async function authenticateOAuth(secret: string, db: Db, resource: Integr
         const auth = await getAuth();
         const keys = await auth.api.getJwks();
         const { payload } = await jwtVerify(secret, createLocalJWKSet(keys), { issuer: `${getConfiguredPublicAppOrigin()}/api/auth`, audience: integrationResource(resource), typ: 'at+jwt', requiredClaims: ['sub', 'iat', 'exp', 'jti', 'client_id', 'sid', 'callery_connection'] });
-        if (!payload.sub || typeof payload.callery_connection !== 'string' || typeof payload.client_id !== 'string' || typeof payload.scope !== 'string' || typeof payload.sid !== 'string' || payload.cnf) throw new Error('Invalid access token.');
+        if (!payload.sub || typeof payload.jti !== 'string' || typeof payload.callery_connection !== 'string' || typeof payload.client_id !== 'string' || typeof payload.scope !== 'string' || typeof payload.sid !== 'string' || payload.cnf) throw new Error('Invalid access token.');
         const connection = await currentOAuthConnection(db, payload.sub, payload.callery_connection);
         const user = await db.collection<User>('users').findOne({ authSubject: payload.sub });
         if (!connection || connection.clientId !== payload.client_id || !connection.resources.includes(integrationResource(resource)) || !oauthAccountActive(user, connection.createdAt)) throw new Error('Inactive grant.');
@@ -25,9 +25,8 @@ export async function authenticateOAuth(secret: string, db: Db, resource: Integr
         if (!session) throw new Error('Session ended.');
         const scopes = personalOAuthScopes(granted), expiresAt = new Date(payload.exp! * 1000);
         await db.collection<OAuthConnection>(OAUTH_CONNECTIONS).updateOne({ _id: connection._id }, { $set: { lastUsedAt: new Date() } });
-        return { user, token: { _id: connection._id, owner: connection.owner, integrationId: connection._id, name: connection.name,
-            scopes, createdAt: connection.createdAt, credentialIssuedAt: connection.createdAt, expiresAt },
-            principal: { kind: 'oauth', owner: connection.owner, connectionId: connection._id, credentialId: payload.jti ?? connection._id, scopes, issuedAt: connection.createdAt, expiresAt } };
+        return { user, principal: { kind: 'oauth', owner: connection.owner, connectionId: connection._id,
+            credentialId: payload.jti, scopes, issuedAt: connection.createdAt, expiresAt } };
     } catch { throw new ApiError(401, 'unauthorized', 'OAuth authorization expired, revoked, or invalid.'); }
 }
 

@@ -4,14 +4,12 @@ import { processingCeilings } from "./src/lib/processing-capacity.mjs";
 
 // Opt in through the production scripts; shared local/self-host settings stay separate.
 const production = process.env.CALLERY_DEPLOYMENT === "production";
-const billingEnabled = process.env.NEXT_PUBLIC_ENABLE_BILLING !== "false";
+const billingEnabled = process.env.NEXT_PUBLIC_ENABLE_BILLING === "true";
 const capacity = processingCeilings(billingEnabled);
 const recordingConsumers = capacity.active + Math.min(capacity.active, 8);
 const liveBilling = production && process.env.DODO_PAYMENTS_LIVE_ENABLED === "true";
 const testBilling = !production && process.env.CALLERY_WORKER_DODO_TEST === "true";
 const liveCollection = liveBilling && process.env.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED === "true";
-const manualTopups = liveCollection && process.env.DODO_PAYMENTS_LIVE_MANUAL_TOPUPS_ENABLED === "true";
-const automaticTopups = liveCollection && process.env.DODO_PAYMENTS_LIVE_AUTOMATIC_TOPUPS_ENABLED === "true";
 const background = process.env.CALLERY_WORKER_BACKGROUND === "true";
 const workerName = production ? "callery" : "callery-preview";
 const recordingQueue = `${workerName}-recordings`;
@@ -20,6 +18,7 @@ const exportWorkflow = `${workerName}-exports`;
 const mediaBucket = process.env.CALLERY_WORKER_MEDIA_BUCKET;
 const cpuMs = process.env.CALLERY_WORKER_CPU_MS === undefined ? undefined : Number(process.env.CALLERY_WORKER_CPU_MS);
 const runtimeOrigin = production ? productionProfile.appOrigin : process.env.NEXT_PUBLIC_APP_URL;
+const marketingOrigin = production ? productionProfile.websiteOrigin : process.env.NEXT_PUBLIC_MARKETING_URL || "";
 if (background && (!mediaBucket || !runtimeOrigin || !runtimeOrigin.startsWith("https://"))) {
   throw new Error("Worker background processing requires CALLERY_WORKER_MEDIA_BUCKET and a public HTTPS app origin.");
 }
@@ -28,6 +27,13 @@ if (testBilling && (!background || !billingEnabled)) {
 }
 if (cpuMs !== undefined && (!Number.isInteger(cpuMs) || cpuMs < 10 || cpuMs > 300_000)) {
   throw new Error("CALLERY_WORKER_CPU_MS must be an integer from 10 to 300000.");
+}
+
+function optionalTextBindings(names: string[]) {
+  return Object.fromEntries(names.flatMap(name => {
+    const value = process.env[name]?.trim();
+    return value ? [[name, bindings.text(value)]] : [];
+  }));
 }
 
 // Cloudflare Workers deployment for the vinext build of this app.
@@ -63,7 +69,7 @@ export default defineConfig({
       EMAIL_PROVIDER: bindings.text("resend"),
       ...(production || background ? {
         NEXT_PUBLIC_APP_URL: bindings.text(runtimeOrigin!),
-        NEXT_PUBLIC_MARKETING_URL: bindings.text(productionProfile.websiteOrigin),
+        NEXT_PUBLIC_MARKETING_URL: bindings.text(marketingOrigin),
         NEXT_PUBLIC_ENABLE_BILLING: bindings.text(String(billingEnabled)),
         // Values come exclusively from the deployment's Cloudflare secret store.
         MONGODB_URI: bindings.secret(),
@@ -88,12 +94,7 @@ export default defineConfig({
           } : {}),
           ...(liveCollection ? {
             DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON: bindings.secret(),
-            DODO_PAYMENTS_LIVE_MANUAL_TOPUPS_ENABLED: bindings.text(String(manualTopups)),
-            DODO_PAYMENTS_LIVE_AUTOMATIC_TOPUPS_ENABLED: bindings.text(String(automaticTopups)),
             DODO_PAYMENTS_LIVE_PORTAL_REVIEWED: bindings.text(String(process.env.DODO_PAYMENTS_LIVE_PORTAL_REVIEWED === "true")),
-            DODO_PAYMENTS_LIVE_PLAN_CHANGES_ENABLED: bindings.text(String(process.env.DODO_PAYMENTS_LIVE_PLAN_CHANGES_ENABLED === "true")),
-            ...(manualTopups ? { DODO_PAYMENTS_LIVE_WALLET_PRODUCT_ID: bindings.secret() } : {}),
-            ...(automaticTopups ? { DODO_PAYMENTS_LIVE_MANDATE_PRODUCT_ID: bindings.secret() } : {}),
           } : {}),
         } : {}),
         CRON_SECRET: bindings.secret(),
@@ -107,12 +108,16 @@ export default defineConfig({
         SONIOX_WEBHOOK_SECRET: bindings.secret(),
         GOOGLE_GENERATIVE_AI_API_KEY: bindings.secret(),
         ADMIN_EMAILS: bindings.secret(),
-        TRANSCRIPTION_PROVIDER: bindings.text("soniox"),
+        TRANSCRIPTION_PROVIDER: bindings.text(process.env.TRANSCRIPTION_PROVIDER || "soniox"),
+        ...optionalTextBindings(["GEMINI_MODEL_SUMMARY", "GEMINI_MODEL_TRANSLITERATION", "GEMINI_MODEL_EMBEDDING", "SEARCH_EMBEDDING_DIMENSIONS"]),
+        ...(!billingEnabled ? optionalTextBindings(["SONIOX_MODEL_ID", "GEMINI_MODEL_TRANSCRIPTION"]) : {}),
         ...(!production && process.env.SONIOX_API_BASE_URL ? { SONIOX_API_BASE_URL: bindings.text(process.env.SONIOX_API_BASE_URL) } : {}),
         CALLERY_PAUSE_RECORDING_ADMISSION: bindings.text(String(process.env.CALLERY_PAUSE_RECORDING_ADMISSION === "true")),
         BILLING_STORAGE_LENGTH_VERIFIED: bindings.text(String(process.env.BILLING_STORAGE_LENGTH_VERIFIED === "true")),
         ...(process.env.CALLERY_WORKER_ELEVENLABS === "true" ? {
           ELEVENLABS_API_KEY: bindings.secret(), ELEVENLABS_WEBHOOK_SECRET: bindings.secret(),
+          ...optionalTextBindings(["ELEVENLABS_WEBHOOK_ID"]),
+          ...(!billingEnabled ? optionalTextBindings(["ELEVENLABS_MODEL_ID"]) : {}),
         } : {}),
       } : {}),
       // --- Secrets (set via `cf workers secrets`, never commit values) ---

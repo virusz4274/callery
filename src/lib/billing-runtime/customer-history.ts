@@ -15,9 +15,8 @@ function paymentStatus(payment: PaymentSnapshot): BillingHistoryInvoice['status'
 }
 
 function paymentLabel(payment: PaymentSnapshot) {
-    if (payment.correlation?.purpose === 'wallet_topup' || payment.kind === 'on_demand') return 'Usage credit purchase';
-    if (payment.kind === 'renewal') return 'Subscription renewal';
-    if (payment.kind === 'subscription_start') return 'Subscription purchase';
+    if (payment.kind === 'on_demand' && payment.postpaidCorrelation?.purpose === 'setup') return 'Subscription purchase';
+    if (payment.kind === 'on_demand' && payment.postpaidCorrelation?.purpose === 'charge') return 'Usage or renewal payment';
     if (payment.correlation?.purpose === 'lifetime') return 'Lifetime purchase';
     return 'Payment';
 }

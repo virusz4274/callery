@@ -57,7 +57,7 @@ retry. Provider callbacks carry an attempt identity to reject stale completions.
 Use **Retry unfinished recordings** after resolving the displayed issue, or
 **Resume enrichment** when the transcript is already saved. The retry covers all
 failed or uncertain recordings in that batch and preserves completed work.
-Insufficient prepaid credit, operator pause, provider quota and provider
+Billing limits, operator pause, provider quota and provider
 configuration have different remedies. Results marked for administrator review
 cannot be retried from the batch card.
 

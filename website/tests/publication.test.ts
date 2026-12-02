@@ -12,7 +12,7 @@ const source = fileURLToPath(new URL('../', import.meta.url));
 const astroManifest = JSON.parse(readFileSync(new URL('../node_modules/astro/package.json', import.meta.url), 'utf8'));
 const astroCli = fileURLToPath(new URL(`../node_modules/astro/${astroManifest.bin.astro}`, import.meta.url));
 const gibibyte = 1024 ** 3;
-const meteredUsage = {
+const proUsage = {
     providers: [
         { id: 'soniox', name: 'Soniox', multiplier: 1, usdPerMinute: '0.021' },
         { id: 'gemini', name: 'Gemini', multiplier: 4, usdPerMinute: '0.084' },
@@ -32,9 +32,9 @@ const fixture = {
             { key: 'standard', name: 'Standard', description: 'Test-only Standard plan.', price: 12, currency: 'USD',
                 interval: 'monthly', storageBytes: 4 * gibibyte, weightedMinutes: 90, available: true, usage: null },
             { key: 'pro', name: 'Pro', description: 'Test-only Pro plan.', price: 24, currency: 'USD', interval: 'monthly',
-                storageBytes: 8 * gibibyte, weightedMinutes: 180, available: false, overageBilling: 'postpaid', usage: meteredUsage },
+                storageBytes: 8 * gibibyte, weightedMinutes: 180, available: false, overageBilling: 'postpaid', usage: proUsage },
             { key: 'lifetime', name: 'Lifetime', description: 'Test-only Lifetime plan.', price: 175, currency: 'USD',
-                interval: 'lifetime', storageBytes: 0, weightedMinutes: 0, available: true, overageBilling: 'metered', usage: lifetimeUsage },
+                interval: 'lifetime', storageBytes: 0, weightedMinutes: 0, available: true, overageBilling: 'postpaid', usage: lifetimeUsage },
         ],
     },
 };
@@ -245,7 +245,7 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         assert.match(standardCard, /\$12/);
         assert.match(standardCard, /4 GiB/);
         assert.match(standardCard, /90 weighted transcription minutes/);
-        assert.match(standardCard, /prepaid|prepay/i);
+        assert.match(standardCard, /Pay after you use extra storage or transcription when enabled/);
         assert.ok(standardCard.includes(`href="${fixture.sourceAppOrigin}/pricing"`));
         assert.match(proCard, /\$24/);
         assert.match(proCard, /Pay after you use extra storage or transcription when enabled/);

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { User } from '@/lib/db/types';
 import { contractFixture, userFixture } from '@/test/billing-fixtures';
-import { checkUserAccess, hasBillingIssue, isTrialExpired, canUsePrepaidOverage } from './access-control-common';
+import { checkUserAccess, hasBillingIssue, isTrialExpired, canUsePaidOverage } from './access-control-common';
 import { checkStorageAccess } from './access-control-storage';
 import { checkTranscriptionAccess } from './access-control-transcription';
 
@@ -22,8 +22,8 @@ test('ended service, unresolved payments and uncovered periods block new usage w
         assert.equal(checkUserAccess(user).allowed, true);
     }
     assert.equal(hasBillingIssue(account({ localBilling: contractFixture({ cancelAtPeriodEnd: true }) }), now), null);
-    assert.equal(canUsePrepaidOverage(account()), true);
-    assert.equal(canUsePrepaidOverage(account({ billingSettings: { allowOverage: false } })), false);
+    assert.equal(canUsePaidOverage(account()), true);
+    assert.equal(canUsePaidOverage(account({ billingSettings: { allowOverage: false } })), false);
     assert.equal(hasBillingIssue(account({ billingReview: { reason: 'ambiguous', createdAt: now } }), now)?.allowed, false);
 });
 
@@ -34,7 +34,7 @@ test('admin grants remain quota-limited and unknown entitlements fail closed', (
     assert.equal(checkTranscriptionAccess(grant, 1).allowed, true);
     assert.equal(checkStorageAccess(grant, 1000).allowed, false);
     assert.equal(checkTranscriptionAccess(grant, 1000).allowed, false);
-    assert.equal(canUsePrepaidOverage(grant), false);
+    assert.equal(canUsePaidOverage(grant), false);
     assert.equal(hasBillingIssue(account({ localBilling: undefined, billingEntitlement: undefined }), now)?.allowed, false);
 });
 

@@ -27,12 +27,16 @@ test('managed factory listing ignores self-host pricing and filters providers be
 });
 
 test('self-host factory preserves configured weights and compatible provider availability', t => {
-    const previous = { NEXT_PUBLIC_ENABLE_BILLING: process.env.NEXT_PUBLIC_ENABLE_BILLING, TRANSCRIPTION_PRICING_JSON: process.env.TRANSCRIPTION_PRICING_JSON };
+    const previous = { NEXT_PUBLIC_ENABLE_BILLING: process.env.NEXT_PUBLIC_ENABLE_BILLING, TRANSCRIPTION_PRICING_JSON: process.env.TRANSCRIPTION_PRICING_JSON,
+        TRANSCRIPTION_PROVIDER: process.env.TRANSCRIPTION_PROVIDER };
     t.after(() => restoreEnvironment(previous));
     process.env.NEXT_PUBLIC_ENABLE_BILLING = 'false';
     process.env.TRANSCRIPTION_PRICING_JSON = JSON.stringify({ soniox: 2, elevenlabs: 4, gemini: 0.25, openai_compat: 0.05 });
+    process.env.TRANSCRIPTION_PROVIDER = 'gemini';
     class ConfiguredFactory extends TranscriptionFactory {
         static isProviderAvailable(): boolean { return true; }
     }
-    assert.deepEqual(Object.fromEntries(ConfiguredFactory.getAvailableProviders().map(provider => [provider.id, provider.defaultMultiplier])), { soniox: 2, elevenlabs: 4, gemini: 0.25, openai_compat: 0.05 });
+    const providers = ConfiguredFactory.getAvailableProviders();
+    assert.equal(providers[0]?.id, 'gemini');
+    assert.deepEqual(Object.fromEntries(providers.map(provider => [provider.id, provider.defaultMultiplier])), { soniox: 2, elevenlabs: 4, gemini: 0.25, openai_compat: 0.05 });
 });

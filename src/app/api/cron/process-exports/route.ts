@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { claimNextExportJob, getExportJob } from '@/lib/db/export-jobs';
 import { processExport } from '@/lib/export-processor';
 import { logger } from '@/lib/logger';
-import { env } from '@/lib/env';
+import { serverEnv } from '@/lib/config';
 import { isAuthorizedCronRequest } from '@/lib/cron-auth';
 import { cleanupExpiredExports } from '@/lib/export-processor/cleanup';
 import { toExportFailure } from '@/lib/export-processor/errors';
@@ -18,7 +18,7 @@ export const maxDuration = 300;
  * `Authorization: Bearer ${CRON_SECRET}` header
  */
 export async function GET(request: NextRequest) {
-    if (!isAuthorizedCronRequest(request.headers.get('authorization'), env.CRON_SECRET)) {
+    if (!isAuthorizedCronRequest(request.headers.get('authorization'), serverEnv.CRON_SECRET)) {
         logger.warn('[process-exports] Unauthorized cron request');
         return NextResponse.json(
             { success: false, error: 'Unauthorized' },
@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
         );
     }
 
-    const safeStaleAfterMinutes = env.EXPORT_JOB_STALE_MINUTES;
+    const safeStaleAfterMinutes = serverEnv.EXPORT_JOB_STALE_MINUTES;
 
     // Cleanup must never prevent a pending archive from being claimed.
     const cleanupWork = cleanupExpiredExports().catch(error => {

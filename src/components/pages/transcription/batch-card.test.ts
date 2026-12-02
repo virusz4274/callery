@@ -41,7 +41,7 @@ test('an operator cash block directs customers to support without suggesting cre
 });
 
 test('manual pause, provider quota and usage billing show different remedies', () => {
-    for (const [code, remedy] of [['processing_paused', /operator has paused/], ['provider_quota', /provider reached a quota/], ['insufficient_prepaid_credit', /Review your usage settings in/]] as const) {
+    for (const [code, remedy] of [['processing_paused', /operator has paused/], ['provider_quota', /provider reached a quota/], ['postpaid_usage_blocked', /Review your usage settings in/]] as const) {
         const markup = render({ stage: 'transcription', state: 'blocked', code, retryAction: 'retry_transcription', providerOutcome: 'not_started' });
         assert.match(markup, remedy);
         assert.doesNotMatch(markup, /I checked the provider outcome/);

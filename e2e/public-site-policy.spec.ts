@@ -1,32 +1,26 @@
 import { expect as baseExpect, test } from '@playwright/test';
-import { GITHUB_SUPPORT_URL, marketingPageHref, publicSitePolicy } from '../src/lib/public-site-policy';
+import { GITHUB_SUPPORT_URL, publicSitePolicy } from '../src/lib/public-site-policy';
 import { mockRecordings } from './fixtures/recordings';
 
 const { managedEnabled: managed, marketingHref } = publicSitePolicy();
 const legalAvailable = Boolean(marketingHref);
 const expect = baseExpect.configure({ timeout: 15_000 });
-const informationPages = ['/changelog', '/terms-of-service', '/privacy-policy'] as const;
+const informationPages = ['/changelog', '/terms-of-service', '/privacy-policy', '/developers'] as const;
 test.setTimeout(120_000);
 test.use({ serviceWorkers: 'block' });
 test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'wait' }); });
 
-test('account services and website redirects are independent of app indexing', async ({ request }) => {
+test('account services and public website routes are independent of app indexing', async ({ request }) => {
     const pricing = await request.get('/pricing', { maxRedirects: 0 });
     expect(pricing.status()).toBe(managed ? 200 : 404);
     for (const path of informationPages) {
         const response = await request.get(`${path}?email=private%40example.com`, { maxRedirects: 0 });
-        const destination = marketingPageHref(path);
-        expect(response.status(), path).toBe(destination ? 307 : 404);
-        if (destination) expect(response.headers().location).toBe(destination);
+        expect(response.status(), path).toBe(404);
+        expect(response.headers().location, path).toBeUndefined();
     }
     const support = await request.get('/support?email=private%40example.com', { maxRedirects: 0 });
     expect(support.status()).toBe(managed ? 200 : 307);
     if (!managed) expect(support.headers().location).toBe(GITHUB_SUPPORT_URL);
-
-    const developers = await request.get('/developers?email=private%40example.com', { maxRedirects: 0 });
-    expect(developers.status()).toBe(307);
-    expect(developers.headers().location).toBe(marketingPageHref('/developers')
-        || 'https://github.com/virusz4274/callery/blob/main/docs/integration-api.md');
 
     const openapi = await request.get('/api/v1/openapi.json', { maxRedirects: 0 });
     expect(openapi.status()).toBe(200);
@@ -46,8 +40,8 @@ test('account services and website redirects are independent of app indexing', a
     }
 });
 
-test('legacy public routes never forward mutation requests to the website', async ({ request }) => {
-    for (const path of [...informationPages, '/developers']) {
+test('website routes on the app origin never forward mutation requests', async ({ request }) => {
+    for (const path of informationPages) {
         const response = await request.post(path, { maxRedirects: 0, data: { private: 'app data' } });
         expect(response.headers().location, path).toBeUndefined();
     }

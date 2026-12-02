@@ -1,4 +1,4 @@
-import { billingEnabled, compatTranscriptionConfig, geminiApiKey, transcriptionPricing, type TranscriptionProvider } from '@/lib/config';
+import { billingEnabled, compatTranscriptionConfig, geminiApiKey, transcriptionPricing, transcriptionProvider, type TranscriptionProvider } from '@/lib/config';
 import { effectiveTranscriptionProvider, resolveEffectiveTranscriptionPolicy } from '@/lib/transcription-multipliers';
 import { getTranscriptionService } from './index';
 import type { ITranscriptionService } from './types';
@@ -29,8 +29,10 @@ export class TranscriptionFactory {
     static getAvailableProviders(): ProviderConfig[] {
         const managed = billingEnabled();
         const policy = resolveEffectiveTranscriptionPolicy(managed, managed ? {} : transcriptionPricing());
+        const defaultProvider = transcriptionProvider();
         return Object.values(PROVIDER_CONFIGS)
             .filter(config => policy.multipliers[config.id] !== undefined && this.isProviderAvailable(config.id))
+            .sort((a, b) => Number(b.id === defaultProvider) - Number(a.id === defaultProvider))
             .map(config => ({ ...config, defaultMultiplier: effectiveTranscriptionProvider(policy, config.id).multiplier }));
     }
 }

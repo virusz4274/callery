@@ -2,6 +2,9 @@ import { GoogleGenAI } from '@google/genai';
 
 import { geminiApiKey } from '@/lib/config';
 
+// Native Gemini transcription still needs the beta API's transcription config.
+export const GEMINI_API_VERSION = 'v1beta';
+
 let cached: GoogleGenAI | undefined;
 
 /** True when a Gemini key is configured. */
@@ -25,7 +28,10 @@ export function getGeminiClient(): GoogleGenAI {
         }
         // The durable job owns the single retry. SDK retries can spend again
         // without reserving their cost or recording a separate attempt.
-        cached = new GoogleGenAI({ apiKey: key, httpOptions: { timeout: 60_000, retryOptions: { attempts: 1 } } });
+        cached = new GoogleGenAI({
+            apiKey: key,
+            httpOptions: { apiVersion: GEMINI_API_VERSION, timeout: 60_000, retryOptions: { attempts: 1 } },
+        });
     }
     return cached;
 }

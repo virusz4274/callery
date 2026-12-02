@@ -3,7 +3,7 @@
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
 import { buildGoogleContactsAuthUrl } from '@/services/google/oauth';
-import { env } from '@/lib/env';
+import { serverEnv } from '@/lib/config';
 import { getAuthSubjectFromSession } from '@/lib/auth-utils';
 
 export async function getGoogleAuthUrl() {
@@ -12,7 +12,7 @@ export async function getGoogleAuthUrl() {
 
   (await cookies()).set('google_oauth_state', state, {
     httpOnly: true,
-    secure: env.NODE_ENV === 'production',
+    secure: serverEnv.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
     maxAge: 60 * 10,

@@ -11,8 +11,6 @@ type CurrentPlanCardProps = {
     canChoosePlan: boolean;
     canToggleOverage: boolean;
     allowOverage: boolean;
-    meteredOverage?: boolean;
-    postpaidOverage?: boolean;
     requiresUsageBillingSetup?: boolean;
     isLifetime?: boolean;
     operatorFunded?: boolean;
@@ -30,7 +28,6 @@ type CurrentPlanCardProps = {
     availablePlans: PublicPlan[];
     onUpgradeOpen: () => void;
     onCheckout: (planKey: string) => void;
-    onImmediateEstimate?: (planKey: string) => void;
     onToggleOverage: (newValue: boolean) => void;
 };
 
@@ -40,8 +37,6 @@ export function CurrentPlanCard({
     canChoosePlan,
     canToggleOverage,
     allowOverage,
-    meteredOverage = false,
-    postpaidOverage = false,
     requiresUsageBillingSetup = false,
     isLifetime = false,
     operatorFunded = false,
@@ -59,7 +54,6 @@ export function CurrentPlanCard({
     availablePlans,
     onUpgradeOpen,
     onCheckout,
-    onImmediateEstimate,
     onToggleOverage,
 }: CurrentPlanCardProps) {
     return (
@@ -94,7 +88,6 @@ export function CurrentPlanCard({
                             isCheckingOut={isCheckingOut}
                             onOpen={onUpgradeOpen}
                             onCheckout={onCheckout}
-                            onImmediateEstimate={onImmediateEstimate}
                         />
                     )}
                 </div>
@@ -127,28 +120,17 @@ export function CurrentPlanCard({
                         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                             <div className="space-y-2">
                                 <div className="flex items-center gap-2">
-                                    <h4 className="font-semibold text-foreground">{postpaidOverage
-                                        ? isLifetime ? 'Lifetime usage billing' : 'Pay for extra usage'
-                                        : meteredOverage
-                                        ? isLifetime ? 'Lifetime usage billing' : 'Pay for extra usage at renewal'
-                                        : 'Pay per usage'}</h4>
+                                    <h4 className="font-semibold text-foreground">{isLifetime ? 'Lifetime usage billing' : 'Pay for extra usage'}</h4>
                                 </div>
                                 <p className="max-w-2xl text-sm leading-6 text-muted">
-                                    {postpaidOverage
-                                        ? isLifetime
-                                            ? 'Use a saved payment method for storage and transcription. We collect $5 at a time as usage builds up, with any remaining payable balance due monthly.'
-                                            : 'After your included allowances, we charge your saved card each time unpaid usage reaches $5. Anything left is added to your monthly payment. Usage already incurred remains payable if you turn this off.'
-                                        : meteredOverage
-                                        ? isLifetime
-                                            ? 'Allow monthly billing for the storage and transcription you use. Lifetime access has no recurring base fee.'
-                                            : 'Allow extra storage and transcription after you reach the included allowances. Usage already incurred remains payable when you turn this off.'
-                                        : 'Prepaid credit funds usage beyond your plan limits. New usage pauses when credit runs out.'}
+                                    {isLifetime
+                                        ? 'Use a saved payment method for storage and transcription. We collect $5 at a time as usage builds up, with any remaining payable balance due monthly.'
+                                        : 'After your included allowances, we charge your saved card each time unpaid usage reaches $5. Anything left is added to your monthly payment. Usage already incurred remains payable if you turn this off.'}
                                 </p>
                             </div>
 
                             {requiresUsageBillingSetup ? <Button onPress={() => onToggleOverage(true)} isPending={isTogglingRules}>Set up usage billing</Button> : <Switch
-                                aria-label={postpaidOverage ? isLifetime ? 'Allow Lifetime usage billing' : 'Allow extra usage'
-                                    : meteredOverage ? isLifetime ? 'Allow Lifetime usage billing' : 'Allow extra usage billed at renewal' : 'Allow pay per usage'}
+                                aria-label={isLifetime ? 'Allow Lifetime usage billing' : 'Allow extra usage'}
                                 isSelected={allowOverage}
                                 onChange={(nextValue) => onToggleOverage(nextValue)}
                                 isDisabled={isTogglingRules}

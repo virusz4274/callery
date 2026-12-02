@@ -3,18 +3,19 @@ import assert from 'node:assert/strict';
 import { MemoryBillingDatabase } from '@/test/billing-fixtures';
 import { findPublishedOffer, offerPublicationInput, prepareOfferPublication, publishOfferCatalog, readOfferPublication } from './offer-catalog';
 
-const scope = { provider: 'fixture', merchantAccount: 'account-a', environment: 'test' } as const;
-const originalOfferId = 'offers://catalog/standard#2026.11';
+const scope = { provider: 'dodo', merchantAccount: 'account-a', environment: 'test' } as const;
+const originalOfferId = 'standard-product-2026-11';
 const input = {
     offers: [{
         key: 'standard', name: 'Standard', description: '', features: [], interval: 'month',
         amountMinor: 1000, storageBytes: 2000, weightedSeconds: 3600,
         storageCentsPerMilliGiB: '0.02', transcriptionCentsPerWeightedBlock: '0.125',
+        postpaid: true,
     }],
     bindings: [{ key: 'standard', productId: originalOfferId }],
 };
 
-test('publishes and binds immutable terms without a legacy catalog', async () => {
+test('publishes and binds immutable postpaid terms', async () => {
     const db = new MemoryBillingDatabase().asDb();
     const draft = prepareOfferPublication(input, scope);
     const expected = draft.offers[0];
@@ -67,21 +68,21 @@ test('live publication still verifies the scoped product and rejects changed ter
     await assert.rejects(readOfferPublication(db, live), /differs from its published terms/);
 });
 
-test('Dodo pricing pins independent native meters and a separate Lifetime usage product', async () => {
-    const dodo = { ...scope, provider: 'dodo' };
-    const metered = { ...input.offers[0], meterIds: { storage: 'standard-storage', transcription: 'standard-audio' } };
-    const lifetime = { ...metered, key: 'lifetime', interval: 'lifetime', amountMinor: 25000, storageBytes: 0, weightedSeconds: 0,
-        storageCentsPerMilliGiB: '0.03', meterIds: { storage: 'lifetime-storage', transcription: 'lifetime-audio' },
+test('Dodo pricing pins independent usage tariffs and a separate Lifetime authorization product', async () => {
+    const monthly = input.offers[0];
+    const lifetime = { ...monthly, key: 'lifetime', name: 'Lifetime', interval: 'lifetime', amountMinor: 25000, storageBytes: 0, weightedSeconds: 0,
+        storageCentsPerMilliGiB: '0.03',
         lifetimeUsageProductId: 'lifetime-usage-product' };
-    const source = { offers: [metered, lifetime], bindings: [...input.bindings, { key: 'lifetime', productId: 'license-product' }] };
-    const draft = prepareOfferPublication(source, dodo);
+    const source = { offers: [monthly, lifetime], bindings: [...input.bindings, { key: 'lifetime', productId: 'license-product' }] };
+    const draft = prepareOfferPublication(source, scope);
     const publication = await publishOfferCatalog(new MemoryBillingDatabase().asDb(), draft, null, 'reviewer', async () => {});
     const [first, second] = publication.offers;
     const access = findPublishedOffer(publication, 'lifetime', first.catalogVersion);
     assert.equal(access.offer.id, 'license-product');
     assert.equal(access.lifetimeUsageOffer?.id, 'lifetime-usage-product');
-    assert.deepEqual(access.usageMeters?.storage, { meterId: 'lifetime-storage', unitAmountDecimal: '0.03' });
+    assert.equal(access.tariffs.storage.unitAmountDecimal, '0.03');
+    assert.equal(second.tariffs.storage.unitAmountDecimal, '0.02');
     assert.equal(second.tariffs.transcription.minimumQuantity, 0);
-    assert.deepEqual(prepareOfferPublication(offerPublicationInput(publication), dodo), draft);
-    assert.throws(() => prepareOfferPublication({ ...source, offers: [metered, { ...lifetime, lifetimeUsageProductId: 'license-product' }] }, dodo), /own plan key/);
+    assert.deepEqual(prepareOfferPublication(offerPublicationInput(publication), scope), draft);
+    assert.throws(() => prepareOfferPublication({ ...source, offers: [monthly, { ...lifetime, lifetimeUsageProductId: 'license-product' }] }, scope), /own plan key/);
 });

@@ -2,15 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 
 type EnvLike = Record<string, string | undefined>;
 
-type GoogleSyncLike = {
-    refreshTokenCiphertext?: string;
-    refreshTokenKeyVersion?: string;
-} | null | undefined;
-
-type EncryptedGoogleRefreshToken = {
-    refreshTokenCiphertext: string;
-    refreshTokenKeyVersion: string;
-};
+type GoogleSyncLike = { refreshTokenCiphertext?: string } | null;
 
 const ENCRYPTION_ALGORITHM = 'aes-256-gcm';
 const ENCRYPTION_SCHEME = 'gcm-v1';
@@ -26,23 +18,6 @@ function getKeyMaterial(env: EnvLike = process.env): Buffer {
     return createHash('sha256').update(rawSecret).digest();
 }
 
-function getKeyVersion(env: EnvLike = process.env): string {
-    const keyVersion = env.GOOGLE_TOKEN_ENCRYPTION_KEY_VERSION?.trim();
-    if (!keyVersion) {
-        throw new Error('GOOGLE_TOKEN_ENCRYPTION_KEY_VERSION must be set before Google refresh tokens can be stored or used.');
-    }
-
-    return keyVersion;
-}
-
-function toBase64Url(value: Buffer): string {
-    return value.toString('base64url');
-}
-
-function fromBase64Url(value: string): Buffer {
-    return Buffer.from(value, 'base64url');
-}
-
 export function hasStoredGoogleRefreshToken(googleSync?: GoogleSyncLike): boolean {
     return Boolean(googleSync?.refreshTokenCiphertext);
 }
@@ -50,7 +25,7 @@ export function hasStoredGoogleRefreshToken(googleSync?: GoogleSyncLike): boolea
 export function encryptGoogleRefreshToken(
     refreshToken: string,
     env: EnvLike = process.env
-): EncryptedGoogleRefreshToken {
+): string {
     if (!refreshToken.trim()) {
         throw new Error('Google refresh token cannot be empty');
     }
@@ -63,15 +38,7 @@ export function encryptGoogleRefreshToken(
     ]);
     const authTag = cipher.getAuthTag();
 
-    return {
-        refreshTokenCiphertext: [
-            ENCRYPTION_SCHEME,
-            toBase64Url(iv),
-            toBase64Url(authTag),
-            toBase64Url(encrypted),
-        ].join(':'),
-        refreshTokenKeyVersion: getKeyVersion(env),
-    };
+    return [ENCRYPTION_SCHEME, iv.toString('base64url'), authTag.toString('base64url'), encrypted.toString('base64url')].join(':');
 }
 
 export function decryptGoogleRefreshToken(
@@ -89,17 +56,15 @@ export function decryptGoogleRefreshToken(
         throw new Error('Invalid Google refresh token ciphertext format');
     }
 
-    // TODO: Support multi-key rotation by looking up the key based on the stored version.
-    // Currently, this always uses GOOGLE_TOKEN_ENCRYPTION_KEY from the environment.
     const decipher = createDecipheriv(
         ENCRYPTION_ALGORITHM,
         getKeyMaterial(env),
-        fromBase64Url(ivValue)
+        Buffer.from(ivValue, 'base64url')
     );
-    decipher.setAuthTag(fromBase64Url(authTagValue));
+    decipher.setAuthTag(Buffer.from(authTagValue, 'base64url'));
 
     return Buffer.concat([
-        decipher.update(fromBase64Url(encryptedValue)),
+        decipher.update(Buffer.from(encryptedValue, 'base64url')),
         decipher.final(),
     ]).toString('utf8');
 }
@@ -108,16 +73,8 @@ export function readStoredGoogleRefreshToken(
     googleSync?: GoogleSyncLike,
     env: EnvLike = process.env
 ): string | null {
-    if (!googleSync) {
-        return null;
-    }
-
-    if (googleSync.refreshTokenCiphertext) {
-        // TODO: Pass googleSync.refreshTokenKeyVersion here to support rotating keys
-        return decryptGoogleRefreshToken(googleSync.refreshTokenCiphertext, env);
-    }
-
-    return null;
+    const ciphertext = googleSync?.refreshTokenCiphertext;
+    return ciphertext ? decryptGoogleRefreshToken(ciphertext, env) : null;
 }
 
 export function getGoogleTokenEncryptionErrorMessage(): string {

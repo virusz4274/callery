@@ -108,9 +108,9 @@ test('a refresh keeps stable OAuth connection and upload identity; access is per
     assert.equal(refreshed.callery_connection, values.id);
     assert.equal(state.db.collection(OAUTH_CONNECTIONS).values.length, 1);
     const actor = await authenticateOAuth(await accessToken(values), state.db.asDb(), 'mcp');
-    assert.equal(actor.principal?.connectionId, values.id);
-    assert.equal(actor.token.owner, values.owner);
-    assert.deepEqual(actor.token.scopes, ['recordings:read']);
+    assert.equal(actor.principal.connectionId, values.id);
+    assert.equal(actor.principal.owner, values.owner);
+    assert.deepEqual(actor.principal.scopes, ['recordings:read']);
     assert.ok(state.db.collection(OAUTH_CONNECTIONS).values[0].lastUsedAt instanceof Date);
     await assert.rejects(authenticateOAuth(await accessToken(values), state.db.asDb(), 'api'), /expired, revoked, or invalid/);
 });

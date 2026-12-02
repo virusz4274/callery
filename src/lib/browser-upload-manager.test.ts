@@ -72,26 +72,18 @@ test('file and global part concurrency remain bounded while reporting transferre
     assert.ok(manager.getSnapshot().items.every(item => item.progressBytes === item.fileSize));
 });
 
-test('pending storage funds prevent part transfer and retry uses the same owned upload session', async () => {
+test('a postpaid billing restriction stops upload before any file parts are sent', async () => {
     const server = fixture(), storage = memory(), manager = new BrowserUploadManager(server.api, storage.persistence);
-    const create = server.api.create;
-    server.api.create = async (item, signal) => {
-        const created = await create(item, signal), session = server.sessions.get(created.id)!;
-        session.state = 'waiting_for_funding';
-        session.funding = { operationId: 'fixture', expiresAt: session.expiresAt };
-        return structuredClone(session);
+    server.api.create = async () => {
+        throw new BrowserUploadError('Review billing to continue.', 402, 'postpaid_usage_blocked');
     };
-    await manager.setOwner('owner'); manager.add([sample('funding.wav')]);
-    const id = manager.getSnapshot().items[0].id;
-    manager.start([id]);
-    await until(() => storage.saved.get('owner')?.[0]?.status === 'waiting-for-funding');
+    await manager.setOwner('owner');
+    manager.add([sample('restricted.wav')]);
+    manager.start([manager.getSnapshot().items[0].id]);
+    await until(() => manager.getSnapshot().items[0].status === 'error');
+    assert.equal(manager.getSnapshot().items[0].error, 'Review billing to continue.');
     assert.equal(server.partCalls.length, 0);
-    assert.equal(server.createCount, 1);
-    server.sessions.get(id)!.state = 'uploading';
-    manager.start([id]);
-    await until(() => manager.getSnapshot().items[0].status === 'success');
-    assert.equal(server.createCount, 1);
-    assert.equal(server.completeCount, 1);
+    assert.equal(server.completeCount, 0);
 });
 
 test('paused/reloaded uploads reselect the original file and transfer only unfinished parts', async () => {

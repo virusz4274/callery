@@ -11,7 +11,7 @@ interface QueueDelivery {
     retry(): void;
 }
 
-const maintenanceTasks: readonly MaintenanceTask[] = ['ingestion', 'uploads', 'payment-events', 'billing', 'metered-usage', 'support', 'exports', 'retention', 'digest'];
+const maintenanceTasks: readonly MaintenanceTask[] = ['ingestion', 'uploads', 'payment-events', 'billing', 'postpaid-usage', 'support', 'exports', 'retention', 'digest'];
 
 function backgroundJob(body: unknown): WorkerJobMessage | undefined {
     if (!body || typeof body !== 'object' || !('task' in body)) return;
@@ -42,7 +42,7 @@ export async function publishScheduledTasks(bindings: CalleryWorkerBindings, sch
     const queue = bindings.MAINTENANCE_QUEUE;
     if (!queue) return;
     const tasks = scheduledTasks(new Date(scheduledTime));
-    if (billingEnabled()) tasks.push('metered-usage');
+    if (billingEnabled()) tasks.push('postpaid-usage');
     await Promise.all(tasks.map(task => queue.send({ task })));
 }
 
@@ -159,12 +159,12 @@ async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorker
             if (result.status >= 500) throw new Error('Billing maintenance did not complete.');
             return false;
         }
-        case 'metered-usage': {
+        case 'postpaid-usage': {
             if (!billingEnabled()) return false;
-            const { runMeteredUsageWorker } = await import('@/lib/billing-runtime/metered-usage-worker');
-            const result = await runMeteredUsageWorker(await getMongoDb());
-            if (result.failed || result.review) {
-                logger.warn('[worker] Dodo metered events need attention.', result);
+            const { runPostpaidUsageWorker } = await import('@/lib/billing-runtime/postpaid-usage-worker');
+            const result = await runPostpaidUsageWorker(await getMongoDb());
+            if (result.failed) {
+                logger.warn('[worker] Dodo postpaid collection needs attention.', result);
             }
             return result.more;
         }

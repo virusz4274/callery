@@ -1,267 +1,120 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { MongoClient } from 'mongodb';
 import { utcMonthBoundary } from '@/lib/billing/calendar';
-import { findPublishedOffer, prepareOfferPublication, publishOfferCatalog } from '@/lib/billing/offer-catalog';
-import { localServiceCovers, type LocalBillingAccount } from '@/lib/billing/local-account';
-import { localUsageWindow } from '@/lib/billing/local-usage';
-import {
-    externalReference, type CheckoutRequest, type ExternalReference, type PaymentProviderAdapter, type PaymentSnapshot, type SubscriptionSnapshot,
-} from '@/lib/billing/providers/contract';
-import { getProviderPurchaseForOwner, providerPurchaseReceiptId, reconcileProviderPurchase, type VerifiedProviderPurchase } from '@/lib/billing/purchases';
-import type { User } from '@/lib/db/types';
-import { userFixture } from '@/test/billing-fixtures';
-import { getBillingAccount } from './account-ledger';
-import type { ConfiguredDodoRuntime } from './dodo-config';
-import { applyLocalPaymentChange, applyPurchasedBilling } from './fulfillment';
-import { processLocalBillingRecovery } from './local-billing-recovery';
-import { readReplacementSubscription, startDodoReplacementCheckout, verifyReplacementSource } from './replacement-subscription';
+import { prepareOfferPublication, publishOfferCatalog } from '@/lib/billing/offer-catalog';
+import { createPostpaidUsage } from '@/lib/billing/postpaid-usage';
+import { externalReference, type PaymentProviderAdapter, type PaymentSnapshot } from '@/lib/billing/providers/contract';
+import { reconcileProviderPurchase } from '@/lib/billing/purchases';
+import { contractFixture, MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
+import { getBillingAccount, ledgerKey } from './account-ledger';
+import { applyInitialPaymentReversal, applyPurchasedBilling } from './fulfillment';
+import { reconcilePostpaidPayment } from './postpaid-collections';
+import { readReplacementSubscription, readRetiredPostpaidReceipts, startDodoReplacementCheckout } from './replacement-subscription';
 
-const scope = { provider: 'dodo', merchantAccount: 'fixture', environment: 'test' } as const;
-const customer = externalReference(scope, 'customer', 'customer');
-const oldSubscription = externalReference(scope, 'subscription', 'ended-source');
-const newSubscription = externalReference(scope, 'subscription', 'new-subscription');
-const oldPayment = externalReference(scope, 'payment', 'already-paid');
-const newPayment = externalReference(scope, 'payment', 'newly-paid');
-const checkout = externalReference(scope, 'checkout', 'saved-checkout');
-const prior = new Date(Date.now() - 60 * 60_000);
-const paidUntil = new Date(Date.UTC(prior.getUTCFullYear(), prior.getUTCMonth(), 1));
-const paidFrom = utcMonthBoundary(paidUntil, -1);
-const newStart = new Date(Date.now() - 1_000);
-const newEnd = utcMonthBoundary(newStart, 1);
-const price = { currency: 'USD', amountMinor: 1000 };
-const origin = 'https://app.example.test/settings?tab=billing';
-const urls = { success: origin, cancel: origin };
-const catalog = prepareOfferPublication({
-    offers: [{ description: '', features: [], storageCentsPerMilliGiB: '0.02', transcriptionCentsPerWeightedBlock: '0.25',
-        key: 'standard', name: 'Standard', interval: 'month', amountMinor: price.amountMinor, storageBytes: 2048, weightedSeconds: 3600 }],
-    bindings: [{ key: 'standard', productId: 'standard-product' }],
-}, scope);
-const version = catalog.offers[0].catalogVersion;
-const offer = externalReference(scope, 'offer', 'standard-product');
-const existingService = { subscription: oldSubscription, startsAt: paidFrom.toISOString(), endsAt: paidUntil.toISOString(), prorationFactor: '1' };
-const replacementService = { subscription: newSubscription, startsAt: newStart.toISOString(), endsAt: newEnd.toISOString(), prorationFactor: '1' };
-const firstPayment: PaymentSnapshot = { payment: oldPayment, customer, status: 'succeeded', kind: 'subscription_start', total: price,
-    netMinor: price.amountMinor, invoiceReference: 'source-invoice', products: [], servicePeriods: [existingService], reversals: 'none' };
+const scope = { provider: 'dodo', merchantAccount: 'test-merchant', environment: 'test' } as const;
+const customer = externalReference(scope, 'customer', 'same-customer');
+const offer = externalReference(scope, 'offer', 'monthly-product');
+const authorization = externalReference(scope, 'authorization', 'retired-authorization');
+const newAuthorization = externalReference(scope, 'authorization', 'replacement-authorization');
+const original = externalReference(scope, 'payment', 'original-payment');
+const interim = externalReference(scope, 'payment', 'earlier-charge');
+const payment = externalReference(scope, 'payment', 'replacement-payment');
+const checkout = externalReference(scope, 'checkout', 'replacement-checkout');
+const app = 'https://app.example.test/settings';
+const unexpected = async (): Promise<never> => { throw new Error('Unexpected provider operation'); };
 
-function fixture() {
-    const source: LocalBillingAccount = {
-        version: 1, contractId: 'original-contract', source: 'subscription', state: 'active', offer, terms: catalog.offers[0],
-        tariffs: catalog.offers[0].tariffs, allowance: catalog.offers[0].allowance, activatedAt: paidFrom,
-        customer, subscription: oldSubscription, initialPayment: oldPayment, paidThrough: { start: paidFrom, end: paidUntil, payment: oldPayment },
-    };
-    const starts: CheckoutRequest[] = [];
-    const history = new Map<string, PaymentSnapshot>([[oldPayment.id, firstPayment]]);
-    const terminal: SubscriptionSnapshot = { subscription: oldSubscription, customer, offer, status: 'ended', terminalForReplacement: true,
-        cancelAtPeriodEnd: false, interval: 'month', nextBillingAt: paidUntil.toISOString() };
-    const state: { source: SubscriptionSnapshot; checkoutPayment?: ExternalReference<'payment'>; closed?: boolean; voided?: boolean;
-        crowded?: boolean; replacementCancellationReads: boolean[] } = { source: terminal, replacementCancellationReads: [] };
-    const pending: PaymentSnapshot = { payment: newPayment, customer, checkout, status: 'succeeded', kind: 'subscription_start', total: price,
-        netMinor: price.amountMinor, products: [], servicePeriods: [replacementService], reversals: 'none' };
-    const unexpected = async () => { throw new Error('Unexpected provider operation'); };
+async function fixture() {
+    const memory = new MemoryBillingDatabase(), db = memory.asDb();
+    Object.assign(memory.collection('billing_provider_purchases'), { createIndexes: async () => [] });
+    const start = utcMonthBoundary(new Date(), -2), end = utcMonthBoundary(start, 1);
+    const contract = contractFixture({ state: 'ended', customer, offer, initialPayment: original,
+        activatedAt: start, paidThrough: { start, end, payment: original }, cancelAtPeriodEnd: true });
+    const account = getBillingAccount({});
+    const owner = { contractId: contract.contractId, customer, offer, authorization, purchaseOperationId: contract.contractId };
+    const cycle = { start, end };
+    const usage = createPostpaidUsage({ ...owner, baseMinor: 1000, cycle });
+    usage.closedAt = end;
+    usage.receipts = { [ledgerKey('settled-usage')]: { ...owner, cycle, payment: interim, kind: 'threshold',
+        startedAt: start, paidAt: start, operationId: 'settled-usage', amountMinor: 500, baseMinor: 0, usageMinor: 500, grossMinor: 500 } };
+    account.postpaidUsage = usage;
+    await memory.collection('users').insertOne({ ...userFixture({ localBilling: contract, billingAccount: account,
+        billingEntitlement: { source: 'subscription', reference: contract.contractId, grantedAt: start } }) });
+    const publication = await publishOfferCatalog(db, prepareOfferPublication({ offers: [{
+        key: 'standard', name: 'Standard', description: '', features: [], interval: 'month', amountMinor: 1000,
+        storageBytes: 1000, weightedSeconds: 300, storageCentsPerMilliGiB: '0.1', transcriptionCentsPerWeightedBlock: '0.25', postpaid: true,
+    }], bindings: [{ key: 'standard', productId: offer.id }] }, scope), null, 'fixture-admin', async () => {});
+    let terminal = false, started = 0, operationId = '';
     const adapter: PaymentProviderAdapter = {
-        scope, startCheckout: async request => {
-            starts.push(request);
-            pending.correlation = { purpose: request.purpose, operationId: request.operationId };
-            return { checkout, redirectUrl: 'https://checkout.example.test/private' };
+        scope, startCheckout: unexpected, verifyWebhook: unexpected,
+        retrieveCheckout: async () => ({ checkout, status: 'succeeded', payment }),
+        retrievePayment: async () => ({ payment, checkout, customer, kind: 'on_demand', authorization: newAuthorization,
+            status: 'succeeded', createdAt: new Date().toISOString(), total: { currency: 'USD', amountMinor: 1000 },
+            netMinor: 1000, taxMinor: 0, reversals: 'none', products: [], servicePeriods: [], postpaidCorrelation: { operationId, purpose: 'setup' } }),
+        postpaid: {
+            verifyOffer: unexpected, listAuthorizations: unexpected, listPayments: unexpected, charge: unexpected, revokeAuthorization: unexpected,
+            async startCheckout(input) {
+                started++;
+                operationId = input.operationId;
+                assert.deepEqual(input.customer, customer);
+                assert.equal(input.price.amountMinor, 1000);
+                assert.equal(input.mandateOnly, false);
+                return { checkout, redirectUrl: 'https://checkout.example.test/ready' };
+            },
+            async retrieveAuthorization(ref) {
+                const old = ref.id === authorization.id;
+                return { authorization: ref, customer, offer, operationId: old ? contract.contractId : operationId,
+                    status: old ? 'unavailable' : 'ready', hasPaymentMethod: !old, ...(old && terminal ? { terminal: true as const } : {}) };
+            },
         },
-        retrieveCheckout: async () => ({ checkout, payment: state.checkoutPayment, status: state.checkoutPayment ? pending.status : 'pending',
-            ...(state.closed ? { closedWithoutPayment: true } : {}) }),
-        retrievePayment: async ref => ref.id === newPayment.id ? pending : history.get(ref.id)!,
-        verifyWebhook: unexpected,
-        recurring: {
-            retrieve: async ref => ref.id === oldSubscription.id ? state.source : { ...terminal, subscription: newSubscription,
-                terminalForReplacement: undefined, status: 'active', nextBillingAt: newEnd.toISOString(),
-                cancelAtPeriodEnd: state.replacementCancellationReads.shift() ?? false },
-            cancelAtPeriodEnd: unexpected,
-            verifyVoidedRenewal: async () => Boolean(state.voided),
-        },
-        paymentHistory: { list: async input => {
-            assert.deepEqual(input.subscription, oldSubscription);
-            assert.deepEqual(input.customer, customer);
-            assert.equal(input.status, undefined);
-            return { payments: [...history.values()].map(payment => payment.payment), ...(state.crowded ? { nextPage: (input.page ?? 0) + 1 } : {}) };
-        } },
     };
-    return { adapter, state, terminal, pending, source, starts, history };
+    const runtime = { adapter, publication, scope, collectionEnabled: true, collectionStatus: 'ready' as const, portalEnabled: false };
+    return { db, memory, adapter, runtime, contract, terminal: () => { terminal = true; }, submissions: () => started,
+        open: () => startDodoReplacementCheckout(db, runtime, 'owner', 'standard', publication.offers[0].catalogVersion, { success: app, cancel: app }) };
 }
 
-test('terminal proof rejects recoverable contracts, pending attempts, missing receipts and unaccounted renewal debt', async () => {
-    const { adapter, state, terminal, source, history } = fixture();
-    assert.equal(await verifyReplacementSource(adapter, source), true);
-    for (const status of ['active', 'paused', 'payment_due', 'pending', 'unknown'] as const) {
-        state.source = { ...terminal, status };
-        assert.equal(await verifyReplacementSource(adapter, source), false);
-    }
-    state.source = { ...terminal, nextBillingAt: newEnd.toISOString() };
-    assert.equal(await verifyReplacementSource(adapter, source), false);
-    state.source = terminal;
-    const attempt = externalReference(scope, 'payment', 'abandoned-renewal');
-    const failed: PaymentSnapshot = { payment: attempt, customer, subscription: oldSubscription,
-        status: 'failed', kind: 'renewal', total: price, invoiceReference: 'next-invoice', products: [], servicePeriods: [], reversals: 'none' };
-    history.set(attempt.id, { ...failed, status: 'pending' });
-    assert.equal(await verifyReplacementSource(adapter, source), false);
-    history.set(attempt.id, failed);
-    assert.equal(await verifyReplacementSource(adapter, source), false);
-    state.voided = true;
-    assert.equal(await verifyReplacementSource(adapter, source), true);
-    state.voided = false;
-    history.set(attempt.id, { ...failed, invoiceReference: firstPayment.invoiceReference });
-    assert.equal(await verifyReplacementSource(adapter, source), true);
-    history.delete(oldPayment.id);
-    assert.equal(await verifyReplacementSource(adapter, source), false);
+test('a settled recurring customer restarts on fresh payment and retains old postpaid receipts and reversals', async () => {
+    const f = await fixture();
+    assert.deepEqual(await readReplacementSubscription(f.db, f.memory.user(), f.runtime), { available: false });
+    await assert.rejects(f.open(), /previous subscription/);
+    assert.equal(f.submissions(), 0);
+    f.terminal();
+    assert.deepEqual(await readReplacementSubscription(f.db, f.memory.user(), f.runtime), { available: true });
+    const started = await f.open();
+    assert.equal(started.status, 'checkout_ready');
+    assert.equal((await f.open()).operationId, started.operationId);
+    assert.equal(f.submissions(), 1);
+    const deps = { db: f.db, adapter: f.adapter, fulfill: (proof: Parameters<typeof applyPurchasedBilling>[0]) => applyPurchasedBilling(proof, f.db, f.adapter) };
+    assert.equal((await reconcileProviderPurchase('owner', started.operationId, deps))?.status, 'paid');
+    const current = f.memory.user().localBilling!;
+    assert.equal(current.contractId, started.operationId);
+    assert.equal(current.state, 'active');
+    assert.deepEqual(current.initialPayment, payment);
+    assert.deepEqual(f.memory.user().billingAccount?.postpaidUsage?.authorization, newAuthorization);
+    assert.ok(current.paidThrough && current.paidThrough.start >= f.contract.paidThrough!.end);
+    assert.equal((await readRetiredPostpaidReceipts(f.db, 'owner'))[0].payment.id, interim.id);
+
+    const reversal: PaymentSnapshot = { payment: interim, customer, authorization, kind: 'on_demand', status: 'succeeded',
+        total: { currency: 'USD', amountMinor: 500 }, netMinor: 500, taxMinor: 0, reversals: 'full', products: [], servicePeriods: [],
+        postpaidCorrelation: { operationId: 'settled-usage', purpose: 'charge' } };
+    assert.equal(await reconcilePostpaidPayment(f.db, f.adapter, reversal), true);
+    assert.equal((await readRetiredPostpaidReceipts(f.db, 'owner'))[0].reversal, 'full');
+    assert.deepEqual(f.memory.user().localBilling, current);
+    assert.equal(f.memory.user().billingAccount?.postpaidUsage?.outstandingMicros, 0);
 });
 
-test('Mongo replacement after a verified early refund preserves usage, wallet and old payment history', {
-    skip: !process.env.VOSIFT_TEST_MONGODB_URI,
-}, async t => {
-    const billing = process.env.NEXT_PUBLIC_ENABLE_BILLING;
-    process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
-    t.after(() => { if (billing === undefined) delete process.env.NEXT_PUBLIC_ENABLE_BILLING; else process.env.NEXT_PUBLIC_ENABLE_BILLING = billing; });
-    const client = new MongoClient(process.env.VOSIFT_TEST_MONGODB_URI!, { serverSelectionTimeoutMS: 10_000 });
-    const db = client.db(`replacement_${randomUUID().replaceAll('-', '').slice(0, 24)}`);
-    try {
-        const { adapter, state, terminal, pending, source, starts, history } = fixture();
-        const publication = await publishOfferCatalog(db, catalog, null, 'fixture-operator', async () => {});
-        const target = findPublishedOffer(publication, 'standard', version);
-        const ledger = getBillingAccount({});
-        ledger.prepaidFundedMicros = 5_000_000;
-        ledger.prepaidSpentMicros = 1_000_000;
-        ledger.prepaidReservedMicros = 10_000;
-        ledger.fundingLots.deposit = { id: 'deposit', kind: 'prepaid', createdAt: paidFrom, source: 'dodo', reference: 'wallet-topup',
-            amountMicros: 5_000_000, creditedMicros: 0, spentMicros: 1_000_000 };
-        const user = userFixture({ localBilling: { ...source, cancelAtPeriodEnd: true }, planKey: 'standard', billingAccount: ledger,
-            billingEntitlement: { source: 'subscription', grantedAt: paidFrom, reference: source.contractId }, transcriptionUsed: 431,
-            storageUsed: 1024, billingSettings: { allowOverage: true },
-            localAutomaticTopup: { enabled: true, revision: 2, thresholdMinor: 100, amountMinor: 500, dailyCapMinor: 1000, monthlyCapMinor: 3000 } });
-        const users = db.collection<User>('users');
-        await users.insertOne(user);
-        await db.collection('billing_provider_purchases').insertOne({ subject: user.authSubject, status: 'paid', activeSlot: 'occupied-base-slot' });
-        const runtime: ConfiguredDodoRuntime = { scope, adapter, publication, collectionEnabled: true, collectionStatus: 'ready', planChangesEnabled: true, portalEnabled: false };
-        const latest = async () => (await users.findOne({ _id: user._id }))!;
-        const start = () => startDodoReplacementCheckout(db, runtime, user.authSubject, target.planKey, target.catalogVersion, urls);
-        const future = externalReference(scope, 'payment', 'captured-early-then-returned');
-        const refund = externalReference(scope, 'refund', 'full-early-return');
-        const window = localUsageWindow(source, paidUntil)!;
-        const before = new Date(+paidUntil - 86_400_000);
-        let original: PaymentSnapshot = { ...firstPayment, payment: future, kind: 'renewal', subscription: oldSubscription,
-            invoiceReference: 'exact-early-invoice', servicePeriods: [{ subscription: oldSubscription, startsAt: window.start.toISOString(),
-                endsAt: window.end.toISOString(), prorationFactor: '1' }],
-        };
-        const getListedPayment = adapter.retrievePayment;
-        adapter.retrievePayment = async ref => ref.id === future.id ? original : getListedPayment(ref);
-        state.source = { ...terminal, status: 'active', cancelAtPeriodEnd: true };
-        await applyLocalPaymentChange(db, adapter, original, 'unused', before);
-        assert.ok(localServiceCovers((await latest()).localBilling!, before));
-        state.source = terminal;
-        await assert.rejects(start(), /outstanding payment/);
-        const remove = async () => assert.fail('New recovery cannot delete recordings');
-        assert.equal((await processLocalBillingRecovery(db, [adapter], 10, remove)).deferred, 1);
-
-        original = { ...original, reversals: 'full', reversalDetails: [{ reference: refund, status: 'reversed', full: true, amount: price }] };
-        await applyLocalPaymentChange(db, adapter, original, 'unused', before);
-        const returned = (await latest()).localBilling!;
-        assert.equal(returned.pendingRenewal?.adverse, 'refunded');
-        assert.deepEqual(returned.paidThrough, source.paidThrough);
-        assert.equal(history.has(future.id), false);
-        assert.equal((await processLocalBillingRecovery(db, [adapter], 10, remove)).started, 1);
-        assert.equal((await latest()).billingRecovery?.localReason, 'contract_ended');
-        assert.deepEqual((await latest()).billingAccount, ledger);
-
-        const attempts = Promise.allSettled([start(), start()]);
-        const settled = await attempts;
-        const ready = settled.find(result => result.status === 'fulfilled');
-        assert.ok(ready);
-        const started = ready.value;
-        assert.equal(started.status, 'checkout_ready');
-        assert.deepEqual(await start(), started);
-        assert.equal(starts.length, 1);
-        assert.deepEqual(starts[0].customer, customer);
-        assert.equal(new URL(starts[0].returnUrl).searchParams.get('paymentOperation'), started.operationId);
-        assert.equal((await getProviderPurchaseForOwner(user.authSubject, started.operationId, db))?.status.url, undefined);
-        assert.equal((await readReplacementSubscription(db, await latest(), runtime))?.purchase?.url, started.url);
-        state.closed = true;
-        assert.equal((await readReplacementSubscription(db, await latest(), runtime))?.purchase?.url, undefined);
-        state.closed = false;
-        state.source = { ...terminal, status: 'payment_due' };
-        assert.equal((await readReplacementSubscription(db, await latest(), runtime))?.purchase?.url, undefined);
-        state.source = terminal;
-        state.checkoutPayment = newPayment;
-        const deps = { db, adapter, fulfill: (proof: VerifiedProviderPurchase) => applyPurchasedBilling(proof, db, adapter) };
-        const reconcile = () => reconcileProviderPurchase(user.authSubject, started.operationId, deps);
-        pending.status = 'pending';
-        assert.equal((await reconcile())?.status, 'pending');
-        assert.equal((await latest()).localBilling?.contractId, source.contractId);
-        state.replacementCancellationReads = [false, true];
-        pending.status = 'succeeded';
-        assert.equal((await reconcile())?.status, 'paid');
-        assert.equal((await reconcile())?.status, 'paid');
-        const active = await latest();
-        assert.deepEqual(active.localBilling?.subscription, newSubscription);
-        assert.equal(active.localBilling?.contractId, started.operationId);
-        assert.equal(active.localBilling?.cancelAtPeriodEnd, true);
-        assert.deepEqual(active.localBilling?.paidThrough, { start: newStart, end: newEnd, payment: newPayment });
-        assert.equal(localServiceCovers(active.localBilling!, newStart), true);
-        assert.equal(localServiceCovers(active.localBilling!, newEnd), false);
-        assert.deepEqual(state.replacementCancellationReads, []);
-        assert.deepEqual(active.billingAccount, ledger);
-        assert.equal(active.transcriptionUsed, user.transcriptionUsed);
-        assert.equal(active.storageUsed, user.storageUsed);
-        assert.equal(active.billingSettings.allowOverage, true);
-        assert.equal(active.localAutomaticTopup?.enabled, false);
-        assert.equal(active.billingRecovery, undefined);
-        const oldRows = db.collection<{ source: LocalBillingAccount }>('billing_replaced_subscriptions');
-        assert.equal(await oldRows.countDocuments(), 1);
-        const archived = (await oldRows.findOne({}))?.source;
-        const refundedId = providerPurchaseReceiptId(future, 'subscription');
-        assert.deepEqual(archived?.pendingRenewal, returned.pendingRenewal);
-        assert.deepEqual(archived?.refundedEarlyRenewals?.[refundedId], returned.refundedEarlyRenewals?.[refundedId]);
-        await assert.rejects(start(), /previous subscription must end/);
-        const late: PaymentSnapshot = { ...firstPayment, payment: externalReference(scope, 'payment', 'late-old-renewal'),
-            kind: 'renewal', servicePeriods: [{ ...replacementService, subscription: oldSubscription }], subscription: oldSubscription };
-        history.set(late.payment.id, late);
-        await applyLocalPaymentChange(db, adapter, late, 'fixture');
-        await applyLocalPaymentChange(db, adapter, { ...late, reversals: 'full' }, 'fixture');
-        assert.deepEqual((await latest()).localBilling, active.localBilling);
-        assert.equal(await db.collection('billing_replaced_subscription_payments').countDocuments({ laterPayment: true, reversals: 'full' }), 1);
-    } finally {
-        await db.dropDatabase();
-        await client.close();
-    }
-});
-
-test('late conflicting old payment keeps paid replacement in review and closes only the new subscription', {
-    skip: !process.env.VOSIFT_TEST_MONGODB_URI,
-}, async () => {
-    const client = new MongoClient(process.env.VOSIFT_TEST_MONGODB_URI!, { serverSelectionTimeoutMS: 10_000 });
-    const db = client.db(`replacement_${randomUUID().replaceAll('-', '').slice(0, 24)}`);
-    try {
-        const { adapter, state, history, source } = fixture();
-        const publication = await publishOfferCatalog(db, catalog, null, 'fixture-operator', async () => {});
-        const user = userFixture({ localBilling: source, planKey: 'standard',
-            billingEntitlement: { source: 'subscription', grantedAt: paidFrom, reference: source.contractId } });
-        const users = db.collection<User>('users');
-        await users.insertOne(user);
-        const runtime: ConfiguredDodoRuntime = { scope, adapter, publication, collectionEnabled: true, collectionStatus: 'ready', planChangesEnabled: true, portalEnabled: false };
-        const ready = await startDodoReplacementCheckout(db, runtime, user.authSubject, 'standard', version, urls);
-        state.checkoutPayment = newPayment;
-        const unresolved = externalReference(scope, 'payment', 'outstanding-old');
-        history.set(unresolved.id, { ...firstPayment, kind: 'renewal', status: 'pending', payment: unresolved, servicePeriods: [] });
-        const deps = { db, adapter, fulfill: (proof: VerifiedProviderPurchase) => applyPurchasedBilling(proof, db, adapter) };
-        const reconcile = () => reconcileProviderPurchase(user.authSubject, ready.operationId, deps);
-        await assert.rejects(reconcile(), /previous subscription changed/);
-        assert.deepEqual((await users.findOne({ _id: user._id }))?.localBilling, source);
-        assert.deepEqual((await getProviderPurchaseForOwner(user.authSubject, ready.operationId, db))?.status,
-            { status: 'needs_review', operationId: ready.operationId });
-        const closures = db.collection('billing_local_contract_closures');
-        assert.deepEqual((await closures.findOne({}))?.subscription, newSubscription);
-        await users.deleteOne({ _id: user._id });
-        await assert.rejects(reconcile(), /after account deletion/);
-        assert.equal(await closures.countDocuments(), 1);
-        assert.equal(await db.collection('billing_replaced_subscriptions').countDocuments(), 0);
-    } finally {
-        await db.dropDatabase();
-        await client.close();
-    }
+test('a known dispute on an upfront charge pauses the same contract until its exact evidence clears', async () => {
+    const f = await fixture();
+    f.terminal();
+    const started = await f.open();
+    await reconcileProviderPurchase('owner', started.operationId, { db: f.db, adapter: f.adapter,
+        fulfill: proof => applyPurchasedBilling(proof, f.db, f.adapter) });
+    const initial = await f.adapter.retrievePayment(payment);
+    const dispute = externalReference(scope, 'dispute', 'exact-dispute');
+    await applyInitialPaymentReversal(f.db, { ...initial, reversals: 'disputed', reversalDetails: [{ reference: dispute, status: 'pending' }] });
+    assert.equal(f.memory.user().localBilling?.state, 'review');
+    await applyInitialPaymentReversal(f.db, { ...initial, reversalDetails: [{ reference: { ...dispute, id: 'different' }, status: 'cleared' }] });
+    assert.equal(f.memory.user().localBilling?.state, 'review');
+    await applyInitialPaymentReversal(f.db, { ...initial, reversalDetails: [{ reference: dispute, status: 'cleared' }] });
+    assert.equal(f.memory.user().localBilling?.state, 'active');
+    assert.equal(f.memory.user().billingReview, undefined);
 });

@@ -153,7 +153,7 @@ profile streams ZIP64 to R2 in bounded multipart writes.
 
 ### Managed Billing
 
-Callery saves the posted plan terms, allowances and accepted usage in MongoDB. Dodo hosts checkout and authorizes a saved payment method. The postpaid worker collects USD 5 blocks of earned overage and combines the remaining collectible usage with the next base fee. Lifetime ownership is a one-time purchase with a separate usage authorization. Signed Dodo webhooks wake reconciliation, and the app verifies the payment against the saved operation before applying it. Existing prepaid and native metered accounts continue to settle against their saved terms. [Managed billing](billing.md)
+Callery saves the posted plan terms, allowances and accepted usage in MongoDB. Dodo hosts checkout and authorizes a saved payment method. The postpaid worker collects USD 5 blocks of earned overage and combines the remaining collectible usage with the next base fee. Lifetime ownership is a one-time purchase with a separate usage authorization. Signed Dodo webhooks wake reconciliation, and the app verifies the payment against the saved operation before applying it. [Managed billing](billing.md)
 
 ### Post-Response Work
 

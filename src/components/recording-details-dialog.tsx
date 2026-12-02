@@ -92,7 +92,7 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
   const activeTranscriptionProvider = currentRecording.transcriptionStatus === 'processing' ? pendingProvider : null;
   const [availableProviders, setAvailableProviders] = useState<TranscriptionProviderId[]>([]);
   const [isProviderPickerOpen, setIsProviderPickerOpen] = useState(false);
-  const [retryReview, setRetryReview] = useState<{ recordingId: string; provider: TranscriptionProviderId; message: string } | null>(null);
+  const [retryReview, setRetryReview] = useState<{ recordingId: string; provider?: TranscriptionProviderId; message: string } | null>(null);
   const [hasReviewedProviderOutcome, setHasReviewedProviderOutcome] = useState(false);
   const mountedRef = useRef(true);
 
@@ -129,7 +129,7 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
     return `${mins}m ${secs}s`;
   };
 
-  const handleTranscribe = async (provider: TranscriptionProviderId, acknowledgeProviderOutcome = false) => {
+  const handleTranscribe = async (provider?: TranscriptionProviderId, acknowledgeProviderOutcome = false) => {
     if (isTranscribing) {
       return;
     }
@@ -142,12 +142,12 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
     setHasReviewedProviderOutcome(false);
 
     setIsTranscribing(true);
-    setActiveTranscriptionProvider(provider);
+    setActiveTranscriptionProvider(provider ?? null);
     if (isMobile && hasPanel) closeRecordingWorkspace(recording.id, true);
     else if (!isMobile) setIsProviderPickerOpen(false);
     try {
       const result = await transcribeRecordingAction(currentRecording.id, {
-        provider, ...(acknowledgeProviderOutcome ? { acknowledgeProviderOutcome: true } : {}),
+        ...(provider ? { provider } : {}), ...(acknowledgeProviderOutcome ? { acknowledgeProviderOutcome: true } : {}),
         ...(replacesEdits ? { replaceTranscriptEdits: { expectedRevision: currentRecording.transcriptRevision!, expectedVersion: currentRecording.transcriptEditVersion ?? 0 } } : {}),
       });
       if (!mountedRef.current) {
@@ -173,7 +173,7 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
         status: 'success',
       });
 
-      await applyUpdated({ ...currentRecording, transcriptionStatus: 'processing', transcriptionProvider: provider,
+      await applyUpdated({ ...currentRecording, transcriptionStatus: 'processing', transcriptionProvider: provider ?? currentRecording.transcriptionProvider,
         processingStatus: { stage: 'transcription', state: 'running', code: 'queued', providerOutcome: 'not_started' } });
 
     } catch (error) {
@@ -192,10 +192,10 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
   };
 
   const isProcessing = recordingNeedsRefresh(currentRecording) || isTranscribing;
-  const defaultProvider = userProfile?.transcriptionSettings?.defaultProvider || 'soniox';
-  const preferredProvider = availableProviders.includes(defaultProvider)
+  const defaultProvider = team?.transcriptionProvider || userProfile?.transcriptionSettings?.defaultProvider;
+  const preferredProvider = defaultProvider && availableProviders.includes(defaultProvider)
     ? defaultProvider
-    : (availableProviders[0] || 'soniox');
+    : availableProviders[0];
 
   const handleRequestTranscribe = () => {
     if (isProcessing) {

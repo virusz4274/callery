@@ -5,7 +5,7 @@ import { MongoClient } from 'mongodb';
 import { acceptProviderEvent } from '@/lib/billing/provider-events';
 import { externalReference, type PaymentProviderAdapter, type ProviderScope } from '@/lib/billing/providers/contract';
 import { processLocalBillingMaintenance } from './billing-maintenance';
-import { adapterForWorkerScope, type LocalBillingWorkerConnection } from './worker-connection';
+import { billingWorkerScopeKey, type LocalBillingWorkerConnection } from './worker-connection';
 
 const testScope = { provider: 'opaque-worker', merchantAccount: 'merchant-a', environment: 'test' } as const;
 const liveScope = { ...testScope, environment: 'live' } as const;
@@ -34,15 +34,13 @@ function connection(scope: ProviderScope) {
     };
     const body = Buffer.from('same-event-id');
     return { adapter, signals, delivery: { body, headers: new Headers({ 'fixture-signature': signature(body) }) },
-        load: async (): Promise<LocalBillingWorkerConnection> => ({ adapter, collectionStatus: 'paused', allowAutomaticTopups: false }) };
+        load: async (): Promise<LocalBillingWorkerConnection> => ({ adapter, collectionStatus: 'paused' }) };
 }
 
-test('account workers resolve full provider, merchant, and environment ownership', () => {
-    const exact = connection(testScope).adapter;
-    const otherAdapters = [connection(otherProvider).adapter, connection(otherMerchant).adapter, connection(liveScope).adapter];
-    assert.equal(adapterForWorkerScope(testScope, otherAdapters), undefined);
-    assert.equal(adapterForWorkerScope(testScope, [...otherAdapters, exact]), exact);
-    assert.equal(adapterForWorkerScope(testScope, exact), exact);
+test('account workers distinguish provider, merchant, and environment ownership', () => {
+    const keys = [testScope, liveScope, otherMerchant, otherProvider].map(billingWorkerScopeKey);
+    assert.equal(new Set(keys).size, keys.length);
+    assert.equal(billingWorkerScopeKey({ ...testScope }), keys[0]);
 });
 
 test('maintenance reconciles exact signed inbox scopes despite missing or conflicting connections',

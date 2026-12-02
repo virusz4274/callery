@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ObjectId } from 'mongodb';
 import { SupportDatabase } from '@/test/support-database';
 import { saveSupportMessage, processSupportMessages, retrySupportDelivery, SUPPORT_DELIVERY_WINDOW_MS, SUPPORT_MAX_ATTEMPTS, SUPPORT_RETRY_DELAYS_MS } from './support-message-queue';
 import { SupportDeliveryError, classifySmtpDeliveryError } from './support-message-delivery';
-import type { SupportDelivery, SupportMessageDocument, SupportMessageDeliveryStatus } from './db/support-messages';
+import type { SupportDelivery } from './db/support-messages';
 import { supportInboxItem } from './support-inbox';
 
 const input = { authSubject: null, name: 'Synthetic User', email: 'user@example.test', subject: 'Synthetic support request', message: 'Synthetic support message only.' };
@@ -18,17 +17,20 @@ async function fixture(configuration: { provider: 'smtp' | 'resend'; from: strin
     return { state, message, dependencies, advance: (ms: number) => { time = new Date(+time + ms); } };
 }
 
-test('only new queued records send; legacy rows and disabled-email requests never replay', async () => {
+test('disabled-email requests stay skipped until an administrator queues delivery', async () => {
     const f = await fixture();
     const skipped = await saveSupportMessage(input, { db: f.state.asDb(), configuration: null });
-    for (const deliveryStatus of ['pending', 'sending', 'failed', 'skipped', 'sent'] as SupportMessageDeliveryStatus[]) {
-        f.state.rows.push({ ...input, _id: new ObjectId(), deliveryStatus, deliveryAttempts: 1, createdAt: new Date() });
-    }
+    assert.equal(supportInboxItem(skipped).canRetry, true);
+    assert.equal(supportInboxItem(skipped).duplicateWarning, false);
     let sent = 0;
-    await processSupportMessages(10, { ...f.dependencies, send: async () => { sent++; return {}; } });
+    const worker = { ...f.dependencies, send: async () => { sent++; return {}; } };
+    await processSupportMessages(10, worker);
     assert.equal(sent, 1);
     assert.equal(f.state.rows.find(row => row._id.equals(skipped._id))!.deliveryStatus, 'skipped');
-    assert.equal(f.state.rows.filter(row => !row.delivery && row.deliveryStatus === 'pending').length, 1);
+    await retrySupportDelivery({ id: skipped._id.toString(), generation: null, acknowledgeDuplicate: false },
+        { ...f.dependencies, now: f.dependencies.now() });
+    await processSupportMessages(10, worker);
+    assert.equal(sent, 2);
 });
 
 test('competing immediate and cron workers submit once and preserve the immutable payload', async () => {
@@ -111,11 +113,12 @@ test('configuration changes hold mail; expired or replaced workers cannot publis
     }
 });
 
-test('manual legacy retry requires acknowledgement and concurrent retries create one generation', async () => {
+test('uncertain delivery retry requires acknowledgement and concurrent retries create one generation', async () => {
     const f = await fixture();
-    const legacy: SupportMessageDocument = { ...input, _id: new ObjectId(), createdAt: new Date(), deliveryStatus: 'sending', deliveryAttempts: 1 };
-    f.state.rows = [legacy];
-    const request = { id: legacy._id.toString(), generation: null, acknowledgeDuplicate: false };
+    await processSupportMessages(1, {
+        ...f.dependencies, send: async () => { throw new SupportDeliveryError('delivery_unknown', 'unknown', false); },
+    });
+    const request = { id: f.message._id.toString(), generation: f.message.delivery!.generation, acknowledgeDuplicate: false };
     const dependencies = { ...f.dependencies, now: f.dependencies.now() };
     await assert.rejects(retrySupportDelivery(request, dependencies), /Acknowledge/);
     const results = await Promise.allSettled([retrySupportDelivery({ ...request, acknowledgeDuplicate: true }, dependencies),
@@ -127,9 +130,9 @@ test('manual legacy retry requires acknowledgement and concurrent retries create
     assert.equal(f.state.rows[0].delivery?.to, smtp.to);
 });
 
-test('legacy errors are not exposed in inbox DTOs and SMTP failures classify conservatively', async () => {
+test('raw errors stay out of the inbox and SMTP failures classify conservatively', async () => {
     const f = await fixture();
-    const item = supportInboxItem({ ...f.message, delivery: undefined, deliveryStatus: 'failed', lastDeliveryError: 'token=private-fixture' });
+    const item = supportInboxItem({ ...f.message, deliveryStatus: 'needs_review', lastDeliveryError: 'token=private-fixture' });
     assert.equal(item.duplicateWarning, true);
     assert.equal(JSON.stringify(item).includes('private-fixture'), false);
     assert.equal(classifySmtpDeliveryError({ code: 'ETIMEDOUT', command: 'DATA' }).outcome, 'unknown');

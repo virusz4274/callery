@@ -33,7 +33,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
             : specifier === '@/lib/email' ? `export async function sendNotificationEmail(){const state=${stateRef};state.emails++;if(state.emailError)throw state.emailError;}`
             : specifier === '@/lib/notifications' ? `export async function createNotification(){const state=${stateRef};state.notifications++;if(state.notificationError)throw state.notificationError;}`
             : specifier === '@/lib/logger' ? `const log=(...args)=>${stateRef}.logs.push(args);export const logger={info:log,warn:log,error:log};`
-            : specifier === '@/lib/env' ? `export const env={EXPORT_JOB_STALE_MINUTES:90};`
+            : specifier === '@/lib/config' ? `export const serverEnv={EXPORT_JOB_STALE_MINUTES:90};`
             : specifier === '@/lib/billing-runtime/account-ledger' ? `export const ledgerKey=value=>value;`
             : undefined;
         if (source) return { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true };

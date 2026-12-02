@@ -2,6 +2,7 @@ import { SignJWT, jwtVerify, type JWTPayload } from 'jose';
 
 import { featureSigningKey } from '@/lib/signing-key';
 
+const audience = 'callery:upload';
 
 function getTokenSigningKey() {
     return featureSigningKey('UPLOAD_SESSION_SECRET', 'upload');
@@ -26,7 +27,7 @@ export interface UploadSessionPayload extends JWTPayload {
 export async function createUploadSessionToken(payload: UploadSessionPayload): Promise<string> {
     return new SignJWT(payload)
         .setProtectedHeader({ alg: 'HS256' })
-        .setAudience('vosift:upload')
+        .setAudience(audience)
         .setIssuedAt()
         .setExpirationTime('2h')
         .sign(getTokenSigningKey());
@@ -34,7 +35,7 @@ export async function createUploadSessionToken(payload: UploadSessionPayload): P
 
 export async function verifyUploadSessionToken(token: string): Promise<UploadSessionPayload | null> {
     try {
-        const { payload } = await jwtVerify(token, getTokenSigningKey(), { algorithms: ['HS256'], audience: 'vosift:upload' });
+        const { payload } = await jwtVerify(token, getTokenSigningKey(), { algorithms: ['HS256'], audience });
 
         if (
             typeof payload.uploadId !== 'string' ||

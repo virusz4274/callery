@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ProcessingError, enrichmentNeedsResume, processingFailure } from './processing-errors';
-import { BillingSyncPendingError, PrepaidFundingRequiredError } from '@/lib/billing/local-usage-errors';
+import { BillingSyncPendingError } from '@/lib/billing/local-usage-errors';
+import { PostpaidUsageBlockedError } from '@/lib/billing/postpaid-usage';
 
 test('known pre-call funding or configuration blocks preserve the affected enrichment stage', () => {
     const error = new ProcessingError('The saved bundle cannot fund this call.', {
@@ -23,9 +24,9 @@ test('unknown provider outcomes require review while known rejections remain ret
     assert.equal(enrichmentNeedsResume({ stage: 'completed', state: 'completed', retryAction: 'none' }), false);
 });
 
-test('customer prepaid shortages are safe local billing blocks', () => {
-    const status = processingFailure(new PrepaidFundingRequiredError('Add usage credit.'), 'transcription');
-    assert.equal(status.code, 'insufficient_prepaid_credit');
+test('postpaid restrictions are safe local billing blocks', () => {
+    const status = processingFailure(new PostpaidUsageBlockedError('Review billing to continue.'), 'transcription');
+    assert.equal(status.code, 'postpaid_usage_blocked');
     assert.equal(status.providerOutcome, 'not_started');
     assert.equal(status.retryAction, 'retry_transcription');
 });

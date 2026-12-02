@@ -3,9 +3,8 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { verifyPostpaidThreshold } from './dodo-postpaid-proof.mjs';
 
-function fixture(exampleUsageMinor) {
+function fixture(usageMinor = 800) {
     const config = { app: 'https://billing.example.invalid', key: 'dodo_test_fixture', business: 'test-business', brand: 'test-brand' };
-    const usageMinor = exampleUsageMinor ?? 800;
     const interimNames = ['threshold', 'second-threshold'].slice(0, Math.floor(usageMinor / 500));
     const interimRefs = interimNames.map(stage => ({ paymentId: `payment-${stage}`, operationId: `operation-${stage}` }));
     const remainingMinor = usageMinor % 500;
@@ -13,7 +12,7 @@ function fixture(exampleUsageMinor) {
         schemaVersion: 1, environment: 'test', appOrigin: config.app, subject: 'fixture-subject', customerId: 'fixture-customer',
         productId: 'fixture-standard', authorizationId: 'fixture-authorization', cycleStart: '2026-01-31T10:00:00.000Z',
         initial: { paymentId: 'payment-initial', operationId: 'operation-initial' },
-        ...(exampleUsageMinor === undefined ? { threshold: interimRefs[0] } : { usageMinor, thresholds: interimRefs }),
+        usageMinor, thresholds: interimRefs,
         renewal: { paymentId: 'payment-renewal', operationId: 'operation-renewal' },
     };
     const kind = (type, id) => ({ provider: 'dodo', kind: type, id, merchantAccount: config.business, environment: 'test' });
@@ -89,15 +88,6 @@ function fixture(exampleUsageMinor) {
     return { config, manifest, user, mandate, payments, history, delivered, calls,
         run: () => verifyPostpaidThreshold(config, db, manifest, fetcher) };
 }
-
-test('the original single-threshold manifest verifies the $8 example', async () => {
-    const { run, calls } = fixture();
-    const proof = await run();
-    assert.deepEqual(proof, { stage: 'dodo-postpaid-threshold', environment: 'test', verified: true, automaticDeliveries: 3,
-        currency: 'USD', basePrincipalMinor: 1000, thresholdPayments: 1, thresholdPrincipalMinor: 500, renewalPrincipalMinor: 1300,
-        renewalOveragePrincipalMinor: 300, totalOveragePrincipalMinor: 800, outstandingMicros: 0 });
-    assert.equal(calls.length, 5);
-});
 
 test('verifies each recurring usage example and its exact signed payments and settlement allocations', async (t) => {
     for (const [usage, interim, renewal] of [[300, 0, 1300], [800, 1, 1300], [1200, 2, 1200]]) {

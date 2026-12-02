@@ -2,7 +2,29 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { ObjectId } from 'mongodb';
 import { prepareSupportDelivery } from './support-message-queue';
-import { deliverSupportEmail, SupportDeliveryError } from './support-message-delivery';
+import { deliverSupportEmail, supportDeliveryConfiguration, SupportDeliveryError } from './support-message-delivery';
+import { siteProfile } from './site-profile';
+
+test('support delivery uses the configured inbox before the site default', t => {
+    const names = ['EMAIL_PROVIDER', 'EMAIL_FROM', 'SUPPORT_EMAIL'];
+    const previous = names.map(name => [name, process.env[name]] as const);
+    t.after(() => {
+        for (const [name, value] of previous) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+    });
+    process.env.EMAIL_PROVIDER = 'smtp';
+    process.env.EMAIL_FROM = 'sender@example.test';
+    process.env.SUPPORT_EMAIL = ' inbox@example.test ';
+    assert.deepEqual(supportDeliveryConfiguration(), {
+        provider: 'smtp', from: 'sender@example.test', to: 'inbox@example.test',
+    });
+    delete process.env.SUPPORT_EMAIL;
+    assert.equal(supportDeliveryConfiguration()?.to, siteProfile.supportEmail);
+    process.env.EMAIL_PROVIDER = 'none';
+    assert.equal(supportDeliveryConfiguration(), null);
+});
 
 test('Resend support sends retain immutable headers and abort signal without exposing upstream errors', async () => {
     const previous = process.env.RESEND_API_KEY;

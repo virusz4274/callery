@@ -3,18 +3,15 @@ import type { User } from '@/lib/db/types';
 import { getMongoDb } from '@/lib/mongodb';
 import type { TranscriptionResult } from '@/services/transcription/types';
 import { MANAGED_USAGE_POLICY_VERSION, assertManagedTranscriptionLimits, weightedBlocks, usagePricingTier, type UsagePricingTier } from '@/lib/billing/catalog';
-import { localUsageWindow, releaseLocalAudio, reserveLocalAudio } from '@/lib/billing/local-usage';
-import { PrepaidFundingRequiredError } from '@/lib/billing/local-usage-errors';
+import { releaseLocalAudio, reserveLocalAudio } from '@/lib/billing/local-usage';
 import { resolveFundingSource } from '@/lib/billing/funding-source';
 import { buildPreflightExecutionLimits } from '@/lib/transcription/ai-work-plan';
 import { getExecutionPolicy, prepareExecutionPolicy, closeExecutionPolicy, type ExecutionPolicySnapshot } from '@/lib/transcription/execution-policy';
 import { AI_PROMPT_VERSION } from '@/services/ai/prompts';
 import { CURRENT_AI_PLANNER_VERSION } from '@/lib/transcription/processing-policy';
 import { assertProcessingAvailable } from '@/lib/processing-availability';
-import { logger } from '@/lib/logger';
 import { archivedCancelledAudioId, archivedIncludedAudioId, ledgerKey, money, mutateBillingAccount } from './account-ledger';
 import { openLocalBillingPeriod } from './local-usage-ledger';
-import { clearAcceptedAutomaticTopupDemand, rememberAutomaticTopupDemand } from './automatic-topup-demand';
 import { settleCanonicalLocalTranscription } from './local-audio-settlement';
 
 export interface TranscriptionReceipt {
@@ -58,7 +55,6 @@ export async function cancelUnsubmittedAudio(subject: string, recordingId: strin
 }
 /** Capture before provider submission. An enrichment retry keeps this original receipt, rate and attempt. */
 export async function createTranscriptionReceipt(user: User, recordingId: string, attemptId: string, provider: string, model: string | undefined, duration: number, fileSize: number, db?: Db,
-    dispatch?: { jobId: string; fundingResumption?: boolean },
 ): Promise<TranscriptionReceipt> {
     const definition = assertManagedTranscriptionLimits(provider, model, duration, fileSize);
     const acceptedAt = new Date(), id = transcriptionReceiptId(user.authSubject, recordingId, attemptId);
@@ -147,23 +143,7 @@ export async function createTranscriptionReceipt(user: User, recordingId: string
         receipt.tariffVersion = period.transcription.tariff.catalogVersion;
         receipt.usageTier = period.transcription.tariff.usageTier;
         receipt.localUsage = { authSubject: latest.authSubject, contractId: period.contractId, periodId: period.id };
-    }, database).catch(async error => {
-        const contract = user.localBilling;
-        const period = contract && localUsageWindow(contract, acceptedAt);
-        if (contract && !contract.terms.usageMeters && !contract.terms.postpaid && period && !dispatch?.fundingResumption && error instanceof PrepaidFundingRequiredError) {
-            const operationId = await rememberAutomaticTopupDemand(database, user.authSubject, {
-                operationId: ledgerKey(id), contractId: contract.contractId, periodId: period.id, recordingId,
-                duration, fileSize, weightedSeconds: seconds,
-                ...(dispatch ? { dispatch: { jobId: dispatch.jobId, attemptId } } : {}),
-            }, acceptedAt).catch(() => { logger.warn('Could not save the automatic top-up demand.'); });
-            if (operationId) throw new PrepaidFundingRequiredError(dispatch
-                ? 'Waiting for confirmed automatic top-ups before restarting transcription.'
-                : 'Waiting for confirmed automatic top-ups. Retry when the wallet is funded.', operationId);
-        }
-        throw error;
-    });
-    if (receipt.localUsage) await clearAcceptedAutomaticTopupDemand(database, user.authSubject, recordingId)
-        .catch(() => { logger.warn('Could not clear the funded automatic top-up demand.'); });
+    }, database);
     receipt.executionPolicy = await prepareExecutionPolicy(user.authSubject, receipt.executionPolicy, database);
     receipt.acceptedAt = new Date(receipt.executionPolicy.acceptedAt);
     await database.collection<ProviderAttempt>('billing_provider_attempts').updateOne({ _id: ledgerKey(id) }, {

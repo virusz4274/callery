@@ -39,10 +39,9 @@ function matchesCycle(cycle, start, end) {
 function readManifestFields(config, manifest) {
     requireEvidence(manifest?.schemaVersion === 1 && manifest.environment === 'test' && manifest.appOrigin === testOrigin(config.app)
         && ['subject', 'customerId', 'productId', 'authorizationId'].every(key => id(manifest[key])), 'Use the Test Mode manifest for the exact fixture.');
-    const totalUsageMinor = manifest.usageMinor === undefined ? 800 : manifest.usageMinor;
+    const totalUsageMinor = manifest.usageMinor;
     requireEvidence([300, 800, 1200].includes(totalUsageMinor), 'Use 300, 800, or 1200 cents for the hosted usage example.');
-    requireEvidence(manifest.thresholds === undefined || manifest.threshold === undefined, 'Use one format for the interim payment references.');
-    const interim = manifest.thresholds === undefined ? (manifest.threshold === undefined ? [] : [manifest.threshold]) : manifest.thresholds;
+    const interim = manifest.thresholds;
     requireEvidence(Array.isArray(interim) && interim.length === Math.floor(totalUsageMinor / thresholdMinor),
         'Supply the exact number of interim payment references for this usage example.');
     const remainingMinor = totalUsageMinor - interim.length * thresholdMinor;

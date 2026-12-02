@@ -12,8 +12,8 @@ export interface PlannedAiRequest {
     promptVersion: string;
     inputTokens: number;
     maxOutputTokens: number;
-    /** Output cap includes reasoning tokens; minimal does not mean free thinking. */
-    thinking: 'off' | 'minimal';
+    /** Output cap includes reasoning tokens. */
+    thinking: 'off' | 'minimal' | 'low';
     embedding?: { purpose: 'document' | 'query'; dimensions: number; profileId: string };
 }
 export interface AiUsage {

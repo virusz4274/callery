@@ -118,11 +118,11 @@ test('checkout identifiers are preserved only for purchasable offers with comple
     }
 });
 
-test('the published billing mode distinguishes postpaid, metered, and prepaid offers', () => {
+test('published monthly and Lifetime offers carry postpaid usage terms', () => {
     const pricing = projectMarketingPricing([
-        paidPlan(), paidPlan('pro', { overageBilling: 'metered' }), paidPlan('lifetime', { overageBilling: 'postpaid' }),
+        paidPlan('standard', { overageBilling: 'postpaid' }), paidPlan('lifetime', { overageBilling: 'postpaid' }),
     ], null);
-    assert.deepEqual(pricing.plans.map(plan => plan.overageBilling), [undefined, 'metered', 'postpaid']);
+    assert.deepEqual(pricing.plans.map(plan => [plan.interval, plan.overageBilling]), [['monthly', 'postpaid'], ['lifetime', 'postpaid']]);
 });
 
 test('structured offers use the same canonical pricing, including absent trials and unavailable offers', () => {

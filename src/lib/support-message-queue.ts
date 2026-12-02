@@ -14,7 +14,7 @@ type Configuration = NonNullable<ReturnType<typeof supportDeliveryConfiguration>
 
 export function prepareSupportDelivery(message: SupportMessageDocument, configuration: Configuration, now = new Date()): SupportDelivery {
     const generation = randomUUID();
-    return { version: 1, generation, ...configuration, subject: `[Callery Support] ${message.subject}`,
+    return { generation, ...configuration, subject: `[Callery Support] ${message.subject}`,
         html: buildSupportMessageEmailHtml(message), key: `support/${message._id}/${generation}`,
         messageId: `<support.${message._id}.${generation}@callery.invalid>`, queuedAt: now };
 }
@@ -39,7 +39,7 @@ type WorkerDependencies = {
     enabled?: boolean;
 };
 
-/** Both after() and cron must win this lease; legacy rows are never selected. */
+/** Immediate and scheduled workers both require a lease to submit email. */
 export async function processSupportMessages(limit = 5, dependencies: WorkerDependencies = {}, messageId?: string) {
     const result = { sent: 0, retried: 0, failed: 0, review: 0 };
     if (!(dependencies.enabled ?? publicSitePolicy().managedEnabled)) return result;
@@ -52,7 +52,7 @@ export async function processSupportMessages(limit = 5, dependencies: WorkerDepe
         const now = clock();
         if (now.getTime() - startedAt >= 60_000) break;
         const leaseOwner = randomUUID();
-        const message = await messages.findOneAndUpdate({ 'delivery.version': 1, ...(messageId ? { _id: new ObjectId(messageId) } : {}), $or: [
+        const message = await messages.findOneAndUpdate({ 'delivery.generation': { $exists: true }, ...(messageId ? { _id: new ObjectId(messageId) } : {}), $or: [
             { deliveryStatus: 'pending', nextAttemptAt: { $lte: now } },
             { deliveryStatus: 'sending', leaseUntil: { $lte: now } },
         ] }, { $set: { deliveryStatus: 'sending', leaseOwner, leaseUntil: new Date(now.getTime() + SUPPORT_LEASE_MS) } },
@@ -103,7 +103,7 @@ export async function processSupportMessages(limit = 5, dependencies: WorkerDepe
     return result;
 }
 
-/** Administrative retries create one new generation; old queued mail is opt-in. */
+/** Administrative retries create one new generation. */
 export async function retrySupportDelivery(input: { id: string; generation: string | null; acknowledgeDuplicate: boolean },
     dependencies: { db: Db; configuration: Configuration; now?: Date }) {
     if (!ObjectId.isValid(input.id)) throw new Error('Invalid support request.');
@@ -111,11 +111,10 @@ export async function retrySupportDelivery(input: { id: string; generation: stri
     const message = await messages.findOne({ _id: new ObjectId(input.id) });
     if (!message) throw new Error('Support request not found.');
     if ((message.delivery?.generation || null) !== input.generation) throw new Error('Delivery changed. Refresh this request before retrying.');
-    const legacy = message.delivery?.version !== 1;
-    if (message.deliveryStatus === 'sent' || (!legacy && ['pending', 'sending'].includes(message.deliveryStatus))) {
+    if (['pending', 'sending', 'sent'].includes(message.deliveryStatus)) {
         throw new Error('This delivery is already queued or sent.');
     }
-    const uncertain = message.deliveryStatus === 'needs_review' || (legacy && ['pending', 'sending', 'failed'].includes(message.deliveryStatus));
+    const uncertain = message.deliveryStatus === 'needs_review';
     if (uncertain && !input.acknowledgeDuplicate) throw new Error('A previous email may have been delivered. Acknowledge the possible duplicate before retrying.');
     const now = dependencies.now || new Date();
     const delivery = prepareSupportDelivery(message, dependencies.configuration, now);

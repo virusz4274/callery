@@ -255,14 +255,17 @@ async function selectionFor(db: Db, owner: string, input: z.infer<typeof Selecti
     const dateKey = [...dates][0];
     const [team, settings] = await Promise.all([getTeamSettings(db), db.collection<SystemSettings>(Collections.SYSTEM_SETTINGS).findOne({})]);
     const policy = providerPolicy(settings);
-    const provider = team.enabled ? team.transcriptionProvider : input.provider || current?.provider || resolveTranscriptionProvider(user);
+    const accountProvider = team.enabled ? team.transcriptionProvider : resolveTranscriptionProvider(user);
+    const provider = team.enabled ? accountProvider : input.provider || current?.provider || accountProvider;
     selectedProvider(policy, provider);
-    const companyModel = team.transcriptionModel || defaultModel(team.transcriptionProvider);
+    const companyModel = team.enabled ? team.transcriptionModel || defaultModel(team.transcriptionProvider) : undefined;
     if (team.enabled && (team.transcriptionMode === 'off' || (input.provider && input.provider !== provider) || (input.model && input.model !== companyModel))) {
         throw new ApiError(403, 'company_policy', 'Transcription settings are managed by your company administrator.');
     }
     if (!TranscriptionFactory.isProviderAvailable(provider)) invalid('Selected transcription provider is not configured.');
-    const requestedModel = (team.enabled ? companyModel : input.model || (provider === current?.provider ? current.model : undefined) || (provider === resolveTranscriptionProvider(user) ? user.transcriptionSettings?.defaultModel : undefined)) || defaultModel(provider);
+    const savedModel = provider === current?.provider ? current.model : undefined;
+    const preferredModel = policy.mode === 'self-hosted' && provider === accountProvider ? user.transcriptionSettings?.defaultModel?.trim() : undefined;
+    const requestedModel = (team.enabled ? companyModel : input.model || savedModel || preferredModel) || defaultModel(provider);
     const model = selectedProvider(policy, provider, requestedModel).model;
     if (!model) invalid('Choose a transcription model or configure the provider model before saving a batch.');
     return {

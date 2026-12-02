@@ -50,13 +50,12 @@ test('managed services remain available independently of website configuration a
 
 test('website destinations use a valid configured origin and only fixed information paths', () => {
     withPolicy({ NEXT_PUBLIC_APP_URL: 'https://same.example', NEXT_PUBLIC_MARKETING_URL: 'https://same.example/' }, () => {
-        assert.equal(marketingPageHref('/privacy-policy'), null, 'Same-origin configuration must not redirect a page to itself.');
+        assert.equal(marketingPageHref('/privacy-policy'), null, 'Public pages require a separate origin.');
     });
     withPolicy({ NEXT_PUBLIC_MARKETING_URL: 'https://callery.example:8443/' }, () => {
         assert.equal(marketingPageHref('/privacy-policy'), 'https://callery.example:8443/privacy-policy');
         assert.equal(marketingPageHref('/terms-of-service'), 'https://callery.example:8443/terms-of-service');
         assert.equal(marketingPageHref('/changelog'), 'https://callery.example:8443/changelog');
-        assert.equal(marketingPageHref('/developers'), 'https://callery.example:8443/developers');
         assert.equal(documentationHref('integration-api'), 'https://callery.example:8443/docs/integration-api');
         assert.equal(marketingPageHref('//other.example' as '/'), null);
     });

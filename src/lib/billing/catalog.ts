@@ -1,9 +1,9 @@
 /** Public managed transcription policy. */
-export const MANAGED_USAGE_POLICY_VERSION = '2026-10-21-v4';
+export const MANAGED_USAGE_POLICY_VERSION = '2026-12-02-v5';
 export const MANAGED_TRANSCRIPTION_PROVIDERS = {
-    soniox: { multiplier: 1, model: 'stt-async-v5', maximumAudioSeconds: 18_000, maximumFileBytes: 2_147_483_648 },
+    soniox: { multiplier: 1, model: 'stt-async-v6', maximumAudioSeconds: 18_000, maximumFileBytes: 2_147_483_648 },
     gemini: { multiplier: 3, model: 'gemini-3.5-transcribe', maximumAudioSeconds: 1800, maximumFileBytes: 2_147_483_648 },
-    elevenlabs: { multiplier: 5, model: 'scribe_v2', maximumAudioSeconds: 36_000, maximumFileBytes: 2_147_483_648 },
+    elevenlabs: { multiplier: 5, model: 'scribe_v3', maximumAudioSeconds: 36_000, maximumFileBytes: 2_147_483_648 },
 } as const;
 
 export type ManagedProvider = keyof typeof MANAGED_TRANSCRIPTION_PROVIDERS;

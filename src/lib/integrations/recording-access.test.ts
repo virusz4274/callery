@@ -21,7 +21,7 @@ const row = (text = 'hello') => ({ _id: new ObjectId(), authSubject: 'owner', r2
     fullTranscript: [{ text, speakerId: 'speaker-1', start: 12, end: 60, words: [], privateField: 'never exposed' }],
     aiWorkPlan: { private: 'secret plan' }, searchIndexWork: { token: 'secret work' },
 } as unknown as Recording);
-const actor = { token: { owner: 'owner', scopes: ['recordings:read', 'company:recordings:read'] } } as ApiActor;
+const actor = { principal: { owner: 'owner', scopes: ['recordings:read', 'company:recordings:read'] } } as ApiActor;
 
 test('semantic search validates bounds and filters without accepting an owner override', () => {
     assert.ok(RecordingSearchSchema.safeParse({ query: 'delivery', startDate: '2026-11-01', endDate: '2026-11-11' }).success);
@@ -63,7 +63,8 @@ test('search uses the token owner, whitelists records, and returns authenticated
     assert.equal(link.searchParams.get('revision'), 'revision');
     const serialized = JSON.stringify(result);
     for (const field of ['secret/key', 'summaryEmbedding', 'aiWorkPlan', 'searchIndexWork', 'fullTranscript', 'authSubject']) assert.ok(!serialized.includes(field), field);
-    await assert.rejects(searchAccessibleRecordings({ token: { owner: 'owner', scopes: ['company:recordings:read'] } } as ApiActor, { query: 'x' }), (error: unknown) => error instanceof ApiError && error.status === 403);
+    const companyOnly = { ...actor, principal: { ...actor.principal, scopes: ['company:recordings:read'] } } satisfies ApiActor;
+    await assert.rejects(searchAccessibleRecordings(companyOnly, { query: 'x' }), (error: unknown) => error instanceof ApiError && error.status === 403);
 });
 
 test('transcript cursor pages preserve complete large segments and reject stale revisions', () => {

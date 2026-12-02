@@ -38,7 +38,7 @@ export async function searchAccessibleRecordings(actor: ApiActor, raw: unknown) 
     requireScope(actor, 'recordings:read');
     const parsed = RecordingSearchSchema.safeParse(raw);
     if (!parsed.success) throw new ApiError(400, 'invalid_query', 'Enter a query of 1–2000 characters and valid contact/date/page filters.');
-    const result = await retrieveRecordings(actor.token.owner, parsed.data);
+    const result = await retrieveRecordings(actor.principal.owner, parsed.data);
     return { recordings: result.results.map(recording => ({ ...recordingResponse(recording), summary: currentSummary(recording) ?? null,
         matches: (result.matches[recording._id.toString()] || []).map(match => evidenceResponse(recording._id.toString(), match)) })),
         page: parsed.data.page, pageSize: parsed.data.pageSize, totalCount: result.totalCount, hasMore: result.hasMore,

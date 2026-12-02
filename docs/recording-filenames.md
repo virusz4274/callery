@@ -92,8 +92,6 @@ not change the stored `recordedAt` instant or migrate older recordings.
 
 `parseRecordingFilename` reports the format, recognition status and issues for
 diagnostics. `parseUploadContactFromFilename` returns only validated call metadata.
-The legacy `parseContactFromFilename` adapter preserves earlier filename-label
-behavior and should not be used to infer contacts for new uploads.
 
 Adding AMR, standalone AAC or OGG/Opus audio support requires separate validation
 of decoding, playback and transcription; recognizing their filenames does not

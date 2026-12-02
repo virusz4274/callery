@@ -3,12 +3,12 @@ import { Collections, getMongoDb } from '@/lib/mongodb';
 import { deleteUserData } from '@/lib/db/delete-user-data';
 import type { User } from '../types';
 
-import { env } from '@/lib/env';
+import { serverEnv } from '@/lib/config';
 import { logger } from '@/lib/logger';
 import { getTeamSettings } from '@/lib/team-policy';
 
 export function getSoftDeleteRestoreWindowDays(): number {
-    return env.SOFT_DELETE_RESTORE_DAYS;
+    return serverEnv.SOFT_DELETE_RESTORE_DAYS;
 }
 
 export function buildRestoreDeadline(now: Date = new Date()): Date {

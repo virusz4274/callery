@@ -21,7 +21,7 @@ export interface TranscribeOptions {
     /** Capture incurred usage even when parsing/truncation rejects the transcript. */
     onUsage?: (usage: NonNullable<TranscriptionResult['usage']>) => void | Promise<void>;
     durationSeconds?: number;
-    model?: string; // e.g. 'scribe_v2' or 'global' (Soniox)
+    model?: string;
 }
 
 export interface TranscribeAsyncOptions extends TranscribeOptions {
@@ -52,24 +52,4 @@ export interface ITranscriptionService {
      * @param transcriptionId The ID returned in the TranscriptionResult
      */
     deleteTranscript(transcriptionId: string): Promise<void>;
-}
-
-export interface SonioxPollWord {
-    text?: string;
-    speaker?: number | string;
-    start_ms?: number;
-    end_ms?: number;
-    confidence?: number;
-}
-
-export interface SonioxPollResponse {
-    status: string;
-    id: string;
-    created_at: string;
-    text?: string;
-    words?: SonioxPollWord[];
-    tokens?: SonioxPollWord[];
-    speakers?: unknown[];
-    error_message?: string;
-    detected_language?: string;
 }

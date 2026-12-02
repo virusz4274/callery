@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import type { GenerateContentParameters } from '@google/genai';
-import { env } from '@/lib/env';
+import { AudioTranscriptionConfigMode, type GenerateContentParameters } from '@google/genai';
+import { serverEnv } from '@/lib/config';
 import { GeminiTranscriptionService, parseNativeGeminiTranscript } from '@/services/transcription/gemini-transcription-service';
 import { getGeminiClient } from './client';
 import { GeminiService } from './gemini-service';
@@ -69,7 +69,7 @@ test('Gemini transcription sends the current env model or per-call override and 
         assert.equal(result.model, expected);
         assert.equal(result.text, 'Hello');
         assert.equal(result.provider, 'gemini');
-        assert.equal(env.GEMINI_MODEL_TRANSCRIPTION, configured?.trim() || 'gemini-3.8-flash');
+        assert.equal(serverEnv.GEMINI_MODEL_TRANSCRIPTION, configured?.trim() || 'gemini-3.8-flash');
         await service.deleteTranscript(result.transcriptionId);
     }
     assert.equal(deleteFile.mock.callCount(), cases.length);
@@ -106,9 +106,9 @@ test('Gemini text and embedding requests use independent env settings with suppo
         assert.equal(requests[0].arguments[0].config?.automaticContinuation, false);
         assert.equal(requests[1].arguments[0].config?.automaticContinuation, false);
         assert.equal(embed.mock.calls.at(-1)?.arguments[0]?.model, configured === 'custom' ? 'embedding-model' : 'gemini-embedding-001');
-        assert.equal(env.GEMINI_MODEL_SUMMARY, requests[0].arguments[0].model);
-        assert.equal(env.GEMINI_MODEL_TRANSLITERATION, requests[1].arguments[0].model);
-        assert.equal(env.GEMINI_MODEL_EMBEDDING, embed.mock.calls.at(-1)?.arguments[0]?.model);
+        assert.equal(serverEnv.GEMINI_MODEL_SUMMARY, requests[0].arguments[0].model);
+        assert.equal(serverEnv.GEMINI_MODEL_TRANSLITERATION, requests[1].arguments[0].model);
+        assert.equal(serverEnv.GEMINI_MODEL_EMBEDDING, embed.mock.calls.at(-1)?.arguments[0]?.model);
     }
 });
 
@@ -166,6 +166,36 @@ test('native Gemini transcription rejects recordings above its timestamp/diariza
         /at most 30 minutes.*GEMINI_MODEL_TRANSCRIPTION/,
     );
     assert.equal(download.mock.callCount(), 0);
+});
+
+test('the Gemini SDK keeps native transcription and file operations on the beta API', async t => {
+    isolateGeminiEnv(t);
+    const requests: string[] = [];
+    const transcriptionConfig = { mode: AudioTranscriptionConfigMode.VERBATIM, diarization: true, wordTimestamp: true };
+    t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        assert.equal(url.origin, 'https://generativelanguage.googleapis.com');
+        const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+        requests.push(`${method} ${url.pathname}`);
+        if (method === 'DELETE') return Response.json({});
+        if (method === 'GET') return Response.json({ name: 'files/api-version-fixture', state: 'ACTIVE' });
+        const body = input instanceof Request ? await input.json() : JSON.parse(String(init?.body));
+        assert.deepEqual(body.generationConfig.audioTranscriptionConfig, transcriptionConfig);
+        return Response.json({ candidates: [] });
+    });
+    const client = getGeminiClient();
+    await client.models.generateContent({
+        model: 'gemini-3.5-transcribe',
+        contents: [{ fileData: { fileUri: 'https://example.test/audio.wav', mimeType: 'audio/wav' } }],
+        config: { audioTranscriptionConfig: transcriptionConfig },
+    });
+    await client.files.get({ name: 'files/api-version-fixture' });
+    await client.files.delete({ name: 'files/api-version-fixture' });
+    assert.deepEqual(requests, [
+        'POST /v1beta/models/gemini-3.5-transcribe:generateContent',
+        'GET /v1beta/files/api-version-fixture',
+        'DELETE /v1beta/files/api-version-fixture',
+    ]);
 });
 
 test('a truncated Gemini response records its incurred usage and never silently accepts a partial transcript', async t => {

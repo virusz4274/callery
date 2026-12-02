@@ -14,7 +14,7 @@ function dependencies(lookups: string[]) {
     return {
         resolveUploadMimeType,
         validateAudioMimeType: () => true,
-        parseContactFromFilename: parseUploadContactFromFilename,
+        parseUploadContactFromFilename,
         extractFileExtension: (filename: string) => filename.split('.').at(-1)!,
         findContactByPhone: async (owner: string, phone: string) => {
             assert.equal(owner, 'owner'); lookups.push(`phone:${phone}`); return savedContact;

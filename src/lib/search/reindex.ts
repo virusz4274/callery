@@ -11,12 +11,11 @@ import { acceptExecutionCall, closeExecutionPolicy, prepareExecutionPolicy, reco
 import { getAiService } from '@/services/ai';
 import type { AiStepContext, AiUsage, IAIService } from '@/services/ai/types';
 import { AI_LIMITS, AI_PROMPT_VERSION } from '@/services/ai/prompts';
-import { assertTranscriptEnvelope, defaultTranscriptEnvelope, fingerprint, transcriptRevision, type AiCallCheckpoint, type AiPlannedCall } from '@/lib/transcription/ai-work-plan';
+import { assertTranscriptEnvelope, defaultTranscriptEnvelope, fingerprint, planTranscriptEmbeddings, transcriptRevision, type AiCallCheckpoint, type AiPlannedCall } from '@/lib/transcription/ai-work-plan';
 import { updateEnrichmentCheckpoint } from '@/lib/transcription/execution';
 import type { TranscriptionExecution } from '@/lib/transcription/manual';
 import { ProcessingError, processingFailure } from '@/lib/transcription/processing-errors';
 import { classifyExternalServiceError } from '@/lib/external-service-incident-classification';
-import { chunkTranscript } from './chunking';
 import { readerTranscript } from '@/lib/transcript-content';
 import { embeddingProfile, validateEmbedding } from './profile';
 import { claimPassageAttempt, passageId, preparePassageRows, publishPassageGeneration, removePassageGeneration, savedPassageResponse, savePassageResponse } from './passages';
@@ -106,19 +105,13 @@ export async function runSearchIndexJob(owner: string, recordingId: string, exec
     }
     if (!work) {
         assertTranscriptEnvelope(readerTranscript(recording.fullTranscript)!, defaultTranscriptEnvelope(recording.duration || 60), 'summary');
-        const passages = await chunkTranscript(recording.fullTranscript, service.countInputTokens
-            ? text => service.countInputTokens!(currentProfile.model, text) : undefined);
+        const passages = await planTranscriptEmbeddings(recording.fullTranscript, currentProfile, service);
         // A profile can be replaced and later selected again. A fresh rebuild
         // must not reuse a closed policy or deleted passage generation from that
         // earlier cycle; retries reuse this persisted operation identity instead.
         const id = `search-index-v1:${fingerprint({ owner, recordingId, revision, profileId, operation: randomUUID() })}`;
         work = { version: 1, id, profile: currentProfile, transcriptRevision: revision, fundingSource, createdAt: new Date().toISOString(), checkpoints: {},
-            passages: passages.map(passage => ({ passage, call: {
-                version: 1, id: `passage-${passage.ordinal}`, step: 'embedding', provider: currentProfile.provider, model: currentProfile.model,
-                prompt: passage.text, promptVersion: AI_PROMPT_VERSION, inputTokens: passage.inputTokens, maxOutputTokens: 0,
-                thinking: 'off', inputCountBasis: currentProfile.countBasis,
-                embedding: { purpose: 'document', dimensions: currentProfile.dimensions, profileId },
-            } })) };
+            passages };
         await save({ searchIndexWork: work });
     }
     const accepted = work;

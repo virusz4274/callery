@@ -28,13 +28,13 @@ async function dispatch(request: NextRequest, context: Context) {
         const respond = (data: unknown, status = 200) => apiResponse(data, status, requestId);
         if (path.join('/') === 'me' && method === 'GET') {
             const team = await getTeamSettings();
-            return respond({ user: { id: actor.user._id.toString(), name: actor.user.name, role: actor.user.role }, scopes: actor.token.scopes, expiresAt: actor.token.expiresAt?.toISOString() ?? null, storageUsed: actor.user.storageUsed, storageAllocation: actor.user.storageAllocation, processing: team.enabled ? { mode: team.transcriptionMode, provider: team.transcriptionProvider } : { mode: actor.user.transcriptionSettings.autoTranscribe ? 'automatic' : 'manual', provider: actor.user.transcriptionSettings.defaultProvider }, retention: team.enabled ? team.retentionPolicy : actor.user.storageSettings.deletionPolicy });
+            return respond({ user: { id: actor.user._id.toString(), name: actor.user.name, role: actor.user.role }, scopes: actor.principal.scopes, expiresAt: actor.principal.expiresAt?.toISOString() ?? null, storageUsed: actor.user.storageUsed, storageAllocation: actor.user.storageAllocation, processing: team.enabled ? { mode: team.transcriptionMode, provider: team.transcriptionProvider } : { mode: actor.user.transcriptionSettings.autoTranscribe ? 'automatic' : 'manual', provider: actor.user.transcriptionSettings.defaultProvider }, retention: team.enabled ? team.retentionPolicy : actor.user.storageSettings.deletionPolicy });
         }
         if (path[0] === 'uploads') {
             requireScope(actor, 'recordings:upload');
             if (path.length === 1 && method === 'POST') {
                 const session = await createUpload(actor, await jsonBody(request, UploadSchema), idempotencyKey(request.headers));
-                return respond(uploadResponse(session), session.state === 'waiting_for_funding' ? 202 : 201);
+                return respond(uploadResponse(session), 201);
             }
             if (path.length >= 2) {
                 const session = await ownedUpload(actor, path[1]);
@@ -64,7 +64,6 @@ async function dispatch(request: NextRequest, context: Context) {
             if (path.length === 1 && method === 'POST') {
                 requireScope(actor, 'recordings:upload');
                 const result = await simpleUpload(request, actor, idempotencyKey(request.headers));
-                if (result.state === 'waiting_for_funding') return respond(uploadResponse(result), 202);
                 wakeRecordingJobs();
                 return respond(uploadResponse(result), 201);
             }
@@ -78,7 +77,7 @@ async function dispatch(request: NextRequest, context: Context) {
             }
             if (path.length === 3 && path[2] === 'transcribe' && method === 'POST') {
                 const recording = await apiRecording(actor, path[1], 'transcribe');
-                const result = await requestTranscription(actor.token.owner, recording, await jsonBody(request, TranscribeSchema));
+                const result = await requestTranscription(actor.principal.owner, recording, await jsonBody(request, TranscribeSchema));
                 wakeRecordingJobs();
                 return respond(result, 202);
             }

@@ -1,13 +1,13 @@
 import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
-import { env } from '@/lib/env';
+import { serverEnv } from '@/lib/config';
 import { wakeRecordingJobs } from '@/lib/integrations/dispatch-wake';
 import { logger } from '@/lib/logger';
 import { applySonioxCallback } from '@/lib/webhooks/soniox-callback';
 import { persistSonioxCallback } from '@/lib/webhooks/soniox-inbox';
 import { readBoundedTranscriptionText } from '@/services/transcription/response';
-import type { SonioxWebhookPayload } from './helpers';
+import type { SonioxWebhookPayload } from '@/services/transcription/soniox/soniox-api-types';
 
 export const runtime = 'nodejs';
 
@@ -18,7 +18,7 @@ function validSecret(received: string | null, expected: string): boolean {
 }
 
 export async function POST(request: Request) {
-    const expectedSecret = env.SONIOX_WEBHOOK_SECRET;
+    const expectedSecret = serverEnv.SONIOX_WEBHOOK_SECRET;
     if (!expectedSecret) return NextResponse.json({ error: 'Server configuration error' }, { status: 500 });
     if (!validSecret(request.headers.get('X-Soniox-Secret'), expectedSecret)) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

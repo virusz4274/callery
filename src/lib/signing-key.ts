@@ -6,5 +6,5 @@ export function featureSigningKey(name: string, purpose: string): Uint8Array {
     if (dedicated) return new TextEncoder().encode(dedicated);
     const shared = process.env.APP_SIGNING_SECRET || process.env.BETTER_AUTH_SECRET;
     if (!shared) throw new Error(`Missing ${name} or APP_SIGNING_SECRET. See .env.example.`);
-    return createHmac('sha256', shared).update(`vosift:${purpose}:v1`).digest();
+    return createHmac('sha256', shared).update(`callery:${purpose}:v1`).digest();
 }

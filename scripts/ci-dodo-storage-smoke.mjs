@@ -7,13 +7,11 @@ import { dodoFixture } from './dodo-acceptance-transport.mjs';
 const idempotencyHeaders = { 'Idempotency-Key': 'acceptance-dodo-included-recording' };
 const requestKey = idempotencyKey(new Headers(idempotencyHeaders));
 const fileName = 'dodo-included-recording.wav';
-const emptyWallet = { fundedMicros: 0, spentMicros: 0, reservedMicros: 0, availableMicros: 0 };
-
-/** Upload a real WAV through the paid app before any wallet funding. */
+/** Upload a real WAV against the included storage allowance. */
 export async function assertDodoIncludedStorage({ db, request, subject, token, storage, audio }) {
   const endpoint = URL.parse(process.env.VOSIFT_TEST_STORAGE_ENDPOINT ?? '');
   const { client, bucket } = storage ?? {};
-  assert.match(db.databaseName, /^vosift_api_[a-f0-9]{32}$/);
+  assert.match(db.databaseName, /^callery_api_[a-f0-9]{32}$/);
   assert.ok(endpoint && ['127.0.0.1', 'localhost'].includes(endpoint.hostname) && endpoint.protocol === 'http:'
     && !endpoint.username && !endpoint.password && bucket && bucket === process.env.VOSIFT_TEST_STORAGE_BUCKET
     && typeof client?.send === 'function' && process.env.DODO_PAYMENTS_API_KEY === dodoFixture.apiKey
@@ -38,9 +36,7 @@ export async function assertDodoIncludedStorage({ db, request, subject, token, s
   assert.equal(initialStatus.usageReady, true);
   assert.equal(initial.billingSettings.allowOverage, false);
   assert.ok(initial.storageUsed + audio.length <= initial.localBilling.allowance.storageBytes);
-  const { autoTopup: initialAutoTopup, ...prepaidBefore } = initialStatus.prepaid;
-  assert.deepEqual(prepaidBefore, emptyWallet);
-  assert.equal(initialAutoTopup.enabled, false);
+  assert.equal(initialStatus.postpaidOverage.unpaidMinor, 0);
   assert.deepEqual(await listObjects(), [], 'The disposable bucket must be empty before the managed upload.');
 
   const settings = await request('/api/user/profile', { transcriptionSettings: { autoTranscribe: false } }, token, { method: 'PATCH' });
@@ -86,7 +82,7 @@ export async function assertDodoIncludedStorage({ db, request, subject, token, s
     assert.equal(periods[0].storage.grossEarnedMicros, 0, 'Storage inside the included allowance has no retail charge.');
     assert.equal(billing.usageReady, true);
     assert.deepEqual(billing.subscription, initialStatus.subscription);
-    assert.deepEqual(billing.prepaid, initialStatus.prepaid);
+    assert.equal(billing.postpaidOverage.unpaidMinor, 0);
 
     const found = await recordings.find({ authSubject: subject }).toArray();
     assert.equal(found.length, 1);

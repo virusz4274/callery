@@ -9,7 +9,7 @@ import { ToastProvider } from '@/components/toast-provider';
 import { PushServiceWorkerRegister } from '@/components/push-service-worker-register';
 import { ServiceWorkerUnregister } from '@/components/service-worker-unregister';
 import { AuthProvider } from '@/lib/auth/client';
-import { env } from '@/lib/env';
+import { serverEnv } from '@/lib/config';
 import { createSiteMetadata, siteSeoConfig, siteViewport } from '@/lib/seo';
 
 const inter = Inter({ subsets: ['latin'] });
@@ -31,8 +31,8 @@ export default function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          {env.NODE_ENV === 'development' && <ServiceWorkerUnregister />}
-          {env.NODE_ENV === 'production' && <PushServiceWorkerRegister />}
+          {serverEnv.NODE_ENV === 'development' && <ServiceWorkerUnregister />}
+          {serverEnv.NODE_ENV === 'production' && <PushServiceWorkerRegister />}
           <AuthProvider>
             <Suspense>
               <ToastProvider>

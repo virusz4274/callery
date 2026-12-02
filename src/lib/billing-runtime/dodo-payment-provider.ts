@@ -1,5 +1,5 @@
 import 'server-only';
-import { externalReference, type ExternalReference } from '@/lib/billing/providers/contract';
+import { type ExternalReference } from '@/lib/billing/providers/contract';
 import { startDodoPlanCheckout } from './customer-routing';
 import { assertConfiguredDodoScope, loadConfiguredDodoRuntime, type ConfiguredDodoRuntime } from './dodo-config';
 import { publicOffer } from './offer-views';
@@ -9,12 +9,8 @@ import type { LocalPaymentProvider } from './local-payment-providers';
 
 export function dodoPaymentConnection(runtime: ConfiguredDodoRuntime | null, customer: ExternalReference<'customer'>): LocalPaymentConnection {
     assertConfiguredDodoScope(runtime, customer);
-    const { adapter, collectionEnabled, manualWalletProduct, automaticTopupProduct } = runtime;
-    return {
-        adapter, collectionEnabled,
-        manualWalletOffer: collectionEnabled && manualWalletProduct ? externalReference(adapter.scope, 'offer', manualWalletProduct) : undefined,
-        automaticTopupOffer: collectionEnabled && automaticTopupProduct ? externalReference(adapter.scope, 'offer', automaticTopupProduct) : undefined,
-    };
+    const { adapter, collectionEnabled } = runtime;
+    return { adapter, collectionEnabled };
 }
 
 export const dodoPaymentProvider: LocalPaymentProvider = {
@@ -39,7 +35,6 @@ export const dodoPaymentProvider: LocalPaymentProvider = {
     async loadWorker(db) {
         const runtime = await loadConfiguredDodoRuntime(db);
         if (!runtime) return null;
-        return { adapter: runtime.adapter, collectionStatus: runtime.collectionStatus,
-            allowAutomaticTopups: runtime.collectionEnabled && Boolean(runtime.automaticTopupProduct) };
+        return { adapter: runtime.adapter, collectionStatus: runtime.collectionStatus };
     },
 };

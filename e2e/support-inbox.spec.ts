@@ -6,7 +6,8 @@ test.setTimeout(120_000);
 const detail = { id: '000000000000000000000002', name: 'Synthetic Support User', email: 'user@example.test',
     subject: 'Synthetic delivery question', message: '<script>literal synthetic support text</script>',
     createdAt: '2030-01-01T00:00:00Z', status: 'needs_review', label: 'Needs review', attempts: 1, nextAttemptAt: null,
-    generation: null, recipient: 'inbox@example.test', retryRecipient: 'current-inbox@example.test', reason: 'The previous email may have been delivered.', canRetry: true, duplicateWarning: true };
+    generation: '07826f60-3724-4cae-aacd-92067a33d58a', recipient: 'inbox@example.test',
+    retryRecipient: 'current-inbox@example.test', reason: 'The previous email may have been delivered.', canRetry: true, duplicateWarning: true };
 
 for (const width of [375, 1280]) {
     test(`support delivery review and retry stay readable at ${width}px`, async ({ page }, testInfo) => {
@@ -38,7 +39,7 @@ for (const width of [375, 1280]) {
         await expect(page.getByRole('status').filter({ hasText: 'Email delivery queued.' })).toBeVisible();
         const retries = fixture.calls.filter(call => call.name === 'retrySupportMessage');
         expect(retries).toHaveLength(2);
-        expect(retries[0].args[0]).toEqual({ id: detail.id, generation: null, acknowledgeDuplicate: true });
+        expect(retries[0].args[0]).toEqual({ id: detail.id, generation: detail.generation, acknowledgeDuplicate: true });
         expect(fixture.unexpected).toEqual([]);
     });
 }

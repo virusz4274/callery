@@ -18,7 +18,7 @@ const unexpected = async (): Promise<never> => { throw new Error('Unexpected pro
 
 function fixture() {
     const base = contractFixture();
-    const localBilling = contractFixture({ source: 'lifetime', subscription: undefined, paidThrough: undefined,
+    const localBilling = contractFixture({ source: 'lifetime', paidThrough: undefined,
         lifetimeUsageOffer: offer, terms: { ...base.terms, interval: 'lifetime', postpaid: true },
         lifetimeUsageCheckout: { operationId, startedAt, nextCheckAt: startedAt, checkout, url: originalUrl } });
     const db = new MemoryBillingDatabase();

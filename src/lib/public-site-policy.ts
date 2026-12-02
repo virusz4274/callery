@@ -4,7 +4,7 @@ export const GITHUB_SUPPORT_URL = 'https://github.com/virusz4274/callery/issues'
 
 const documentationSlugs = ['setup-guide', 'user-guide', 'small-team-setup', 'transcription-batches', 'api-reference', 'integration-api', 'mcp-platforms', 'recording-filenames', 'releases'] as const;
 type DocumentationSlug = typeof documentationSlugs[number];
-const marketingPaths = ['/', '/privacy-policy', '/terms-of-service', '/changelog', '/developers',
+const marketingPaths = ['/', '/privacy-policy', '/terms-of-service', '/changelog',
     ...documentationSlugs.map(slug => `/docs/${slug}` as const)] as const;
 type MarketingPath = typeof marketingPaths[number];
 
@@ -15,7 +15,7 @@ export function marketingPageHref(path: MarketingPath): string | null {
         const url = new URL(publicEnv.NEXT_PUBLIC_MARKETING_URL);
         if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password
             || url.pathname !== '/' || url.search || url.hash) return null;
-        // A mistaken app-origin setting must not loop legal-page redirects.
+        // Public pages live on a different origin from the app.
         if (publicEnv.NEXT_PUBLIC_APP_URL && url.origin === new URL(publicEnv.NEXT_PUBLIC_APP_URL).origin) return null;
         return new URL(path, url.origin).toString();
     } catch {

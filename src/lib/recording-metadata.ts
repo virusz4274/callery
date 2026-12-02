@@ -7,8 +7,8 @@ export const TagsSchema = z.array(z.string().trim().min(1).max(64).refine(value 
 export const OrganizationFilterSchema = z.object({ archiveState: ArchiveStateSchema.optional(), isStarred: z.boolean().optional(), tags: TagsSchema.optional() });
 export type OrganizationFilters = z.input<typeof OrganizationFilterSchema>;
 
-export function organizationFilter(input: OrganizationFilters & { includeArchived?: boolean } = {}): Record<string, unknown> {
-    const state = input.archiveState ?? (input.includeArchived ? 'all' : 'active');
+export function organizationFilter(input: OrganizationFilters = {}): Record<string, unknown> {
+    const state = input.archiveState ?? 'active';
     return {
         ...(state === 'active' ? { isArchived: { $ne: true } } : state === 'archived' ? { isArchived: true } : {}),
         ...(input.isStarred === undefined ? {} : { isStarred: input.isStarred }),

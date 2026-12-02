@@ -26,9 +26,3 @@ export function dodoCustomerPortalEnabled(settings: DodoSettings = process.env):
     return environment === 'test' ? settings.DODO_PAYMENTS_TEST_PORTAL_REVIEWED === 'true'
         : environment === 'live' && settings.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED === 'true' && settings.DODO_PAYMENTS_LIVE_PORTAL_REVIEWED === 'true';
 }
-
-export function dodoScheduledPlanChangesEnabled(settings: DodoSettings = process.env): boolean {
-    const environment = getDodoCatalogScope(settings)?.environment;
-    return environment === 'test' ? settings.DODO_PAYMENTS_TEST_PLAN_CHANGES_ENABLED === 'true'
-        : environment === 'live' && settings.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED === 'true' && settings.DODO_PAYMENTS_LIVE_PLAN_CHANGES_ENABLED === 'true';
-}

@@ -132,6 +132,24 @@ test('indexes an existing transcript using embeddings only and preserves origina
     assert.equal(state.contexts.length, 1, 'Already-current recordings require no second embedding');
 });
 
+test('Gemini Embedding 2 reindexing keeps source text separate from the bounded document prompt', async () => {
+    const text = '流失可能性を確認します。'.repeat(18);
+    const state = await fixture(text);
+    state.profile = { ...baseProfile, id: 'embedding-2-profile', model: 'gemini-embedding-2' };
+    state.service.countInputTokens = async () => assert.fail('Gemini Embedding 2 uses the full UTF-8 byte count');
+    await run(state);
+    const work = recording(state).searchIndexWork!;
+    assert.equal(recording(state).searchIndex?.state, 'ready');
+    assert.ok(state.contexts.length > 1);
+    for (const [index, { call, passage }] of work.passages.entries()) {
+        assert.equal(passage.text, text.slice(passage.sources[0].from, passage.sources[0].to));
+        assert.equal(call.prompt, 'title: none | text: ' + passage.text);
+        assert.equal(call.inputTokens, Buffer.byteLength(call.prompt));
+        assert.ok(call.inputTokens <= 512);
+        assert.equal(state.contexts[index].plannedRequest?.prompt, call.prompt);
+    }
+});
+
 test('cycling embedding profiles creates a fresh operation and replaces old passages without changing source data', async () => {
     const state = await fixture(), original = originalData(recording(state));
     await run(state);

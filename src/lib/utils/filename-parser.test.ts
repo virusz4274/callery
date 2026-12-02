@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseContactFromFilename, parseRecordingFilename, parseUploadContactFromFilename } from './filename-parser';
+import { parseRecordingFilename, parseUploadContactFromFilename } from './filename-parser';
 
 test('recognized recorder patterns extract callers and local calendar timestamps', () => {
     const cases = [
@@ -146,11 +146,4 @@ test('voice recorder end times are recognized but not used as call start dates',
     assert.equal(parsed.date?.getFullYear(), 2019);
     assert.equal(parsed.calendarDate, null);
     assert.deepEqual(parseUploadContactFromFilename('REC20190410134327.mp3'), { name: null, phoneNumber: null, date: null });
-});
-
-test('the compatibility adapter preserves existing filename labels and invalid-date behavior', () => {
-    assert.deepEqual(parseContactFromFilename('Meeting notes.mp3'), { name: 'Meeting notes', phoneNumber: null, date: null });
-    assert.deepEqual(parseContactFromFilename('Call planning notes.mp3'), { name: 'Call planning notes', phoneNumber: null, date: null });
-    assert.equal(parseContactFromFilename('Call achan_260230_053508.m4a').name, 'achan');
-    assert.equal(parseContactFromFilename('Call achan_260230_053508.m4a').date, null);
 });

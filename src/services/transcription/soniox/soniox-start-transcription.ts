@@ -24,6 +24,7 @@ export async function startTranscription(
                 ...(billingReceiptId ? { client_reference_id: billingReceiptId } : {}),
                 model,
                 enable_speaker_diarization: true,
+                enable_language_identification: true,
             }),
             signal: AbortSignal.timeout(20_000),
         });

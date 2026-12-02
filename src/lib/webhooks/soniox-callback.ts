@@ -15,8 +15,9 @@ import {
     markTranscriptionWebhookFailed,
     markTranscriptionWebhookProcessed,
 } from '@/lib/webhooks/transcription-events';
-import { processSonioxWordsIntoSegments, type SonioxWebhookPayload } from '@/app/api/webhooks/soniox/helpers';
-import { env } from '@/lib/env';
+import { parseSonioxTranscript } from '@/services/transcription/soniox/processing';
+import type { SonioxWebhookPayload } from '@/services/transcription/soniox/soniox-api-types';
+import { serverEnv } from '@/lib/config';
 import { defaultTranscriptEnvelope } from '@/lib/transcription/ai-work-plan';
 import { readBoundedTranscriptionText, TranscriptionResponseTooLargeError } from '@/services/transcription/response';
 
@@ -131,8 +132,8 @@ export async function applySonioxCallback(identity: SonioxCallbackIdentity, payl
         }
 
         // Fetch the actual transcript from Soniox
-        const sonioxApiKey = env.SONIOX_API_KEY;
-        const sonioxBaseUrl = env.SONIOX_API_BASE_URL;
+        const sonioxApiKey = serverEnv.SONIOX_API_KEY;
+        const sonioxBaseUrl = serverEnv.SONIOX_API_BASE_URL;
 
         if (!sonioxApiKey) {
             logger.error('[Soniox Webhook] SONIOX_API_KEY not configured');
@@ -155,8 +156,10 @@ export async function applySonioxCallback(identity: SonioxCallbackIdentity, payl
         }
 
         const responseLimit = (recording.transcriptionReceipt?.executionPolicy?.transcriptEnvelope || defaultTranscriptEnvelope(recording.duration || 60)).maxResponseBytes;
-        let transcriptData;
-        try { transcriptData = JSON.parse(await readBoundedTranscriptionText(transcriptResponse, responseLimit)); }
+        let normalizedTranscript;
+        try {
+            normalizedTranscript = parseSonioxTranscript(JSON.parse(await readBoundedTranscriptionText(transcriptResponse, responseLimit)), payload.id);
+        }
         catch (error) {
             if (!(error instanceof TranscriptionResponseTooLargeError)) throw error;
             const processingStatus = { stage: 'transcription', state: 'needs_review', code: 'transcript_envelope_exceeded', retryAction: 'contact_admin', providerOutcome: 'responded' } as const;
@@ -166,10 +169,7 @@ export async function applySonioxCallback(identity: SonioxCallbackIdentity, payl
             return json({ success: true, status: 'needs_review' });
         }
 
-        // Process transcript
-        const words = transcriptData.tokens || transcriptData.words || [];
-        const segments = processSonioxWordsIntoSegments(words);
-        const languageCode = transcriptData.detected_language || 'unknown';
+        const { segments, languageCode } = normalizedTranscript;
         let completion;
         try {
             const normalizedResult = {

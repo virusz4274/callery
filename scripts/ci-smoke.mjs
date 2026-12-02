@@ -18,7 +18,7 @@ const uri = new URL(process.env.VOSIFT_TEST_API_MONGODB_URI);
 const storage = new URL(process.env.VOSIFT_TEST_STORAGE_ENDPOINT);
 const mailpit = new URL(process.env.TEST_MAILPIT_URL);
 for (const url of [base, uri, storage, mailpit]) assert.ok(['127.0.0.1', 'localhost'].includes(url.hostname), 'Fixtures must use loopback services.');
-assert.ok(uri.pathname.startsWith('/vosift_api_'), 'A disposable API database is required.');
+assert.ok(uri.pathname.startsWith('/callery_api_'), 'A disposable API database is required.');
 const mongo = new MongoClient(uri.toString());
 const db = mongo.db(uri.pathname.slice(1));
 const restored = mongo.db(`${uri.pathname.slice(1)}_restore`);
@@ -86,7 +86,7 @@ async function signUpOperator() {
   return fixture;
 }
 
-async function dodoReadiness() {
+async function dodoPostpaid() {
   assert.equal(process.env.NEXT_PUBLIC_ENABLE_BILLING, 'true');
   assert.equal(publicApp.origin, 'https://billing.acceptance.invalid', 'Use the reserved, synthetic HTTPS origin.');
   assert.ok(process.env.DODO_PAYMENTS_API_KEY === ['dodo', 'test', 'acceptance-fixture'].join('_'), 'Use the synthetic Test Mode fixture key.');
@@ -100,7 +100,7 @@ async function dodoReadiness() {
   assert.notEqual(observer.identity.user.id, identity.user.id);
   assert.equal((await db.collection('users').findOne({ authSubject: observer.identity.user.id }))?.role, 'user');
   await assertPaidDodoBilling({ db, request: call, token: session, subject: identity.user.id, observerToken: observer.session,
-    observerSubject: observer.identity.user.id, observerBrowser: { base, email: otherEmail, password, proxyAddress: observerAddress },
+    observerSubject: observer.identity.user.id,
     browser: { base, email, password }, audio: wav(), storage: { client: s3, bucket: process.env.VOSIFT_TEST_STORAGE_BUCKET } });
 }
 
@@ -234,6 +234,6 @@ try {
   if (step === 'seed') await seed();
   else if (step === 'restore') await restore();
   else if (step === 'verify-restore') await verifyRestore();
-  else if (step === 'dodo-readiness') await dodoReadiness();
+  else if (step === 'dodo-postpaid') await dodoPostpaid();
   else throw new Error('Unknown isolated smoke step.');
 } finally { await mongo.close(); s3.destroy(); }

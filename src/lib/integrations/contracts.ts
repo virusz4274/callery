@@ -4,6 +4,7 @@ import { INTEGRATION_SCOPES } from './shared';
 
 export const SCOPES = INTEGRATION_SCOPES;
 export type Scope = typeof SCOPES[number];
+export const API_TOKEN_PREFIX = 'callery_';
 export const MAX_FILE_BYTES = 5 * 1024 ** 3;
 export const PART_BYTES = 8 * 1024 ** 2;
 export const URL_SECONDS = 900;

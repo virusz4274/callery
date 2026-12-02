@@ -8,6 +8,7 @@ import type { AiStep, AiUsage, IAIService, PlannedAiRequest } from '@/services/a
 import { EnrichmentSliceComplete, ProcessingError } from './processing-errors';
 import { embeddingProfile } from '@/lib/search/profile';
 import { chunkTranscript } from '@/lib/search/chunking';
+import { countEmbeddingPrompt, embeddingPrompt, usesGeminiEmbedding2 } from '@/services/ai/embedding-input';
 import { withoutCorrectionSources } from '@/lib/transcript-content';
 import type { EmbeddingProfile, TranscriptPassage } from '@/lib/search/types';
 
@@ -17,6 +18,10 @@ export const transcriptRevision = (segments: TranscriptionSegment[]) => fingerpr
 const SUMMARY_SOURCE_BYTES = 1024;
 const TRANSLITERATION_SOURCE_BYTES = 512;
 const SUMMARY_INTERMEDIATE_TOKENS = 192;
+const GEMINI_MINIMAL_THINKING_MODELS = new Set([
+    'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite',
+    'gemini-3.1-flash-lite-image', 'gemini-3-flash-preview',
+]);
 
 export interface AiPlannedCall extends PlannedAiRequest {
     step: AiStep;
@@ -99,9 +104,13 @@ export async function planAiCall(input: { id: string; step: AiStep; prompt: stri
     }
     const limit = input.step === 'embedding' ? AI_LIMITS.embeddingInputTokens : AI_LIMITS.inputTokens;
     if (!Number.isSafeInteger(inputTokens) || inputTokens < 0 || inputTokens > limit) throw configurationError('The exact AI request exceeds its supported input token bound.', input.step);
+    const modelId = input.model.model.replace(/^models\//, '');
+    const thinking = input.model.provider === 'gemini' && /^gemini-[34][.-]/.test(modelId)
+        ? (GEMINI_MINIMAL_THINKING_MODELS.has(modelId) ? 'minimal' : 'low')
+        : 'off';
     return { version: 1, id: input.id, step: input.step, provider: input.model.provider as PlannedAiRequest['provider'], model: input.model.model,
         prompt: input.prompt, promptVersion: input.promptVersion ?? AI_PROMPT_VERSION, inputTokens, maxOutputTokens: input.maximumOutputTokens,
-        thinking: input.model.model.startsWith('gemini-3') ? 'minimal' : 'off', inputCountBasis,
+        thinking, inputCountBasis,
         ...(input.sourceIndexes ? { sourceIndexes: input.sourceIndexes } : {}) };
 }
 
@@ -196,17 +205,26 @@ export async function buildAiWorkPlan(input: AiWorkPlanInput): Promise<AiWorkPla
     if (transliterationChunks.length > input.envelope.maxTransliterationChunks) throw configurationError('Transliteration coverage exceeds the accepted envelope.', 'transliteration');
     // Pairwise reduction needs at most leaves-1 calls; this is a request limit.
     const maximumReduceCalls = Math.max(0, summaryLeaves.length - 1);
-    const passages = await chunkTranscript(input.segments, input.service.countInputTokens
-        ? text => input.service.countInputTokens!(profile.model, text) : undefined);
-    const embeddingPassages: AiWorkPlan['embeddingPassages'] = [];
-    for (const passage of passages) {
-        const call: AiPlannedCall = { version: 1, id: `passage-${passage.ordinal}`, step: 'embedding', provider: profile.provider, model: profile.model,
-            prompt: passage.text, promptVersion, inputTokens: passage.inputTokens, maxOutputTokens: 0, thinking: 'off', inputCountBasis: profile.countBasis,
-            sourceIndexes: [...new Set(passage.sources.map(source => source.segmentIndex))],
-            embedding: { purpose: 'document', dimensions: profile.dimensions, profileId: profile.id } };
-        embeddingPassages.push({ passage, call });
-    }
+    const embeddingPassages = await planTranscriptEmbeddings(input.segments, profile, input.service);
     return { version, id: identity, transcriptRevision: revision, parentReceiptId: input.parentReceiptId, fundingSource: input.fundingSource,
         promptVersion, createdAt: new Date().toISOString(), aiModels: structuredClone(input.aiModels),
         summaryLeaves, transliterationChunks, passthroughIndexes, maximumReduceCalls, embeddingProfile: profile, embeddingPassages };
+}
+
+/** Use the same prompt and limits for initial enrichment and search-only indexing. */
+export async function planTranscriptEmbeddings(segments: TranscriptionSegment[], profile: EmbeddingProfile, service: IAIService): Promise<AiWorkPlan['embeddingPassages']> {
+    const documentPrompt = (text: string) => embeddingPrompt(profile, 'document', text);
+    const count = usesGeminiEmbedding2(profile) || (profile.countBasis === 'provider_tokenizer' && service.countInputTokens)
+        ? (text: string) => countEmbeddingPrompt(profile, service, documentPrompt(text)) : undefined;
+    const passages = await chunkTranscript(segments, count);
+    return passages.map(passage => ({
+        passage,
+        call: {
+            version: 1, id: `passage-${passage.ordinal}`, step: 'embedding', provider: profile.provider, model: profile.model,
+            prompt: documentPrompt(passage.text), promptVersion: AI_PROMPT_VERSION, inputTokens: passage.inputTokens, maxOutputTokens: 0,
+            thinking: 'off', inputCountBasis: profile.countBasis,
+            sourceIndexes: [...new Set(passage.sources.map(source => source.segmentIndex))],
+            embedding: { purpose: 'document', dimensions: profile.dimensions, profileId: profile.id },
+        },
+    }));
 }

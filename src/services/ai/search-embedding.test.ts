@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
+import type { EmbeddingProfile } from '@/lib/search/types';
 import type { AiStepContext } from './types';
 
 type State = { rows: Map<string, Record<string, unknown>>; calls: string[]; rateCount: number; source: 'trial' | 'admin' | 'subscription';
@@ -101,4 +102,21 @@ test('oversized queries are rejected rather than silently losing their search me
     const s = setup();
     assert.deepEqual(await getSearchEmbedding('owner', '搜索'.repeat(1000)), { embedding: [], fallbackReason: 'query_too_long' });
     assert.equal(s.calls.length, 0);
+});
+
+test('Gemini Embedding 2 counts its query instruction inside the accepted request limit', async () => {
+    const s = setup();
+    const profile: EmbeddingProfile = { id: 'embedding-2-profile', provider: 'gemini', model: 'models/gemini-embedding-2',
+        dimensions: 2, adapterVersion: 1, chunkerVersion: 1, countBasis: 'utf8_byte_bound' };
+    const prefix = 'task: search result | query: ';
+    const query = '搜索' + 'a'.repeat(512 - Buffer.byteLength(prefix + '搜索'));
+    const prompt = prefix + query;
+    s.authorize = ({ plannedRequest }) => {
+        assert.equal(plannedRequest?.prompt, prompt);
+        assert.equal(plannedRequest?.inputTokens, 512);
+        assert.deepEqual(plannedRequest?.embedding, { purpose: 'query', dimensions: 2, profileId: profile.id });
+    };
+    assert.deepEqual(await getSearchEmbedding('owner', query, profile), { embedding: [0.25, 0.75] });
+    assert.deepEqual(await getSearchEmbedding('owner', query + 'a', profile), { embedding: [], fallbackReason: 'query_too_long' });
+    assert.deepEqual(s.calls, [prompt]);
 });

@@ -3,7 +3,7 @@ import type { Db } from 'mongodb';
 import { getMongoDb, Collections } from '@/lib/mongodb';
 import type { User } from '@/lib/db/types';
 import { getTeamSettings } from '@/lib/team-settings';
-import { ApiError, TokenSchema, type Scope } from './contracts';
+import { API_TOKEN_PREFIX, ApiError, TokenSchema, type Scope } from './contracts';
 import { IntegrationCollections, integrationDb } from './database';
 
 export interface ApiToken {
@@ -11,16 +11,17 @@ export interface ApiToken {
     scopes: Scope[]; createdAt: Date; credentialIssuedAt: Date; expiresAt: Date | null;
     revokedAt?: Date; lastUsedAt?: Date;
 }
-export type IntegrationCredential = Omit<ApiToken, 'hash' | 'prefix'>;
 export interface IntegrationPrincipal {
     kind: 'api-key' | 'oauth'; owner: string; connectionId: string; credentialId: string;
     scopes: Scope[]; issuedAt: Date; expiresAt: Date | null;
 }
-/** token is the compatibility credential view used by existing ingestion clients. */
-export interface ApiActor { token: IntegrationCredential; user: User; principal?: IntegrationPrincipal }
+export interface ApiActor { user: User; principal: IntegrationPrincipal }
+
+const apiTokenAuthorization = new RegExp(`^Bearer (${API_TOKEN_PREFIX}[A-Za-z0-9_-]{43})$`, 'i');
+
 export function newCredential() {
-    const secret = `vst_${randomBytes(32).toString('base64url')}`;
-    return { secret, hash: createHash('sha256').update(secret).digest('hex'), prefix: secret.slice(0, 12) };
+    const secret = `${API_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`;
+    return { secret, hash: createHash('sha256').update(secret).digest('hex'), prefix: secret.slice(0, API_TOKEN_PREFIX.length + 8) };
 }
 export function tokenResponse(token: ApiToken) {
     return { id: token._id, name: token.name, prefix: token.prefix, scopes: token.scopes, createdAt: token.createdAt.toISOString(), expiresAt: token.expiresAt?.toISOString() ?? null, revokedAt: token.revokedAt?.toISOString() ?? null, lastUsedAt: token.lastUsedAt?.toISOString() ?? null };
@@ -30,7 +31,7 @@ export function tokenIsActive(token: ApiToken, user: User | null, now = new Date
         (!token.expiresAt || token.expiresAt > now) && (!user.accessRevokedAt || token.credentialIssuedAt > user.accessRevokedAt);
 }
 export async function authenticateApi(headers: Headers, database?: Db, audience: 'api' | 'mcp' = 'api'): Promise<ApiActor> {
-    const secret = headers.get('authorization')?.match(/^Bearer (vst_[A-Za-z0-9_-]{43})$/i)?.[1];
+    const secret = headers.get('authorization')?.match(apiTokenAuthorization)?.[1];
     if (!secret) {
         const oauth = headers.get('authorization')?.match(/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i)?.[1];
         if (!oauth) throw new ApiError(401, 'unauthorized', 'A valid API token or OAuth access token is required.');
@@ -43,14 +44,14 @@ export async function authenticateApi(headers: Headers, database?: Db, audience:
     const user = token ? await db.collection<User>(Collections.USERS).findOne({ authSubject: token.owner }) : null;
     if (!token || !tokenIsActive(token, user) || !timingSafeEqual(Buffer.from(hash), Buffer.from(token.hash))) throw new ApiError(401, 'unauthorized', 'API token expired, revoked, or invalid.');
     await db.collection<ApiToken>(IntegrationCollections.tokens).updateOne({ _id: token._id, hash, $or: [{ lastUsedAt: { $exists: false } }, { lastUsedAt: { $lt: new Date(Date.now() - 60_000) } }] }, { $set: { lastUsedAt: new Date() } });
-    return { token, user: user!, principal: { kind: 'api-key', owner: token.owner, connectionId: token.integrationId, credentialId: token._id,
+    return { user: user!, principal: { kind: 'api-key', owner: token.owner, connectionId: token.integrationId, credentialId: token._id,
         scopes: token.scopes, issuedAt: token.credentialIssuedAt, expiresAt: token.expiresAt } };
 }
 export function requireScope(actor: ApiActor, scope: Scope) {
-    if (!actor.token.scopes.includes(scope)) throw new ApiError(403, 'insufficient_scope', `Required permission: ${scope}.`);
+    if (!actor.principal.scopes.includes(scope)) throw new ApiError(403, 'insufficient_scope', `Required permission: ${scope}.`);
 }
 export async function companyScope(actor: ApiActor, scope: 'company:recordings:read' | 'company:recordings:download') {
-    return actor.token.scopes.includes(scope) && actor.user.role === 'admin' && (await getTeamSettings()).enabled;
+    return actor.principal.scopes.includes(scope) && actor.user.role === 'admin' && (await getTeamSettings()).enabled;
 }
 export async function createApiToken(owner: string, raw: unknown, database?: Db) {
     const parsed = TokenSchema.safeParse(raw);

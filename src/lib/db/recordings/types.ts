@@ -10,7 +10,6 @@ export interface RecordingQueryOptions {
     needsTranscription?: boolean;
     limit?: number;
     skip?: number;
-    includeArchived?: boolean;
     search?: string;
     contactName?: string;
     contactId?: string;
@@ -25,7 +24,6 @@ export interface RecordingCountOptions {
     isStarred?: boolean;
     tags?: string[];
     needsTranscription?: boolean;
-    includeArchived?: boolean;
     search?: string;
     contactName?: string;
     contactId?: string;

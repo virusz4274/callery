@@ -16,7 +16,7 @@ test('running v1 API enforces bearer scopes, privacy, CORS and retry contracts',
     const uri = new URL(process.env.VOSIFT_TEST_API_MONGODB_URI!);
     assert.ok(['127.0.0.1', 'localhost'].includes(base.hostname));
     assert.ok(['127.0.0.1', 'localhost'].includes(uri.hostname));
-    assert.ok(uri.pathname.startsWith('/vosift_api_'));
+    assert.ok(uri.pathname.startsWith('/callery_api_'));
     process.env.MONGODB_URI = uri.toString();
     const db = await getMongoDb(); const client = await getMongoClient();
     const owner = new ObjectId().toString(); const other = new ObjectId().toString();

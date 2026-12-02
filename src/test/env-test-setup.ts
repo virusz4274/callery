@@ -57,7 +57,6 @@ const defaultEnv: Record<string, string> = {
     EXPORT_JOB_STALE_MINUTES: '90',
     SOFT_DELETE_RESTORE_DAYS: '30',
     SUPPORT_EMAIL: 'support@example.com',
-    GOOGLE_TOKEN_ENCRYPTION_KEY_VERSION: 'v1',
     NEXT_PUBLIC_ENABLE_BILLING: 'false',
     NEXT_PUBLIC_SHOW_MOBILE_BURGER_MENU: 'false',
     CSP_REPORT_ONLY: 'false',

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from 'cloudflare:workers';
 import { claimNextExportJob, getExportByWorker } from '../src/lib/db/export-jobs';
 import { processExport } from '../src/lib/export-processor';
-import { env } from '../src/lib/env';
+import { serverEnv } from '../src/lib/config';
 import { createMongoRequestScope } from '../src/lib/mongodb';
 import { runWithWorkerBindings, type CalleryWorkerBindings } from '../src/lib/worker-bindings';
 import { wakeExportJobs } from '../src/lib/export-processor/dispatch';
@@ -20,7 +20,7 @@ export class ExportWorkflow extends WorkflowEntrypoint<CalleryWorkerBindings, Ex
             finally { await scope.close(); }
         };
         const jobId = await step.do('claim export', () => withScope(async () => {
-            const claimed = await claimNextExportJob(env.EXPORT_JOB_STALE_MINUTES, undefined, token);
+            const claimed = await claimNextExportJob(serverEnv.EXPORT_JOB_STALE_MINUTES, undefined, token);
             return claimed?._id.toString() ?? null;
         }));
         if (!jobId) return;

@@ -1,5 +1,6 @@
 import type { File } from '@google/genai';
 import { ProcessingError } from '@/lib/transcription/processing-errors';
+import { GEMINI_API_VERSION } from '@/services/ai/client';
 import { readBoundedTranscriptionText } from './response';
 
 const UPLOAD_ENDPOINT = 'https://generativelanguage.googleapis.com';
@@ -61,7 +62,7 @@ export async function uploadGeminiAudio(fileUrl: string, apiKey: string, request
     const deadline = AbortSignal.timeout(11 * 60_000);
     const first = await readAudioRange(fileUrl, 0, undefined, null, request, deadline);
     try {
-        const start = await request(`${UPLOAD_ENDPOINT}/upload/v1beta/files`, {
+        const start = await request(`${UPLOAD_ENDPOINT}/upload/${GEMINI_API_VERSION}/files`, {
             method: 'POST',
             redirect: 'error',
             headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': apiKey,

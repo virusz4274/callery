@@ -6,10 +6,9 @@ import {
     TranscriptionResult,
 } from './types';
 import { safelyReportExternalServiceIncident } from '@/lib/external-service-incidents';
-import { env } from '@/lib/env';
+import { serverEnv } from '@/lib/config';
 import { logger } from '@/lib/logger';
 import { deleteTranscript as deleteSonioxTranscript, pollCompletedTranscript, startAsyncTranscription, startTranscription } from '@/services/transcription/soniox/api';
-import { processWordsIntoSegments } from '@/services/transcription/soniox/processing';
 
 export class SonioxService implements ITranscriptionService {
     private apiKey: string;
@@ -18,9 +17,9 @@ export class SonioxService implements ITranscriptionService {
     public readonly provider = 'soniox';
 
     constructor() {
-        this.apiKey = env.SONIOX_API_KEY;
-        this.baseUrl = env.SONIOX_API_BASE_URL;
-        this.model = env.SONIOX_MODEL_ID;
+        this.apiKey = serverEnv.SONIOX_API_KEY;
+        this.baseUrl = serverEnv.SONIOX_API_BASE_URL;
+        this.model = serverEnv.SONIOX_MODEL_ID;
     }
 
     private getConfig() {
@@ -52,21 +51,11 @@ export class SonioxService implements ITranscriptionService {
             const transcriptionId = await startTranscription(this.getConfig(), fileUrl, modelToUse, options?.billingReceiptId);
             logger.info(`[Soniox] Started transcription ID: ${transcriptionId}`);
 
-            const resultData = await pollCompletedTranscript(this.getConfig(), transcriptionId, durationSeconds, options?.processingEnvelope?.maxResponseBytes);
-
-            logger.debug('[Soniox] Beginning result processing...');
-            const words = resultData.tokens || resultData.words || [];
-            const segments = processWordsIntoSegments(words);
-
-            const detectedLanguage = resultData.detected_language || 'unknown';
-            logger.info(`[Soniox] Processed ${segments.length} segments. Language: ${detectedLanguage}`);
-
-            const fullText = resultData.text || segments.map((segment) => segment.text).join(' ');
+            const result = await pollCompletedTranscript(this.getConfig(), transcriptionId, durationSeconds, options?.processingEnvelope?.maxResponseBytes);
+            logger.info(`[Soniox] Processed ${result.segments.length} segments. Language: ${result.languageCode}`);
 
             return {
-                text: fullText,
-                languageCode: detectedLanguage,
-                segments,
+                ...result,
                 transcriptionId,
                 provider: 'soniox',
                 model: modelToUse,
@@ -94,7 +83,7 @@ export class SonioxService implements ITranscriptionService {
 
         try {
             logger.info(`[Soniox] Starting ASYNC transcription (model: ${modelToUse})`);
-            return await startAsyncTranscription(this.getConfig(), fileUrl, options, modelToUse);
+            return await startAsyncTranscription(this.getConfig(), fileUrl, modelToUse, options);
         } catch (error) {
             logger.error('[Soniox] Async Transcription Error:', error);
             throw error;

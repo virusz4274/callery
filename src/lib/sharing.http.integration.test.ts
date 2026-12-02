@@ -14,7 +14,7 @@ test('public HTML/RSC shares expose complete content and honor live revocation, 
     const uri = new URL(process.env.VOSIFT_TEST_API_MONGODB_URI!);
     assert.ok(['127.0.0.1', 'localhost'].includes(base.hostname));
     assert.ok(['127.0.0.1', 'localhost'].includes(uri.hostname));
-    assert.ok(uri.pathname.startsWith('/vosift_api_'));
+    assert.ok(uri.pathname.startsWith('/callery_api_'));
     const client = new MongoClient(uri.toString());
     const db = client.db();
     const recordingId = new ObjectId(), shareId = new ObjectId(), userId = new ObjectId();
@@ -23,7 +23,7 @@ test('public HTML/RSC shares expose complete content and honor live revocation, 
     const content = `FULL_TRANSCRIPT_${nonce}`, summary = `FULL_SUMMARY_${nonce}`;
     const issuedAt = Math.floor(Date.now() / 1000), expiresAt = issuedAt + 3600;
     const sign = () => new SignJWT({ shareId: shareId.toString() }).setProtectedHeader({ alg: 'HS256' })
-        .setAudience('vosift:share').setIssuedAt(issuedAt).setExpirationTime(expiresAt)
+        .setAudience('callery:share').setIssuedAt(issuedAt).setExpirationTime(expiresAt)
         .sign(new TextEncoder().encode(process.env.VOSIFT_TEST_SHARE_SECRET!));
     async function page(token: string, rsc: boolean) {
         const response = await fetch(new URL(`/s/${token}`, base), { headers: rsc ? { RSC: '1' } : {}, redirect: 'manual' });

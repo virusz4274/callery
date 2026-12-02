@@ -2,7 +2,7 @@
 export interface BrowserUploadPart { partNumber: number; size: number; etag: string }
 export interface BrowserUploadSession {
     id: string;
-    state: 'initializing' | 'waiting_for_funding' | 'uploading' | 'finalizing' | 'completed' | 'cancelled' | 'expired';
+    state: 'initializing' | 'uploading' | 'finalizing' | 'completed' | 'cancelled' | 'expired';
     fileSize: number;
     partSize: number;
     partCount: number;
@@ -11,10 +11,9 @@ export interface BrowserUploadSession {
     transport: 'direct' | 'proxy';
     parts?: BrowserUploadPart[];
     errorCode?: string;
-    funding?: { operationId: string; expiresAt: string };
 }
 
-export type BrowserUploadStatus = 'pending' | 'queued' | 'waiting-for-funding' | 'uploading' | 'paused' | 'offline' | 'needs-file' | 'finalizing' | 'success' | 'error' | 'cancelled' | 'expired';
+export type BrowserUploadStatus = 'pending' | 'queued' | 'uploading' | 'paused' | 'offline' | 'needs-file' | 'finalizing' | 'success' | 'error' | 'cancelled' | 'expired';
 export interface BrowserUploadItem {
     id: string;
     fileName: string;
@@ -51,7 +50,7 @@ export const uploadIsActive = (status: BrowserUploadStatus) => status === 'uploa
 /** Treat browser persistence as untrusted input and restore only known metadata. */
 export function decodeUploadQueue(value: unknown): BrowserUploadItem[] {
     if (!Array.isArray(value)) return [];
-    const statuses = new Set<string>(['pending', 'queued', 'waiting-for-funding', 'uploading', 'paused', 'offline', 'needs-file', 'finalizing', 'success', 'error', 'cancelled', 'expired']);
+    const statuses = new Set<string>(['pending', 'queued', 'uploading', 'paused', 'offline', 'needs-file', 'finalizing', 'success', 'error', 'cancelled', 'expired']);
     const text = (input: unknown, max = 200) => typeof input === 'string' && input.length > 0 && input.length <= max;
     const optionalText = (input: unknown, max = 200) => input === undefined || text(input, max);
     return value.flatMap((input: unknown): BrowserUploadItem[] => {

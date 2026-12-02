@@ -89,11 +89,11 @@ export function projectMarketingPricing(paidPlans: PublicPlan[], trialPlan: Tria
         const plan = paidPlans.find(candidate => candidate.key === key
             && Number.isFinite(candidate.price) && candidate.price > 0
             && typeof candidate.currency === 'string' && /^[a-z]{3}$/i.test(candidate.currency)
-            && (key === 'lifetime' ? candidate.interval === 'lifetime' : ['monthly', 'yearly'].includes(candidate.interval)));
+            && (key === 'lifetime' ? candidate.interval === 'lifetime' : candidate.interval === 'monthly'));
         if (!plan) return [];
         const checkout = plan.isPurchasable === true && plan.catalogVersion
             ? { catalogVersion: plan.catalogVersion } : null;
-        const overageBilling = plan.overageBilling === 'postpaid' || plan.overageBilling === 'metered' ? plan.overageBilling : undefined;
+        const overageBilling = plan.overageBilling;
         return [{ key, ...publicPlans[key], price: plan.price, currency: plan.currency.toUpperCase(), interval: plan.interval,
             storageBytes: allowance(plan.storageBytes), weightedMinutes: allowance(plan.weightedMinutes),
             usage: usagePricing(plan), checkout, ...(overageBilling ? { overageBilling } : {}) }];

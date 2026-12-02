@@ -1,4 +1,4 @@
-import { env } from './env';
+import { serverEnv } from './config';
 
 type RequestLike = {
     headers: Headers;
@@ -29,7 +29,7 @@ function getFirstHeaderValue(headers: Headers, name: string): string | null {
 }
 
 export function getPublicAppOrigin(request?: RequestLike): string {
-    const configuredOrigin = normalizeOrigin(env.NEXT_PUBLIC_APP_URL);
+    const configuredOrigin = normalizeOrigin(serverEnv.NEXT_PUBLIC_APP_URL);
 
     if (configuredOrigin) {
         return configuredOrigin;
@@ -61,7 +61,7 @@ export function getPublicAppOrigin(request?: RequestLike): string {
 }
 
 export function getConfiguredPublicAppOrigin(): string {
-    const configuredOrigin = normalizeOrigin(env.NEXT_PUBLIC_APP_URL);
+    const configuredOrigin = normalizeOrigin(serverEnv.NEXT_PUBLIC_APP_URL);
 
     if (configuredOrigin) {
         return configuredOrigin;

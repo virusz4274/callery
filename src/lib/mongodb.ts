@@ -2,10 +2,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { Resolver } from 'node:dns/promises';
 import { Db, MongoClient, type MongoClientOptions } from 'mongodb';
 import { logger } from '@/lib/logger';
+import { mongoUri, serverEnv } from './config';
 
-import { env } from './env';
-
-const isDevelopment = env.NODE_ENV === 'development';
+const isDevelopment = serverEnv.NODE_ENV === 'development';
 const DEFAULT_FALLBACK_DNS_SERVERS = ['8.8.8.8', '1.1.1.1'];
 type MongoConnectionMode = 'default' | 'fallback-first';
 
@@ -62,7 +61,7 @@ export function createMongoRequestScope() {
 }
 
 function getFallbackDnsServers(): string[] {
-    const configured = env.MONGODB_DNS_SERVERS
+    const configured = serverEnv.MONGODB_DNS_SERVERS
         ?.split(',')
         .map((entry: string) => entry.trim())
         .filter(Boolean);
@@ -75,7 +74,7 @@ function getFallbackDnsServers(): string[] {
 }
 
 function getMongoConnectionMode(): MongoConnectionMode {
-    return env.MONGODB_CONNECTION_MODE;
+    return serverEnv.MONGODB_CONNECTION_MODE;
 }
 
 function decodeMaybeEncoded(value: string): string {
@@ -184,8 +183,7 @@ async function connectClient(connectionUri: string, label: 'primary' | 'fallback
 }
 
 async function createClient(): Promise<MongoClient> {
-    const uri = env.MONGODB_URI;
-    if (!uri) throw new Error("Missing MONGODB_URI. See .env.example.");
+    const uri = mongoUri();
     if (uri.startsWith('mongodb+srv://') && getMongoConnectionMode() === 'fallback-first') {
         try {
             if (!cache.fallbackUri) {

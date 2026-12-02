@@ -20,7 +20,7 @@ function clampInt(value: string | null, fallback: number, min: number, max: numb
  * - limit: number (default 20, max 100)
  * - view=summary: list metadata without full transcripts
  * - page: number, 1-based (default 1)
- * - includeArchived: boolean (default false)
+ * - archiveState: 'active' | 'archived' | 'all' (default 'active')
  * - needsTranscription: boolean (default false), excludes completed transcripts
  * - contactName: exact contact name, or 'Unknown' for unlinked recordings
  * - sortBy: 'date' | 'duration'
@@ -57,8 +57,7 @@ export function createGetRecordingsHandler(dependencies: {
             const { searchParams } = new URL(request.url);
             const summary = searchParams.get('view') === 'summary';
             const limit = clampInt(searchParams.get('limit'), 20, 1, 100);
-            const includeArchived = searchParams.get('includeArchived') === 'true';
-            const organization = OrganizationFilterSchema.safeParse({ archiveState: searchParams.get('archiveState') || undefined,
+            const organization = OrganizationFilterSchema.safeParse({ archiveState: searchParams.get('archiveState') ?? undefined,
                 isStarred: searchParams.has('isStarred') ? searchParams.get('isStarred') === 'true' ? true : searchParams.get('isStarred') === 'false' ? false : searchParams.get('isStarred') : undefined,
                 tags: searchParams.has('tags') ? searchParams.getAll('tags') : undefined });
             if (!organization.success) return NextResponse.json({ error: 'Invalid organization filters' }, { status: 400 });
@@ -80,7 +79,6 @@ export function createGetRecordingsHandler(dependencies: {
                 ...organization.data,
                 limit,
                 skip,
-                includeArchived,
                 needsTranscription,
                 contactId,
                 contactName,
@@ -123,7 +121,6 @@ export function createGetRecordingsHandler(dependencies: {
                 list(authSubject, options),
                 dependencies.countRecordingsByUser(authSubject, {
                     ...organization.data,
-                    includeArchived,
                     needsTranscription,
                     contactId,
                     contactName,

@@ -14,14 +14,13 @@ import { asynchronousTranscriptionProvider } from '@/lib/transcription/provider-
 import { readProviderCooldowns, recordProviderCooldown } from '@/lib/transcription/provider-cooldowns';
 import { logger } from '@/lib/logger';
 import { workerBindings } from '@/lib/worker-bindings';
-import { dispatchFundingReadiness, findDispatchFundingDemand } from '@/lib/billing-runtime/automatic-topup-demand';
 import { acquireRecordingMutationLease, acquireRecordingProcessingLease, claimExpiredProcessingSlot, markProviderWait, ownsProcessingSlot, parkProcessingReview, providerHasCapacity, quarantineProcessingSlot, quarantineUnsubmittedAudio, readProcessingCoordinator,
     releaseProcessingSlot, releaseRecordingMutationLease, releaseRecordingProcessingLease, renewProcessingSlot, reserveProcessingSlot, settleProviderWait,
     PROCESSING_LEASE_MS, type ProcessingSlot } from '@/lib/processing-coordinator';
 
 export interface IngestionJob {
     _id: string; owner: string; recordingId: string; options: ManualTranscriptionOptions; automatic: boolean;
-    state: 'pending' | 'running' | 'submitted' | 'waiting_for_funding' | 'completed' | 'failed' | 'needs_review';
+    state: 'pending' | 'running' | 'submitted' | 'completed' | 'failed' | 'needs_review';
     createdAt: Date; leaseUntil: Date; leaseOwner?: string; error?: string;
     batchId?: string; attemptId?: string;
     retranscribe?: boolean;
@@ -34,17 +33,13 @@ export interface IngestionJob {
     submittedAt?: Date;
     nextProviderCheckAt?: Date;
     processingStatus?: ProcessingStatus;
-    dispatchOptions?: ManualTranscriptionOptions;
-    fundingWait?: { operationId: string; expiresAt: Date; resumedAt?: Date };
     kind?: 'search_index' | 'enrichment';
     searchProfileId?: string;
     searchTranscriptRevision?: string;
     attemptHistory?: { attemptId?: string; state: IngestionJob['state']; error?: string; processingStatus?: ProcessingStatus; startedAt?: Date; submittedAt?: Date; archivedAt: Date }[];
 }
 const BATCH_MATERIALIZATION_LIMIT = 16;
-const ACTIVE_TRANSCRIPTION_STATES: IngestionJob['state'][] = ['pending', 'running', 'submitted', 'waiting_for_funding'];
-const fundingWaitMessage = 'Waiting for confirmed automatic top-ups before restarting transcription.';
-const fundingUnavailableMessage = 'Automatic funding did not cover this transcription. Check the wallet in Billing before retrying.';
+const ACTIVE_TRANSCRIPTION_STATES: IngestionJob['state'][] = ['pending', 'running', 'submitted'];
 export const batchJobId = (batchId: string, recordingId: string) => `batch:${batchId}:${recordingId}`;
 
 function archiveAttempt(job: IngestionJob) {
@@ -83,84 +78,18 @@ async function clearQueuedRecording(db: Db, job: IngestionJob, failure?: { statu
     if (next) await markQueuedRecording(db, next);
 }
 
-async function markFundingWaitOnRecording(db: Db, job: IngestionJob, status: ProcessingStatus, message: string) {
-    await db.collection<Recording>(Collections.RECORDINGS).updateOne({ _id: new ObjectId(job.recordingId), authSubject: job.owner,
-        transcriptionQueuedJobId: job._id, transcriptionStatus: { $ne: 'processing' } }, {
-        $set: { processingStatus: status, transcriptionError: message, updatedAt: new Date() },
-    });
-}
-
 /** Repair a crash between the queue journal and its recording presentation. */
 async function repairQueuedRecordingMarkers(db: Db) {
     const jobs = db.collection<IngestionJob>(IntegrationCollections.jobs);
     for await (const job of jobs.find({ state: 'pending', kind: { $ne: 'search_index' } }).limit(100)) await markQueuedRecording(db, job);
     for await (const recording of db.collection<Recording>(Collections.RECORDINGS).find({ transcriptionQueuedJobId: { $type: 'string' } }).limit(100)) {
         const job = await jobs.findOne({ _id: recording.transcriptionQueuedJobId, owner: recording.authSubject, recordingId: recording._id.toString() });
-        if (job?.state === 'waiting_for_funding' && job.processingStatus && recording.processingStatus?.fundingOperationId !== job.fundingWait?.operationId) {
-            await markFundingWaitOnRecording(db, job, job.processingStatus, job.error || fundingWaitMessage);
-        }
         if (job && ACTIVE_TRANSCRIPTION_STATES.includes(job.state)) continue;
         if (job) await clearQueuedRecording(db, job, ['failed', 'needs_review'].includes(job.state) ? {
             status: job.processingStatus || processingFailure(new Error(job.error || 'Processing stopped.'), recording.transcriptionEnrichmentPending ? 'summary' : 'transcription', job.state === 'needs_review' ? 'unknown' : 'not_started'),
             message: job.error || 'Processing stopped. Review this recording before retrying.',
         } : undefined);
         else await db.collection<Recording>(Collections.RECORDINGS).updateOne({ _id: recording._id, transcriptionQueuedJobId: recording.transcriptionQueuedJobId }, { $unset: { transcriptionQueuedJobId: '' } });
-    }
-}
-
-async function waitForTranscriptionFunding(db: Db, job: IngestionJob, operationId?: string) {
-    if (job.state !== 'running' || !job.attemptId || job.fundingWait?.resumedAt || job.kind || !job.dispatchOptions
-        || (job.attemptHistory?.length ?? 0) >= 32) return false;
-    const funding = await findDispatchFundingDemand(db, job, operationId);
-    if (!funding || funding.demand.expiresAt <= new Date()) return false;
-    const status: ProcessingStatus = { stage: 'transcription', state: 'blocked', code: 'automatic_funding_pending',
-        fundingOperationId: funding.demand.operationId, providerOutcome: 'not_started' };
-    const waiting = await db.collection<IngestionJob>(IntegrationCollections.jobs).updateOne({ _id: job._id, owner: job.owner,
-        recordingId: job.recordingId, attemptId: job.attemptId, state: 'running' }, {
-        $set: { state: 'waiting_for_funding', fundingWait: { operationId: funding.demand.operationId, expiresAt: funding.demand.expiresAt },
-            leaseUntil: new Date(0), processingStatus: status, error: fundingWaitMessage },
-        $unset: { leaseOwner: '' },
-    });
-    if (!waiting.matchedCount) return false;
-    await markFundingWaitOnRecording(db, job, status, fundingWaitMessage);
-    return true;
-}
-
-async function failFundingWait(db: Db, job: IngestionJob, filter: Filter<IngestionJob>, retryBudgetFull = false) {
-    const message = retryBudgetFull ? 'The processing retry history is full. Contact your administrator.' : fundingUnavailableMessage;
-    const status: ProcessingStatus = { stage: 'transcription', state: 'blocked', providerOutcome: 'not_started',
-        code: retryBudgetFull ? 'processing_retry_limit' : 'insufficient_prepaid_credit', retryAction: retryBudgetFull ? 'contact_admin' : 'retry_transcription' };
-    const failed = await db.collection<IngestionJob>(IntegrationCollections.jobs).updateOne(filter, {
-        $set: { state: retryBudgetFull ? 'needs_review' : 'failed', error: message, processingStatus: status, leaseUntil: new Date(0) },
-        $unset: { fundingWait: '', dispatchOptions: '' },
-    });
-    if (failed.matchedCount) await clearQueuedRecording(db, job, { status, message });
-}
-
-/** Recheck saved waits on every ingestion sweep, including after worker restarts. */
-async function resumeFundedTranscription(db: Db, now = new Date()) {
-    const jobs = db.collection<IngestionJob>(IntegrationCollections.jobs);
-    for await (const job of jobs.find({ state: 'waiting_for_funding', leaseUntil: { $lte: now } }).sort({ leaseUntil: 1, createdAt: 1 }).limit(25)) {
-        const wait = job.fundingWait;
-        const filter: Filter<IngestionJob> = { _id: job._id, owner: job.owner, recordingId: job.recordingId, state: 'waiting_for_funding',
-            'fundingWait.operationId': wait?.operationId ?? { $exists: false }, leaseUntil: job.leaseUntil,
-            attemptId: job.attemptId ?? { $exists: false } };
-        const readiness = wait && job.attemptId && job.dispatchOptions && wait.expiresAt > now
-            ? await dispatchFundingReadiness(db, job, wait.operationId, now) : 'unavailable';
-        if (readiness === 'waiting') {
-            await jobs.updateOne(filter, { $set: { leaseUntil: new Date(Math.min(now.valueOf() + 60_000, wait!.expiresAt.valueOf())) } });
-            continue;
-        }
-        const retriesExhausted = (job.attemptHistory?.length ?? 0) >= 32;
-        if (readiness === 'unavailable' || retriesExhausted) {
-            await failFundingWait(db, job, filter, retriesExhausted);
-            continue;
-        }
-        const resumed = await jobs.findOneAndUpdate(filter, {
-            $set: { state: 'pending', readyAt: now, leaseUntil: new Date(0), 'fundingWait.resumedAt': now, attemptHistory: archiveAttempt(job) },
-            $unset: { attemptId: '', slotId: '', leaseOwner: '', startedAt: '', error: '', processingStatus: '' },
-        }, { returnDocument: 'after' });
-        if (resumed) await markQueuedRecording(db, resumed);
     }
 }
 
@@ -297,15 +226,13 @@ export async function requestTranscription(owner: string, recording: Recording, 
     if (active) {
         if (fingerprint(active.options) !== fingerprint(options)) throw new ApiError(409, 'transcription_conflict', 'This recording already has queued transcription work.');
         await markQueuedRecording(db, active);
-        return { jobId: active._id, recordingId: recording._id.toString(), state: 'queued' as const,
-            ...(active.state === 'waiting_for_funding' ? { processingStatus: active.processingStatus } : {}) };
+        return { jobId: active._id, recordingId: recording._id.toString(), state: 'queued' as const };
     }
     const existing = await db.collection<IngestionJob>(IntegrationCollections.jobs).findOne({ _id: id, owner, recordingId: recording._id.toString() });
     if (existing && ACTIVE_TRANSCRIPTION_STATES.includes(existing.state)) {
         if (fingerprint(existing.options) !== fingerprint(options)) throw new ApiError(409, 'transcription_conflict', 'A transcription with different options is already queued.');
         await markQueuedRecording(db, existing);
-        return { jobId: id, recordingId: recording._id.toString(), state: 'queued' as const,
-            ...(existing.state === 'waiting_for_funding' ? { processingStatus: existing.processingStatus } : {}) };
+        return { jobId: id, recordingId: recording._id.toString(), state: 'queued' as const };
     }
     if (existing?.state === 'needs_review' && !options.acknowledgeProviderOutcome) throw new ApiError(409, 'transcription_review_required', 'The provider outcome is uncertain. Review it before requesting another transcription.');
     if (existing) {
@@ -313,7 +240,7 @@ export async function requestTranscription(owner: string, recording: Recording, 
             state: existing.state, ...(existing.attemptId ? { attemptId: existing.attemptId } : { attemptId: { $exists: false } }) }, {
             $set: { state: 'pending', options, leaseUntil: new Date(0), attemptHistory: archiveAttempt(existing),
                 retranscribe: recording.transcriptionStatus === 'completed' },
-            $unset: { attemptId: '', leaseOwner: '', error: '', processingStatus: '', startedAt: '', submittedAt: '', dispatchOptions: '', fundingWait: '' },
+            $unset: { attemptId: '', leaseOwner: '', error: '', processingStatus: '', startedAt: '', submittedAt: '' },
         });
         if (!result.matchedCount) throw new ApiError(409, 'transcription_conflict', 'This processing job changed. Refresh before retrying.');
     }
@@ -472,7 +399,7 @@ export async function resetBatchJobsForRetry(owner: string, batchId: string, rec
         const result = await jobs.updateOne({ _id: job._id, owner, batchId, state: job.state,
             ...(job.attemptId ? { attemptId: job.attemptId } : { attemptId: { $exists: false } }) }, {
             $set: { state: 'pending', leaseUntil: new Date(0), attemptHistory: histories[index] },
-            $unset: { attemptId: '', leaseOwner: '', error: '', processingStatus: '', dispatchOptions: '', fundingWait: '' },
+            $unset: { attemptId: '', leaseOwner: '', error: '', processingStatus: '' },
         });
         if (!result.matchedCount) throw new ApiError(409, 'transcription_conflict', 'This processing job changed. Refresh before retrying.');
         await db.collection<Recording>(Collections.RECORDINGS).updateOne({ _id: new ObjectId(job.recordingId), authSubject: owner, transcriptionBatchId: batchId }, {
@@ -523,8 +450,7 @@ async function recoverProcessingPool(db: Db) {
             continue;
         }
         const recording = await recordings.findOne({ _id: new ObjectId(job.recordingId), authSubject: job.owner });
-        const fundingWait = job.state === 'waiting_for_funding' || interruptedAdmission && await waitForTranscriptionFunding(db, job);
-        if (fundingWait || ['completed', 'failed'].includes(job.state) && job.processingStatus?.providerOutcome !== 'unknown') {
+        if (['completed', 'failed'].includes(job.state) && job.processingStatus?.providerOutcome !== 'unknown') {
             await releaseProcessingSlot(db, execution, true);
             await releaseRecordingProcessingLease(db, job.owner, job.recordingId, execution);
             continue;
@@ -680,16 +606,11 @@ async function claimPoolJob(db: Db, deadline: number, retry = 0): Promise<{ job:
             if (recording.processingLease?.kind === 'processing' && (recording.processingLease.reviewAt
                 && !candidate.enrichmentContinuation || recording.processingLease.jobId !== candidate._id
                 || recording.processingLease.attemptId !== candidate.attemptId)) continue;
-            if (candidate.fundingWait?.resumedAt && candidate.fundingWait.expiresAt <= new Date()) {
-                await failFundingWait(db, candidate, { _id: candidate._id, owner, state: 'pending', 'fundingWait.operationId': candidate.fundingWait.operationId });
-                continue;
-            }
-            let options = candidate.fundingWait?.resumedAt ? candidate.dispatchOptions ?? candidate.options : candidate.options;
-            if (candidate.automatic && !candidate.fundingWait?.resumedAt) {
+            let options = candidate.options;
+            if (candidate.automatic) {
                 team ??= await getTeamSettings(db);
                 if (!team.enabled) preferences ??= (await db.collection<User>(Collections.USERS).findOne({ authSubject: owner }))?.transcriptionSettings;
-                options = { provider: team.enabled ? team.transcriptionProvider : preferences?.defaultProvider,
-                    model: team.enabled ? team.transcriptionModel : preferences?.defaultModel };
+                options = { provider: team.enabled ? team.transcriptionProvider : preferences?.defaultProvider };
             }
             if (options.provider && !recording.transcriptionEnrichmentPending && cooldowns?.has(options.provider)) continue;
             const hintedProvider = !recording.transcriptionEnrichmentPending && asynchronousTranscriptionProvider(options.provider, recording.duration);
@@ -727,7 +648,7 @@ async function claimPoolJob(db: Db, deadline: number, retry = 0): Promise<{ job:
             const job = await jobs.findOneAndUpdate({ _id: candidate._id, state: 'pending', ...(candidate.attemptId ? { attemptId: candidate.attemptId } : { attemptId: { $exists: false } }) }, {
                 $set: { state: 'running', attemptId: slot.attemptId, slotId: slot.slotId, startedAt,
                     firstStartedAt: candidate.firstStartedAt ?? candidate.startedAt ?? startedAt,
-                    leaseOwner: slot.token, leaseUntil: slot.until, dispatchOptions: options },
+                    leaseOwner: slot.token, leaseUntil: slot.until },
                 $unset: { nextProviderCheckAt: '' },
             }, { returnDocument: 'after' });
             if (job) return { job, slot, options };
@@ -739,8 +660,7 @@ async function claimPoolJob(db: Db, deadline: number, retry = 0): Promise<{ job:
 
 async function runPoolJob(db: Db, claimed: NonNullable<Awaited<ReturnType<typeof claimPoolJob>>>) {
     const { job, slot, options } = claimed, jobs = db.collection<IngestionJob>(IntegrationCollections.jobs);
-    const execution = { jobId: job._id, attemptId: slot.attemptId, slotId: slot.slotId,
-        ...(job.fundingWait?.resumedAt ? { fundingResumption: true } : {}) };
+    const execution = { jobId: job._id, attemptId: slot.attemptId, slotId: slot.slotId };
     const heartbeat = setInterval(() => { void renewProcessingSlot(db, execution).then(async owned => {
         if (!owned) return;
         await jobs.updateOne({ _id: job._id, attemptId: slot.attemptId, state: 'running' }, { $set: { leaseUntil: new Date(Date.now() + PROCESSING_LEASE_MS) } });
@@ -808,12 +728,6 @@ async function runPoolJob(db: Db, claimed: NonNullable<Awaited<ReturnType<typeof
             // A failed cancellation leaves the fenced slot for the next sweep.
             const unsubmitted = await quarantineUnsubmittedAudio(db, execution);
             if (unsubmitted) await cancelAudioAdmission(db, unsubmitted);
-            if (unsubmitted && status.code === 'automatic_funding_pending' && status.fundingOperationId
-                && await waitForTranscriptionFunding(db, job, status.fundingOperationId)) {
-                await releaseProcessingSlot(db, execution, true);
-                await releaseRecordingProcessingLease(db, job.owner, job.recordingId, execution);
-                return true;
-            }
         }
         await jobs.updateOne({ _id: job._id, attemptId: slot.attemptId, state: { $in: ['running', 'submitted'] } }, { $set: { state: status.state === 'needs_review' || status.providerOutcome === 'unknown' ? 'needs_review' : 'failed', error: message.slice(0, 500), processingStatus: status, leaseUntil: new Date(0) }, $unset: { leaseOwner: '' } });
         await clearQueuedRecording(db, job, { status, message });
@@ -836,7 +750,6 @@ export async function repairTranscriptionQueue(database?: Db): Promise<void> {
     const { repairTranscriptionBatchReservations } = await import('@/lib/transcription/batches');
     await repairTranscriptionBatchReservations(db);
     await recoverProcessingPool(db);
-    await resumeFundedTranscription(db);
     await repairQueuedRecordingMarkers(db);
     await repairTerminalRecordingStatuses(db);
     await repairDeferredTranscriptionCompletions(db);

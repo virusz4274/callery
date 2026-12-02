@@ -1,57 +1,46 @@
-import { TranscriptionSegment, TranscriptionWord } from '@/lib/db/types';
-import type { SonioxPollWord } from '@/services/transcription/types';
+import type { TranscriptionSegment, TranscriptionWord } from '@/lib/db/types';
+import type { SonioxTranscript } from './soniox-api-types';
 
-function formatSpeakerId(speakerId: number | string | undefined): string {
-    if (speakerId === undefined || speakerId === null) {
-        return 'Unknown';
+/** Soniox text pieces include whitespace and can start or end inside a word. */
+export function parseSonioxTranscript(value: unknown, transcriptionId: string) {
+    const transcript = value as SonioxTranscript | null;
+    if (!transcript || transcript.id !== transcriptionId || typeof transcript.text !== 'string' || !Array.isArray(transcript.tokens)) {
+        throw new Error('Soniox returned an invalid transcript.');
     }
-
-    return `Speaker ${speakerId}`;
-}
-
-export function processWordsIntoSegments(words: SonioxPollWord[]): TranscriptionSegment[] {
     const segments: TranscriptionSegment[] = [];
-    if (!words || words.length === 0) {
-        return segments;
-    }
+    const languageWeights = new Map<string, number>();
+    let segment: TranscriptionSegment | undefined;
 
-    let currentSegment: TranscriptionSegment | null = null;
-    let currentSpeakerId: string | null = null;
-
-    for (const word of words) {
-        const wordSpeakerId = String(word.speaker);
-
-        if (!currentSegment || wordSpeakerId !== currentSpeakerId) {
-            if (currentSegment) {
-                segments.push(currentSegment);
-            }
-
-            currentSpeakerId = wordSpeakerId;
-            currentSegment = {
-                speakerId: formatSpeakerId(word.speaker),
-                text: '',
-                start: (word.start_ms || 0) / 1000,
-                end: (word.end_ms || 0) / 1000,
-                words: [],
-            };
+    for (const token of transcript.tokens) {
+        if (!token || typeof token.text !== 'string') throw new Error('Soniox returned an invalid transcript token.');
+        const speaker = typeof token.speaker === 'string' ? token.speaker : undefined;
+        const speakerId = speaker ? `Speaker ${speaker}` : 'Unknown';
+        if (!segment || segment.speakerId !== speakerId) {
+            segment = { speakerId, text: '', words: [] };
+            segments.push(segment);
         }
 
-        const mappedWord: TranscriptionWord = {
-            text: word.text ?? '',
-            start: (word.start_ms || 0) / 1000,
-            end: (word.end_ms || 0) / 1000,
-            speakerId: String(word.speaker),
-            confidence: word.confidence ?? 0,
-        };
+        const word: TranscriptionWord = { text: token.text };
+        if (speaker) word.speakerId = speaker;
+        if (typeof token.confidence === 'number') word.confidence = token.confidence;
+        if (typeof token.start_ms === 'number') {
+            word.start = token.start_ms / 1000;
+            segment.start ??= word.start;
+        }
+        if (typeof token.end_ms === 'number') {
+            word.end = token.end_ms / 1000;
+            segment.end = word.end;
+        }
+        segment.words.push(word);
+        segment.text += token.text;
 
-        currentSegment.words.push(mappedWord);
-        currentSegment.text += (currentSegment.text ? ' ' : '') + word.text;
-        currentSegment.end = (word.end_ms || 0) / 1000;
+        const language = token.language;
+        const characters = token.text.trim().length;
+        if (typeof language === 'string' && language && characters) {
+            languageWeights.set(language, (languageWeights.get(language) ?? 0) + characters);
+        }
     }
 
-    if (currentSegment) {
-        segments.push(currentSegment);
-    }
-
-    return segments;
+    const languageCode = [...languageWeights].sort((left, right) => right[1] - left[1])[0]?.[0] ?? 'unknown';
+    return { text: transcript.text, segments, languageCode };
 }

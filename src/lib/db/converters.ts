@@ -75,7 +75,7 @@ export function toRecordingListResponse(recording: RecordingListRow): RecordingR
 
 export function toRecordingStatusResponse(recording: RecordingListRow) {
     const queued = recording.transcriptionQueuedJobId && recording.transcriptionStatus !== 'processing';
-    const processingStatus: RecordingResponse['processingStatus'] = queued && recording.processingStatus?.code !== 'automatic_funding_pending' ? {
+    const processingStatus: RecordingResponse['processingStatus'] = queued ? {
         stage: recording.transcriptionEnrichmentPending ? 'summary' : 'transcription', state: 'running', code: recording.transcriptionEnrichmentPending ? 'enrichment_queued' : 'queued', providerOutcome: 'not_started',
     } : recording.processingStatus;
     return {
@@ -141,8 +141,6 @@ export function toContactResponse(contact: Contact): ContactResponse {
 export function toUserResponse(user: User, planName: string): UserResponse {
     const entitlement = user.billingEntitlement?.source;
     const local = user.localBilling;
-    const planChange = local?.planChange;
-    const visiblePlanChange = planChange && ['submitting', 'scheduled', 'canceling', 'needs_review'].includes(planChange.state);
     const now = new Date();
     return {
         id: user._id.toString(),
@@ -170,7 +168,7 @@ export function toUserResponse(user: User, planName: string): UserResponse {
         billingSettings: user.billingSettings,
         billingStatus: {
             recoveryDeadline: user.billingRecovery?.purgeAt.toISOString(),
-            ...(user.billingRecovery?.localReason ? { recoveryReason: user.billingRecovery.localReason } : {}),
+            ...(local?.state === 'ended' ? { recoveryReason: 'contract_ended' as const } : {}),
             entitlement: hasBlockingBillingReview(user.billingReview) ? 'review' : entitlement ?? 'review',
             hasPaidAccount: Boolean(local),
             lifetimePurchased: local?.source === 'lifetime',
@@ -179,13 +177,9 @@ export function toUserResponse(user: User, planName: string): UserResponse {
                 cancelAtPeriodEnd: local.cancelAtPeriodEnd,
                 paidThrough: local.paidThrough?.end.toISOString(),
             } : {}),
-            ...(visiblePlanChange ? { scheduledPlanChange: {
-                id: planChange.id, targetPlanKey: planChange.target.planKey, effectiveAt: planChange.effectiveAt.toISOString(),
-                state: planChange.state === 'scheduled' ? 'scheduled' as const : 'needs_review' as const,
-                canCancel: planChange.state !== 'canceling' && now < planChange.effectiveAt,
-            } } : {}),
-            paymentPastDue: Boolean(local?.renewalRecovery?.state === 'declined' && local.paidThrough && local.paidThrough.end <= now
-                && local.paidThrough.end.toISOString() === local.renewalRecovery.target.startsAt && local.state === 'active' && !local.cancelAtPeriodEnd),
+            paymentPastDue: Boolean(local?.paidThrough && local.paidThrough.end <= now && local.state === 'active'
+                && !local.cancelAtPeriodEnd && user.billingAccount?.postpaidUsage?.pending?.kind === 'renewal'
+                && user.billingAccount.postpaidUsage.issue === 'payment_failed'),
             needsAttention: isBillingEnabled() && Boolean(hasBillingIssue(user) || isTrialExpired(user)),
         },
         trialEndsAt: user.trialEndsAt?.toISOString(),

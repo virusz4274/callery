@@ -4,7 +4,9 @@ import type { LocalBillingAccount } from '@/lib/billing/local-account';
 import { externalReference } from '@/lib/billing/providers/contract';
 import type { UsagePricingTier } from '@/lib/billing/catalog';
 import { createUsageTariffSnapshot, type UsageTariffPair } from '@/lib/billing/usage-tariff';
-import { ledgerKey, mutateBillingAccount } from '@/lib/billing-runtime/account-ledger';
+import { getBillingAccount } from '@/lib/billing-runtime/account-ledger';
+import { createPostpaidUsage } from '@/lib/billing/postpaid-usage';
+import { localUsageWindow } from '@/lib/billing/local-usage';
 
 type Row = Record<string, unknown>;
 export function clone<T>(value: T): T {
@@ -137,7 +139,7 @@ export function fixtureUsageTariffs(tier: UsagePricingTier = 'recurring', catalo
         storage: createUsageTariffSnapshot({ catalogVersion, usageTier: tier, kind: 'storage', currency: 'usd',
             quantityUnit: 'milliGiB', unitAmountDecimal: rates.storage ?? '0.02', minimumChargeMicros: 0 }),
         transcription: createUsageTariffSnapshot({ catalogVersion, usageTier: tier, kind: 'transcription', currency: 'usd',
-            quantityUnit: 'weighted_15s_block', unitAmountDecimal: rates.transcription ?? '0.25', minimumChargeMicros: tier === 'recurring' ? 10_000 : 0 }),
+            quantityUnit: 'weighted_15s_block', unitAmountDecimal: rates.transcription ?? '0.25', minimumChargeMicros: 0 }),
     };
 }
 
@@ -147,9 +149,8 @@ export function contractFixture(overrides: Partial<LocalBillingAccount> = {}): L
     const payment = externalReference(scope, 'payment', 'test-payment');
     return {
         version: 1, contractId: 'test-contract', source: 'subscription', state: 'active', customer,
-        subscription: externalReference(scope, 'subscription', 'test-subscription'),
         offer: externalReference(scope, 'offer', 'test-product'), initialPayment: payment,
-        terms: { planKey: 'pro', catalogVersion: 'test-offer', price: { currency: 'USD', amountMinor: 1000 }, interval: 'month' },
+        terms: { planKey: 'pro', catalogVersion: 'test-offer', price: { currency: 'USD', amountMinor: 1000 }, interval: 'month', postpaid: true },
         paidThrough: { start: joinedAt, end: new Date('2099-01-01T00:00:00.000Z'), payment },
         activatedAt: joinedAt, allowance: { storageBytes: 100, transcriptionSeconds: 100 },
         tariffs: fixtureUsageTariffs(), ...overrides,
@@ -165,9 +166,11 @@ export function planFixture(overrides: Partial<Plan> = {}): Plan {
     };
 }
 
-export async function creditPrepaidFunds(subject: string, deposit: { id: string; amountMicros: number; source: string; reference: string }, db: Db) {
-    await mutateBillingAccount(subject, account => {
-        account.fundingLots[ledgerKey(deposit.id)] = { ...deposit, kind: 'prepaid', creditedMicros: 0, createdAt: new Date() };
-        account.prepaidFundedMicros += deposit.amountMicros;
-    }, db);
+export function postpaidLedgerFixture(contract: LocalBillingAccount, at = new Date()) {
+    const account = getBillingAccount({});
+    const cycle = localUsageWindow(contract, at)!;
+    const authorization = externalReference(contract.customer, 'authorization', 'test-authorization');
+    account.postpaidUsage = createPostpaidUsage({ contractId: contract.contractId, customer: contract.customer, offer: contract.offer,
+        authorization, purchaseOperationId: contract.contractId, baseMinor: contract.terms.price.amountMinor, cycle });
+    return account;
 }

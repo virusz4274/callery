@@ -39,6 +39,18 @@ test('exact request token overflow rejects instead of silently cutting source te
     await assert.rejects(planAiCall({ id: 'overflow', step: 'summary', prompt: 'source', model: processingModels().summary,
         service: { ...service, countInputTokens: async () => 2049 }, managed: true, maximumOutputTokens: 512 }), /exact AI request exceeds/);
 });
+
+test('Gemini text plans select a thinking level supported by the configured model', async () => {
+    for (const [model, thinking] of [
+        ['gemini-3.8-flash', 'low'],
+        ['models/gemini-4-carbon', 'low'],
+        ['gemini-3.5-flash-lite', 'minimal'],
+    ]) {
+        const call = await planAiCall({ id: 'thinking', step: 'summary', prompt: 'source', model: { provider: 'gemini', model },
+            service, managed: true, maximumOutputTokens: 512 });
+        assert.equal(call.thinking, thinking);
+    }
+});
 test('all source text remains in planned summary leaves and multilingual chunks with their stable source indexes', async () => {
     const segments = [{ speakerId: 'A', text: 'English'.repeat(100), words: [] }, { speakerId: 'B', text: 'മലയാളം'.repeat(100), words: [] }];
     const plan = await buildAiWorkPlan({ segments, language: 'ml', parentReceiptId: 'original', fundingSource: 'internal', aiModels: processingModels(), service, managed: true,
@@ -101,7 +113,7 @@ test('packed multilingual chunks retain every escaped source part and bounded ou
 test('missing bundled AI credentials rejects before transcription even when Internal has unlimited funding', t => {
     const previous = process.env.GOOGLE_GENERATIVE_AI_API_KEY; delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
     t.after(() => { if (previous === undefined) delete process.env.GOOGLE_GENERATIVE_AI_API_KEY; else process.env.GOOGLE_GENERATIVE_AI_API_KEY = previous; });
-    assert.throws(() => buildPreflightExecutionLimits({ fundingSource: 'internal', provider: 'soniox', model: 'stt-async-v5', durationSeconds: 15, fileSize: 1000 }),
+    assert.throws(() => buildPreflightExecutionLimits({ fundingSource: 'internal', provider: 'soniox', model: 'stt-async-v6', durationSeconds: 15, fileSize: 1000 }),
         (e: unknown) => e instanceof ProcessingError && e.processingStatus.stage === 'transcription' && e.processingStatus.providerOutcome === 'not_started' && e.processingStatus.code === 'provider_configuration');
 });
 

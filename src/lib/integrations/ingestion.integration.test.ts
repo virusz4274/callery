@@ -49,7 +49,7 @@ test('API token isolation, atomic quota, retryable ingestion and standalone reco
         await ensureUserProfile(owner, 'owner@test.invalid'); await ensureUserProfile(other, 'other@test.invalid');
         await db.collection(Collections.USERS).updateMany({}, { $set: { 'transcriptionSettings.autoTranscribe': false } });
         const issued = await createApiToken(owner, { name: 'Sync', expiresAt: null, scopes: ['recordings:upload', 'recordings:read', 'recordings:download'] }, db);
-        let actor = await authenticateApi(new Headers({ Authorization: `Bearer ${issued.secret}` }), db);
+        const actor = await authenticateApi(new Headers({ Authorization: `Bearer ${issued.secret}` }), db);
         const otherIssued = await createApiToken(other, { name: 'Other' }, db);
         const otherActor = await authenticateApi(new Headers({ Authorization: `Bearer ${otherIssued.secret}` }), db);
         await t.test('credentials cannot substitute for sessions, upload tokens, or other accounts', async () => {
@@ -243,7 +243,6 @@ test('API token isolation, atomic quota, retryable ingestion and standalone reco
         await t.test('account revocation invalidates a previously valid token', async () => {
             await db.collection(Collections.USERS).updateOne({ authSubject: owner }, { $set: { accessRevokedAt: new Date(Date.now() + 1) } });
             await assert.rejects(authenticateApi(new Headers({ Authorization: `Bearer ${issued.secret}` }), db), ApiError);
-            actor = { ...actor, token: { ...actor.token, revokedAt: new Date() } };
         });
         await t.test('account deletion revokes credentials and waits for running processing to settle', async () => {
             await db.collection(Collections.SYSTEM_SETTINGS).updateOne({}, { $set: { 'team.enabled': false } });

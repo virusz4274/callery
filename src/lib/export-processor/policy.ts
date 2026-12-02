@@ -91,12 +91,16 @@ export async function reserveExportBudget(subject: string, snapshot: ExportSourc
     if (snapshot.estimatedArchiveBytes > 2 * 1024 ** 4) throw new Error('This archive exceeds the supported export size. Download recordings individually or contact support.');
     if (!source) throw new Error('Verify the account entitlement before generating an archive.');
     if (source === 'selfhost') return undefined;
-    const trialEnded = source === 'trial' && (!(account.trialEndsAt instanceof Date) || account.trialEndsAt <= new Date());
+    const now = new Date();
+    const trialEnded = source === 'trial' && (!(account.trialEndsAt instanceof Date) || account.trialEndsAt <= now);
     if (source !== 'internal' && !account.billingRecovery && trialEnded) {
         throw new Error('Billing recovery is being synchronized. Retry the recovery archive shortly; individual recording downloads remain available.');
     }
     if (source !== 'internal' && account.billingRecovery) return reserveRecoveryExport(subject, snapshot, db);
-    ensurePaidServiceForNewWork(account);
+    const contract = account.localBilling;
+    const endedSubscription = account.billingEntitlement?.source === 'subscription' && contract?.source === 'subscription'
+        && contract.state === 'ended' && contract.paidThrough && contract.paidThrough.end <= now;
+    if (!endedSubscription) ensurePaidServiceForNewWork(account);
     return { id: `export:${subject}:${randomUUID()}`, source };
 }
 

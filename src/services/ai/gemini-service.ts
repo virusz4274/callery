@@ -2,11 +2,17 @@ import { TranscriptionSegment } from '@/lib/db/types';
 import { IAIService, AiStepContext, type PlannedAiRequest } from './types';
 import { ThinkingLevel } from '@google/genai';
 import { getGeminiClient, hasGeminiKey } from './client';
+import { embeddingPrompt, usesGeminiEmbedding2 } from './embedding-input';
 import { AI_LIMITS, buildSummaryPrompt, buildTransliterationPrompt, mergeTransliteration, truncateUtf8 } from './prompts';
 import { logAiStepFailure } from './failure-events';
 import { logger } from '@/lib/logger';
 import { geminiModel } from '@/lib/config';
 import { assertAiCallAuthorized, geminiUsage } from './usage';
+
+function plannedThinking(request: PlannedAiRequest) {
+    if (request.thinking === 'off') return { thinkingBudget: 0 };
+    return { thinkingLevel: request.thinking === 'minimal' ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW };
+}
 
 export class GeminiService implements IAIService {
     async countInputTokens(model: string, contents: string): Promise<number> {
@@ -126,7 +132,7 @@ export class GeminiService implements IAIService {
                 model,
                 contents: prompt,
                 config: { maxOutputTokens: planned?.maxOutputTokens ?? AI_LIMITS.summaryOutputTokens, automaticContinuation: false,
-                    ...(planned ? { thinkingConfig: planned.thinking === 'minimal' ? { thinkingLevel: ThinkingLevel.MINIMAL } : { thinkingBudget: 0 } } : {}) },
+                    ...(planned ? { thinkingConfig: plannedThinking(planned) } : {}) },
             });
             await context?.onUsage?.({ ...geminiUsage(model, 'summary', result.usageMetadata, result.responseId), actualModel: result.modelVersion });
             if (context?.throwOnError && (!result.text?.trim() || (planned && result.candidates?.[0]?.finishReason !== 'STOP'))) throw new Error('Summary response was empty, incomplete, or truncated.');
@@ -161,7 +167,7 @@ export class GeminiService implements IAIService {
                     responseMimeType: 'application/json',
                     maxOutputTokens: planned?.maxOutputTokens ?? AI_LIMITS.transliterationOutputTokens,
                     automaticContinuation: false,
-                    ...(planned ? { thinkingConfig: planned.thinking === 'minimal' ? { thinkingLevel: ThinkingLevel.MINIMAL } : { thinkingBudget: 0 } } : {}),
+                    ...(planned ? { thinkingConfig: plannedThinking(planned) } : {}),
                 }
             });
             await context?.onUsage?.({ ...geminiUsage(model, 'transliteration', result.usageMetadata, result.responseId), actualModel: result.modelVersion });
@@ -188,15 +194,24 @@ export class GeminiService implements IAIService {
 
         const planned = this.planned(context, 'embedding');
         const model = planned?.model ?? geminiModel('embedding');
+        const selection = { provider: 'gemini', model } as const;
+        const embedding2 = usesGeminiEmbedding2(selection);
+        const embedding = planned?.embedding ?? context?.embedding;
+        const purpose = embedding?.purpose ?? 'document';
         try {
             assertAiCallAuthorized('gemini', model, 'embedding', context);
-            const boundedText = planned?.prompt ?? truncateUtf8(text, AI_LIMITS.embeddingInputTokens - 16);
+            const prefix = embeddingPrompt(selection, purpose, '');
+            const inputLimit = AI_LIMITS.embeddingInputTokens - (embedding2 ? Buffer.byteLength(prefix, 'utf8') : 16);
+            const boundedText = planned?.prompt ?? prefix + truncateUtf8(text, inputLimit);
+            if (embedding2 && planned && Buffer.byteLength(boundedText, 'utf8') !== planned.inputTokens) {
+                throw new Error('The planned embedding prompt differs from its accepted input bound.');
+            }
             const result = await getGeminiClient().models.embedContent({
                 model,
                 contents: boundedText,
-                ...((planned?.embedding || context?.embedding) ? { config: {
-                    taskType: (planned?.embedding || context?.embedding)!.purpose === 'query' ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT',
-                    outputDimensionality: (planned?.embedding || context?.embedding)!.dimensions,
+                ...(embedding ? { config: {
+                    ...(!embedding2 ? { taskType: purpose === 'query' ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT' } : {}),
+                    outputDimensionality: embedding.dimensions,
                 } } : {}),
             });
             // The Gemini embedding endpoint supplies no token usage on the
@@ -205,7 +220,7 @@ export class GeminiService implements IAIService {
                 ...(planned ? { inputTokens: planned.inputTokens, outputTokens: 0 } : {}) });
             const values = result.embeddings?.[0]?.values;
             if (!values?.length || !values.every(value => Number.isFinite(value))) throw new Error('Embedding response had no finite numeric vector');
-            if ((planned?.embedding || context?.embedding) && values.length !== (planned?.embedding || context?.embedding)!.dimensions) throw new Error('Embedding dimensions differ from the accepted search profile.');
+            if (embedding && values.length !== embedding.dimensions) throw new Error('Embedding dimensions differ from the accepted search profile.');
             return values;
         } catch (error) {
             logger.error('Error generating embedding:', error);

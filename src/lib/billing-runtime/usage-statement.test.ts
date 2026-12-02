@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { MongoClient, type Document } from 'mongodb';
-import { providerPurchaseReceiptId } from '@/lib/billing/purchases';
-import type { ExternalReference } from '@/lib/billing/providers/contract';
 import type { UsageStatementEntry } from '@/lib/billing/public-types';
 import { createUsageAmountAccumulator } from '@/lib/billing/usage-tariff';
 import { BILLING_INDEX_GROUPS } from '@/lib/billing-runtime/account-indexes';
@@ -14,25 +12,11 @@ import { InvalidUsageStatementCursor, readUsageStatement } from './usage-stateme
 const subject = 'statement-owner';
 const date = new Date('2026-08-05T00:00:00.000Z');
 const nextMonth = new Date('2026-09-05T00:00:00.000Z');
-const scope = { provider: 'dodo', merchantAccount: 'merchant_fixture', environment: 'test' } as const;
-const payment: ExternalReference<'payment'> = { ...scope, kind: 'payment', id: 'pay_fixture' };
-const refund: ExternalReference<'refund'> = { ...scope, kind: 'refund', id: 'ref_fixture' };
-const paidLotId = providerPurchaseReceiptId(payment, 'wallet_topup');
-
-function walletFixture() {
+function statementFixture() {
     const account = getBillingAccount({});
-    account.prepaidFundedMicros = 4_999_879;
-    account.prepaidSpentMicros = 12_345;
-    account.prepaidReservedMicros = 100;
-    const verifiedLot = { id: paidLotId, source: 'dodo', reference: payment.id, kind: 'prepaid' as const,
-        amountMicros: 5_000_000, creditedMicros: 0, revokedMicros: 5_000_000, reversalReceipts: [refund.id], createdAt: date };
-    const otherLot = { ...verifiedLot, id: 'another-lot', reference: 'pay_another_fixture', revokedMicros: 121, reversalReceipts: ['other-ref'] };
-    account.fundingLots[ledgerKey(paidLotId)] = verifiedLot;
-    account.fundingLots[ledgerKey(otherLot.id)] = otherLot;
-    account.walletRefundReceipts = { refund: {
-        id: 'refund-operation', payment, refund, customer: { ...scope, kind: 'customer', id: 'cus_fixture' },
-        principalMicros: 5_000_000, grossMinor: 550, state: 'refunded', startedAt: date, finishedAt: date,
-    } };
+    for (const receipt of [audioReceipt('first-audio', 121), audioReceipt('second-audio', 87)]) {
+        account.receipts[ledgerKey(receipt.id)] = receipt;
+    }
     return account;
 }
 
@@ -41,23 +25,20 @@ function audioReceipt(id: string, amountMicros: number, acceptedAt = date): Usag
         periodId: 'period', localContractId: 'contract' };
 }
 
-test('statement projects customer principal and wallet balances in exact micros', async () => {
+test('statement shows delivered usage in integer microdollars', async () => {
     const db = new MemoryBillingDatabase().asDb();
-    const statement = await readUsageStatement(db, { authSubject: subject, billingAccount: walletFixture() });
+    const statement = await readUsageStatement(db, { authSubject: subject, billingAccount: statementFixture() });
     assert.equal(statement.currency, 'USD');
-    assert.equal(statement.availableMicros, 4_987_434);
-    assert.equal(statement.reservedMicros, 100);
-    assert.deepEqual(statement.entries.map(({ kind, amountMicros }) => [kind, amountMicros]), [
-        ['wallet_funded', 5_000_000], ['wallet_funded', 5_000_000], ['wallet_refunded', 5_000_000],
+    assert.equal(statement.outstandingMicros, 0);
+    assert.equal(statement.reservedMicros, 0);
+    assert.deepEqual(statement.entries.map(({ kind, amountMicros }) => [kind, amountMicros]).sort(), [
+        ['transcription', 121], ['transcription', 87],
     ]);
-    assert.deepEqual(statement.entries.flatMap(entry => entry.kind === 'wallet_funded' && entry.otherReversedMicros
-        ? [entry.otherReversedMicros] : []), [121]);
-    assert.doesNotMatch(JSON.stringify(statement), /pay_fixture|merchant_fixture|refund-operation|ref_fixture|grossMinor/);
 });
 
 test('statement cursors are bound to an account and empty statements remain available', async () => {
     const db = new MemoryBillingDatabase().asDb();
-    const user = { authSubject: subject, billingAccount: walletFixture() };
+    const user = { authSubject: subject, billingAccount: statementFixture() };
     const first = await readUsageStatement(db, user, undefined, 1);
     assert.ok(first.nextCursor);
     await assert.rejects(readUsageStatement(db, { ...user, authSubject: 'another-owner' }, first.nextCursor), InvalidUsageStatementCursor);
@@ -65,7 +46,7 @@ test('statement cursors are bound to an account and empty statements remain avai
     const next = await readUsageStatement(db, user, first.nextCursor, 1);
     assert.notEqual(next.entries[0].id, first.entries[0].id);
     assert.deepEqual(await readUsageStatement(db, { authSubject: subject }), {
-        availableMicros: 0, reservedMicros: 0, currency: 'USD', entries: [],
+        outstandingMicros: 0, reservedMicros: 0, currency: 'USD', entries: [],
     });
 });
 
@@ -98,12 +79,12 @@ test('Mongo statement pages merge dated archives and survive hot ledger compacti
             { _id: ledgerKey(`${subject}:local-audio:${release.id}`), authSubject: subject, kind: 'local-audio', data: release },
             { _id: ledgerKey('other-storage'), authSubject: 'other-owner', kind: 'local-period', data: period },
         ]);
-        const account = walletFixture();
+        const account = statementFixture();
         account.receipts[ledgerKey(receipt.id)] = receipt;
-        account.localUsage = { audio: {}, periods: { [period.id]: period }, uploads: {}, storageHeldMicros: 10 };
+        account.localUsage = { audio: {}, periods: { [period.id]: period }, uploads: {} };
         const user = { authSubject: subject, billingAccount: account };
         const full = await readUsageStatement(db, user);
-        assert.equal(full.entries.length, 9);
+        assert.equal(full.entries.length, 8);
         assert.deepEqual(full.entries.filter(line => line.kind === 'storage').map(line => [line.date, line.periodEnd, line.amountMicros]),
             [[date.toISOString(), nextMonth.toISOString(), 123_456]]);
         assert.deepEqual(full.entries.flatMap(line => line.kind === 'transcription_released' ? [[line.amountMicros, line.weightedSeconds]] : []), [[67, 15]]);

@@ -8,7 +8,7 @@ export async function GET(req: NextRequest) {
     try {
         const user = await requireBillingUser(req, false);
         if (!user.localBilling) {
-            return NextResponse.json({ error: 'This account does not have a prepaid usage statement.' }, { status: 404, headers });
+            return NextResponse.json({ error: 'This account does not have a usage statement.' }, { status: 404, headers });
         }
         const cursor = req.nextUrl.searchParams.get('cursor') ?? undefined;
         const limit = Number(req.nextUrl.searchParams.get('limit') ?? 12);

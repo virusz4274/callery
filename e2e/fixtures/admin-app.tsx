@@ -48,14 +48,16 @@ function AdminFixture() {
     else if (pathname === '/admin/recordings') content = <AdminPageShell eyebrow="" title="Company recordings"><CompanyRecordings key={JSON.stringify([params.get('employeeId'), search, params.get('startDate'), params.get('endDate'), page])} administration={teamAdministration} data={{ recordings: [companyRecording], total: 26, page, totalPages: 2 }} /></AdminPageShell>;
     else if (pathname === '/admin/team-settings') content = <AdminPageShell eyebrow="" title="Company setup"><TeamSettingsForm initial={params.has('setup') ? undefined : teamSettings} providers={[]} /></AdminPageShell>;
     else if (pathname === '/admin/billing-fixture') {
-        const funded = params.get('usage') === 'ready';
+        const ready = params.get('usage') === 'ready';
         content = <AdminPageShell eyebrow="" title="Billing recovery"><BillingSettings userProfile={{
             ...adminProfile, planKey: 'lifetime', planName: 'Lifetime', storageAllocation: 0, transcriptionAllocation: 0,
             billingStatus: { entitlement: 'lifetime', lifetimePurchased: true, hasPaidAccount: true,
-                needsAttention: !funded, paymentPastDue: false, ...(funded ? {} : { recoveryReason: 'storage' }) },
+                needsAttention: !ready, paymentPastDue: false },
         }} billingAccountStatus={{ paymentProvider: 'dodo', collection: 'ready',
-            prepaid: { availableMicros: funded ? 5_000_000 : 0, reservedMicros: 0 },
-            capabilities: { manualTopUps: true, automaticTopUps: false, portal: true, planChanges: false },
+            capabilities: { portal: true },
+            postpaidOverage: { enabled: true, thresholdMinor: 500, unpaidMinor: ready ? 240 : 500,
+                nextChargeMinor: ready ? 240 : 500, baseMinor: 0, receipts: [],
+                ...(ready ? {} : { issue: 'payment_failed', usageNeedsAttention: true, pendingMinor: 500 }) },
         }} /></AdminPageShell>;
     }
     else if (pathname === '/admin/plans') content = <AdminPageShell eyebrow="" title="Plans and offers"><PlansList initialPlans={empty ? [] : adminPlans} /></AdminPageShell>;
@@ -63,7 +65,8 @@ function AdminFixture() {
     else if (pathname === '/admin/support') content = <AdminPageShell eyebrow="" title="Support requests"><SupportInbox status={params.get('status') || 'all'} data={params.has('fail') ? null : { messages: empty ? [] : [{
         id: '000000000000000000000002', name: 'Synthetic Support User', email: 'user@example.test', subject: 'Synthetic delivery question',
         createdAt: '2030-01-01T00:00:00Z', status: 'needs_review', label: 'Needs review', attempts: 1, nextAttemptAt: null,
-        generation: null, recipient: 'inbox@example.test', reason: 'The previous email may have been delivered.', canRetry: true, duplicateWarning: true,
+        generation: '07826f60-3724-4cae-aacd-92067a33d58a', recipient: 'inbox@example.test',
+        reason: 'The previous email may have been delivered.', canRetry: true, duplicateWarning: true,
     }], total: empty ? 0 : 1, page, totalPages: empty ? 0 : 1 }} /></AdminPageShell>;
     else if (pathname === '/admin/settings') {
         const managed = params.has('managed');

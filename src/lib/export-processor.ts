@@ -18,7 +18,7 @@ import { getExportSourceSnapshot } from '@/lib/export-processor/policy';
 import { getMongoDb } from '@/lib/mongodb';
 import { assertExportActive, verifyCheckpointParts } from '@/lib/export-processor/object-lifecycle';
 import { ExportProcessingError, exportFailureMessage, toExportFailure, type ExportFailureStage } from '@/lib/export-processor/errors';
-import { env } from '@/lib/env';
+import { serverEnv } from '@/lib/config';
 import type { WorkerMediaBucket } from '@/lib/worker-bindings';
 
 interface ExportRunOptions {
@@ -31,7 +31,7 @@ interface ExportRunOptions {
 export async function processExport(jobId: string, authSubject: string, claimedWorkerToken?: string, options: ExportRunOptions = {}): Promise<'continue' | void> {
     const claimed = claimedWorkerToken
         ? await getExportJob(jobId, authSubject)
-        : await claimExportJob(jobId, authSubject, env.EXPORT_JOB_STALE_MINUTES);
+        : await claimExportJob(jobId, authSubject, serverEnv.EXPORT_JOB_STALE_MINUTES);
     if (!claimed?.workerToken || (claimedWorkerToken && claimed.workerToken !== claimedWorkerToken)) return;
     const workerToken = claimed.workerToken;
     logger.info('[Export] Starting archive generation', { generationAttempt: claimed.generationAttempts });
@@ -40,7 +40,7 @@ export async function processExport(jobId: string, authSubject: string, claimedW
     let renewing = false;
     const active = () => assertExportActive(authSubject, jobId, undefined, workerToken);
     const update = (updates: Parameters<typeof updateActiveExportJob>[2]) => updateActiveExportJob(jobId, authSubject, updates, undefined, workerToken);
-    const renew = () => heartbeatExportJob(jobId, authSubject, workerToken, env.EXPORT_JOB_STALE_MINUTES);
+    const renew = () => heartbeatExportJob(jobId, authSubject, workerToken, serverEnv.EXPORT_JOB_STALE_MINUTES);
     const heartbeat = setInterval(() => {
         if (renewing) return;
         renewing = true;
