@@ -69,7 +69,7 @@ export function UsageStorageCard({
                     <UsageMeter
                         label="Transcription usage"
                         value={unlimited ? `${transcriptionUsedMinutes.toFixed(1)} min · Unlimited` : lifetime ? `${transcriptionUsedMinutes.toFixed(1)} min` : `${transcriptionUsedMinutes.toFixed(1)} min / ${transcriptionAllocationMinutes} min`}
-                        description={unlimited ? 'Cumulative weighted minutes. Provider request limits still apply.' : lifetime ? 'Weighted minutes billed at your prepaid usage rates.' : userProfile?.planKey === 'free-trial' ? 'Weighted minutes used in your one-time trial.' : 'Included weighted minutes consumed in this usage window.'}
+                        description={unlimited ? 'Cumulative weighted minutes. Provider request limits still apply.' : lifetime ? 'Weighted minutes billed at your usage rates.' : userProfile?.planKey === 'free-trial' ? 'Weighted minutes used in your one-time trial.' : 'Included weighted minutes consumed in this usage window.'}
                         percent={transcriptionPercentage}
                         icon={FileAudio2}
                     />

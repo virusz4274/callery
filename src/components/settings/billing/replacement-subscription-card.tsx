@@ -16,7 +16,7 @@ const purchaseStatusText: Record<ProviderPurchaseStatus['status'], string> = {
     needs_review: 'We’re reviewing this checkout. Check its status before starting another payment.',
 };
 
-export function ReplacementSubscriptionCard({ replacement, observed, plans, loadingPlans, checkingOut, onOpen, onCheckout, onRefresh }: {
+export function ReplacementSubscriptionCard({ replacement, observed, plans, loadingPlans, checkingOut, onOpen, onCheckout, onRefresh, showPrepaidCredit = true }: {
     replacement: ReplacementStatus;
     observed?: ProviderPurchaseStatus | null;
     plans: PublicPlan[];
@@ -25,6 +25,7 @@ export function ReplacementSubscriptionCard({ replacement, observed, plans, load
     onOpen: () => void;
     onCheckout: (planKey: string) => void;
     onRefresh?: () => void;
+    showPrepaidCredit?: boolean;
 }) {
     const purchase = replacement.purchase;
     if (!replacement.available && !purchase) return null;
@@ -34,7 +35,7 @@ export function ReplacementSubscriptionCard({ replacement, observed, plans, load
 
     return <section aria-label="Restart paid access" className="space-y-3 rounded-xl border border-border p-5">
         <h4 className="font-semibold">{purchase ? 'New subscription checkout' : 'Start a new subscription'}</h4>
-        <p className="text-sm">Any remaining prepaid usage credit and your billing history carry forward.</p>
+        <p className="text-sm">{showPrepaidCredit ? 'Any remaining prepaid usage credit and your billing history carry forward.' : 'Your billing history carries forward.'}</p>
         <p className="text-sm text-muted">The new subscription starts after payment is verified. The selected plan includes its own storage and weighted transcription allowance.</p>
         {purchase && status ? <>
             <p role="status" className="text-sm">{purchaseStatusText[status]}</p>

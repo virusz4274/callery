@@ -20,6 +20,7 @@ import { recordLifetimeConversionPayment, recordPendingConversionReversal } from
 import { appliedImmediateUpgradeOwner } from './immediate-upgrade';
 import { matchesReplacementSource, recordReplacedSubscriptionPayment, retainReplacedSubscription, verifyReplacementSource } from './replacement-subscription';
 import { isFullyRefundedPayment } from './subscription-closure-proof';
+import { verifyLocalMeteredCycle } from './metered-renewal';
 
 function accountFence(user: User): Filter<User> {
     return {
@@ -106,7 +107,7 @@ async function activatePurchase(user: User, proof: Exclude<VerifiedProviderPurch
         if (proof.purpose === 'subscription') await retainLocalContractClosure(db, proof.subscription, proof.customer);
         throw new Error('The account is no longer eligible to activate this purchase.');
     }
-    const { planKey, displayName, catalogVersion, price, interval, tariffs, allowance } = proof.terms;
+    const { planKey, displayName, catalogVersion, price, interval, tariffs, allowance, usageMeters, lifetimeUsageOffer } = proof.terms;
     const tier = proof.purpose === 'lifetime' ? 'lifetime' : 'recurring';
     assertUsageTariff(tariffs.storage);
     assertUsageTariff(tariffs.transcription);
@@ -120,12 +121,19 @@ async function activatePurchase(user: User, proof: Exclude<VerifiedProviderPurch
     if (proof.purpose === 'lifetime' && (allowance.storageBytes || allowance.transcriptionSeconds)) {
         throw new Error('Lifetime ownership does not include recurring resource allowances.');
     }
+    if (proof.purpose === 'subscription' && usageMeters) {
+        if (interval === 'lifetime' || !await adapter?.recurring?.verifyMeteredSubscription?.({
+            customer: proof.customer, subscription: proof.subscription, offer: proof.offer, interval, principal: price, usageMeters,
+        })) throw new Error('The customer’s subscription meters could not be verified.');
+    }
 
     const now = new Date();
     const localBilling: LocalBillingAccount = {
         version: 1, contractId: proof.operationId, source: proof.purpose, state: 'active',
         customer: proof.customer, offer: proof.offer, initialPayment: proof.payment,
-        terms: { planKey, ...(displayName ? { displayName } : {}), catalogVersion, price, interval }, tariffs, allowance,
+        terms: { planKey, ...(displayName ? { displayName } : {}), catalogVersion, price, interval,
+            ...(usageMeters ? { usageMeters } : {}) }, tariffs, allowance,
+        ...(lifetimeUsageOffer ? { lifetimeUsageOffer } : {}),
         activatedAt: proof.purpose === 'subscription' ? proof.periodStart : now,
         ...(proof.purpose === 'subscription' ? {
             subscription: proof.subscription, paidThrough: { start: proof.periodStart, end: proof.periodEnd, payment: proof.payment }, cancelAtPeriodEnd,
@@ -141,6 +149,7 @@ async function activatePurchase(user: User, proof: Exclude<VerifiedProviderPurch
             transcriptionAllocation: allowance.transcriptionSeconds,
             billingEntitlement: { source: proof.purpose, reference: proof.operationId, grantedAt: now },
             ...(!replacement ? { transcriptionUsed: 0, 'billingSettings.allowOverage': false } : {}),
+            ...(replacement && !isDeepStrictEqual(user.localBilling?.terms.usageMeters, usageMeters) ? { 'billingSettings.allowOverage': false } : {}),
             ...(replacement && user.localAutomaticTopup ? { 'localAutomaticTopup.enabled': false } : {}), updatedAt: now },
         $unset: { billingRecovery: '', ...(replacement && user.localAutomaticTopup ? { 'localAutomaticTopup.demand': '' } : {}) },
         ...(replacement && user.localAutomaticTopup ? { $inc: { 'localAutomaticTopup.revision': 1 } } : {}),
@@ -471,12 +480,25 @@ export async function applyLocalPaymentChange(db: Db, adapter: PaymentProviderAd
         || (payment.products.length > 0 && (payment.products.length !== 1 || payment.products[0].quantity !== 1
             || !sameExternalReference(offer, payment.products[0].offer)))) throw new Error('The renewal amount or offer requires review.');
     const pending = account.planChange;
-    if (payment.netMinor !== price.amountMinor) {
+    const usageMeters = account.terms.usageMeters;
+    if (usageMeters) {
+        const interval = account.terms.interval;
+        if (change || interval === 'lifetime' || !account.subscription || !matchesRegularRenewalPeriod(account, payment)) {
+            throw new Error('The Dodo metered renewal does not match the saved billing window.');
+        }
+        const verified = await adapter.recurring.verifyMeteredRenewal?.({
+            customer: account.customer, subscription: account.subscription, offer, startsAt: start.toISOString(), endsAt: end.toISOString(),
+            interval, principal: price, usageMeters, usageStartsAt: account.paidThrough.start.toISOString(), usageEndsAt: start.toISOString(),
+        }, payment);
+        if (!verified || !await verifyLocalMeteredCycle(db, user, account.paidThrough.start, start, verified.quantities)) {
+            throw new Error('The Dodo metered renewal does not match settled usage.');
+        }
+    } else if (payment.netMinor !== price.amountMinor || payment.includesUsage) {
         const interval = account.terms.interval;
         const months = (end.getUTCFullYear() - start.getUTCFullYear()) * 12 + end.getUTCMonth() - start.getUTCMonth();
         if (change || payment.kind !== 'renewal' || payment.planChangeOperationId || isPendingLocalPlanChange(pending)
             || (recovery && recovery.state !== 'quoted') || account.lifetimeConversion || !account.subscription
-            || interval === 'lifetime' || payment.netMinor < 0 || payment.netMinor > price.amountMinor
+            || interval === 'lifetime' || payment.includesUsage || payment.netMinor < 0 || payment.netMinor > price.amountMinor
             || months !== (interval === 'year' ? 12 : 1) || localUsageWindow(account, start)?.start.valueOf() !== start.valueOf()
             || localUsageWindow(account, end)?.start.valueOf() !== end.valueOf()
             || !await adapter.recurring.verifyDiscountedRenewal?.({

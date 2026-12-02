@@ -8,6 +8,7 @@ import type { LocalUsage } from '@/lib/billing/local-usage';
 import type { ExecutionPolicySnapshot } from '@/lib/transcription/execution-policy';
 import { providerPurchaseReceiptId } from '@/lib/billing/purchases';
 import type { WalletRefundReceipt } from '@/lib/billing/wallet-refund';
+import type { MeteredUsageEventIntent } from './metered-usage-events';
 
 export interface FundingLot {
     kind: 'prepaid';
@@ -58,6 +59,8 @@ export interface BillingAccount {
     walletRefund?: import('@/lib/billing/wallet-refund').WalletRefundOperation;
     walletRefundReceipts?: Record<string, WalletRefundReceipt>;
     localUsage?: LocalUsage;
+    meteredUsageEvents?: Record<string, MeteredUsageEventIntent>;
+    meteredUsagePendingAt?: Date;
 }
 
 export const ledgerKey = (id: string) => createHash('sha256').update(id).digest('hex');

@@ -18,10 +18,10 @@ const deliveries = (db: Db) => db.collection<ErasedUsageDelivery>('billing_local
 async function retainErasedUsageDelivery(db: Db, subject: string, receipt: Recording['transcriptionReceipt']) {
     if (!receipt?.readyAt || receipt.queuedAt) return;
     if (receipt.authSubject !== subject || receipt.reservationId !== receipt.id) throw new Error('Transcription billing owner mismatch.');
-    const { authSubject, id, reservationId, localUsage, consumedSeconds, includedSeconds, acceptedAt } = receipt;
+    const { authSubject, id, reservationId, localUsage, consumedSeconds, includedSeconds, acceptedAt, readyAt } = receipt;
     const _id = ledgerKey(id), rows = deliveries(db);
     const proof = { subject, authSubject, id, reservationId, consumedSeconds, includedSeconds, acceptedAt };
-    await rows.updateOne({ _id }, { $setOnInsert: { ...proof, ...(localUsage ? { localUsage } : {}), nextCheckAt: new Date() } }, { upsert: true });
+    await rows.updateOne({ _id }, { $setOnInsert: { ...proof, readyAt, ...(localUsage ? { localUsage } : {}), nextCheckAt: new Date() } }, { upsert: true });
     if (!await rows.findOne({ _id, ...proof, localUsage: localUsage ?? { $exists: false } }, { projection: { _id: 1 } })) {
         throw new Error('The saved transcription delivery does not match this receipt.');
     }

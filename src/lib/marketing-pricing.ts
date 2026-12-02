@@ -31,6 +31,7 @@ export type MarketingPlan = {
     weightedMinutes: number | null;
     usage: MarketingUsagePricing | null;
     checkout: { catalogVersion: string } | null;
+    overageBilling?: 'metered';
 };
 
 export type MarketingPricing = {
@@ -92,9 +93,10 @@ export function projectMarketingPricing(paidPlans: PublicPlan[], trialPlan: Tria
         if (!plan) return [];
         const checkout = plan.isPurchasable === true && plan.catalogVersion
             ? { catalogVersion: plan.catalogVersion } : null;
+        const overageBilling = plan.overageBilling === 'metered' ? plan.overageBilling : undefined;
         return [{ key, ...publicPlans[key], price: plan.price, currency: plan.currency.toUpperCase(), interval: plan.interval,
             storageBytes: allowance(plan.storageBytes), weightedMinutes: allowance(plan.weightedMinutes),
-            usage: usagePricing(plan), checkout }];
+            usage: usagePricing(plan), checkout, ...(overageBilling ? { overageBilling } : {}) }];
     });
     return { trial, plans };
 }

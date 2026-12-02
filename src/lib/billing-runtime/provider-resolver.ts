@@ -42,7 +42,7 @@ function readTestUpgradeAcceptance(settings: Settings, configured: DodoConfig): 
 
 type ReviewedLaunch = {
     enabled: true;
-    publication: Pick<LocalLaunchTarget, 'publicationId' | 'bindings' | 'features'>;
+    publication: Pick<LocalLaunchTarget, 'publicationId' | 'bindings' | 'features' | 'engine'>;
     evidence: unknown;
     configured: Omit<DodoConfig, 'environment'>;
 };
@@ -98,13 +98,22 @@ export function initializeReviewedDodoAdapter(scope: ProviderScope, launch?: Rev
     const features = launch.publication.features;
     if (policy) {
         const acceptedProducts = new Set(launch.publication.bindings.map(binding => binding.productId));
+        if (features?.lifetimeUsageProductId) {
+            if (acceptedProducts.has(features.lifetimeUsageProductId) || launch.publication.engine !== 'dodo_metered') {
+                throw new PaymentProviderError('unsupported', 'The Lifetime usage product needs a distinct reviewed binding.');
+            }
+            acceptedProducts.add(features.lifetimeUsageProductId);
+        }
         const fundingProducts = [policy.walletProductId, policy.mandateProductId].filter((id): id is string => Boolean(id));
         if (!features || policy.offers.length !== acceptedProducts.size
             || new Set(policy.offers.map(offer => offer.offer.id)).size !== acceptedProducts.size
             || policy.offers.some(offer => !acceptedProducts.has(offer.offer.id) || offer.offer.provider !== scope.provider
                 || offer.offer.merchantAccount !== scope.merchantAccount || offer.offer.environment !== scope.environment
                 || offer.offer.kind !== 'offer' || (offer.purpose === 'lifetime' ? offer.interval !== undefined : !offer.interval)
-                || offer.price.currency !== 'USD' || !Number.isSafeInteger(offer.price.amountMinor) || offer.price.amountMinor <= 0)
+                || offer.price.currency !== 'USD' || !Number.isSafeInteger(offer.price.amountMinor)
+                || (offer.offer.id === features.lifetimeUsageProductId
+                    ? offer.price.amountMinor !== 0 || offer.purpose !== 'subscription' || offer.interval !== 'month' || !offer.usageMeters
+                    : offer.price.amountMinor <= 0))
             || fundingProducts.some(id => acceptedProducts.has(id)) || fundingProducts.length !== new Set(fundingProducts).size
             || policy.walletProductId !== (features.manualWalletProductId ?? undefined)
             || policy.mandateProductId !== (features.automaticTopupProductId ?? undefined)

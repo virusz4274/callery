@@ -1,5 +1,6 @@
 import 'server-only';
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { Db } from 'mongodb';
 import { utcMonthBoundary } from './calendar';
 import { confirmManualWalletPurchase } from './confirmed-wallet-payment';
@@ -168,6 +169,7 @@ function verifyTerms(request: CheckoutRequest, terms: LocalBillingOffer | undefi
     if (request.purpose === 'wallet_topup') return;
     if (!terms || terms.catalogVersion !== offerVersion || !isSameReference(request.offer, terms.offer)
         || !priceMatches(request.price, terms.price)
+        || !isDeepStrictEqual(request.usageMeters, request.purpose === 'subscription' ? terms.usageMeters : undefined)
         || (request.purpose === 'lifetime' ? terms.interval !== 'lifetime' : !request.interval || terms.interval !== request.interval)) {
         throw invalidPurchase('This purchase requires matching published offer terms.');
     }

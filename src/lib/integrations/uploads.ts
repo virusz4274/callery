@@ -286,7 +286,7 @@ export async function completeUpload(session: UploadSession, database?: Db) {
         }
         if (recording.ingestionId === session._id) {
             if (!await uploads.findOne({ _id: session._id, state: 'finalizing', leaseOwner: lease })) throw new ApiError(409, 'upload_busy', 'Completion lease was lost.', 5);
-            const user = await accountUpload(session.owner, session._id, recording.fileSize, recording.duration, db);
+            const user = await accountUpload(session.owner, session._id, recording.fileSize, recording.duration, db, recording.createdAt);
             if (!user) throw new ApiError(403, 'account_unavailable', 'Account unavailable.');
             await reconcileContact(recording, db);
             const team = await getTeamSettings(db);

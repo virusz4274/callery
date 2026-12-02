@@ -488,15 +488,16 @@ Installation creates plan templates and indexes. Reviewed publication and author
 | Collection or field | Purpose |
 | --- | --- |
 | `billing_offer_publications`, `billing_offer_pointers` | Versioned offer snapshots and the active publication scoped to the Dodo business and mode |
-| `users.localBilling` | Verified provider references, paid-through dates, allowance, tariffs, and contract lifecycle |
-| `users.billingAccount` | Revision-fenced prepaid funds, reservations, periods, receipts, and outbox entries |
+| `users.localBilling` | Verified provider references, paid-through dates, allowances, tariffs, native meter assignments, and Lifetime usage setup |
+| `users.billingAccount` | Revision-fenced reservations, periods, receipts, outbox entries, and legacy prepaid funds |
 | `billing_provider_purchases`, `billing_provider_payment_claims` | Recoverable purchase requests and unique verified payment claims |
 | `billing_provider_event_inbox`, `billing_provider_reversal_cursors` | Durable signed deliveries, discovered reversals, and retry checkpoints |
 | `billing_usage_receipts`, `billing_financial_archive`, `billing_wallet_archive` | Usage evidence and compacted accounting history |
+| `billing_metered_usage_events` | Idempotent Dodo usage events, delivery leases, and accepted or review evidence |
 | `billing_local_tariff_campaigns`, `billing_local_tariff_notices` | Customer notices and scheduled adoption of matching published usage rates |
 | `billing_deleted_accounts`, `billing_settlements`, `billing_local_contract_closures` | Minimal records for payment and contract closeout after account erasure |
 
-Verified audio usage uses integer weighted 15-second blocks. Storage measures the monthly chargeable peak above allowance in milliGiB. Accepted work pins its tariff and usage period. Payment and resource reservations are atomically fenced on the account. Deletion frees current capacity while the usage ledger preserves the period's peak. [Usage accounting](billing.md#customer-prices-and-usage)
+Verified audio usage uses integer weighted 15-second blocks. Storage measures the monthly chargeable peak above allowance in milliGiB. Accepted work pins its tariff and usage period. Payment and resource reservations are atomically fenced on the account. Deletion frees current capacity while the usage ledger preserves the period's peak. Native contracts record chargeable quantities and report them to Dodo for invoicing. [Usage accounting](billing.md#customer-prices-and-usage)
 
 Processing policies and saved checkpoints preserve the limits and evidence of current jobs across retries. Notifications may include an `eventKey`. A partial unique index scopes those keys to `userId` for deduplicated delivery.
 

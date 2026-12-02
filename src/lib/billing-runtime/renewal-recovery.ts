@@ -23,6 +23,7 @@ function renewalTarget(user: User, now: Date): RenewalRecoveryTarget | undefined
     const account = user.localBilling;
     const start = account?.paidThrough?.end;
     if (!account?.subscription || account.subscription.provider !== 'dodo' || account.source !== 'subscription' || account.state !== 'active'
+        || account.terms.usageMeters
         || account.terms.interval === 'lifetime' || !start || start > now || user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending
         || user.billingRecovery?.purgingAt || account.cancelAtPeriodEnd || isPendingLocalPlanChange(account.planChange)
         || (account.pendingRenewal && account.pendingRenewal.adverse !== 'refunded')

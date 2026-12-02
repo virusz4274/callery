@@ -16,6 +16,7 @@ import { reconcileRenewalRecovery } from './renewal-recovery';
 import { reconcilePendingWalletRefunds } from './wallet-refunds';
 import { advanceLifetimeConversion } from './lifetime-conversion';
 import { processImmediateUpgrades } from './immediate-upgrade';
+import { reconcileLifetimeMetering, reconcileLifetimeMeteringPayment, sweepLifetimeMetering } from './lifetime-metering';
 
 function purchaseDependencies(db: Db, adapter: PaymentProviderAdapter) {
     return { db, adapter, fulfill: (purchase: Parameters<typeof applyPurchasedBilling>[0]) => applyPurchasedBilling(purchase, db, adapter) };
@@ -119,6 +120,7 @@ async function reconcileEvent(db: Db, event: ProviderEvent, adapter: PaymentProv
             ...subscriptionFilter(adapter.scope), 'localBilling.subscription.id': event.resource.id,
         });
         if (user) await reconcileSubscription(db, adapter, user);
+        else await reconcileLifetimeMetering(db, adapter, { ...event.resource, kind: 'subscription' });
         return;
     }
     const ref = event.relatedPayment ?? (event.resource?.kind === 'payment' ? { ...event.resource, kind: 'payment' as const } : undefined);
@@ -149,6 +151,7 @@ async function reconcileEvent(db: Db, event: ProviderEvent, adapter: PaymentProv
             throw new Error('The provider reversal is still being verified.');
         }
     }
+    if (await reconcileLifetimeMeteringPayment(db, adapter, payment)) return;
     if (payment.kind === 'authorization' || payment.kind === 'on_demand') {
         await reconcileAutomaticTopupEvent(db, adapter, event, payment);
         if (payment.kind === 'authorization' || (payment.reversals === 'none' && !event.relatedPayment)) return;
@@ -228,6 +231,7 @@ export async function reconcilePaymentProvider(db: Db, adapter: PaymentProviderA
     const purchases = await reconcilePendingProviderPurchases(purchaseDependencies(db, adapter));
     const immediateUpgrades = await processImmediateUpgrades(db, adapter);
     const renewals = await reconcileDueSubscriptions(db, adapter);
+    await sweepLifetimeMetering(db, adapter);
     const reversals = await reconcileOpenReversals(db, adapter);
     const walletRefunds = await reconcilePendingWalletRefunds(db, adapter,
         payment => applyLocalPaymentChange(db, adapter, payment, providerPurchaseReceiptId(payment.payment, 'wallet_topup')));

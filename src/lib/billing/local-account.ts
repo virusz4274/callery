@@ -1,4 +1,4 @@
-import type { ExternalReference, ImmediatePlanChangePreview, Money, RenewalRecoveryTarget, RenewalRetryQuote } from './providers/contract';
+import type { ExternalReference, ImmediatePlanChangePreview, Money, RenewalRecoveryTarget, RenewalRetryQuote, UsageMeters } from './providers/contract';
 import type { UsageTariffPair } from './usage-tariff';
 export interface LifetimeConversionCheckout {
     sourceContractId: string;
@@ -26,6 +26,8 @@ export interface LocalBillingOffer {
     interval: 'month' | 'year' | 'lifetime';
     tariffs: UsageTariffPair;
     allowance: { storageBytes: number; transcriptionSeconds: number };
+    usageMeters?: UsageMeters;
+    lifetimeUsageOffer?: ExternalReference<'offer'>;
     conversion?: LifetimeConversionCheckout;
     replacement?: ReplacementSubscriptionCheckout;
 }
@@ -85,6 +87,17 @@ export interface LocalBillingAccount {
     state: 'active' | 'ended' | 'review';
     customer: ExternalReference<'customer'>;
     subscription?: ExternalReference<'subscription'>;
+    lifetimeUsageOffer?: ExternalReference<'offer'>;
+    lifetimeUsageCheckout?: { operationId: string; startedAt: Date; checkout?: ExternalReference<'checkout'>; url?: string; nextCheckAt?: Date };
+    lifetimeUsage?: {
+        subscription: ExternalReference<'subscription'>;
+        currentPeriodStart: Date;
+        currentPeriodEnd: Date;
+        status: 'pending' | 'active' | 'payment_due' | 'paused' | 'ended' | 'unknown';
+        cancelAtPeriodEnd?: boolean;
+        nextCheckAt?: Date;
+        payment?: ExternalReference<'payment'>;
+    };
     cancelAtPeriodEnd?: boolean;
     planChange?: LocalPlanChange;
     lifetimeConversion?: LocalLifetimeConversion;
@@ -101,7 +114,7 @@ export interface LocalBillingAccount {
     }>;
     reversalPausedAccess?: true;
     offer: ExternalReference<'offer'>;
-    terms: Pick<LocalBillingOffer, 'planKey' | 'displayName' | 'catalogVersion' | 'price' | 'interval'>;
+    terms: Pick<LocalBillingOffer, 'planKey' | 'displayName' | 'catalogVersion' | 'price' | 'interval' | 'usageMeters'>;
     paidThrough?: { start: Date; end: Date; payment: ExternalReference<'payment'> };
     initialPayment: ExternalReference<'payment'>;
     activatedAt: Date;
@@ -109,6 +122,12 @@ export interface LocalBillingAccount {
     usageAnchorAt?: Date;
     tariffs: UsageTariffPair;
     allowance: LocalBillingOffer['allowance'];
+}
+
+export function lifetimeUsageCovers(account: LocalBillingAccount, at = new Date()) {
+    if (account.source !== 'lifetime' || !account.terms.usageMeters) return true;
+    const usage = account.lifetimeUsage;
+    return Boolean(usage?.status === 'active' && usage.currentPeriodStart <= at && at < usage.currentPeriodEnd);
 }
 
 export function localServiceCovers(account: LocalBillingAccount, at = new Date()): boolean {

@@ -6,7 +6,7 @@ import type { MarketingPricing } from '@/lib/marketing-pricing';
 const fixture: MarketingPricing = { trial: null, plans: [{
     key: 'standard', name: 'Standard', description: 'An example public plan.', price: 12, currency: 'USD', interval: 'monthly',
     storageBytes: 1024, weightedMinutes: 60, usage: null,
-    checkout: { catalogVersion: 'private-catalog-version' },
+    checkout: { catalogVersion: 'private-catalog-version' }, overageBilling: 'metered',
 }] };
 
 test('pricing export contains only safe display fields and the configured app origin', async () => {
@@ -18,6 +18,7 @@ test('pricing export contains only safe display fields and the configured app or
     assert.equal(text.includes('private-catalog-version'), false);
     const body = JSON.parse(text);
     assert.equal(body.pricing.plans[0].available, true);
+    assert.equal(body.pricing.plans[0].overageBilling, 'metered');
     assert.equal(body.sourceAppOrigin, 'https://app.example.com');
 });
 

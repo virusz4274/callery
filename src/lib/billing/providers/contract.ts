@@ -18,6 +18,28 @@ export interface Money {
     amountMinor: number;
 }
 
+export const NATIVE_USAGE_EVENT_NAMES = {
+    transcription: 'callery.transcription.overage',
+    storage: 'callery.storage.overage',
+} as const;
+
+export type UsageMeters = Record<keyof typeof NATIVE_USAGE_EVENT_NAMES, {
+    meterId: string;
+    /** Exact price per chargeable unit in USD cents. */
+    unitAmountDecimal: string;
+}>;
+
+export type NativeUsageEventName = typeof NATIVE_USAGE_EVENT_NAMES[keyof UsageMeters];
+export type MeteredUsageQuantities = Record<keyof UsageMeters, number>;
+
+export interface NativeUsageEvent {
+    eventId: string;
+    customer: ExternalReference<'customer'>;
+    eventName: NativeUsageEventName;
+    timestamp: string;
+    quantity: number;
+}
+
 export type CheckoutPurpose = 'subscription' | 'lifetime' | 'wallet_topup' | 'funding_authorization';
 export interface OperationCorrelation {
     operationId: string;
@@ -33,6 +55,7 @@ export interface CheckoutRequest extends OperationCorrelation {
     price: Money;
     /** Billing interval for a recurring base plan. */
     interval?: 'month' | 'year';
+    usageMeters?: UsageMeters;
     returnUrl: string;
     cancelUrl: string;
 }
@@ -84,6 +107,8 @@ export interface PaymentSnapshot {
     taxMinor?: number;
     /** Amount before tax in the charged currency, when the provider establishes it. */
     netMinor?: number;
+    /** The payment includes a charge for the preceding period's usage. */
+    includesUsage?: boolean;
     correlation?: OperationCorrelation;
     planChangeOperationId?: string;
     kind: 'one_time' | 'subscription_start' | 'renewal' | 'plan_change' | 'on_demand' | 'authorization' | 'unknown';
@@ -148,6 +173,16 @@ export interface RenewalRecoveryTarget {
     principal: Money;
 }
 
+export interface MeteredRenewalTarget extends RenewalRecoveryTarget {
+    usageMeters: UsageMeters;
+    /** The completed provider billing cycle, separate from the new service period. */
+    usageStartsAt: string;
+    usageEndsAt: string;
+}
+
+export type MeteredSubscriptionTarget = Pick<MeteredRenewalTarget, 'customer' | 'subscription' | 'offer' | 'interval' | 'principal' | 'usageMeters'>
+    & { operationId?: string };
+
 /** Read-only evidence for review. Invoice data alone does not identify the kind of recurring charge. */
 export type ZeroCashRenewalInspection = { state: 'evidence_verified'; invoice: ExternalReference<'invoice'>; finalizedAt: string;
     subscription: ExternalReference<'subscription'>; offer: ExternalReference<'offer'>; period: { startsAt: string; endsAt: string };
@@ -187,7 +222,12 @@ export interface PaymentProviderAdapter {
     verifyWebhook(input: VerifyWebhookRequest): Promise<ProviderEvent>;
     immediateUpgradeInvoices?: UpgradeInvoiceCapability;
     catalog?: {
-        verifyOffer(input: Pick<CheckoutRequest, 'offer' | 'price' | 'purpose' | 'interval'>): Promise<void>;
+        verifyOffer(input: Pick<CheckoutRequest, 'offer' | 'price' | 'purpose' | 'interval' | 'usageMeters'>): Promise<void>;
+    };
+    usage?: {
+        /** Returns the number of new events accepted in this batch. */
+        ingest(events: readonly NativeUsageEvent[]): Promise<number>;
+        retrieve(eventId: string): Promise<NativeUsageEvent | null>;
     };
     migrationCustomer?: {
         verifyLifetimeOwner(customer: ExternalReference<'customer'>, accountKey: string): Promise<void>;
@@ -222,6 +262,17 @@ export interface PaymentProviderAdapter {
         cancelAtPeriodEnd(ref: ExternalReference<'subscription'>): Promise<SubscriptionSnapshot>;
         /** Verifies a settled discount on one standard period of the saved base offer. */
         verifyDiscountedRenewal?(target: RenewalRecoveryTarget, payment: PaymentSnapshot): Promise<boolean>;
+        /** Verifies the new service period and the exact preceding-cycle usage charge. */
+        verifyMeteredRenewal?(target: MeteredRenewalTarget, payment: PaymentSnapshot): Promise<{
+            usageMinor: number;
+            quantities: MeteredUsageQuantities;
+        } | null>;
+        /** Verifies a contiguous zero-base cycle with no provider usage to collect. */
+        verifyZeroMeteredRenewal?(target: MeteredRenewalTarget): Promise<SubscriptionSnapshot | null>;
+        /** Confirms the provider actually attached the published meter cart. */
+        verifyMeteredSubscription?(target: MeteredSubscriptionTarget): Promise<SubscriptionSnapshot | null>;
+        /** Finds a correlation-bound setup when a zero-base checkout has no payment. */
+        findMeteredSubscription?(target: Omit<MeteredSubscriptionTarget, 'subscription' | 'operationId'> & { operationId: string }): Promise<SubscriptionSnapshot | null>;
         /** Inspects an explicitly selected invoice without authorizing an entitlement change. */
         inspectZeroCashRenewal?(target: RenewalRecoveryTarget, invoice: ExternalReference<'invoice'>): Promise<ZeroCashRenewalInspection>;
         /** Verifies that an unsuccessful renewal attempt belongs to an owned, void invoice with no collection. */

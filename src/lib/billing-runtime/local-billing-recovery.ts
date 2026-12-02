@@ -6,7 +6,7 @@ import { deleteFromR2 } from '@/lib/r2';
 import { billingEnabled } from '@/lib/config';
 import { PrepaidFundingRequiredError } from '@/lib/billing/local-usage-errors';
 import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
-import { localServiceCovers } from '@/lib/billing/local-account';
+import { lifetimeUsageCovers, localServiceCovers } from '@/lib/billing/local-account';
 import { findActiveProviderPurchase, findActiveReplacementPurchase } from '@/lib/billing/purchases';
 import { BillingBusyError, billingFence, withBillingLease } from './account-lock';
 import { fundRetainedLocalStorageForRecovery } from './local-usage-ledger';
@@ -38,6 +38,7 @@ export async function processLocalBillingRecovery(db: Db, adapters?: BillingWork
             if (hasBlockingBillingReview(user.billingReview) || user.billingAccount?.walletRefund
                 || Object.keys(user.uploadReservations || {}).length || Object.keys(user.billingAccount?.localUsage?.uploads || {}).length) { result.deferred++; continue; }
             const now = new Date();
+            if (!user.billingRecovery?.purgingAt && !lifetimeUsageCovers(contract, now)) { result.deferred++; continue; }
             let reason: NonNullable<User['billingRecovery']>['localReason'];
             if (user.billingRecovery?.purgingAt) reason = user.billingRecovery.localReason;
             else if (localServiceCovers(contract, now)) {

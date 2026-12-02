@@ -1,6 +1,6 @@
 import 'server-only';
 import { z } from 'zod';
-import type { PaymentSnapshot, RenewalRecoveryTarget } from './contract';
+import type { MeteredRenewalTarget, PaymentSnapshot, RenewalRecoveryTarget } from './contract';
 
 const ID = z.string().min(1).max(200).regex(/^[\w-]+$/);
 const Timestamp = z.iso.datetime({ offset: true });
@@ -26,6 +26,10 @@ export const DodoPaidRenewalInvoice = DodoRenewalInvoice.extend({
     finalized_at: Timestamp, tags: z.array(z.string()), refund_ids: z.array(ID),
     frequency: z.object({ type: z.string(), interval: z.string(), count: Minor }),
     lines: z.array(RenewalLine.extend({ addon_id: ID.nullish(), tax: Minor, amount: Minor })),
+});
+
+export const DodoMeteredRenewalInvoice = DodoPaidRenewalInvoice.extend({
+    collection_method: DodoPaidRenewalInvoice.shape.collection_method.nullish(),
 });
 
 export const DodoZeroCashRenewalInvoice = DodoPaidRenewalInvoice.extend({
@@ -113,4 +117,43 @@ export function isDodoPaidDiscountedRenewalInvoice(
         && new Set(invoice.payments.map(attempt => attempt.payment_id)).size === invoice.payments.length
         && succeeded.length === 1 && succeeded[0].payment_id === payment.payment.id && succeeded[0].amount === invoice.amount_paid
         && invoice.payments.every(attempt => attempt.status === 'succeeded' || attempt.status === 'failed' || attempt.status === 'cancelled');
+}
+
+export function verifiesDodoMeteredRenewalInvoice(
+    invoice: z.infer<typeof DodoMeteredRenewalInvoice>, target: MeteredRenewalTarget, payment: PaymentSnapshot, usageAmounts: number[],
+) {
+    const base = invoice.lines.filter(line => line.kind === 'subscription');
+    const metered = invoice.lines.filter(line => line.kind === 'meter');
+    const usageMinor = usageAmounts.reduce((total, amount) => total + amount, 0);
+    if (invoice.invoice_id !== payment.invoiceReference || invoice.business_id !== target.customer.merchantAccount
+        || invoice.customer.customer_id !== target.customer.id || invoice.status !== 'paid' || invoice.billing_mode !== 'normal'
+        || (invoice.collection_method != null && invoice.collection_method !== 'auto_charge')
+        || invoice.subscription_ids.length !== 1 || invoice.subscription_ids[0] !== target.subscription.id
+        || invoice.frequency.type !== 'recurring' || invoice.frequency.count !== 1
+        || invoice.frequency.interval !== (target.interval === 'month' ? 'Month' : 'Year')
+        || invoice.currency !== 'USD' || invoice.currency !== payment.total.currency
+        || invoice.total_amount !== payment.total.amountMinor || invoice.tax !== payment.taxMinor
+        || invoice.total_amount - invoice.tax !== target.principal.amountMinor + usageMinor
+        || invoice.amount_paid !== invoice.total_amount || invoice.amount_due || invoice.amount_refunded || invoice.credits
+        || invoice.refund_ids.length || invoice.tags.length || invoice.discount_ids.length
+        || base.length + metered.length !== invoice.lines.length || base.length > 1 || (base.length === 0 && target.principal.amountMinor !== 0)
+        || invoice.lines.reduce((total, line) => total + line.tax, 0) !== invoice.tax
+        || new Set(invoice.payments.map(attempt => attempt.payment_id)).size !== invoice.payments.length) return false;
+    const [line] = base;
+    if (line && (line.subscription_id !== target.subscription.id || line.product_id !== target.offer.id
+        || line.quantity !== 1 || line.tax_inclusive || line.addon_id != null
+        || Date.parse(line.period_start ?? '') !== Date.parse(target.startsAt) || Date.parse(line.period_end ?? '') !== Date.parse(target.endsAt)
+        || line.unit_amount !== target.principal.amountMinor || line.amount !== line.unit_amount)) return false;
+    if (metered.length > 2 || metered.some(line => line.quantity !== 1 || line.tax_inclusive || line.addon_id != null
+        || (line.subscription_id != null && line.subscription_id !== target.subscription.id)
+        || (line.product_id != null && line.product_id !== target.offer.id)
+        || (line.period_start != null && Date.parse(line.period_start) !== Date.parse(target.usageStartsAt))
+        || (line.period_end != null && Date.parse(line.period_end) !== Date.parse(target.usageEndsAt))
+        || line.amount !== line.unit_amount)) return false;
+    const paidAmounts = metered.map(line => line.amount).filter(Boolean).sort((a, b) => a - b);
+    const verifiedAmounts = usageAmounts.filter(Boolean).sort((a, b) => a - b);
+    const succeeded = invoice.payments.filter(attempt => attempt.status === 'succeeded');
+    return paidAmounts.length === verifiedAmounts.length && paidAmounts.every((amount, index) => amount === verifiedAmounts[index])
+        && succeeded.length === 1 && succeeded[0].payment_id === payment.payment.id && succeeded[0].amount === invoice.amount_paid
+        && invoice.payments.every(attempt => ['succeeded', 'failed', 'cancelled'].includes(attempt.status ?? ''));
 }

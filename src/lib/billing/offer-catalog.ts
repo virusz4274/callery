@@ -21,6 +21,8 @@ const Terms = z.object({
     weightedSeconds: z.number().int().nonnegative(),
     storageCentsPerMilliGiB: Decimal,
     transcriptionCentsPerWeightedBlock: Decimal,
+    meterIds: z.object({ transcription: ProviderOfferId, storage: ProviderOfferId }).strict().optional(),
+    lifetimeUsageProductId: ProviderOfferId.optional(),
 }).strict();
 
 const Input = z.object({
@@ -28,7 +30,7 @@ const Input = z.object({
     bindings: z.array(z.object({ key: PlanKey, productId: ProviderOfferId }).strict()).min(1).max(40),
 }).strict();
 
-export type CommercialOffer = Omit<LocalBillingOffer, 'offer' | 'migration'> & Pick<z.infer<typeof Terms>, 'name' | 'description' | 'features'>;
+export type CommercialOffer = Omit<LocalBillingOffer, 'offer' | 'lifetimeUsageOffer'> & Pick<z.infer<typeof Terms>, 'name' | 'description' | 'features' | 'lifetimeUsageProductId'>;
 type Binding = { offerVersion: string; productId: string };
 type Publication = { _id: string; schemaVersion: 1; scope: ProviderScope; offers: CommercialOffer[]; bindings: Binding[]; publishedAt: Date; publishedBy: string };
 type Pointer = { _id: string; publicationId: string };
@@ -48,8 +50,9 @@ export function prepareOfferPublication(input: unknown, scope: ProviderScope, op
     }
     const rows = parsed.data.offers.sort((left, right) => left.key.localeCompare(right.key));
     const products = new Map(parsed.data.bindings.map(binding => [binding.key, binding.productId]));
+    const allProducts = [...products.values(), ...rows.flatMap(row => row.lifetimeUsageProductId ? [row.lifetimeUsageProductId] : [])];
     if (new Set(rows.map(row => row.key)).size !== rows.length || products.size !== rows.length
-        || parsed.data.bindings.length !== rows.length || new Set(products.values()).size !== rows.length
+        || parsed.data.bindings.length !== rows.length || new Set(allProducts).size !== allProducts.length
         || rows.some(row => !products.has(row.key))) {
         throw new PaymentProviderError('invalid_request', 'Each offer needs its own plan key and provider product.');
     }
@@ -57,7 +60,13 @@ export function prepareOfferPublication(input: unknown, scope: ProviderScope, op
         const lifetime = row.interval === 'lifetime';
         if (['free-trial', 'internal', 'custom'].includes(row.key) || (row.key === 'lifetime') !== lifetime
             || (lifetime && (row.storageBytes || row.weightedSeconds))) {
-            throw new PaymentProviderError('invalid_request', 'Lifetime usage is prepaid separately. Trial and administrator plans have no paid offer.');
+            throw new PaymentProviderError('invalid_request', 'Lifetime ownership includes no usage allowance. Trial and administrator plans have no paid offer.');
+        }
+        if (Boolean(row.lifetimeUsageProductId) !== Boolean(lifetime && row.meterIds)) {
+            throw new PaymentProviderError('invalid_request', 'Lifetime metering requires a separate zero-base monthly usage product.');
+        }
+        if (row.meterIds && (scope.provider !== 'dodo' || row.meterIds.transcription === row.meterIds.storage)) {
+            throw new PaymentProviderError('invalid_request', 'Dodo metered offers need a distinct meter for each usage type.');
         }
         const catalogVersion = hash({ version: 1, currency: 'USD', ...row });
         const usageTier = lifetime ? 'lifetime' : 'recurring';
@@ -65,12 +74,17 @@ export function prepareOfferPublication(input: unknown, scope: ProviderScope, op
             planKey: row.key, catalogVersion, name: row.name, description: row.description, features: row.features,
             price: { currency: 'USD', amountMinor: row.amountMinor }, interval: row.interval,
             allowance: { storageBytes: row.storageBytes, transcriptionSeconds: row.weightedSeconds },
+            ...(row.lifetimeUsageProductId ? { lifetimeUsageProductId: row.lifetimeUsageProductId } : {}),
+            ...(row.meterIds ? { usageMeters: {
+                transcription: { meterId: row.meterIds.transcription, unitAmountDecimal: row.transcriptionCentsPerWeightedBlock },
+                storage: { meterId: row.meterIds.storage, unitAmountDecimal: row.storageCentsPerMilliGiB },
+            } } : {}),
             tariffs: {
                 storage: createUsageTariffSnapshot({ catalogVersion, usageTier, currency: 'usd', kind: 'storage',
                     quantityUnit: 'milliGiB', unitAmountDecimal: row.storageCentsPerMilliGiB, minimumChargeMicros: 0 }),
                 transcription: createUsageTariffSnapshot({ catalogVersion, usageTier, currency: 'usd', kind: 'transcription',
                     quantityUnit: 'weighted_15s_block', unitAmountDecimal: row.transcriptionCentsPerWeightedBlock,
-                    minimumChargeMicros: lifetime ? 0 : 10_000 }),
+                    minimumChargeMicros: lifetime || row.meterIds ? 0 : 10_000 }),
             },
         };
     });
@@ -86,6 +100,11 @@ export function offerPublicationInput(publication: Pick<Publication, 'offers' | 
             storageBytes: offer.allowance.storageBytes, weightedSeconds: offer.allowance.transcriptionSeconds,
             storageCentsPerMilliGiB: offer.tariffs.storage.unitAmountDecimal,
             transcriptionCentsPerWeightedBlock: offer.tariffs.transcription.unitAmountDecimal,
+            ...(offer.usageMeters ? { meterIds: {
+                transcription: offer.usageMeters.transcription.meterId,
+                storage: offer.usageMeters.storage.meterId,
+            } } : {}),
+            ...(offer.lifetimeUsageProductId ? { lifetimeUsageProductId: offer.lifetimeUsageProductId } : {}),
         })),
         bindings: publication.bindings.map(binding => ({
             key: publication.offers.find(offer => offer.catalogVersion === binding.offerVersion)?.planKey,
@@ -151,6 +170,8 @@ function bindPublishedOffer(publication: Pick<Publication, 'bindings' | 'scope'>
     if (!binding) throw new PaymentProviderError('unavailable', 'This offer has no verified payment product.');
     return { planKey: offer.planKey, displayName: offer.name, catalogVersion: offer.catalogVersion,
         price: offer.price, interval: offer.interval, tariffs: offer.tariffs, allowance: offer.allowance,
+        ...(offer.usageMeters ? { usageMeters: offer.usageMeters } : {}),
+        ...(offer.lifetimeUsageProductId ? { lifetimeUsageOffer: externalReference(publication.scope, 'offer', offer.lifetimeUsageProductId) } : {}),
         offer: externalReference(publication.scope, 'offer', binding.productId) };
 }
 

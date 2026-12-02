@@ -68,31 +68,40 @@ export async function loadConfiguredDodoRuntime(db: Db, settings: DodoSettings =
     }
     if (settings.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED !== 'true') return { ...runtime, collectionStatus: 'paused' };
     const publication = runtime.publication;
-    if (!publication) return runtime;
+    if (!publication || publication.offers.some(offer => !offer.usageMeters)) return runtime;
     const manualWalletProduct = productWhenEnabled(settings.DODO_PAYMENTS_LIVE_MANUAL_TOPUPS_ENABLED, settings.DODO_PAYMENTS_LIVE_WALLET_PRODUCT_ID);
     const automaticTopupProduct = productWhenEnabled(settings.DODO_PAYMENTS_LIVE_AUTOMATIC_TOPUPS_ENABLED, settings.DODO_PAYMENTS_LIVE_MANDATE_PRODUCT_ID);
     const features: LocalLaunchFeatures = { manualWalletProductId: manualWalletProduct ?? null,
         automaticTopupProductId: automaticTopupProduct ?? null, customerPortal: dodoCustomerPortalEnabled(settings),
+        lifetimeUsageProductId: publication.offers.find(offer => offer.interval === 'lifetime')?.lifetimeUsageProductId,
         scheduledPlanChanges: dodoScheduledPlanChangesEnabled(settings) };
     try {
         if ((settings.DODO_PAYMENTS_LIVE_MANUAL_TOPUPS_ENABLED === 'true' && !manualWalletProduct)
             || (settings.DODO_PAYMENTS_LIVE_AUTOMATIC_TOPUPS_ENABLED === 'true' && !automaticTopupProduct)) {
             throw new Error('An enabled usage funding feature needs its reviewed product.');
         }
-        const productIds = [...publication.bindings.map(binding => binding.productId), manualWalletProduct, automaticTopupProduct].filter(Boolean);
+        const productIds = [...publication.bindings.map(binding => binding.productId),
+            ...publication.offers.map(offer => offer.lifetimeUsageProductId), manualWalletProduct, automaticTopupProduct].filter(Boolean);
         const versions = new Set(publication.offers.map(offer => offer.catalogVersion));
         if (productIds.length !== new Set(productIds).size || !publication.offers.length || versions.size !== publication.offers.length
             || publication.bindings.length !== publication.offers.length || publication.bindings.some(binding => !versions.has(binding.offerVersion))) {
             throw new Error('The accepted offer catalog and funding products must have distinct bindings.');
         }
-        const offers = publication.offers.map(offer => {
+        const offers = publication.offers.flatMap(offer => {
             const terms = findPublishedOffer(publication, offer.planKey, offer.catalogVersion);
             const interval = terms.interval === 'lifetime' ? undefined : terms.interval;
-            return { offer: terms.offer, price: terms.price, purpose: interval ? 'subscription' as const : 'lifetime' as const, interval };
+            return [
+                { offer: terms.offer, price: terms.price, purpose: interval ? 'subscription' as const : 'lifetime' as const, interval,
+                    ...(interval ? { usageMeters: terms.usageMeters } : {}) },
+                ...(terms.lifetimeUsageOffer ? [{
+                    offer: terms.lifetimeUsageOffer, price: { currency: terms.price.currency, amountMinor: 0 }, purpose: 'subscription' as const,
+                    interval: 'month' as const, usageMeters: terms.usageMeters,
+                }] : []),
+            ];
         });
         const { adapter, acceptance } = initializeReviewedDodoAdapter(scope, {
             enabled: true, evidence: JSON.parse(settings.DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON || 'null'),
-            publication: { publicationId: publication._id, bindings: publication.bindings, features },
+            publication: { engine: 'dodo_metered', publicationId: publication._id, bindings: publication.bindings, features },
             configured: { ...scopedDodoConfiguration(scope, settings), manualWalletTopupsEnabled: Boolean(manualWalletProduct),
                 automaticTopupsEnabled: Boolean(automaticTopupProduct), customerPortalEnabled: features.customerPortal,
                 collectionPolicy: { offers, walletProductId: manualWalletProduct, mandateProductId: automaticTopupProduct,

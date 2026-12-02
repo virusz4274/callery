@@ -39,7 +39,7 @@ function StatementEntry({ entry }: { entry: UsageStatementEntry }) {
     </li>;
 }
 
-export function UsageStatementCard() {
+export function UsageStatementCard({ historical = false }: { historical?: boolean }) {
     const [pages, setPages] = useState<string[]>([]);
     const [expanded, setExpanded] = useState(false);
     const [refresh, setRefresh] = useState(0);
@@ -67,7 +67,7 @@ export function UsageStatementCard() {
 
     return <section aria-labelledby="usage-statement-title" className="space-y-4 rounded-xl border border-border p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-            <h4 id="usage-statement-title" className="font-semibold">Usage statement</h4>
+            <h4 id="usage-statement-title" className="font-semibold">{historical ? 'Previous prepaid usage' : 'Usage statement'}</h4>
             <Button variant="secondary" aria-expanded={expanded} onPress={() => {
                 if (!expanded) reloadRecent();
                 setExpanded(value => !value);

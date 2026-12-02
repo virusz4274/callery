@@ -11,7 +11,7 @@ interface QueueDelivery {
     retry(): void;
 }
 
-const maintenanceTasks: readonly MaintenanceTask[] = ['ingestion', 'uploads', 'payment-events', 'billing', 'support', 'exports', 'retention', 'digest'];
+const maintenanceTasks: readonly MaintenanceTask[] = ['ingestion', 'uploads', 'payment-events', 'billing', 'metered-usage', 'support', 'exports', 'retention', 'digest'];
 
 function backgroundJob(body: unknown): WorkerJobMessage | undefined {
     if (!body || typeof body !== 'object' || !('task' in body)) return;
@@ -41,7 +41,9 @@ export function scheduledTasks(now: Date): MaintenanceTask[] {
 export async function publishScheduledTasks(bindings: CalleryWorkerBindings, scheduledTime: number) {
     const queue = bindings.MAINTENANCE_QUEUE;
     if (!queue) return;
-    await Promise.all(scheduledTasks(new Date(scheduledTime)).map(task => queue.send({ task })));
+    const tasks = scheduledTasks(new Date(scheduledTime));
+    if (billingEnabled()) tasks.push('metered-usage');
+    await Promise.all(tasks.map(task => queue.send({ task })));
 }
 
 export async function consumeWorkerJobs(messages: readonly QueueDelivery[], bindings: CalleryWorkerBindings,
@@ -156,6 +158,15 @@ async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorker
             await processArchiveRecovery(db);
             if (result.status >= 500) throw new Error('Billing maintenance did not complete.');
             return false;
+        }
+        case 'metered-usage': {
+            if (!billingEnabled()) return false;
+            const { runMeteredUsageWorker } = await import('@/lib/billing-runtime/metered-usage-worker');
+            const result = await runMeteredUsageWorker(await getMongoDb());
+            if (result.failed || result.review) {
+                logger.warn('[worker] Dodo metered events need attention.', result);
+            }
+            return result.more;
         }
         case 'support': {
             const { processSupportMessages } = await import('@/lib/support-message-queue');

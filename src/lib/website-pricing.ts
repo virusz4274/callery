@@ -14,6 +14,7 @@ export function createWebsitePricingSnapshot(pricing: MarketingPricing, sourceAp
                 price: plan.price, currency: plan.currency, interval: plan.interval,
                 storageBytes: plan.storageBytes, weightedMinutes: plan.weightedMinutes,
                 usage: plan.usage, available: Boolean(plan.checkout),
+                ...(plan.overageBilling ? { overageBilling: plan.overageBilling } : {}),
             })),
         },
     });

@@ -150,7 +150,7 @@ export async function createTranscriptionReceipt(user: User, recordingId: string
     }, database).catch(async error => {
         const contract = user.localBilling;
         const period = contract && localUsageWindow(contract, acceptedAt);
-        if (contract && period && !dispatch?.fundingResumption && error instanceof PrepaidFundingRequiredError) {
+        if (contract && !contract.terms.usageMeters && period && !dispatch?.fundingResumption && error instanceof PrepaidFundingRequiredError) {
             const operationId = await rememberAutomaticTopupDemand(database, user.authSubject, {
                 operationId: ledgerKey(id), contractId: contract.contractId, periodId: period.id, recordingId,
                 duration, fileSize, weightedSeconds: seconds,
@@ -196,7 +196,7 @@ export async function settleRemovedRecording(subject: string, recordingId: strin
 }
 
 export type TranscriptionUsageDelivery = Pick<TranscriptionReceipt,
-    'authSubject' | 'id' | 'reservationId' | 'consumedSeconds' | 'includedSeconds' | 'acceptedAt' | 'localUsage'>;
+    'authSubject' | 'id' | 'reservationId' | 'consumedSeconds' | 'includedSeconds' | 'acceptedAt' | 'readyAt' | 'localUsage'>;
 
 export async function settleCanonicalTranscription(subject: string, receipt: TranscriptionUsageDelivery, db?: Db) {
     if (receipt.authSubject !== subject || receipt.reservationId !== receipt.id) throw new Error('Transcription billing owner mismatch.');

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import test from 'node:test';
 import { confirmManualWalletPurchase } from '../confirmed-wallet-payment';
-import { externalReference, type CheckoutRequest } from './contract';
+import { externalReference, NATIVE_USAGE_EVENT_NAMES, type CheckoutRequest, type UsageMeters } from './contract';
 import { createDodoAdapter } from './dodo';
 
 const secret = Buffer.from('synthetic Dodo webhook fixture');
@@ -147,6 +147,102 @@ test('checks that the prepaid subscription term permits renewal', async () => {
     assert.equal(transport.calls.length, 1);
     assert.equal((await adapter.startCheckout(monthly)).checkout.id, checkout.id);
     assert.equal(transport.calls.filter(call => call.method === 'POST').length, 1);
+});
+
+const usageMeters: UsageMeters = {
+    transcription: { meterId: 'meter_audio', unitAmountDecimal: '0.15' },
+    storage: { meterId: 'meter_storage', unitAmountDecimal: '0.025' },
+};
+const nativeMeterPrices = Object.values(usageMeters).map(meter => ({
+    meter_id: meter.meterId, currency: 'USD', free_threshold: 0, price_per_unit: meter.unitAmountDecimal,
+}));
+const meteredProduct = {
+    ...product, is_recurring: true, price: {
+        type: 'usage_based_price', currency: 'USD', fixed_price: 0, meters: nativeMeterPrices,
+        payment_frequency_count: 1, payment_frequency_interval: 'Month', subscription_period_count: 20, subscription_period_interval: 'Year',
+    },
+};
+const nativeMeterDefinitions = Object.entries(NATIVE_USAGE_EVENT_NAMES).map(([kind, eventName]) => ({
+    id: usageMeters[kind as keyof UsageMeters].meterId, business_id: config.merchantAccount,
+    event_name: eventName, filter: null, aggregation: { type: 'sum', key: 'quantity' },
+}));
+const zeroBaseCheckout: CheckoutRequest = {
+    ...checkoutInput, purpose: 'subscription', interval: 'month', price: { currency: 'USD', amountMinor: 0 }, usageMeters,
+};
+
+test('checks the published Dodo meter rates and definitions before a zero-base usage checkout', async () => {
+    const transport = stub([meteredProduct, ...nativeMeterDefinitions, {
+        session_id: checkout.id, checkout_url: 'https://test.checkout.dodopayments.com/session/session_demo',
+    }]);
+    const adapter = createDodoAdapter(config, transport);
+    assert.equal((await adapter.startCheckout(zeroBaseCheckout)).checkout.id, checkout.id);
+    assert.deepEqual(transport.calls.map(call => new URL(call.url).pathname), ['/products/offer_demo', '/meters/meter_audio', '/meters/meter_storage', '/checkouts']);
+    for (const [product, definition] of [
+        [{ ...meteredProduct, price: { ...meteredProduct.price, fixed_price: 5 } }, nativeMeterDefinitions[0]],
+        [{ ...meteredProduct, price: { ...meteredProduct.price, meters: [{ ...nativeMeterPrices[0], free_threshold: 1 }, nativeMeterPrices[1]] } }, nativeMeterDefinitions[0]],
+        [{ ...meteredProduct, price: { ...meteredProduct.price, meters: [{ ...nativeMeterPrices[0], price_per_unit: '0.16' }, nativeMeterPrices[1]] } }, nativeMeterDefinitions[0]],
+        [meteredProduct, { ...nativeMeterDefinitions[0], aggregation: { type: 'max', key: 'quantity' } }],
+        [meteredProduct, { ...nativeMeterDefinitions[0], event_name: NATIVE_USAGE_EVENT_NAMES.storage }],
+    ] as const) {
+        const rejected = stub([product, definition]);
+        await assert.rejects(createDodoAdapter(config, rejected).startCheckout(zeroBaseCheckout), { code: 'invalid_request' });
+        assert.equal(rejected.calls.some(call => call.method === 'POST'), false);
+    }
+    const anonymous = stub([]);
+    await assert.rejects(createDodoAdapter(config, anonymous).startCheckout({ ...zeroBaseCheckout, customer: { email: 'customer@example.test' } }),
+        { code: 'invalid_request' });
+    assert.equal(anonymous.calls.length, 0);
+});
+
+test('finds only a correlated zero-base metered subscription with verified saved payment method and period', async () => {
+    const start = '2026-11-01T00:00:00Z';
+    const row = { ...mandate, subscription_id: subscription.id, on_demand: false,
+        previous_billing_date: start, recurring_pre_tax_amount: 0, currency: 'USD', billing_mode: 'normal', quantity: 1,
+        payment_frequency_count: 1, payment_frequency_interval: 'Month', addons: [], meters: nativeMeterPrices,
+        credit_entitlement_cart: [], meter_credit_entitlement_cart: [],
+        metadata: { callery_operation_id: zeroBaseCheckout.operationId, callery_purpose: 'subscription' } };
+    const transport = stub([{ items: [{ ...row, subscription_id: 'other_subscription', metadata: {} }, row] }, row,
+        { items: [row] }, { ...row, has_payment_method: false }]);
+    const { recurring } = createDodoAdapter(config, transport);
+    const target = { customer, offer, interval: 'month' as const, principal: zeroBaseCheckout.price, usageMeters, operationId: zeroBaseCheckout.operationId };
+    const verified = await recurring!.findMeteredSubscription!(target);
+    assert.deepEqual(verified?.subscription, subscription);
+    assert.equal(verified?.currentPeriodStartsAt, start);
+    assert.equal(verified?.nextBillingAt, row.next_billing_date);
+    assert.equal(await recurring!.findMeteredSubscription!(target), null);
+    assert.equal(transport.calls.some(call => call.url.endsWith('/other_subscription')), false);
+});
+
+test('delivers an immutable scoped Dodo usage event and reads it back after an existing event is skipped', async () => {
+    const timestamp = '2026-11-13T00:00:00.000Z';
+    const event = { eventId: 'usage_demo', customer, eventName: NATIVE_USAGE_EVENT_NAMES.transcription, timestamp, quantity: 120 };
+    const stored = { event_id: event.eventId, business_id: config.merchantAccount, customer_id: customer.id,
+        event_name: event.eventName, timestamp, metadata: { quantity: event.quantity } };
+    const transport = stub([{ ingested_count: 1 }, { ingested_count: 0 }, stored, new Response(null, { status: 404 }),
+        { ...stored, business_id: 'different_business' }]);
+    const { usage } = createDodoAdapter(config, { ...transport, now: () => Date.parse(timestamp) });
+    assert.equal(await usage!.ingest([event]), 1);
+    assert.equal(await usage!.ingest([event]), 0);
+    assert.deepEqual(await usage!.retrieve(event.eventId), event);
+    assert.equal(await usage!.retrieve(event.eventId), null);
+    await assert.rejects(usage!.retrieve(event.eventId), { code: 'invalid_response' });
+    await assert.rejects(usage!.ingest([{ ...event, timestamp: '2026-11-12T22:59:59Z' }]), { code: 'invalid_request' });
+    await assert.rejects(usage!.ingest([event, event]), { code: 'invalid_request' });
+    assert.deepEqual(transport.calls[0], {
+        url: 'https://test.dodopayments.com/events/ingest', method: 'POST',
+        body: { events: [{ event_id: event.eventId, customer_id: customer.id, event_name: event.eventName, timestamp, metadata: { quantity: event.quantity } }] },
+    });
+    assert.equal(transport.calls.length, 5);
+});
+
+test('distinguishes a Dodo usage validation refusal from uncertain delivery', async () => {
+    const timestamp = '2026-11-13T00:00:00.000Z';
+    const event = { eventId: 'usage_demo', customer, eventName: NATIVE_USAGE_EVENT_NAMES.storage, timestamp, quantity: 120 };
+    const transport = stub([400, 422, 429, 500].map(status => new Response(null, { status })));
+    const { usage } = createDodoAdapter(config, { ...transport, now: () => Date.parse(timestamp) });
+    for (const code of ['invalid_request', 'invalid_request', 'uncertain', 'uncertain']) {
+        await assert.rejects(usage!.ingest([event]), { code });
+    }
 });
 
 test('fails closed on lost checkout responses without submitting a replacement', async () => {

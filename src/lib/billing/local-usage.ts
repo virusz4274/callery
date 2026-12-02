@@ -4,6 +4,7 @@ import { utcMonthBoundary } from './calendar';
 import { storageMilliGiB } from './catalog';
 import { localServiceCovers, type LocalBillingAccount } from './local-account';
 import { BillingSyncPendingError, PrepaidFundingRequiredError } from './local-usage-errors';
+import type { ExternalReference } from './providers/contract';
 import { assertWalletAmount, settleWalletReservation, type WalletPrincipalLot, type WalletTotals } from './retail-wallet';
 import {
     accumulateUsageCharge, createUsageAmountAccumulator, minimumBillableQuantity, quoteUsageQuantity,
@@ -19,6 +20,8 @@ export interface LocalUsagePeriod {
     includedSeconds: number;
     consumedSeconds: number;
     storagePeakBytes: number;
+    billingMode?: 'metered';
+    meteringCustomer?: ExternalReference<'customer'>;
     /** Chargeable quantity already earned before an immediate allowance increase. */
     storageQuantityOffset?: number;
     storage: UsageAmountAccumulator;
@@ -122,7 +125,7 @@ export function ensureLocalPeriod(ledger: LocalUsageLedger, contract: LocalBilli
     const usage = ledger.localUsage ??= { periods: {}, audio: {}, uploads: {}, storageHeldMicros: 0 };
     const previous = usage.periods[window.id];
     if (previous) return previous;
-    const rollout = dueUsageTariff(contract, usage, window);
+    const rollout = contract.terms.usageMeters ? undefined : dueUsageTariff(contract, usage, window);
     if (rollout) {
         contract.tariffs = rollout.tariffs;
         contract.usageTariffRollout = { ...rollout, state: 'applied', appliedAt: window.start };
@@ -136,6 +139,7 @@ export function ensureLocalPeriod(ledger: LocalUsageLedger, contract: LocalBilli
     assertWalletAmount(contract.allowance.transcriptionSeconds);
     return usage.periods[window.id] = {
         ...window, contractId: contract.contractId, allowance: { ...contract.allowance },
+        ...(contract.terms.usageMeters ? { billingMode: 'metered', meteringCustomer: contract.customer } as const : {}),
         includedSeconds: 0, consumedSeconds: 0, storagePeakBytes: 0,
         storage: createUsageAmountAccumulator(storage), transcription: createUsageAmountAccumulator(transcription),
     };
@@ -149,7 +153,7 @@ export function quoteLocalAudioHold(usage: LocalUsage, period: LocalUsagePeriod,
     const overage = consumedSeconds - includedSeconds;
     const tariff = period.transcription.tariff;
     const quantity = minimumBillableQuantity(tariff, Math.ceil(overage / 15));
-    const heldMicros = quoteUsageQuantity(tariff, quantity).ceilingMicros;
+    const heldMicros = period.billingMode === 'metered' ? 0 : quoteUsageQuantity(tariff, quantity).ceilingMicros;
     return { includedSeconds, quantity, heldMicros };
 }
 
@@ -161,8 +165,8 @@ export function reserveLocalAudio(ledger: LocalUsageLedger, period: LocalUsagePe
     const key = localUsageKey(input.id);
     if (usage.audio[key]) throw new Error('The original audio reservation must be resumed.');
     const { includedSeconds, quantity, heldMicros } = quoteLocalAudioHold(usage, period, input.consumedSeconds);
-    if (includedSeconds < input.consumedSeconds && !input.allowOverage) throw new PrepaidFundingRequiredError('Included transcription allowance is exhausted. Enable prepaid usage to continue.');
-    requireFunding(ledger, heldMicros);
+    if (includedSeconds < input.consumedSeconds && !input.allowOverage) throw new PrepaidFundingRequiredError('Included transcription allowance is exhausted. Enable Pay per usage to continue.');
+    if (period.billingMode !== 'metered') requireFunding(ledger, heldMicros);
     ledger.prepaidReservedMicros += heldMicros;
     return usage.audio[key] = {
         id: input.id, periodId: period.id, consumedSeconds: input.consumedSeconds, acceptedAt: input.acceptedAt,
@@ -184,9 +188,12 @@ export function settleLocalAudio(ledger: LocalUsageLedger, id: string, periodId:
     const row = usage?.audio[key], period = usage?.periods[periodId];
     if (!row || row.state !== 'reserved' || row.periodId !== periodId || !period) throw new Error('The accepted local audio reservation is unavailable.');
     const bucket = { ...period.transcription };
-    const chargedMicros = accumulateUsageCharge(bucket, bucket.quantity + row.quantity).debitMicros;
-    settleWalletReservation(ledger, ledger.fundingLots, row.heldMicros, chargedMicros);
-    ledger.recognizedRevenueMicros += chargedMicros;
+    const debitMicros = accumulateUsageCharge(bucket, bucket.quantity + row.quantity).debitMicros;
+    const chargedMicros = period.billingMode === 'metered' ? 0 : debitMicros;
+    if (period.billingMode !== 'metered') {
+        settleWalletReservation(ledger, ledger.fundingLots, row.heldMicros, chargedMicros);
+        ledger.recognizedRevenueMicros += chargedMicros;
+    }
     period.transcription = bucket;
     period.includedSeconds += row.includedSeconds;
     period.consumedSeconds += row.consumedSeconds;
@@ -223,9 +230,20 @@ export function quoteLocalStorageHold(ledger: LocalUsageLedger, period: LocalUsa
 }
 
 /** A single hold funds the largest possible retained-storage peak across concurrent uploads. */
-export function syncLocalStorage(ledger: LocalUsageLedger, period: LocalUsagePeriod, storedBytes: number, allowOverage: boolean) {
+export function syncLocalStorage(ledger: LocalUsageLedger, period: LocalUsagePeriod, storedBytes: number, allowOverage: boolean, settleAcceptedUpload = false) {
     const usage = ledger.localUsage!;
     const { peakBytes, bucket, chargedMicros, heldMicros } = quoteLocalStorageHold(ledger, period, storedBytes);
+    if (period.billingMode === 'metered') {
+        const projected = storedBytes + Object.values(usage.uploads).reduce((sum, row) => sum + row.bytes, 0);
+        if (!allowOverage && !settleAcceptedUpload && storageQuantity(period, Math.max(peakBytes, projected)) > period.storage.quantity) {
+            throw new PrepaidFundingRequiredError('Included storage is exhausted. Enable Pay per usage to continue.');
+        }
+        releaseLocalStorageHold(ledger);
+        usage.storageHoldPeriodId = period.id;
+        period.storagePeakBytes = peakBytes;
+        period.storage = bucket;
+        return;
+    }
     const existingApproval = usage.storageHoldPeriodId === period.id ? usage.storageHeldMicros : 0;
     if (!allowOverage && chargedMicros + heldMicros > existingApproval) {
         throw new PrepaidFundingRequiredError('Included storage is exhausted. Enable prepaid usage to continue.');

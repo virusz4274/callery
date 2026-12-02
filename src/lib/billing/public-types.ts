@@ -16,6 +16,7 @@ export type PublicPlan = {
     storageBytes?: number;
     weightedMinutes?: number;
     usagePricing?: UsagePricePresentation;
+    overageBilling?: 'metered';
 };
 
 export type PlanChangeQuote = {
@@ -101,6 +102,7 @@ export type LifetimeConversionQuote = {
     storageBytes: number;
     storageMicros: number;
     usagePricing: UsagePricePresentation;
+    overageBilling?: 'metered';
 };
 
 export type LifetimeConversionView = {
@@ -132,6 +134,16 @@ export type RenewalRecoveryStatus =
     | { state: 'automatic' | 'cooldown'; at: string }
     | { state: 'ready'; id: string; amountMinor: number; currency: string; startsAt: string; endsAt: string; expiresAt: string };
 
+export type MeteredOverageStatus = {
+    enabled: boolean;
+    currency: 'USD';
+    accruedMicros?: number;
+    renewalAt?: string;
+    requiresSetup?: true;
+    setupPending?: true;
+    usageNeedsAttention?: true;
+};
+
 export type BillingAccountStatus = {
     immediateUpgrade?: ImmediateUpgradeView;
     lifetimeConversion?: true;
@@ -144,7 +156,8 @@ export type BillingAccountStatus = {
         purchase?: Pick<ProviderPurchaseStatus, 'operationId' | 'status'> & { canResume: boolean };
     };
     renewalRecovery?: RenewalRecoveryStatus;
-    prepaid: { availableMicros: number; reservedMicros: number; autoTopup?: AutomaticTopUpStatus };
+    meteredOverage?: MeteredOverageStatus;
+    prepaid: { availableMicros: number; reservedMicros: number; autoTopup?: AutomaticTopUpStatus; historyAvailable?: boolean };
     processing?: { ready: boolean; code?: string };
     billingSyncPending?: boolean;
     usageReady?: boolean;

@@ -36,7 +36,7 @@ function compare(user: User): Filter<User> {
 
 function canCharge(user: User, now: Date) {
     return Boolean(user.localBilling && localServiceCovers(user.localBilling, now)
-        && user.billingSettings.allowOverage && !user.disabled && !user.softDelete?.isDeleted
+        && !user.localBilling.terms.usageMeters && user.billingSettings.allowOverage && !user.disabled && !user.softDelete?.isDeleted
         && !user.teamInvitationPending && !user.billingRecovery?.purgingAt
         && !user.billingAccount?.walletRefund
         && !hasBlockingBillingReview(user.billingReview));

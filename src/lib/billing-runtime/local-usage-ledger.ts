@@ -1,15 +1,28 @@
 import type { Db } from 'mongodb';
 import type { User } from '@/lib/db/types';
+import { Collections } from '@/lib/mongodb';
 import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
-import { localServiceCovers } from '@/lib/billing/local-account';
-import { currentLocalUsagePeriod, ensureLocalPeriod, quoteLocalStorageHold, reduceLocalStorageHold, releaseLocalStorageHold, syncLocalStorage } from '@/lib/billing/local-usage';
+import { lifetimeUsageCovers, localServiceCovers } from '@/lib/billing/local-account';
+import { currentLocalUsagePeriod, ensureLocalPeriod, quoteLocalStorageHold, reduceLocalStorageHold, releaseLocalStorageHold, syncLocalStorage, type LocalUsagePeriod } from '@/lib/billing/local-usage';
 import { BillingSyncPendingError, PrepaidFundingRequiredError } from '@/lib/billing/local-usage-errors';
 import { assertWalletAmount, walletBalance } from '@/lib/billing/retail-wallet';
+import type { ProviderScope } from '@/lib/billing/providers/contract';
 import { getBillingAccount, mutateBillingAccount, type BillingAccount } from './account-ledger';
+import { recordMeteredUsage } from './metered-usage-events';
+
+function recordStorageUsage(account: BillingAccount, user: User, period: LocalUsagePeriod, previousQuantity: number, at: Date) {
+    if (!period.meteringCustomer || period.storage.quantity === previousQuantity) return;
+    recordMeteredUsage(account, { subject: user.authSubject, customer: period.meteringCustomer, contractId: period.contractId }, {
+        kind: 'storage', sourceId: `${period.id}:${period.storage.quantity}`, quantity: period.storage.quantity - previousQuantity, occurredAt: at,
+        ...(user.localBilling?.contractId !== period.contractId ? { reviewReason: 'metered_contract_changed' } as const : {}),
+    });
+}
 
 export function assertLocalBillingAdmission(user: User, at: Date, storageRecovery = false) {
     const contract = user.localBilling;
-    if (!contract || !localServiceCovers(contract, at)) throw new BillingSyncPendingError('Paid service for this usage window is being confirmed.');
+    if (!contract || !localServiceCovers(contract, at) || !lifetimeUsageCovers(contract, at)) {
+        throw new BillingSyncPendingError('Paid service for this usage window is being confirmed.');
+    }
     if (user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending || user.billingRecovery?.purgingAt
         || user.billingRecovery && !storageRecovery || hasBlockingBillingReview(user.billingReview)) throw new Error('New usage is paused while billing is reviewed.');
     return contract;
@@ -19,7 +32,9 @@ export function assertLocalBillingAdmission(user: User, at: Date, storageRecover
 export function openLocalBillingPeriod(account: BillingAccount, user: User, at: Date, storageRecovery = false) {
     const contract = assertLocalBillingAdmission(user, at, storageRecovery);
     const period = ensureLocalPeriod(account, contract, at);
+    const previousStorage = period.storage.quantity;
     syncLocalStorage(account, period, user.storageUsed || 0, user.billingSettings.allowOverage);
+    recordStorageUsage(account, user, period, previousStorage, at);
     user.transcriptionUsed = period.consumedSeconds;
     user.storagePeakUsed = period.storagePeakBytes;
     user.storagePeakPeriodEnd = period.end;
@@ -53,6 +68,7 @@ function attachLocalUploadIntent(account: BillingAccount, user: User, id: string
 
 /** Quote the extra paid reserve for an owned new staging request, leaving all existing holds unchanged. */
 export function quoteUnacceptedLocalUpload(user: User, id: string, bytes: number, at: Date) {
+    if (user.localBilling?.terms.usageMeters) return;
     const reservations = user.uploadReservations ?? {};
     const account = getBillingAccount(user);
     if (!Number.isSafeInteger(bytes) || bytes < 1 || user.uploadReceipts?.[id] || reservations[id] !== undefined || account.localUsage?.uploads[id]
@@ -136,7 +152,9 @@ export async function completeLocalUploadUsage(subject: string, id: string, byte
         user.storageUsed = assertWalletAmount(user.storageUsed + bytes);
         delete local.uploads[id];
         delete user.uploadReservations[id];
-        syncLocalStorage(account, period, user.storageUsed, false);
+        const previousStorage = period.storage.quantity;
+        syncLocalStorage(account, period, user.storageUsed, false, true);
+        recordStorageUsage(account, user, period, previousStorage, at);
         user.storagePeakUsed = period.storagePeakBytes;
         user.storagePeakPeriodEnd = period.end;
         user.totalRecordings += 1;
@@ -144,4 +162,40 @@ export async function completeLocalUploadUsage(subject: string, id: string, byte
         (user.uploadReceipts ??= {})[id] = at;
         return user;
     }, db);
+}
+
+/** Assess retained storage once when a metered month's window opens. */
+export async function startMeteredStorageWindows(db: Db, scope: ProviderScope, now = new Date(), limit = 20) {
+    const users = db.collection<User>(Collections.USERS);
+    const due = await users.find({
+        'localBilling.customer.provider': scope.provider, 'localBilling.customer.environment': scope.environment,
+        'localBilling.customer.merchantAccount': scope.merchantAccount,
+        'localBilling.terms.usageMeters': { $exists: true }, 'localBilling.state': 'active',
+        'billingSettings.allowOverage': true, storageUsed: { $gt: 0 },
+        'billingRecovery': { $exists: false }, disabled: { $ne: true }, 'softDelete.isDeleted': { $ne: true },
+        $and: [
+            { $or: [
+                { 'localBilling.paidThrough.start': { $lte: now }, 'localBilling.paidThrough.end': { $gt: now } },
+                { 'localBilling.lifetimeUsage.status': 'active', 'localBilling.lifetimeUsage.currentPeriodEnd': { $gt: now } },
+            ] },
+            { $or: [{ storagePeakPeriodEnd: { $exists: false } }, { storagePeakPeriodEnd: { $lte: now } }] },
+            { $or: [{ meteredStorageCheckAt: { $exists: false } }, { meteredStorageCheckAt: { $lte: now } }] },
+        ],
+    }, { projection: { authSubject: 1 } }).sort({ storagePeakPeriodEnd: 1, _id: 1 }).limit(limit + 1).toArray();
+    const result = { updated: 0, failed: 0, more: due.length > limit };
+    for (const row of due.slice(0, limit)) {
+        try {
+            await mutateBillingAccount(row.authSubject, (account, user) => {
+                const contract = user.localBilling;
+                if (contract?.terms.usageMeters && contract.customer.provider === scope.provider
+                    && contract.customer.environment === scope.environment && contract.customer.merchantAccount === scope.merchantAccount
+                    && user.billingSettings.allowOverage) openLocalBillingPeriod(account, user, now);
+            }, db);
+            result.updated++;
+        } catch {
+            await users.updateOne({ _id: row._id }, { $set: { meteredStorageCheckAt: new Date(now.getTime() + 5 * 60_000) } });
+            result.failed++;
+        }
+    }
+    return result;
 }

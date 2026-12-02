@@ -65,13 +65,13 @@ export async function releaseUpload(owner: string, id: string, database?: Db) {
 }
 // Receipt and all user counters change in ONE atomic document update. A crash
 // before the session checkpoint cannot charge the same upload twice.
-export async function accountUpload(owner: string, id: string, bytes: number, duration: number, database?: Db) {
+export async function accountUpload(owner: string, id: string, bytes: number, duration: number, database?: Db, retainedAt = new Date()) {
     const db = database || await getMongoDb();
     const managed = billingEnabled();
     const users = db.collection<AccountingUser>(Collections.USERS);
     function completeAcceptedBillingUpload(user: AccountingUser) {
-        if (user.billingAccount?.localUsage?.uploads[id] || !user.localBilling) return completeLocalUploadUsage(owner, id, bytes, duration, new Date(), db);
-        return completeTrialUploadAfterLocalActivation(owner, id, bytes, duration, new Date(), db);
+        if (user.billingAccount?.localUsage?.uploads[id] || !user.localBilling) return completeLocalUploadUsage(owner, id, bytes, duration, retainedAt, db);
+        return completeTrialUploadAfterLocalActivation(owner, id, bytes, duration, retainedAt, db);
     }
     if (managed) {
         const user = await users.findOne({ authSubject: owner });

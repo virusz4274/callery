@@ -89,6 +89,9 @@ async function deleteUserDataUnlocked(subject: string, dependencies: CleanupDepe
     if (billingEnabled()) {
         await retainFinancialSettlement(user, db);
         if (user.localBilling?.subscription) await retainLocalContractClosure(db, user.localBilling.subscription, user.localBilling.customer);
+        if (user.localBilling?.lifetimeUsage) {
+            await retainLocalContractClosure(db, user.localBilling.lifetimeUsage.subscription, user.localBilling.customer);
+        }
     }
     // Let an already claimed completion settle before deleting its archive;
     // subsequent cleanup attempts are retried by the existing account cron.
@@ -149,6 +152,9 @@ async function deleteUserDataUnlocked(subject: string, dependencies: CleanupDepe
         if (billingEnabled()) {
             await retainFinancialSettlement(latest, db);
             if (latest.localBilling?.subscription) await retainLocalContractClosure(db, latest.localBilling.subscription, latest.localBilling.customer);
+            if (latest.localBilling?.lifetimeUsage) {
+                await retainLocalContractClosure(db, latest.localBilling.lifetimeUsage.subscription, latest.localBilling.customer);
+            }
         }
         const account = (latest as User & { billingAccount?: unknown }).billingAccount;
         const deleted = await db.collection(Collections.USERS).deleteOne({ authSubject: subject, billingAccount: account ?? { $exists: false },

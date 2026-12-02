@@ -10,6 +10,7 @@ import type { BillingHistoryResponse } from '@/lib/billing/public-types';
 import { useBillingActions } from './billing/use-billing-actions';
 import { Button } from '@heroui/react';
 import { PrepaidUsageCard } from './billing/prepaid-usage-card';
+import { MeteredUsageCard } from './billing/metered-usage-card';
 import { RenewalRecoveryCard } from './billing/renewal-recovery-card';
 import { ImmediateUpgradeEstimate } from './billing/immediate-upgrade-estimate';
 import { ImmediateUpgradeCard } from './billing/immediate-upgrade-card';
@@ -33,7 +34,8 @@ export function BillingSettings({
 }: BillingSettingsProps) {
     const { toast } = useToast();
     const planName = userProfile?.planName || 'Free Trial';
-    const allowOverage = userProfile?.billingSettings.allowOverage ?? false;
+    const meteredOverage = billingAccountStatus?.meteredOverage;
+    const allowOverage = meteredOverage?.enabled ?? userProfile?.billingSettings.allowOverage ?? false;
     const historyOwner = userProfile?.id;
     const [billingHistory, setBillingHistory] = useState<{ owner: string; response?: BillingHistoryResponse; error?: string }>();
     const [isInvoicesLoading, setIsInvoicesLoading] = useState(true);
@@ -91,7 +93,7 @@ export function BillingSettings({
         immediateUpgrade, immediateUpgradeUncertain, isUpdatingImmediateUpgrade,
         handleConfirmImmediateUpgrade, handleCheckImmediateUpgrade, handleCancelImmediateUpgrade,
         preview, storageConsent, setStorageConsent, handleConfirmPlanChange, handleCancelPlanChange,
-    } = useBillingActions(toast, changesExistingSubscription, billingAccountStatus?.immediateUpgrade?.enabled, historyOwner);
+    } = useBillingActions(toast, changesExistingSubscription, billingAccountStatus?.immediateUpgrade?.enabled, historyOwner, refreshBillingStatus);
     const upgrade = immediateUpgrade ?? billingAccountStatus?.immediateUpgrade;
     const upgradeState = upgrade?.operation?.state;
     const hasProcessingUpgrade = immediateUpgradeUncertain
@@ -171,7 +173,8 @@ export function BillingSettings({
                     <Button variant="secondary" onPress={refreshBillingStatus}>Refresh billing</Button>
                 </div>}
                 {billingAccountStatus?.collection === 'paused' && (isTrial || hasPaidAccount) && <p role="status" className="rounded-xl border border-border p-4 text-sm">
-                    {billingStatus?.recoveryReason === 'contract_ended' || replacingSubscription
+                    {meteredOverage ? 'New checkout is temporarily paused. Existing charges continue under your current terms.'
+                        : billingStatus?.recoveryReason === 'contract_ended' || replacingSubscription
                         ? 'New checkout is temporarily paused. Any remaining prepaid usage credit stays on your account.'
                         : 'New checkout is temporarily paused. Your plan and any prepaid usage credit continue under their current terms.'}
                 </p>}
@@ -181,14 +184,18 @@ export function BillingSettings({
                 </div>}
                 {billingStatus?.lifetimePurchased && (
                     <div className="rounded-xl border border-border bg-background p-4 text-sm leading-6">
-                        Your lifetime access is permanent. Storage and transcription are paid separately with usage credit.
+                        Your lifetime access is permanent. {meteredOverage
+                            ? 'Storage and transcription are billed monthly based on usage.'
+                            : billingAccountStatus ? 'Storage and transcription are paid separately with usage credit.' : ''}
                     </div>
                 )}
                 {billingStatus?.needsAttention && (
                     <div role="status" className="space-y-3 rounded-xl border border-warning p-4 text-sm leading-6">
                         <p className="font-semibold">Review your billing</p>
                         {billingStatus.recoveryReason === 'storage'
-                            ? <p>Add usage credit and enable paid overage, or reduce your stored files to the included allowance.</p>
+                            ? <p>{meteredOverage
+                                ? 'Review your extra usage setting, or reduce your stored files to the included allowance.'
+                                : 'Add usage credit and enable paid overage, or reduce your stored files to the included allowance.'}</p>
                             : billingStatus.recoveryReason === 'contract_ended'
                                 ? <p>{replacingSubscription
                                     ? 'Your previous subscription ended. You can export your files while access is paused.'
@@ -206,6 +213,7 @@ export function BillingSettings({
                     onOpen={handleReplacementModal}
                     onCheckout={handleReplacementCheckout}
                     onRefresh={refreshBillingStatus}
+                    showPrepaidCredit={!meteredOverage || billingAccountStatus?.prepaid.historyAvailable === true}
                 />}
                 <CurrentPlanCard
                     planName={planName}
@@ -213,8 +221,10 @@ export function BillingSettings({
                     operatorFunded={operatorFunded}
                     canChoosePlan={billingAccountStatus?.collection === 'ready' && !operatorFunded && !existingCheckout
                         && !hasProcessingUpgrade && !replacingSubscription && ((isTrial && !hasPaidAccount) || changesExistingSubscription)}
-                    canToggleOverage={hasPaidAccount}
+                    canToggleOverage={hasPaidAccount && Boolean(billingAccountStatus) && !meteredOverage?.usageNeedsAttention}
                     allowOverage={allowOverage}
+                    meteredOverage={Boolean(meteredOverage)}
+                    requiresUsageBillingSetup={meteredOverage?.requiresSetup}
                     isLifetime={billingStatus?.entitlement === 'lifetime'}
                     needsBillingAttention={billingStatus?.needsAttention}
                     storageUsed={storageUsed}
@@ -287,11 +297,14 @@ export function BillingSettings({
                     <p className="text-xs text-muted">Confirm this quote before {new Date(preview.expiresAt).toLocaleTimeString()}. Extra usage uses your prepaid credit.</p>
                     <div className="flex gap-2"><Button onPress={handleConfirmPlanChange} isPending={isCheckingOut} isDisabled={preview.storageOverageConsent && !storageConsent}>Schedule plan change</Button><Button variant="ghost" onPress={handleCancelPlanChange} isDisabled={isCheckingOut}>Cancel pending change</Button></div>
                 </div>}
-                {billingAccountStatus && hasPaidAccount && !operatorFunded
-                    && <PrepaidUsageCard status={billingAccountStatus} refreshBillingStatus={refreshBillingStatus} />}
-                {hasPaidAccount && historyOwner && <UsageStatementCard key={`statement:${historyOwner}`} />}
+                {billingAccountStatus && hasPaidAccount && !operatorFunded && (meteredOverage
+                    ? <MeteredUsageCard status={billingAccountStatus} overage={meteredOverage} lifetime={billingStatus?.entitlement === 'lifetime'}
+                        onRefresh={refreshBillingStatus} onPortal={billingAccountStatus.capabilities?.portal ? handlePortal : undefined} isOpeningPortal={isLoadingPortal} />
+                    : <PrepaidUsageCard status={billingAccountStatus} refreshBillingStatus={refreshBillingStatus} />)}
+                {hasPaidAccount && historyOwner && billingAccountStatus && (!meteredOverage || billingAccountStatus.prepaid.historyAvailable)
+                    && <UsageStatementCard key={`statement:${historyOwner}`} historical={Boolean(meteredOverage)} />}
                 {billingAccountStatus?.lifetimeConversion && historyOwner && !replacingSubscription &&
-                    <LifetimeConversionCard key={`lifetime:${historyOwner}`} onApplied={refreshBillingStatus} />}
+                    <LifetimeConversionCard key={`lifetime:${historyOwner}`} onApplied={refreshBillingStatus} metered={Boolean(meteredOverage)} />}
 
                 <BillingHistoryCard
                     current={{

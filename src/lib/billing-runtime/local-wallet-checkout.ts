@@ -21,7 +21,7 @@ export async function startLocalWalletCheckout(db: Db, subject: string, amountMi
     urls: { success: string; cancel: string }, resolveConnection: ResolveLocalPaymentConnection) {
     return withBillingLease(db, subject, async current => {
         const local = current.localBilling;
-        if (!local || current.disabled || current.softDelete?.isDeleted || current.teamInvitationPending
+        if (!local || local.terms.usageMeters || current.disabled || current.softDelete?.isDeleted || current.teamInvitationPending
             || !localServiceCovers(local) || hasBlockingBillingReview(current.billingReview)
             || current.billingRecovery?.purgingAt) {
             throw new PaymentProviderError('unsupported', 'Restore your paid access before purchasing usage credit.');

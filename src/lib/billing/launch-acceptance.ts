@@ -6,6 +6,7 @@ const Binding = z.object({ offerVersion: z.string().min(1), productId: z.string(
 const Features = z.object({
     manualWalletProductId: z.string().min(1).nullable(),
     automaticTopupProductId: z.string().min(1).nullable(),
+    lifetimeUsageProductId: z.string().min(1).optional(),
     customerPortal: z.boolean(),
     scheduledPlanChanges: z.boolean(),
     operatorWalletRefunds: z.boolean().optional(),
@@ -18,9 +19,13 @@ export const LOCAL_LAUNCH_CHECKS = [
     'providerIsolation', 'rollback',
 ] as const;
 
-const Review = z.object({
+export const METERED_LAUNCH_CHECKS = [
+    'initialPayments', 'renewals', 'lifetimeUsageSetup', 'lifetimeZeroUsageRenewal', 'webhookDelivery',
+    'meteredUsageDelivery', 'refundsAndDisputes', 'concurrency', 'recoveryAndErasure', 'providerIsolation', 'rollback',
+] as const;
+
+const reviewFields = {
     schemaVersion: z.literal(1),
-    engine: z.literal('local_prepaid'),
     scope: Scope,
     appOrigin: z.url(),
     paymentBrandId: z.string().min(1),
@@ -28,12 +33,16 @@ const Review = z.object({
     bindings: z.array(Binding).min(1),
     reviewedAt: z.iso.datetime({ offset: true }),
     validUntil: z.iso.datetime({ offset: true }),
-    checks: z.record(z.enum(LOCAL_LAUNCH_CHECKS), z.literal(true)),
     features: Features.optional(),
     evidenceReference: z.string().trim().min(1).max(200).optional(),
-}).strict();
+};
+const Review = z.discriminatedUnion('engine', [
+    z.object({ ...reviewFields, engine: z.literal('local_prepaid'), checks: z.record(z.enum(LOCAL_LAUNCH_CHECKS), z.literal(true)) }).strict(),
+    z.object({ ...reviewFields, engine: z.literal('dodo_metered'), checks: z.record(z.enum(METERED_LAUNCH_CHECKS), z.literal(true)) }).strict(),
+]);
 
 export interface LocalLaunchTarget {
+    engine?: 'local_prepaid' | 'dodo_metered';
     scope: ProviderScope;
     appOrigin: string;
     paymentBrandId: string;
@@ -64,6 +73,7 @@ export function assertLocalLaunchAccepted(input: unknown, target: LocalLaunchTar
     const accepted = parsed.success && parsed.data;
     const time = now.valueOf();
     if (!accepted || !Number.isFinite(time) || accepted.scope.provider !== target.scope.provider
+        || accepted.engine !== (target.engine ?? 'local_prepaid')
         || accepted.scope.merchantAccount !== target.scope.merchantAccount || accepted.scope.environment !== target.scope.environment
         || accepted.appOrigin !== target.appOrigin || accepted.paymentBrandId !== target.paymentBrandId
         || accepted.publicationId !== target.publicationId
@@ -78,6 +88,7 @@ export function assertLocalLaunchAccepted(input: unknown, target: LocalLaunchTar
     if (target.features && (!accepted.evidenceReference || !accepted.features
         || accepted.features.manualWalletProductId !== target.features.manualWalletProductId
         || accepted.features.automaticTopupProductId !== target.features.automaticTopupProductId
+        || accepted.features.lifetimeUsageProductId !== target.features.lifetimeUsageProductId
         || accepted.features.customerPortal !== target.features.customerPortal
         || accepted.features.scheduledPlanChanges !== target.features.scheduledPlanChanges)) throw rejected();
     return { reviewedAt: accepted.reviewedAt, validUntil: accepted.validUntil, evidenceReference: accepted.evidenceReference };

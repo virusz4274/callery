@@ -93,7 +93,7 @@ function releasedTranscription(subject: string, key: string, hold: LocalAudioRes
 }
 
 function storage(subject: string, key: string, period: LocalUsagePeriod) {
-    if (!period.storage || !(period.end instanceof Date) || !Number.isFinite(period.end.getTime())) return;
+    if (period.billingMode === 'metered' || !period.storage || !(period.end instanceof Date) || !Number.isFinite(period.end.getTime())) return;
     return statementRow(subject, key, period.start, {
         kind: 'storage', amountMicros: period.storage.grossEarnedMicros, periodEnd: period.end.toISOString(),
     });
@@ -139,7 +139,7 @@ async function archivedRows(db: Db, authSubject: string, count: number, after?: 
             ...archiveRange('data.acceptedAt', 'transcription_released', after),
         }).sort({ 'data.acceptedAt': -1, _id: -1 }).limit(count).toArray(),
         db.collection<ArchiveRow<LocalUsagePeriod>>('billing_financial_archive').find({
-            authSubject, kind: 'local-period', 'data.storage.grossEarnedMicros': { $gt: 0 },
+            authSubject, kind: 'local-period', 'data.billingMode': { $ne: 'metered' }, 'data.storage.grossEarnedMicros': { $gt: 0 },
             ...archiveRange('data.start', 'storage', after),
         }).sort({ 'data.start': -1, _id: -1 }).limit(count).toArray(),
         db.collection<ArchivedWalletFunding>(BILLING_WALLET_ARCHIVE).find({ authSubject, kind: 'funding',

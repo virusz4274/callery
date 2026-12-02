@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { externalReference, type RenewalRecoveryTarget } from './contract';
+import { externalReference, type MeteredRenewalTarget, type RenewalRecoveryTarget } from './contract';
 import { createDodoAdapter } from './dodo';
 
 const scope = { provider: 'dodo', merchantAccount: 'business_demo', environment: 'test' } as const;
@@ -71,6 +71,126 @@ test('a scoped automatic renewal invoice verifies positive discounts and documen
         assert.equal(await verify(target, payment), true);
         assert.deepEqual(paths, [`/payments/${paymentRef.id}`, `/payments/${paymentRef.id}`, `/subscriptions/${subscription.id}`, `/billing/invoices/${invoiceId}`]);
     }
+});
+
+const meteredTarget: MeteredRenewalTarget = {
+    ...target,
+    usageStartsAt: '2026-09-30T00:00:00Z',
+    usageEndsAt: startsAt,
+    usageMeters: {
+        transcription: { meterId: 'audio_meter', unitAmountDecimal: '0.15' },
+        storage: { meterId: 'storage_meter', unitAmountDecimal: '0.025' },
+    },
+};
+
+function meteredRenewalFixture(audio: number, storage: number, baseMinor = 1000) {
+    const typedTarget = { ...meteredTarget, principal: { ...meteredTarget.principal, amountMinor: baseMinor } };
+    const usageMinor = audio + storage;
+    const row = fixture(baseMinor + usageMinor);
+    const meters = Object.values(typedTarget.usageMeters).map(meter => ({
+        meter_id: meter.meterId, currency: 'USD', price_per_unit: meter.unitAmountDecimal, free_threshold: 0,
+    }));
+    const history = { items: [{ start_date: typedTarget.usageStartsAt, end_date: typedTarget.usageEndsAt,
+        meters: meters.map((meter, index) => {
+            const charge = index === 0 ? audio : storage;
+            const units = String(Math.floor(charge / Number(meter.price_per_unit)));
+            return { id: meter.meter_id, currency: meter.currency, price_per_unit: meter.price_per_unit,
+                free_threshold: meter.free_threshold, chargeable_units: units, consumed_units: units, total_price: charge };
+        }) }] };
+    const line = { ...row.invoice.lines[0], amount: baseMinor, unit_amount: baseMinor };
+    return {
+        target: typedTarget, history,
+        payment: { ...row.payment, includes_usage: usageMinor > 0, discounts: [] },
+        subscription: { ...row.subscription, previous_billing_date: startsAt, recurring_pre_tax_amount: baseMinor, meters },
+        invoice: { ...row.invoice, discount_ids: [], lines: [
+            ...(baseMinor ? [line] : []),
+            ...[audio, storage].filter(amount => amount > 0).map((amount, index) => ({
+                ...line, kind: 'meter', amount, unit_amount: amount, tax: !baseMinor && index === 0 ? line.tax : 0,
+                period_start: typedTarget.usageStartsAt, period_end: typedTarget.usageEndsAt,
+            })),
+        ] },
+    };
+}
+
+test('verifies base and exact prior-cycle metered renewal evidence, including positive usage on zero base', async () => {
+    for (const row of [meteredRenewalFixture(15, 5), meteredRenewalFixture(15, 0, 0), meteredRenewalFixture(0, 0)]) {
+        const { paths, adapter } = transport(row.payment, row.payment, row.subscription, row.history, row.invoice);
+        const payment = await adapter.retrievePayment(paymentRef);
+        assert.equal(payment.kind, 'renewal');
+        assert.equal(payment.servicePeriods.length, 1);
+        const [audio, storage] = row.history.items[0].meters;
+        assert.deepEqual(await adapter.recurring!.verifyMeteredRenewal!(row.target, payment), {
+            usageMinor: payment.netMinor! - row.target.principal.amountMinor,
+            quantities: { transcription: Number(audio.chargeable_units), storage: Number(storage.chargeable_units) },
+        });
+        assert.deepEqual(paths, [
+            `/payments/${paymentRef.id}`, `/payments/${paymentRef.id}`, `/subscriptions/${subscription.id}`,
+            `/subscriptions/${subscription.id}/usage-history`,
+            `/billing/invoices/${invoiceId}`,
+        ]);
+    }
+});
+
+test('quantifies metered usage that rounds to zero even when the provider charged only the base', async () => {
+    const row = meteredRenewalFixture(0, 0);
+    const [period] = row.history.items;
+    const [audio, storage] = period.meters;
+    const subCent = { ...audio, chargeable_units: '1', consumed_units: '1' };
+    const { adapter } = transport(row.payment, row.payment, row.subscription,
+        { items: [{ ...period, meters: [subCent, storage] }] }, row.invoice);
+    assert.deepEqual(await adapter.recurring!.verifyMeteredRenewal!(row.target, await adapter.retrievePayment(paymentRef)), {
+        usageMinor: 0, quantities: { transcription: 1, storage: 0 },
+    });
+    const empty = transport(row.payment, row.payment, row.subscription, { items: [] }, row.invoice);
+    assert.deepEqual(await empty.adapter.recurring!.verifyMeteredRenewal!(row.target, await empty.adapter.retrievePayment(paymentRef)), {
+        usageMinor: 0, quantities: { transcription: 0, storage: 0 },
+    });
+});
+
+test('rejects mismatched usage-period, unknown meters, provider invoice drift and usage-only payments', async () => {
+    const row = meteredRenewalFixture(15, 5);
+    const [period] = row.history.items;
+    const [meter, otherMeter] = period.meters;
+    const [base, usage, otherUsage] = row.invoice.lines;
+    for (const proof of [
+        { history: { items: [{ ...period, start_date: '2026-10-01T00:00:00Z' }] }, invoice: row.invoice },
+        { history: { items: [{ ...period, meters: [{ ...meter, id: 'other_meter' }, otherMeter] }] }, invoice: row.invoice },
+        { history: { items: [{ ...period, meters: [{ ...meter, total_price: 10 }, otherMeter] }] }, invoice: row.invoice },
+        { history: row.history, invoice: { ...row.invoice, lines: [base, { ...usage, kind: 'credit_overage' }, otherUsage] } },
+        { history: row.history, invoice: { ...row.invoice, lines: [base, { ...usage, amount: 14, unit_amount: 14 }, otherUsage] } },
+    ]) {
+        const { adapter } = transport(row.payment, row.payment, row.subscription, proof.history, proof.invoice);
+        assert.equal(await adapter.recurring!.verifyMeteredRenewal!(row.target, await adapter.retrievePayment(paymentRef)), null);
+    }
+    const { paths, adapter } = transport({ ...row.payment, service_periods: [] });
+    const noService = await adapter.retrievePayment(paymentRef);
+    assert.deepEqual(noService.servicePeriods, []);
+    assert.equal(await adapter.recurring!.verifyMeteredRenewal!(row.target, noService), null);
+    assert.deepEqual(paths, [`/payments/${paymentRef.id}`]);
+});
+
+test('zero-base no-payment rollover requires contiguous active subscription and no preceding provider usage', async () => {
+    const zero = meteredRenewalFixture(0, 0, 0);
+    for (const history of [{ items: [] }, zero.history]) {
+        const { adapter, paths } = transport(zero.subscription, history);
+        const proof = await adapter.recurring!.verifyZeroMeteredRenewal!(zero.target);
+        assert.equal(proof?.currentPeriodStartsAt, startsAt);
+        assert.equal(proof?.nextBillingAt, endsAt);
+        assert.deepEqual(paths, [`/subscriptions/${subscription.id}`, `/subscriptions/${subscription.id}/usage-history`]);
+    }
+    const positive = meteredRenewalFixture(15, 0, 0);
+    const [period] = zero.history.items;
+    for (const history of [
+        positive.history,
+        { items: [{ ...period, start_date: '2026-09-29T00:00:00Z' }] },
+        { items: [period, period] },
+    ]) {
+        const { adapter } = transport(zero.subscription, history);
+        assert.equal(await adapter.recurring!.verifyZeroMeteredRenewal!(zero.target), null);
+    }
+    const { adapter, paths } = transport({ ...zero.subscription, previous_billing_date: endsAt });
+    assert.equal(await adapter.recurring!.verifyZeroMeteredRenewal!(zero.target), null);
+    assert.deepEqual(paths, [`/subscriptions/${subscription.id}`]);
 });
 
 test('invoice proof rejects unpaid, void, draft, reversed, credited or mismatched frozen periods and cash', async () => {

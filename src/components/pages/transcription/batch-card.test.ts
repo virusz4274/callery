@@ -40,8 +40,8 @@ test('an operator cash block directs customers to support without suggesting cre
     assert.match(markup, /disabled/);
 });
 
-test('manual pause, provider quota and customer credit show different remedies', () => {
-    for (const [code, remedy] of [['processing_paused', /operator has paused/], ['provider_quota', /provider reached a quota/], ['insufficient_prepaid_credit', /Add prepaid usage credit/]] as const) {
+test('manual pause, provider quota and usage billing show different remedies', () => {
+    for (const [code, remedy] of [['processing_paused', /operator has paused/], ['provider_quota', /provider reached a quota/], ['insufficient_prepaid_credit', /Review your usage settings in/]] as const) {
         const markup = render({ stage: 'transcription', state: 'blocked', code, retryAction: 'retry_transcription', providerOutcome: 'not_started' });
         assert.match(markup, remedy);
         assert.doesNotMatch(markup, /I checked the provider outcome/);

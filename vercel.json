@@ -3,6 +3,7 @@
     "crons": [
         { "path": "/api/cron/process-support", "schedule": "*/5 * * * *" },
         { "path": "/api/cron/process-ingestion", "schedule": "*/5 * * * *" },
+        { "path": "/api/cron/process-metered-usage", "schedule": "* * * * *" },
         {
             "path": "/api/cron/cleanup-recordings",
             "schedule": "0 3 * * *"

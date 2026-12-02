@@ -11,7 +11,7 @@ type ImmediateUpgradeAction =
     | { action: 'check' }
     | { action: 'cancel'; operationId: string };
 
-export function useBillingActions(toast: ToastFn, hasSubscription = false, immediateUpgradeEnabled = false, billingOwner?: string) {
+export function useBillingActions(toast: ToastFn, hasSubscription = false, immediateUpgradeEnabled = false, billingOwner?: string, refreshBillingStatus?: () => void) {
     const [isTogglingRules, setIsTogglingRules] = useState(false);
     const [isLoadingPortal, setIsLoadingPortal] = useState(false);
     const [isCheckingOut, setIsCheckingOut] = useState(false);
@@ -244,9 +244,16 @@ export function useBillingActions(toast: ToastFn, hasSubscription = false, immed
                 body: JSON.stringify({ allowOverage: newValue }),
             });
 
-            if (!response.ok) {
-                const data = await response.json();
-                throw new Error(data.error || 'Failed to update settings');
+            const data: { error?: string; url?: string; operationId?: string } = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Failed to update settings');
+            if (typeof data.url === 'string' && data.url) {
+                window.location.assign(data.url);
+                return;
+            }
+            if (data.operationId) {
+                toast({ title: 'Usage billing setup is pending', description: 'Check billing for confirmation before starting new usage.', status: 'default' });
+                refreshBillingStatus?.();
+                return;
             }
 
             toast({

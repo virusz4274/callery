@@ -62,6 +62,53 @@ test('initial payment grants the saved package once without creating wallet cred
     await assert.rejects(applyPurchasedBilling({ ...proof, operationId: 'second' }, db), /already has/);
 });
 
+test('a metered renewal extends service only when the verified invoice usage matches delivered Dodo events', async () => {
+    const { memory, db } = fixture();
+    const usageMeters = {
+        storage: { meterId: 'storage', unitAmountDecimal: '0.02' },
+        transcription: { meterId: 'audio', unitAmountDecimal: '0.25' },
+    };
+    const end = '2026-12-31T00:00:00Z';
+    const remote = { subscription, customer, offer, status: 'active' as const, interval: 'month' as const,
+        cancelAtPeriodEnd: false, nextBillingAt: end };
+    let recorded = 0;
+    Object.assign(memory.collection('billing_metered_usage_events'), {
+        aggregate: () => ({
+            toArray: async () => recorded ? [{ _id: { state: 'delivered', eventName: 'callery.transcription.overage' }, quantity: recorded }] : [],
+        }),
+    });
+    const adapter: PaymentProviderAdapter = {
+        scope, startCheckout: unexpectedProviderCall, retrieveCheckout: unexpectedProviderCall,
+        retrievePayment: unexpectedProviderCall, verifyWebhook: unexpectedProviderCall,
+        recurring: {
+            retrieve: async () => remote, cancelAtPeriodEnd: unexpectedProviderCall,
+            verifyMeteredSubscription: async target => {
+                assert.deepEqual(target.usageMeters, usageMeters);
+                return remote;
+            },
+            verifyMeteredRenewal: async target => {
+                assert.equal(target.usageStartsAt, proof.periodStart.toISOString());
+                assert.equal(target.usageEndsAt, proof.periodEnd.toISOString());
+                return { usageMinor: 300, quantities: { storage: 0, transcription: 1200 } };
+            },
+        },
+    };
+    await applyPurchasedBilling({ ...proof, terms: { ...terms, usageMeters } }, db, adapter);
+    assert.deepEqual(memory.user().localBilling?.terms.usageMeters, usageMeters);
+    const renewal: PaymentSnapshot = {
+        payment: externalReference(scope, 'payment', 'metered-renewal'), customer, subscription, status: 'succeeded', reversals: 'none',
+        kind: 'renewal', includesUsage: true, total: { currency: 'USD', amountMinor: 1300 }, netMinor: 1300, products: [],
+        servicePeriods: [{ subscription, startsAt: proof.periodEnd.toISOString(), endsAt: end }],
+    };
+    await assert.rejects(applyLocalPaymentChange(db, adapter, renewal, '', proof.periodEnd), /does not match settled usage/);
+    assert.deepEqual(memory.user().localBilling?.paidThrough?.end, proof.periodEnd);
+    recorded = 1200;
+    await applyLocalPaymentChange(db, adapter, renewal, '', proof.periodEnd);
+    await applyLocalPaymentChange(db, adapter, renewal, '', proof.periodEnd);
+    assert.deepEqual(memory.user().localBilling?.paidThrough?.payment, renewal.payment);
+    assert.equal(getPrepaidState(memory.user()).fundedMicros, 0);
+});
+
 for (const provider of ['dodo', 'independent-fixture']) {
     test(`checkout and wallet funding settle through the same account worker for ${provider}`, async () => {
         const { memory, db } = fixture();

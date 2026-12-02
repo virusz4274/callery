@@ -116,6 +116,7 @@ export async function startDodoReplacementCheckout(db: Db, runtime: ConfiguredDo
         };
         return startProviderPurchase({ subject, offerVersion: target.catalogVersion, terms: { ...target, replacement: source }, request: {
             purpose: 'subscription', operationId, offer: target.offer, customer: local.account.customer, price: target.price, interval: target.interval,
+            ...(target.usageMeters ? { usageMeters: target.usageMeters } : {}),
             returnUrl: redirect(urls.success), cancelUrl: redirect(urls.cancel),
         } }, { db, adapter: runtime.adapter, beforeCheckout: async () => {
             const current = await db.collection<User>(Collections.USERS).findOne({ ...billingFence(user, owner), localBilling: local.account });

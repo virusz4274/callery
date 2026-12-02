@@ -46,7 +46,8 @@ interface Notice {
 }
 
 function sameBase(account: LocalBillingAccount, target: LocalBillingOffer) {
-    return account.terms.planKey === target.planKey && account.terms.interval === target.interval
+    return !account.terms.usageMeters && !target.usageMeters
+        && account.terms.planKey === target.planKey && account.terms.interval === target.interval
         && account.terms.price.amountMinor === target.price.amountMinor && account.terms.price.currency === target.price.currency
         && account.allowance.storageBytes === target.allowance.storageBytes && account.allowance.transcriptionSeconds === target.allowance.transcriptionSeconds
         && sameExternalReference(account.offer, target.offer);

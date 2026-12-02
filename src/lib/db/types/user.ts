@@ -67,6 +67,7 @@ export interface User {
     storageAllocation: number;
     storagePeakUsed: number;
     storagePeakPeriodEnd?: Date | null;
+    meteredStorageCheckAt?: Date;
     transcriptionUsed: number;
     transcriptionAllocation: number;
     totalContacts: number;

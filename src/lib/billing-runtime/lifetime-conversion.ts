@@ -35,7 +35,7 @@ function ownsConfiguredCustomer(account: LocalBillingAccount | undefined, runtim
 function eligibleSource(user: User, adapter: PaymentProviderAdapter) {
     const account = user.localBilling;
     if (!adapter.recurring || !adapter.paymentHistory || adapter.scope.provider !== 'dodo' || adapter.scope.environment !== 'test'
-        || !account?.subscription || account.source !== 'subscription' || !account.paidThrough || account.lifetimeConversion
+        || !account?.subscription || account.source !== 'subscription' || account.terms.usageMeters || !account.paidThrough || account.lifetimeConversion
         || immediateUpgradeInProgress(user.billingImmediateUpgrade)
         || !localServiceCovers(account) || user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending
         || user.billingRecovery || hasBlockingBillingReview(user.billingReview)
@@ -64,6 +64,7 @@ function quote(user: User, coverage: Date, terms: LocalBillingOffer): LifetimeCo
         priceMinor: terms.price.amountMinor, currency: terms.price.currency, coverageEnd: coverage.toISOString(),
         storageBytes: user.storageUsed, storageMicros: quoteUsageQuantity(terms.tariffs.storage, storageMilliGiB(user.storageUsed)).floorMicros,
         usagePricing: usagePricePresentation('lifetime', terms.tariffs),
+        ...(terms.usageMeters ? { overageBilling: 'metered' as const } : {}),
     };
 }
 
@@ -209,7 +210,9 @@ export async function advanceLifetimeConversion(
         const next: LocalBillingAccount = {
             version: 1, contractId: conversion.operationId, source: 'lifetime', customer: account.customer, state: 'active',
             offer: terms.offer, initialPayment: conversion.payment, allowance: terms.allowance, tariffs: terms.tariffs,
-            terms: { planKey: terms.planKey, displayName: terms.displayName, catalogVersion: terms.catalogVersion, interval: 'lifetime', price: terms.price },
+            terms: { planKey: terms.planKey, displayName: terms.displayName, catalogVersion: terms.catalogVersion, interval: 'lifetime', price: terms.price,
+                ...(terms.usageMeters ? { usageMeters: terms.usageMeters } : {}) },
+            ...(terms.lifetimeUsageOffer ? { lifetimeUsageOffer: terms.lifetimeUsageOffer } : {}),
             activatedAt: now, lifetimeConversion: { ...conversion, state: 'applied', sourceCoverage: coverage, sourceInitialPayment: account.initialPayment },
         };
         const stoppedAuto = user.localAutomaticTopup && { ...user.localAutomaticTopup, enabled: false,
@@ -222,6 +225,7 @@ export async function advanceLifetimeConversion(
             localBilling: next, planKey: terms.planKey,
             billingEntitlement: { source: 'lifetime', reference: conversion.operationId, grantedAt: now },
             storageAllocation: 0, transcriptionAllocation: 0, transcriptionUsed: 0,
+            ...(terms.usageMeters ? { 'billingSettings.allowOverage': false } : {}),
             ...(stoppedAuto ? { localAutomaticTopup: stoppedAuto } : {}), updatedAt: now,
         }, $unset: { billingRecovery: '' } });
         if (!applied.matchedCount) throw new BillingBusyError();

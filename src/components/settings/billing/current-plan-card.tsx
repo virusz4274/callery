@@ -1,4 +1,4 @@
-import { Card, Chip, Switch } from '@heroui/react';
+import { Button, Card, Chip, Switch } from '@heroui/react';
 import { Sparkles, WalletCards } from 'lucide-react';
 import { UpgradePlanModal } from './upgrade-plan-modal';
 import { UsageProgressBar } from './usage-progress-bar';
@@ -11,6 +11,8 @@ type CurrentPlanCardProps = {
     canChoosePlan: boolean;
     canToggleOverage: boolean;
     allowOverage: boolean;
+    meteredOverage?: boolean;
+    requiresUsageBillingSetup?: boolean;
     isLifetime?: boolean;
     operatorFunded?: boolean;
     needsBillingAttention?: boolean;
@@ -37,6 +39,8 @@ export function CurrentPlanCard({
     canChoosePlan,
     canToggleOverage,
     allowOverage,
+    meteredOverage = false,
+    requiresUsageBillingSetup = false,
     isLifetime = false,
     operatorFunded = false,
     needsBillingAttention = false,
@@ -121,15 +125,21 @@ export function CurrentPlanCard({
                         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                             <div className="space-y-2">
                                 <div className="flex items-center gap-2">
-                                    <h4 className="font-semibold text-foreground">Pay per usage</h4>
+                                    <h4 className="font-semibold text-foreground">{meteredOverage
+                                        ? isLifetime ? 'Lifetime usage billing' : 'Pay for extra usage at renewal'
+                                        : 'Pay per usage'}</h4>
                                 </div>
                                 <p className="max-w-2xl text-sm leading-6 text-muted">
-                                    Prepaid credit funds usage beyond your plan limits. New usage pauses when credit runs out.
+                                    {meteredOverage
+                                        ? isLifetime
+                                            ? 'Allow monthly billing for the storage and transcription you use. Lifetime access has no recurring base fee.'
+                                            : 'Allow extra storage and transcription after you reach the included allowances. Usage already incurred remains payable when you turn this off.'
+                                        : 'Prepaid credit funds usage beyond your plan limits. New usage pauses when credit runs out.'}
                                 </p>
                             </div>
 
-                            <Switch
-                                aria-label="Allow pay per usage"
+                            {requiresUsageBillingSetup ? <Button onPress={() => onToggleOverage(true)} isPending={isTogglingRules}>Set up usage billing</Button> : <Switch
+                                aria-label={meteredOverage ? isLifetime ? 'Allow Lifetime usage billing' : 'Allow extra usage billed at renewal' : 'Allow pay per usage'}
                                 isSelected={allowOverage}
                                 onChange={(nextValue) => onToggleOverage(nextValue)}
                                 isDisabled={isTogglingRules}
@@ -139,7 +149,7 @@ export function CurrentPlanCard({
                                         <Switch.Thumb />
                                     </Switch.Control>
                                 </Switch.Content>
-                            </Switch>
+                            </Switch>}
                         </div>
                     </div>
                 )}

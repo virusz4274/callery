@@ -13,7 +13,7 @@ Its public website is an independent static Astro package in `website/`, served 
 - Storage: private S3-compatible storage, including Cloudflare R2, AWS S3, and MinIO
 - AI: Gemini or a compatible chat and embedding server
 - Transcription: Soniox, ElevenLabs, Gemini, or a compatible Whisper API server
-- Billing: Dodo subscriptions, one-time checkout, and local prepaid usage
+- Billing: Dodo subscriptions, native postpaid usage meters, and one-time Lifetime checkout
 - Notifications: MongoDB-backed in-app notifications plus optional browser push
 - Mobile: archived native wrapper; retained authenticated upload/sync APIs
 

@@ -34,11 +34,19 @@ function transcriptionAllowance(plan: MarketingPlan) {
   return `${count(plan.weightedMinutes)} transcription minutes per month`;
 }
 
+function extraUsage(plan: MarketingPlan) {
+  if (plan.overageBilling !== 'metered') return 'Prepaid credit';
+  return plan.interval === 'lifetime' ? 'Usage billed monthly' : 'Billed at renewal if enabled';
+}
+
 export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
   const router = useRouter();
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<{ key: string; message: string } | null>(null);
   const usagePlans = pricing.plans.filter(plan => plan.usage);
+  const meteredRecurring = pricing.plans.some(plan => plan.interval !== 'lifetime' && plan.overageBilling === 'metered');
+  const prepaidRecurring = pricing.plans.some(plan => plan.interval !== 'lifetime' && plan.overageBilling !== 'metered');
+  const lifetime = pricing.plans.find(plan => plan.interval === 'lifetime');
   const planCount = pricing.plans.length + (pricing.trial ? 1 : 0);
 
   const handleSubscribe = async (plan: MarketingPlan) => {
@@ -111,7 +119,7 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
               <ul className={styles.allowances}>
                 <li><Check aria-hidden="true" /><span>{storageAllowance(plan)}</span></li>
                 <li><Check aria-hidden="true" /><span>{transcriptionAllowance(plan)}</span></li>
-                <li><Check aria-hidden="true" /><span>{plan.interval === 'lifetime' ? 'No monthly hosting minimum' : 'Add prepaid credit for extra usage'}</span></li>
+                <li><Check aria-hidden="true" /><span>{plan.overageBilling === 'metered' ? extraUsage(plan) : plan.interval === 'lifetime' ? 'No monthly hosting minimum' : 'Add prepaid credit for extra usage'}</span></li>
               </ul>
               {checkoutError?.key === plan.key && <p className={styles.checkoutError} role="alert">{checkoutError.message}</p>}
             </article>
@@ -140,7 +148,7 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
               <tbody>
                 <tr><th scope="row">Storage</th>{pricing.trial && <td>{formatMarketingStorage(pricing.trial.storageBytes)}</td>}{pricing.plans.map(plan => <td key={plan.key}>{plan.storageBytes === null ? 'Contact us' : plan.interval === 'lifetime' && plan.storageBytes === 0 ? 'Paid as you use it' : formatMarketingStorage(plan.storageBytes)}</td>)}</tr>
                 <tr><th scope="row">Transcription minutes</th>{pricing.trial && <td>{count(pricing.trial.weightedMinutes)} for the trial</td>}{pricing.plans.map(plan => <td key={plan.key}>{plan.weightedMinutes === null ? 'Contact us' : plan.interval === 'lifetime' && plan.weightedMinutes === 0 ? 'Paid as you use it' : `${count(plan.weightedMinutes)} per month`}</td>)}</tr>
-                <tr><th scope="row">Extra usage</th>{pricing.trial && <td>Choose a paid plan</td>}{pricing.plans.map(plan => <td key={plan.key}>Prepaid credit</td>)}</tr>
+                <tr><th scope="row">Extra usage</th>{pricing.trial && <td>Choose a paid plan</td>}{pricing.plans.map(plan => <td key={plan.key}>{extraUsage(plan)}</td>)}</tr>
                 <tr><th scope="row">Payment</th>{pricing.trial && <td>Free for {pricing.trial.durationDays} days</td>}{pricing.plans.map(plan => <td key={plan.key}>{plan.interval === 'lifetime' ? 'One-time access purchase' : plan.interval === 'yearly' ? 'Yearly' : 'Monthly'}</td>)}</tr>
               </tbody>
             </table>
@@ -152,7 +160,12 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
         <section className={styles.usage} aria-labelledby="usage-heading">
           <div className={styles.sectionHeading}>
             <h2 id="usage-heading">Understand what you use.</h2>
-            <p>Paid plans use their included allowances first. Extra storage and transcription are paid from prepaid credit. Lifetime includes access, with storage and transcription paid separately.</p>
+            <p>{(meteredRecurring || prepaidRecurring) && 'Subscription plans use included allowances first. '}
+              {meteredRecurring && 'On metered subscriptions, extra storage and transcription are billed at renewal when enabled. '}
+              {prepaidRecurring && 'Prepaid plans use credit for extra usage. '}
+              {lifetime && (lifetime.overageBilling === 'metered'
+                ? 'Lifetime has no recurring base fee. Storage and transcription are billed monthly based on usage.'
+                : 'Lifetime includes access, with storage and transcription paid separately from prepaid credit.')}</p>
           </div>
           <div className={styles.usageExplanation}>
             <p>Audio time is rounded up to the next 15 seconds. Your transcription choice changes how quickly included minutes are used.</p>

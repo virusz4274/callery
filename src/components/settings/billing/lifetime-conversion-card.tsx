@@ -15,7 +15,10 @@ function LifetimeOffer({ quote, busy, submit }: { quote: LifetimeConversionQuote
         <h5 className="font-semibold">{quote.name} · {currency.format(quote.priceMinor / 100)} plus applicable tax</h5>
         <p className="text-sm">Keep your current plan through {date(quote.coverageEnd)}. If a renewal is already collected before cancellation is confirmed, you keep that paid period too. Lifetime starts after your final paid period. No subscription credit or refund applies.</p>
         <UsagePriceExamples pricing={quote.usagePricing} />
-        <p className="text-sm text-muted">Lifetime bills stored recordings and weighted transcription from prepaid credit. At today’s storage, the first usage window is estimated at {usage.format(quote.storageMicros / 1_000_000)} for storage. Your wallet credit carries forward. Automatic top-ups turn off at conversion.</p>
+        <p className="text-sm text-muted">{quote.overageBilling === 'metered'
+            ? 'After conversion, set up monthly billing for stored recordings and weighted transcription. Lifetime has no recurring base fee.'
+            : 'Lifetime bills stored recordings and weighted transcription from prepaid credit. Your wallet credit carries forward. Automatic top-ups turn off at conversion.'}{' '}
+            At today’s storage, the first usage window is estimated at {usage.format(quote.storageMicros / 1_000_000)} for storage.</p>
         <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} />
             I accept the one-time price, the switch after my final paid period, and the Lifetime storage and transcription rates.
@@ -24,7 +27,7 @@ function LifetimeOffer({ quote, busy, submit }: { quote: LifetimeConversionQuote
     </div>;
 }
 
-export function LifetimeConversionCard({ onApplied }: { onApplied?: () => void }) {
+export function LifetimeConversionCard({ onApplied, metered = false }: { onApplied?: () => void; metered?: boolean }) {
     const [opened, setOpened] = useState(false);
     const [reload, setReload] = useState(0);
     const [state, setState] = useState<{ view?: LifetimeConversionView; error?: string }>();
@@ -62,7 +65,9 @@ export function LifetimeConversionCard({ onApplied }: { onApplied?: () => void }
         <h4 id="lifetime-conversion-title" className="font-semibold">Switch to Lifetime</h4>
         {state?.error && <p role="alert" className="text-sm text-danger">{state.error}</p>}
         {opened && !state && <Spinner aria-label="Loading Lifetime quote" />}
-        {view?.state === 'applied' && <p role="status" className="text-sm">Lifetime is active. Your prepaid wallet balance is available for usage.</p>}
+        {view?.state === 'applied' && <p role="status" className="text-sm">{metered
+            ? 'Lifetime is active. Review your usage billing above.'
+            : 'Lifetime is active. Your prepaid wallet balance is available for usage.'}</p>}
         {view?.state === 'payment_review' && <p role="status" className="text-sm">The Lifetime payment needs review. Your existing subscription is available through its paid period. Contact support for help.</p>}
         {view?.state === 'paid' && <p role="status" className="text-sm">
             {view.cancelAtPeriodEnd ? 'Lifetime payment confirmed. Your subscription is set to stop renewing.' : 'Lifetime payment confirmed. We’re verifying that your subscription stops renewing.'}{' '}

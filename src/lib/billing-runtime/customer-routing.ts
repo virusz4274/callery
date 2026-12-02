@@ -32,6 +32,7 @@ export async function startDodoPlanCheckout(
         const interval = terms.interval === 'lifetime' ? undefined : terms.interval;
         return startProviderPurchase({ subject, offerVersion: terms.catalogVersion, terms, request: {
             operationId, purpose: interval ? 'subscription' : 'lifetime', offer: terms.offer, price: terms.price, interval,
+            ...(interval && terms.usageMeters ? { usageMeters: terms.usageMeters } : {}),
             customer: { email: user.email, name: user.name || undefined },
             returnUrl: paymentOperationUrl(urls.success, operationId), cancelUrl: paymentOperationUrl(urls.cancel, operationId),
         } }, { db, adapter: runtime.adapter });

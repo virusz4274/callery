@@ -11,6 +11,7 @@ import { localContractClosureState } from './contract-closures';
 import { matchesLifetimeConversionCapture } from './lifetime-conversion';
 import { closedSubscriptionReview, isFullyRefundedPayment } from './subscription-closure-proof';
 import { adapterForWorkerScope, type BillingWorkerAdapters } from './worker-connection';
+import { METERED_USAGE_EVENTS } from './metered-usage-events';
 
 export interface FinancialSettlement {
     _id: string;
@@ -56,6 +57,10 @@ export function financialAccountSnapshot(user: User): Partial<User> & Pick<User,
         const { url: _url, ...upgrade } = user.billingImmediateUpgrade;
         snapshot.billingImmediateUpgrade = upgrade;
     }
+    if (user.localBilling?.lifetimeUsageCheckout) {
+        const { url: _url, ...lifetimeUsageCheckout } = user.localBilling.lifetimeUsageCheckout;
+        snapshot.localBilling = { ...user.localBilling, lifetimeUsageCheckout };
+    }
     return { ...snapshot, _id: user._id, authSubject: user.authSubject, disabled: true, billingSettings: { allowOverage: false } };
 }
 
@@ -83,6 +88,19 @@ async function inspectCloseout(db: Db, account: User, now: Date, adapters?: Bill
         return { state: 'review', reason: 'outstanding_payment_review' };
     }
     if (await hasUnresolvedProviderPurchase(db, account.authSubject)) return { state: 'pending', reason: 'checkout_unresolved' };
+    if (local?.lifetimeUsageCheckout) return { state: 'pending', reason: 'lifetime_usage_setup_unresolved' };
+    if (local?.lifetimeUsage) {
+        const state = await localContractClosureState(db, local.lifetimeUsage.subscription, local.customer);
+        if (state !== 'ended') return { state: state === 'scheduled' ? 'scheduled' : 'pending', reason: 'lifetime_usage_not_ended' };
+    }
+    if (ledger?.meteredUsagePendingAt) return { state: 'pending', reason: 'metered_usage_pending' };
+    if (local?.terms.usageMeters) {
+        const usage = await db.collection(METERED_USAGE_EVENTS).findOne({
+            'event.subject': account.authSubject, state: { $in: ['pending', 'delivering', 'needs_review'] },
+        }, { projection: { state: 1 } });
+        if (usage) return usage.state === 'needs_review'
+            ? { state: 'review', reason: 'metered_usage_unverified' } : { state: 'pending', reason: 'metered_usage_pending' };
+    }
     const conversion = local?.lifetimeConversion;
     if (local && conversion && conversion.state !== 'applied') {
         const adapter = adapterForWorkerScope(conversion.payment, adapters);

@@ -248,7 +248,7 @@ export class BrowserUploadManager {
             if (session.state === 'completed') { this.acceptCompleted(id, session); return; }
             if (session.state === 'waiting_for_funding') { this.markWaitingForFunding(id, session); return; }
             if (session.state === 'cancelled' || session.state === 'expired') {
-                this.patch(id, { status: session.state, ...(session.errorCode === 'prepaid_credit_required' ? { error: 'Add storage credit in Billing before starting a new upload.' } : {}) });
+                this.patch(id, { status: session.state, ...(session.errorCode === 'prepaid_credit_required' ? { error: 'Review your usage settings in Billing before starting a new upload.' } : {}) });
                 return;
             }
             this.patch(id, { expiresAt: session.expiresAt });

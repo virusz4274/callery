@@ -16,6 +16,20 @@ const appliedUpgradePayment = {
         'billingImmediateUpgrade.payment.merchantAccount': 1, 'billingImmediateUpgrade.payment.id': 1 },
     partialFilterExpression: { 'billingImmediateUpgrade.payment.id': { $type: 'string' } },
 } as const;
+const meteredUsagePending = {
+    key: { 'billingAccount.meteredUsagePendingAt': 1, _id: 1 }, name: 'metered_usage_pending',
+    partialFilterExpression: { 'billingAccount.meteredUsagePendingAt': { $type: 'date' } },
+} as const;
+const lifetimeCustomerScope = { 'localBilling.customer.provider': 1, 'localBilling.customer.merchantAccount': 1, 'localBilling.customer.environment': 1 } as const;
+const lifetimeMeteringIndexes = [
+    { key: { 'localBilling.lifetimeUsage.subscription.provider': 1, 'localBilling.lifetimeUsage.subscription.merchantAccount': 1,
+        'localBilling.lifetimeUsage.subscription.environment': 1, 'localBilling.lifetimeUsage.subscription.id': 1 }, name: 'lifetime_usage_subscription',
+        partialFilterExpression: { 'localBilling.lifetimeUsage.subscription.id': { $type: 'string' } } },
+    { key: { ...lifetimeCustomerScope, 'localBilling.lifetimeUsageCheckout.nextCheckAt': 1, _id: 1 }, name: 'lifetime_usage_setup_due',
+        partialFilterExpression: { 'localBilling.lifetimeUsageCheckout.nextCheckAt': { $type: 'date' } } },
+    { key: { ...lifetimeCustomerScope, 'localBilling.lifetimeUsage.nextCheckAt': 1, _id: 1 }, name: 'lifetime_usage_provider_due',
+        partialFilterExpression: { 'localBilling.lifetimeUsage.nextCheckAt': { $type: 'date' } } },
+] as const;
 
 /** One manifest is shared by runtime constraints and read-only db:init inspection. */
 export const BILLING_INDEX_GROUPS: InitializationIndexGroup[] = [
@@ -25,7 +39,7 @@ export const BILLING_INDEX_GROUPS: InitializationIndexGroup[] = [
     ] },
     { collection: 'billing_deleted_accounts', indexes: [
         { key: { authSubject: 1 }, unique: true },
-        walletRefundDue, immediateUpgradeDue, appliedUpgradePayment,
+        walletRefundDue, immediateUpgradeDue, appliedUpgradePayment, meteredUsagePending, ...lifetimeMeteringIndexes,
         { key: { 'localAutomaticTopup.enrollment.operationId': 1 },
             partialFilterExpression: { 'localAutomaticTopup.enrollment.operationId': { $type: 'string' } } },
         { key: { 'localAutomaticTopup.charge.operationId': 1 },
@@ -58,15 +72,24 @@ export const BILLING_INDEX_GROUPS: InitializationIndexGroup[] = [
         { key: { authSubject: 1, acceptedAt: 1 } },
         { key: { authSubject: 1, acceptedAt: -1, _id: -1 }, partialFilterExpression: { localContractId: { $type: 'string' }, chargedMicros: { $gt: 0 } } },
     ] },
+    { collection: 'billing_metered_usage_events', indexes: [
+        { key: { 'event.customer.provider': 1, 'event.customer.merchantAccount': 1, 'event.customer.environment': 1,
+            nextAttemptAt: 1, _id: 1 }, name: 'metered_usage_due', partialFilterExpression: { state: { $in: ['pending', 'delivering'] } } },
+        { key: { 'event.subject': 1, state: 1 }, name: 'metered_usage_owner_state' },
+        { key: { 'event.subject': 1, 'event.contractId': 1, 'event.timestamp': 1 }, name: 'metered_usage_contract_window' },
+    ] },
     { collection: 'billing_internal_storage_expenses', indexes: [
         { key: { subject: 1, month: 1 }, unique: true }, { key: { subject: 1, costBasis: 1, estimateStale: 1 } },
     ] },
     { collection: 'users', indexes: [
+        { key: { 'localBilling.customer.provider': 1, 'localBilling.customer.environment': 1,
+            'localBilling.customer.merchantAccount': 1, storagePeakPeriodEnd: 1, _id: 1 },
+          name: 'metered_storage_window', partialFilterExpression: { 'localBilling.terms.usageMeters': { $exists: true } } },
         { key: { billingAlertsCheckedAt: 1, _id: 1 }, partialFilterExpression: {
             localBilling: { $exists: true },
         } },
         { key: { 'billingEntitlement.source': 1, billingRecoveryCheckedAt: 1 } },
-        walletRefundDue, immediateUpgradeDue, appliedUpgradePayment,
+        walletRefundDue, immediateUpgradeDue, appliedUpgradePayment, meteredUsagePending, ...lifetimeMeteringIndexes,
         { key: { 'localBilling.customer.provider': 1, 'localBilling.customer.merchantAccount': 1,
             'localBilling.customer.environment': 1, 'localAutomaticTopup.checkedAt': 1 },
             partialFilterExpression: { 'localBilling.customer.provider': { $type: 'string' } } },
