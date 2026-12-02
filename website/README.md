@@ -118,7 +118,7 @@ These stills originated in the product-introduction demo. Its application screen
 
 ## Public documentation
 
-`/docs` publishes the user guide, setup guides, transcription batches, integration API, MCP setup, API reference, recording filename reference, and release instructions directly from the repository's `docs/` Markdown. The explicit registry in `src/lib/documentation.ts` controls publication and navigation; internal engineering notes and operator runbooks remain in the repository.
+`/docs` publishes the user guide, setup guides, transcription batches, integration API, MCP setup, API reference, recording filename reference, and release instructions directly from the repository's `docs/` Markdown. The explicit registry in `src/lib/documentation.ts` controls publication and navigation. Public technical references and operator runbooks remain versioned in the repository. Business strategy and internal planning notes stay in Git-ignored local folders.
 
 Edit the original Markdown instead of copying it into the website. Published cross-links resolve to local documentation pages, while links to unpublished repository material resolve to GitHub. Code examples keep their literal contents. The website's build therefore needs the repository root as its source checkout, with `website/` as the package working directory.
 

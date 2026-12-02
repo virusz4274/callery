@@ -74,7 +74,7 @@ Repeat a restore rehearsal after major upgrades and periodically during use. The
 
 Start with one administrator and two or three employees. Give each employee a short upload walkthrough using an actual phone sample. Verify its original filename, call date, byte count and playback after upload. Repeat completion and confirm storage is counted once. Use retention **never** and transcription **off** initially.
 
-For two weeks, note whether employees upload regularly, how often the administrator retrieves a needed call, and whether manual uploading is the main obstacle. At the end, review missing uploads and retrieval failures together. Add automation only if manual upload is the demonstrated obstacle; add no departments, manager roles, custom permissions, shared contacts, SSO/SCIM, seat billing, licence activation or new processing platform without evidence from use.
+For two weeks, note whether employees upload regularly, how often the administrator retrieves a needed call, and whether manual uploading is the main obstacle. At the end, review missing uploads and retrieval failures together.
 
 ## Development validation
 
