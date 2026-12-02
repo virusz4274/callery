@@ -2,6 +2,8 @@ import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { User } from '../types';
 import type { Db } from 'mongodb';
 import { createHash } from 'node:crypto';
+import { mutateBillingAccount } from '@/lib/billing-runtime/account-ledger';
+import { capturePostpaidStorageOpening } from '@/lib/billing-runtime/local-usage-ledger';
 
 /**
  * Decrement the user's storage used counter.
@@ -9,13 +11,18 @@ import { createHash } from 'node:crypto';
 export async function decrementStorageUsed(authSubject: string, bytes: number, database?: Db): Promise<void> {
     const db = database || await getMongoDb();
 
-    await db.collection<User>(Collections.USERS).updateOne(
-        { authSubject },
+    const updated = await db.collection<User>(Collections.USERS).updateOne(
+        { authSubject, 'localBilling.terms.postpaid': { $ne: true } },
         [{ $set: {
             storageUsed: { $max: [0, { $subtract: ['$storageUsed', bytes] }] },
             updatedAt: new Date(),
         } }]
     );
+    if (updated.matchedCount || !await db.collection<User>(Collections.USERS).findOne({ authSubject, 'localBilling.terms.postpaid': true }, { projection: { _id: 1 } })) return;
+    await mutateBillingAccount(authSubject, (account, user) => {
+        capturePostpaidStorageOpening(account, user, new Date());
+        user.storageUsed = Math.max(0, user.storageUsed - bytes);
+    }, db);
 }
 
 /** Count a self-hosted transcription once using its dispatcher attempt. */

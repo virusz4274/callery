@@ -326,9 +326,9 @@ When billing is enabled, users can:
 - see storage and transcription usage
 - enable or disable overage on an eligible recurring plan
 - open checkout or the available Dodo customer portal
-- add prepaid credit and review payment and usage history
+- enable postpaid overages and review payment and usage history
 
-These controls appear on instances with billing enabled. Free trials have fixed allowances. Lifetime usage draws on prepaid credit. Recurring customers can manage the subscription through **Billing & Plans**.
+These controls appear on instances with billing enabled. Free trials have fixed allowances. On a postpaid offer, extra transcription and storage accumulate after you enable overages. When unpaid usage reaches $5 before tax, Callery collects $5 and records the payment. The next recurring charge combines the next month's base price and the remaining usage. Lifetime customers set up a payment method separately for usage and pay a $0 recurring base. Review the breakdown in **Billing & Plans**.
 
 ## Company Archives
 

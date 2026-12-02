@@ -16,7 +16,7 @@ export type PublicPlan = {
     storageBytes?: number;
     weightedMinutes?: number;
     usagePricing?: UsagePricePresentation;
-    overageBilling?: 'metered';
+    overageBilling?: 'metered' | 'postpaid';
 };
 
 export type PlanChangeQuote = {
@@ -144,6 +144,33 @@ export type MeteredOverageStatus = {
     usageNeedsAttention?: true;
 };
 
+export type PostpaidOverageStatus = {
+    enabled: boolean;
+    requiresSetup?: boolean;
+    setupPending?: boolean;
+    usageNeedsAttention?: boolean;
+    unpaidMinor: number;
+    thresholdMinor: number;
+    nextChargeMinor: number;
+    nextChargeAt?: string;
+    baseMinor: number;
+    pendingMinor?: number;
+    waivedMinor?: number;
+    issue?: string;
+    retry?: { operationId: string; amountMinor: number };
+    actionUrl?: string;
+    receipts: {
+        operationId: string;
+        kind: 'threshold' | 'renewal' | 'final';
+        baseMinor: number;
+        usageMinor: number;
+        previouslyPaidMinor?: number;
+        grossMinor: number;
+        paidAt: string;
+        reversal?: string;
+    }[];
+};
+
 export type BillingAccountStatus = {
     immediateUpgrade?: ImmediateUpgradeView;
     lifetimeConversion?: true;
@@ -157,6 +184,7 @@ export type BillingAccountStatus = {
     };
     renewalRecovery?: RenewalRecoveryStatus;
     meteredOverage?: MeteredOverageStatus;
+    postpaidOverage?: PostpaidOverageStatus;
     prepaid: { availableMicros: number; reservedMicros: number; autoTopup?: AutomaticTopUpStatus; historyAvailable?: boolean };
     processing?: { ready: boolean; code?: string };
     billingSyncPending?: boolean;

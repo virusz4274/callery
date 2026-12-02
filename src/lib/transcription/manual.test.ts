@@ -49,7 +49,7 @@ const sources: Record<string, string> = {
         export const Collections = { RECORDINGS: 'recordings' };
         export async function getMongoDb() { return { collection() { return { async updateOne() { return { matchedCount: 1 }; } }; } }; }`,
     './model': `export function defaultTranscriptionModel() { return 'approved-model'; }`,
-    './execution': `export async function updateDeferredTranscriptionResult(owner,id,previous,execution,patch){state().writes.push(structuredClone(patch));Object.assign(state().recording,patch);} export async function updateLegacyTranscriptionResult(owner,id,previous,patch){state().writes.push(structuredClone(patch));Object.assign(state().recording,patch);} export async function updateTranscriptionAttempt(owner, id, execution, patch) {
+    './execution': `export async function saveAcceptedTranscriptionResult(owner,id,previous,execution,patch){if(previous.transcriptionReceipt)patch={...patch,transcriptionReceipt:{...previous.transcriptionReceipt,readyAt:previous.transcriptionReceipt.readyAt??new Date()}};await updateTranscriptionAttempt(owner,id,execution,patch);return true;} export async function updateTranscriptionAttempt(owner, id, execution, patch) {
         state().writes.push(structuredClone(patch));
         Object.assign(state().recording, patch);
     }`,

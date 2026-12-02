@@ -21,6 +21,31 @@ export async function updateTranscriptionAttempt(owner: string, id: string, exec
     if (!result.matchedCount) throw new Error('A newer transcription attempt owns this recording.');
 }
 
+/** Ordinary completion and late callbacks contend for the same canonical result. */
+export async function saveAcceptedTranscriptionResult(owner: string, id: string,
+    previous: Pick<Recording, 'externalTranscriptionId' | 'transcriptionResultAttemptId' | 'transcriptionReceipt'>,
+    execution: TranscriptionExecution, patch: UpdateRecordingInput, deferred: boolean): Promise<boolean> {
+    if (previous.transcriptionResultAttemptId === execution.attemptId) return false;
+    const db = await getMongoDb();
+    if (!deferred) await assertProcessingLease(owner, id, execution, db);
+    const receipt = previous.transcriptionReceipt;
+    const stampReady = Boolean(receipt && receipt.readyAt === undefined);
+    const result = await db.collection<Recording>(Collections.RECORDINGS).updateOne({
+        _id: new ObjectId(id), authSubject: owner, transcriptionJobId: execution.jobId, transcriptionAttemptId: execution.attemptId,
+        transcriptionResultAttemptId: previous.transcriptionResultAttemptId ?? { $exists: false },
+        'transcriptionReceipt.id': receipt?.id ?? { $exists: false },
+        ...(stampReady ? { 'transcriptionReceipt.readyAt': { $exists: false } } : {}),
+        ...(deferred ? { externalTranscriptionId: previous.externalTranscriptionId ?? { $exists: false } } : {}),
+        ...(!deferred && execution.slotId !== undefined ? {
+            'processingLease.kind': 'processing', 'processingLease.jobId': execution.jobId, 'processingLease.attemptId': execution.attemptId,
+        } : {}),
+    }, {
+        ...recordingPatch(patch),
+        ...(stampReady ? { $currentDate: { 'transcriptionReceipt.readyAt': true } } : {}),
+    });
+    return result.matchedCount === 1;
+}
+
 /** One recording CAS includes payload and checkpoint. Concurrent/old responses
  * cannot overwrite a new transcript or issue the same planned call twice. */
 export async function updateEnrichmentCheckpoint(owner: string, id: string, previous: Pick<Recording, 'aiWorkRevision' | 'fullTranscript' | 'transcriptionResultAttemptId'>,

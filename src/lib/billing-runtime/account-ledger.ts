@@ -59,6 +59,8 @@ export interface BillingAccount {
     walletRefund?: import('@/lib/billing/wallet-refund').WalletRefundOperation;
     walletRefundReceipts?: Record<string, WalletRefundReceipt>;
     localUsage?: LocalUsage;
+    postpaidUsage?: import('@/lib/billing/postpaid-usage').PostpaidUsage;
+    postpaidStorageOpening?: { start: Date; bytes: number };
     meteredUsageEvents?: Record<string, MeteredUsageEventIntent>;
     meteredUsagePendingAt?: Date;
 }

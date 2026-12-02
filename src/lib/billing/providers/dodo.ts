@@ -5,6 +5,7 @@ import { RENEWAL_SCHEDULE_MARGIN_MS } from '../renewal-boundary';
 import {
     assertProviderReference, externalReference, NATIVE_USAGE_EVENT_NAMES, PaymentProviderError, type CheckoutRequest, type ExternalReference, type OperationCorrelation,
     type PaymentProviderAdapter, type PaymentReversal, type PaymentSnapshot, type PaymentStatus, type ProviderScope, type SubscriptionSnapshot,
+    type PostpaidOffer,
     type FullRefundRequest, type MeteredRenewalTarget, type MeteredSubscriptionTarget, type PartialRefundTarget, type RenewalRecoveryTarget, type UsageMeters, type VerifyWebhookRequest,
 } from './contract';
 import { DodoPlanChangePreview, normalizeDodoPlanChangePreview } from './dodo-plan-change-preview';
@@ -20,7 +21,7 @@ const Timestamp = z.iso.datetime({ offset: true });
 const Minor = z.number().int().nonnegative().max(2_147_483_647);
 const Currency = z.string().regex(/^[A-Z]{3}$/);
 const Purpose = z.enum(['subscription', 'lifetime', 'wallet_topup', 'funding_authorization']);
-const Metadata = z.record(z.string(), z.string());
+const Metadata = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]));
 const CreatedCheckout = z.object({ session_id: ID, checkout_url: z.unknown() });
 const Checkout = z.object({ id: ID, created_at: Timestamp.optional(), payment_id: ID.nullish(), payment_status: z.string().nullish() });
 const Customer = z.object({ customer_id: ID });
@@ -54,6 +55,7 @@ const Subscription = z.object({
     subscription_id: ID, brand_id: ID, customer: Customer, product_id: ID, on_demand: z.boolean(),
     status: z.string(), cancel_at_next_billing_date: z.boolean(), next_billing_date: Timestamp,
     has_payment_method: z.boolean(), metadata: Metadata,
+    created_at: Timestamp.optional(),
     previous_billing_date: Timestamp.nullish(),
     billing_mode: z.string().optional(), payment_frequency_interval: z.string().optional(), recurring_pre_tax_amount: Minor.optional(),
     tax_inclusive: z.boolean().optional(),
@@ -80,6 +82,7 @@ const SubscriptionList = z.object({
 const Payment = z.object({
     payment_id: ID, business_id: ID, brand_id: ID, customer: Customer, currency: Currency, total_amount: Minor,
     status: z.string().nullish(), tax: Minor.nullish(), checkout_session_id: ID.nullish(), metadata: Metadata,
+    error_code: z.string().nullish(),
     subscription_id: ID.nullish(), subscription_ids: z.array(ID), is_multi_subscription: z.boolean(),
     includes_usage: z.boolean(), is_update_payment_method: z.boolean(), charge_type: z.string().nullish(),
     created_at: Timestamp.optional(), invoice_id: ID.nullish(), payment_link: z.unknown().optional(), discounts: z.unknown().optional(),
@@ -97,6 +100,12 @@ const Payment = z.object({
 });
 const Event = z.object({ business_id: ID, type: z.string(), timestamp: Timestamp, data: z.record(z.string(), z.unknown()) });
 const HOSTED_CHECKOUT_VALIDITY_MS = (24 * 60 + 5) * 60_000;
+const POSTPAID_TRANSIENT_DECLINES = new Set(['INSUFFICIENT_FUNDS', 'ISSUER_UNAVAILABLE', 'PROCESSING_ERROR', 'NETWORK_ERROR', 'NETWORK_TIMEOUT', 'TRY_AGAIN_LATER']);
+// These documented errors reject a checkout before creating a session.
+const CHECKOUT_POLICY_REFUSALS: Readonly<Record<string, number>> = {
+    CART_AMOUNT_EXCEEDS_LIMIT: 422, NO_ELIGIBLE_PAYMENT_METHODS: 422, MERCHANT_NOT_LIVE: 403,
+    BUSINESS_ARCHIVED: 403, PAYMENT_NOT_PERMITTED: 403, INSUFFICIENT_PERMISSION: 403, IP_ADDRESS_NOT_ALLOWED: 403,
+};
 export const DODO_TEST_HOSTED_INVOICE_ORIGINS = ['https://test.checkout.dodopayments.com', 'https://test.customer.dodopayments.com'] as const;
 
 interface DodoConfiguration {
@@ -120,6 +129,7 @@ interface DodoConfiguration {
     /** An accepted live publication owns each allowed purchase and the exact principal. */
     collectionPolicy?: {
         offers: Array<Pick<CheckoutRequest, 'offer' | 'price' | 'interval' | 'usageMeters'> & { purpose: 'subscription' | 'lifetime' }>;
+        postpaidOffers?: PostpaidOffer[];
         walletProductId?: string;
         mandateProductId?: string;
         scheduledPlanChanges: boolean;
@@ -153,7 +163,7 @@ function subscriptionStatus(status: string): SubscriptionSnapshot['status'] {
     }
 }
 
-function readCorrelation(metadata: Record<string, string>): OperationCorrelation | undefined {
+function readCorrelation(metadata: z.infer<typeof Metadata>): OperationCorrelation | undefined {
     const id = ID.safeParse(metadata.callery_operation_id), purpose = Purpose.safeParse(metadata.callery_purpose);
     if (id.success && purpose.success) return { operationId: id.data, purpose: purpose.data };
 }
@@ -161,6 +171,30 @@ function readCorrelation(metadata: Record<string, string>): OperationCorrelation
 function correlation(operationId: string, purpose: OperationCorrelation['purpose']) {
     if (!ID.safeParse(operationId).success) throw new PaymentProviderError('invalid_request', 'Invalid billing operation identity.');
     return { callery_operation_id: operationId, callery_purpose: purpose };
+}
+
+type PostpaidCorrelation = NonNullable<PaymentSnapshot['postpaidCorrelation']>;
+
+function readPostpaidCorrelation(metadata: z.infer<typeof Metadata>): PostpaidCorrelation | undefined {
+    const id = ID.safeParse(metadata.callery_postpaid_operation_id), purpose = metadata.callery_postpaid_purpose;
+    if (id.success && (purpose === 'setup' || purpose === 'charge')) return { operationId: id.data, purpose };
+}
+
+function postpaidCorrelation(operationId: string, purpose: PostpaidCorrelation['purpose']) {
+    if (!ID.safeParse(operationId).success) throw new PaymentProviderError('invalid_request', 'Invalid postpaid operation identity.');
+    return { callery_postpaid_operation_id: operationId, callery_postpaid_purpose: purpose };
+}
+
+function postpaidPaymentKind(row: z.infer<typeof Payment>, intent: PostpaidCorrelation): PaymentSnapshot['kind'] {
+    if (!row.subscription_id || row.subscription_ids.length > 1 || row.subscription_ids.some(id => id !== row.subscription_id)
+        || row.is_multi_subscription || row.includes_usage) return 'unknown';
+    if (intent.purpose === 'charge') {
+        return !row.checkout_session_id && !row.is_update_payment_method && row.charge_type === 'on_demand' && !row.service_periods.length
+            ? 'on_demand' : 'unknown';
+    }
+    if (!row.checkout_session_id || (row.charge_type !== 'new' && row.charge_type !== 'on_demand')) return 'unknown';
+    if (row.total_amount === 0) return 'authorization';
+    return row.is_update_payment_method ? 'unknown' : 'on_demand';
 }
 
 function paymentKind(payment: z.infer<typeof Payment>, intent: OperationCorrelation | undefined): PaymentSnapshot['kind'] {
@@ -280,6 +314,25 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
         }
     }
 
+    function assertPostpaidCollection() {
+        assertNewCollection();
+        if (environment === 'live' && !policy?.postpaidOffers?.length) {
+            throw new PaymentProviderError('unsupported', 'Dodo postpaid collection has no accepted launch publication.');
+        }
+    }
+
+    function assertPostpaidCheckoutPolicy(input: PostpaidOffer) {
+        assertPostpaidCollection();
+        if (environment === 'test') return;
+        if (!policy?.postpaidOffers?.some(approved => approved.offer.id === input.offer.id && approved.offer.kind === 'offer'
+            && approved.offer.provider === scope.provider && approved.offer.merchantAccount === merchantAccount && approved.offer.environment === environment
+            && approved.interval === input.interval
+            && approved.mandateOnly === input.mandateOnly && approved.price.currency === input.price.currency
+            && approved.price.amountMinor === input.price.amountMinor)) {
+            throw new PaymentProviderError('unsupported', 'The Dodo postpaid offer is outside the accepted launch publication.');
+        }
+    }
+
     function checkUrl(value: string, origin: string, code: 'invalid_request' | 'invalid_response') {
         const url = getUrl(value, code);
         if (url.origin !== origin) throw new PaymentProviderError(code, 'Unexpected payment redirect origin.');
@@ -305,6 +358,12 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
             if (missing && method === 'GET' && result.status === 404) throw missing;
             if (path === '/events/ingest' && method === 'POST' && (result.status === 400 || result.status === 422)) {
                 throw new PaymentProviderError('invalid_request', 'Dodo rejected the submitted usage data.');
+            }
+            if (path === '/checkouts' && method === 'POST' && (result.status === 403 || result.status === 422)) {
+                const refusal = z.object({ code: z.string() }).safeParse(await result.json().catch(() => undefined));
+                if (refusal.success && CHECKOUT_POLICY_REFUSALS[refusal.data.code] === result.status) {
+                    throw new PaymentProviderError('preflight_failed', 'Dodo did not open checkout for this purchase.');
+                }
             }
             if (!result.ok) throw new PaymentProviderError(write ? 'uncertain' : 'unavailable', 'Dodo Payments could not complete the request.');
             const data = schema.safeParse(result.status === 204 ? undefined : await result.json());
@@ -410,7 +469,7 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
             && row.payments.length > 0 && row.payments.every(attempt => attempt.status === 'failed' || attempt.status === 'cancelled');
     }
 
-    async function verifyOffer(input: Pick<CheckoutRequest, 'offer' | 'price' | 'purpose' | 'interval' | 'usageMeters'>) {
+    async function verifyOffer(input: Pick<CheckoutRequest, 'offer' | 'price' | 'purpose' | 'interval' | 'usageMeters'>, postpaid = false) {
         const id = resourceId('offer', input.offer);
         const { usageMeters } = input;
         if (usageMeters && input.purpose !== 'subscription') throw new PaymentProviderError('invalid_request', 'Only recurring Dodo offers can have usage meters.');
@@ -426,6 +485,7 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
             || price.currency !== input.price.currency || product.credit_entitlements.length || product.addons?.length || product.entitlements?.length
             || price.discount || price.discount_bps
             || price.purchasing_power_parity || price.trial_period_days
+            || (postpaid && (product.pricing_mode != null || price.zero_amount_payment_method_optional))
             || (usageMeters ? product.pricing_mode != null || price.zero_amount_payment_method_optional
                 || !matchesDodoMeterPrices(price.meters, usageMeters) : price.meters?.length)) {
             throw new PaymentProviderError('invalid_request', 'The Dodo offer settings do not match this purchase.');
@@ -462,6 +522,14 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
                 }
             }
         }
+    }
+
+    async function verifyPostpaidOffer(input: PostpaidOffer) {
+        if (input.price.currency !== 'USD' || !Minor.safeParse(input.price.amountMinor).success
+            || input.mandateOnly !== (input.price.amountMinor === 0) || (input.mandateOnly && input.interval !== 'month')) {
+            throw new PaymentProviderError('invalid_request', 'The Dodo authorization and initial charge do not match the postpaid offer.');
+        }
+        await verifyOffer({ ...input, purpose: 'subscription' }, true);
     }
 
     async function verifyMeteredSubscription(target: MeteredSubscriptionTarget): Promise<SubscriptionSnapshot | null> {
@@ -578,6 +646,93 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
             && readCorrelation(row.metadata)?.purpose === 'funding_authorization';
     }
 
+    function postpaidAuthorization(row: z.infer<typeof Subscription>, allowOnHold = false) {
+        const intent = readPostpaidCorrelation(row.metadata);
+        const operationId = intent?.purpose === 'setup' ? intent.operationId : undefined;
+        const eligibleStatus = row.status === 'active' || (allowOnHold && row.status === 'on_hold');
+        const ready = Boolean(operationId && eligibleStatus && !row.cancel_at_next_billing_date && row.has_payment_method
+            && row.billing_mode === 'normal' && row.quantity === 1 && row.currency === 'USD' && row.tax_inclusive === false
+            && !row.scheduled_change && row.addons?.length === 0 && row.meters?.length === 0 && !row.discounts?.length && !row.discount_id
+            && row.credit_entitlement_cart?.length === 0 && row.meter_credit_entitlement_cart?.length === 0);
+        return {
+            authorization: externalReference(scope, 'authorization', row.subscription_id),
+            customer: externalReference(scope, 'customer', row.customer.customer_id),
+            offer: externalReference(scope, 'offer', row.product_id),
+            status: ready ? 'ready' as const : 'unavailable' as const,
+            ...(subscriptionStatus(row.status) === 'ended' ? { terminal: true as const } : {}),
+            hasPaymentMethod: row.has_payment_method,
+            ...(operationId ? { operationId } : {}),
+            ...(row.created_at ? { createdAt: row.created_at } : {}),
+        };
+    }
+
+    async function listAuthorizations(customer: ExternalReference<'customer'>, since: Date | undefined, limit: number, page: number, postpaid: boolean) {
+        const query = pageQuery(limit, page);
+        const customerId = resourceId('customer', customer);
+        query.set('brand_id', brandId);
+        query.set('customer_id', customerId);
+        if (since) query.set('created_at_gte', since.toISOString());
+        const { items } = await request(SubscriptionList, `/subscriptions?${query}`);
+        const authorizations = items.flatMap(row => {
+            assertIdentity(row.customer.customer_id, customerId);
+            const matches = !postpaid || (row.metadata && readPostpaidCorrelation(row.metadata)?.purpose === 'setup');
+            return row.on_demand && matches ? [externalReference(scope, 'authorization', row.subscription_id)] : [];
+        });
+        return { authorizations, ...(items.length === limit ? { nextPage: page + 1 } : {}) };
+    }
+
+    async function chargeAuthorization(id: string, amountMinor: number, metadata: Record<string, string>) {
+        assertNewCollection();
+        const result = await request(z.object({ payment_id: ID }), `/subscriptions/${id}/charge`, 'POST', {
+            product_price: amountMinor, product_currency: 'USD',
+            customer_balance_config: { allow_customer_credits_purchase: false, allow_customer_credits_usage: false },
+            metadata,
+        });
+        return externalReference(scope, 'payment', result.payment_id);
+    }
+
+    async function revokeAuthorization(id: string, current: z.infer<typeof Subscription>) {
+        if (subscriptionStatus(current.status) === 'ended') return;
+        const updated = await request(Subscription, `/subscriptions/${id}`, 'PATCH', { status: 'cancelled' });
+        if (updated.subscription_id !== id || updated.brand_id !== brandId || !updated.on_demand || updated.status !== 'cancelled') {
+            throw new PaymentProviderError('uncertain', 'Dodo Payments has not confirmed the authorization removal.');
+        }
+    }
+
+    async function startHostedCheckout(body: object) {
+        const result = await request(CreatedCheckout, '/checkouts', 'POST', body);
+        const checkout = externalReference(scope, 'checkout', result.session_id);
+        if (typeof result.checkout_url === 'string') {
+            try { return { checkout, redirectUrl: checkUrl(result.checkout_url, checkoutOrigin, 'invalid_response') }; }
+            catch { /* The remote checkout exists even when the redirect was rejected. */ }
+        }
+        throw new PaymentProviderError('uncertain', 'Dodo Payments created a checkout with an unexpected redirect URL.', checkout);
+    }
+
+    async function listPayments({ customer, subscription, since, status, operationId, limit = 20, page = 0 }:
+        Parameters<NonNullable<PaymentProviderAdapter['paymentHistory']>['list']>[0], postpaid = false) {
+        const query = pageQuery(limit, page);
+        query.set('brand_id', brandId);
+        const customerId = customer && resourceId('customer', customer);
+        if (customerId) query.set('customer_id', customerId);
+        if (subscription) {
+            const kind = subscription.kind === 'authorization' ? 'authorization' : 'subscription';
+            query.set('subscription_id', resourceId(kind, subscription));
+        }
+        if (since) query.set('created_at_gte', since.toISOString());
+        if (status) query.set('status', status);
+        const { items } = await request(PaymentList, `/payments?${query}`);
+        const payments = items.flatMap(row => {
+            assertIdentity(row.brand_id, brandId);
+            if (customerId) assertIdentity(row.customer.customer_id, customerId);
+            const candidateOperation = postpaid
+                ? (row.metadata && readPostpaidCorrelation(row.metadata)?.operationId)
+                : row.metadata?.callery_operation_id;
+            return operationId && candidateOperation !== operationId ? [] : [externalReference(scope, 'payment', row.payment_id)];
+        });
+        return { payments, ...(items.length === limit ? { nextPage: page + 1 } : {}) };
+    }
+
     async function quotePartial(target: PartialRefundTarget) {
         const paymentId = resourceId('payment', target.payment), customerId = resourceId('customer', target.customer);
         if (target.amount.currency !== 'USD' || !Minor.safeParse(target.amount.amountMinor).success || target.amount.amountMinor <= 0
@@ -618,6 +773,63 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
     return {
         scope,
         catalog: { verifyOffer },
+        postpaid: {
+            verifyOffer: verifyPostpaidOffer,
+            async startCheckout(input) {
+                const product = resourceId('offer', input.offer);
+                assertPostpaidCheckoutPolicy(input);
+                const existing = 'id' in input.customer;
+                const customer = 'id' in input.customer ? { customer_id: resourceId('customer', input.customer) } : input.customer;
+                const returnUrl = checkUrl(input.returnUrl, appOrigin, 'invalid_request');
+                const cancelUrl = checkUrl(input.cancelUrl, appOrigin, 'invalid_request');
+                const metadata = postpaidCorrelation(input.operationId, 'setup');
+                await beforeWrite(() => verifyPostpaidOffer(input));
+                assertPostpaidCheckoutPolicy(input);
+                return startHostedCheckout({
+                    product_cart: [{ product_id: product, quantity: 1 }], customer, billing_currency: 'USD', confirm: false,
+                    feature_flags: { allow_currency_selection: false, allow_discount_code: false, always_create_new_customer: !existing },
+                    return_url: returnUrl, cancel_url: cancelUrl, metadata, allowed_payment_method_types: ['credit', 'debit'],
+                    subscription_data: { on_demand: input.mandateOnly ? { mandate_only: true } : {
+                        mandate_only: false, product_price: input.price.amountMinor, product_currency: 'USD',
+                    } },
+                });
+            },
+            async retrieveAuthorization(ref) {
+                return postpaidAuthorization(await getSubscription(resourceId('authorization', ref), true));
+            },
+            listAuthorizations(customer, since, limit = 20, page = 0) {
+                return listAuthorizations(customer, since, limit, page, true);
+            },
+            listPayments({ authorization, operationId, ...input }) {
+                postpaidCorrelation(operationId, 'charge');
+                return listPayments({ ...input, subscription: authorization, operationId }, true);
+            },
+            async charge({ operationId, authorization, customer, offer, amount, purchaseOperationId }) {
+                assertPostpaidCollection();
+                const id = resourceId('authorization', authorization);
+                const customerId = resourceId('customer', customer), offerId = resourceId('offer', offer);
+                const metadata = postpaidCorrelation(operationId, 'charge');
+                if (amount.currency !== 'USD' || !Minor.safeParse(amount.amountMinor).success || amount.amountMinor === 0
+                    || !ID.safeParse(purchaseOperationId).success) {
+                    throw new PaymentProviderError('invalid_request', 'An exact positive USD amount and saved postpaid setup are required.');
+                }
+                const current = await beforeWrite(() => getSubscription(id, true));
+                const verified = postpaidAuthorization(current, true);
+                if (verified.customer.id !== customerId || verified.offer.id !== offerId || verified.operationId !== purchaseOperationId) {
+                    throw new PaymentProviderError('invalid_request', 'The Dodo postpaid authorization does not match this charge.');
+                }
+                if (verified.status !== 'ready') throw new PaymentProviderError('unsupported', 'The Dodo postpaid payment method is unavailable.');
+                return chargeAuthorization(id, amount.amountMinor, metadata);
+            },
+            async revokeAuthorization(ref) {
+                const id = resourceId('authorization', ref);
+                const current = await getSubscription(id, true);
+                if (!postpaidAuthorization(current).operationId) {
+                    throw new PaymentProviderError('invalid_request', 'This Dodo authorization is outside postpaid billing.');
+                }
+                await revokeAuthorization(id, current);
+            },
+        },
         usage: {
             async ingest(events) {
                 if (!events.length || events.length > 1000 || new Set(events.map(event => event.eventId)).size !== events.length) {
@@ -693,27 +905,7 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
             }, false);
             return normalizeDodoPlanChangePreview(result, input, brandId);
         },
-        paymentHistory: {
-            async list({ customer, subscription, since, status, operationId, limit = 20, page = 0 }) {
-                const query = pageQuery(limit, page);
-                query.set('brand_id', brandId);
-                const customerId = customer && resourceId('customer', customer);
-                if (customerId) query.set('customer_id', customerId);
-                if (subscription) {
-                    const kind = subscription.kind === 'authorization' ? 'authorization' : 'subscription';
-                    query.set('subscription_id', resourceId(kind, subscription));
-                }
-                if (since) query.set('created_at_gte', since.toISOString());
-                if (status) query.set('status', status);
-                const { items } = await request(PaymentList, `/payments?${query}`);
-                const payments = items.flatMap(row => {
-                    assertIdentity(row.brand_id, brandId);
-                    if (customerId) assertIdentity(row.customer.customer_id, customerId);
-                    return operationId && row.metadata?.callery_operation_id !== operationId ? [] : [externalReference(scope, 'payment', row.payment_id)];
-                });
-                return { payments, ...(items.length === limit ? { nextPage: page + 1 } : {}) };
-            },
-        },
+        paymentHistory: { list: listPayments },
         refunds: {
             quotePartial,
             ...(environment === 'test' ? { async createPartial(target: PartialRefundTarget & Pick<FullRefundRequest, 'operationId'> & { lineItemId: string }) {
@@ -769,9 +961,12 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
                 if (row.brand_id !== brandId || row.business_id !== merchantAccount || row.refund_id !== id) {
                     throw new PaymentProviderError('invalid_response', 'The refund does not belong to this Dodo connection.');
                 }
+                const operationId = ID.safeParse(row.metadata.callery_refund_operation);
+                const lineItemId = ID.safeParse(row.metadata.callery_refund_line_item);
                 return { refund: ref, payment: externalReference(scope, 'payment', row.payment_id),
-                    customer: externalReference(scope, 'customer', row.customer.customer_id), operationId: row.metadata.callery_refund_operation,
-                    ...(row.metadata.callery_refund_line_item ? { lineItemId: row.metadata.callery_refund_line_item } : {}),
+                    customer: externalReference(scope, 'customer', row.customer.customer_id),
+                    ...(operationId.success ? { operationId: operationId.data } : {}),
+                    ...(lineItemId.success ? { lineItemId: lineItemId.data } : {}),
                     full: !row.is_partial, ...(row.amount != null && row.currency ? { amount: { amountMinor: row.amount, currency: row.currency } } : {}),
                     status: reversalStatus('refund', row.status) };
             },
@@ -840,7 +1035,7 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
             const metadata = correlation(input.operationId, input.purpose);
             await beforeWrite(() => verifyOffer(input));
             assertNewCollection();
-            const result = await request(CreatedCheckout, '/checkouts', 'POST', {
+            return startHostedCheckout({
                 product_cart: [{ product_id: product, quantity: 1, ...(topup ? { amount: input.price.amountMinor } : {}) }],
                 customer, billing_currency: 'USD', confirm: false,
                 feature_flags: { allow_currency_selection: false, allow_discount_code: false, always_create_new_customer: !existing },
@@ -850,14 +1045,6 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
                     subscription_data: { on_demand: { mandate_only: true } },
                 } : {}),
             });
-            const checkout = externalReference(scope, 'checkout', result.session_id);
-            let redirectUrl: string;
-            try {
-                if (typeof result.checkout_url !== 'string') throw new Error('Dodo checkout URL unavailable');
-                redirectUrl = checkUrl(result.checkout_url, checkoutOrigin, 'invalid_response');
-            }
-            catch { throw new PaymentProviderError('uncertain', 'Dodo Payments created a checkout with an unexpected redirect URL.', checkout); }
-            return { checkout, redirectUrl };
         },
         async retrieveCheckout(ref) {
             const id = resourceId('checkout', ref);
@@ -882,18 +1069,28 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
             assertIdentity(row.payment_id, id);
             assertIdentity(row.business_id, merchantAccount);
             assertIdentity(row.brand_id, brandId);
-            const intent = readCorrelation(row.metadata), kind = paymentKind(row, intent), status = paymentStatus(row.status);
+            const postpaidIntent = readPostpaidCorrelation(row.metadata);
+            const intent = postpaidIntent ? undefined : readCorrelation(row.metadata);
+            const kind = postpaidIntent ? postpaidPaymentKind(row, postpaidIntent) : paymentKind(row, intent);
+            const status = paymentStatus(row.status);
             const initialPurchase = (intent?.purpose === 'wallet_topup' || intent?.purpose === 'lifetime')
                 ? row.charge_type == null : intent?.purpose === 'subscription' && kind === 'subscription_start';
+            const setupAuthorization = kind === 'authorization' && postpaidIntent?.purpose === 'setup';
+            const canContinue = setupAuthorization || !row.is_update_payment_method && (postpaidIntent
+                ? kind === 'on_demand' : row.checkout_session_id && initialPurchase);
+            const hasAuthorization = kind === 'on_demand' || (kind === 'authorization' && postpaidIntent !== undefined)
+                || intent?.purpose === 'funding_authorization';
             let customerActionUrl: string | undefined;
-            if (row.checkout_session_id && initialPurchase && !row.is_update_payment_method && !row.includes_usage && !row.is_multi_subscription
+            let originalCheckoutLink = false;
+            if (canContinue && !row.includes_usage && !row.is_multi_subscription
                 && (status === 'failed' || status === 'canceled' || status === 'action_required') && typeof row.payment_link === 'string') {
                 // Checkout Sessions are single-use. A payment-specific link
                 // may still let the same customer continue the same payment.
                 // https://docs.dodopayments.com/developer-resources/handle-payment-failures
                 try {
                     const link = checkUrl(row.payment_link, checkoutOrigin, 'invalid_response');
-                    if (new URL(link).pathname.replace(/\/$/, '') !== `/session/${row.checkout_session_id}`) customerActionUrl = link;
+                    originalCheckoutLink = Boolean(row.checkout_session_id && new URL(link).pathname.replace(/\/$/, '') === `/session/${row.checkout_session_id}`);
+                    if (!originalCheckoutLink) customerActionUrl = link;
                 } catch { /* An unverified link must not hide the payment status. */ }
             }
             const changeId = ID.safeParse(row.metadata.callery_plan_change_id);
@@ -914,6 +1111,11 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
                     reference: externalReference(scope, 'dispute', dispute.dispute_id), status: reversalStatus('dispute', dispute.dispute_status),
                 }] : []);
             const reversalDetails = [...refundDetails, ...disputeDetails];
+            const reversalState = reversals(row);
+            const postpaidChargeNoContinuation = postpaidIntent?.purpose === 'charge' && kind === 'on_demand'
+                && (status === 'failed' || status === 'canceled') && row.payment_link == null;
+            const postpaidRetryable = postpaidChargeNoContinuation && status === 'failed' && reversalState === 'none' && row.error_code != null
+                && POSTPAID_TRANSIENT_DECLINES.has(row.error_code.toUpperCase());
             const servicePeriods = status === 'succeeded' && ['subscription_start', 'renewal', 'plan_change'].includes(kind)
                 ? row.service_periods.map(period => {
                     if (!row.subscription_ids.includes(period.subscription_id) || Date.parse(period.starts_at) >= Date.parse(period.ends_at)) {
@@ -932,7 +1134,7 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
                     && ['subscription_start', 'renewal', 'plan_change'].includes(kind)
                     ? { subscription: externalReference(scope, 'subscription', row.subscription_id) } : {}),
                 ...(row.checkout_session_id ? { checkout: externalReference(scope, 'checkout', row.checkout_session_id) } : {}),
-                ...(row.subscription_id && (kind === 'on_demand' || intent?.purpose === 'funding_authorization')
+                ...(row.subscription_id && hasAuthorization
                     ? { authorization: externalReference(scope, 'authorization', row.subscription_id) } : {}),
                 status, ...(customerActionUrl ? { customerActionUrl } : {}), total: { currency: row.currency, amountMinor: row.total_amount },
                 ...(row.created_at ? { createdAt: row.created_at } : {}),
@@ -940,11 +1142,16 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
                 ...(row.tax != null ? { taxMinor: row.tax } : {}),
                 ...(netAmountAvailable && row.tax != null ? { netMinor: row.total_amount - row.tax } : {}),
                 ...(row.includes_usage ? { includesUsage: true } : {}),
-                correlation: intent, kind, products: (row.product_cart ?? []).map(product => ({
+                correlation: intent, ...(postpaidIntent ? { postpaidCorrelation: postpaidIntent } : {}),
+                ...(setupAuthorization && (status === 'failed' || status === 'canceled') && (row.payment_link == null || originalCheckoutLink)
+                    ? { postpaidSetupNoContinuation: true as const } : {}),
+                ...(postpaidChargeNoContinuation ? { postpaidChargeNoContinuation: true as const } : {}),
+                ...(postpaidRetryable ? { postpaidRetryable: true as const } : {}),
+                kind, products: (row.product_cart ?? []).map(product => ({
                     offer: externalReference(scope, 'offer', product.product_id), quantity: product.quantity,
                 })),
                 ...(changeId.success ? { planChangeOperationId: changeId.data } : {}),
-                servicePeriods, reversals: reversals(row), ...(reversalDetails.length ? { reversalDetails } : {}),
+                servicePeriods, reversals: reversalState, ...(reversalDetails.length ? { reversalDetails } : {}),
             };
         },
         async verifyWebhook(input) {
@@ -1247,18 +1454,8 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
             },
         },
         automaticTopups: {
-            async listAuthorizations(customer, since, limit = 20, page = 0) {
-                const query = pageQuery(limit, page);
-                const customerId = resourceId('customer', customer);
-                query.set('brand_id', brandId);
-                query.set('customer_id', customerId);
-                if (since) query.set('created_at_gte', since.toISOString());
-                const { items } = await request(SubscriptionList, `/subscriptions?${query}`);
-                const authorizations = items.flatMap(row => {
-                    assertIdentity(row.customer.customer_id, customerId);
-                    return row.on_demand ? [externalReference(scope, 'authorization', row.subscription_id)] : [];
-                });
-                return { authorizations, ...(items.length === limit ? { nextPage: page + 1 } : {}) };
+            listAuthorizations(customer, since, limit = 20, page = 0) {
+                return listAuthorizations(customer, since, limit, page, false);
             },
             async retrieve(ref) {
                 const row = await getSubscription(resourceId('authorization', ref), true);
@@ -1283,22 +1480,12 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
                     || (environment === 'live' && current.product_id !== policy?.mandateProductId)) {
                     throw new PaymentProviderError('invalid_request', 'The automatic usage funding authorization is unavailable.');
                 }
-                assertNewCollection();
-                const result = await request(z.object({ payment_id: ID }), `/subscriptions/${id}/charge`, 'POST', {
-                    product_price: amount.amountMinor, product_currency: 'USD',
-                    customer_balance_config: { allow_customer_credits_purchase: false, allow_customer_credits_usage: false },
-                    metadata: correlation(operationId, 'wallet_topup'),
-                });
-                return externalReference(scope, 'payment', result.payment_id);
+                return chargeAuthorization(id, amount.amountMinor, correlation(operationId, 'wallet_topup'));
             },
             async revoke(ref) {
                 const id = resourceId('authorization', ref);
                 const current = await getSubscription(id, true);
-                if (subscriptionStatus(current.status) === 'ended') return;
-                const updated = await request(Subscription, `/subscriptions/${id}`, 'PATCH', { status: 'cancelled' });
-                if (updated.subscription_id !== id || updated.brand_id !== brandId || !updated.on_demand || updated.status !== 'cancelled') {
-                    throw new PaymentProviderError('uncertain', 'Dodo Payments has not confirmed the authorization removal.');
-                }
+                await revokeAuthorization(id, current);
             },
         },
         ...(config.customerPortalEnabled ? { customerPortal: {

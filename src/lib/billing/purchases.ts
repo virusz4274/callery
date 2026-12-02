@@ -36,6 +36,7 @@ interface Purchase {
     createdAt: Date;
     updatedAt: Date;
     checkedAt?: Date;
+    postpaidHistoryPage?: number;
     checkout?: ExternalReference<'checkout'>;
     checkoutKey?: string;
     url?: string;
@@ -67,8 +68,10 @@ interface PurchaseProof {
 export type VerifiedProviderPurchase = PurchaseProof & (
     | { purpose: 'wallet_topup'; amountMicros: number; automaticTopup?: true }
     | { purpose: 'lifetime'; terms: LocalBillingOffer }
-    | { purpose: 'subscription'; terms: LocalBillingOffer; subscription: ExternalReference<'subscription'>;
-        periodStart: Date; periodEnd: Date; cancelAtPeriodEnd: boolean }
+    | ({ purpose: 'subscription'; terms: LocalBillingOffer; periodStart: Date; periodEnd: Date; cancelAtPeriodEnd: boolean } & (
+        { subscription: ExternalReference<'subscription'>; authorization?: never }
+        | { authorization: ExternalReference<'authorization'>; subscription?: never }
+    ))
 );
 
 interface Dependencies {
@@ -152,7 +155,8 @@ function purchaseStatus(purchase: Purchase, includeUrl = true): ProviderPurchase
 }
 
 function actionUrlFor(purchase: Purchase, payment: PaymentSnapshot) {
-    if (!payment.customerActionUrl || !canContinuePayment(payment.status) || payment.reversals !== 'none' || payment.authorization
+    if (!payment.customerActionUrl || !canContinuePayment(payment.status) || payment.reversals !== 'none'
+        || (payment.authorization && !isPostpaidInitial(purchase))
         || payment.total.currency.toUpperCase() !== purchase.price.currency.toUpperCase()
         || (payment.netMinor !== undefined && payment.netMinor > 0 && payment.netMinor !== purchase.price.amountMinor)
         || (payment.products.length > 0 && (payment.products.length !== 1 || payment.products[0].quantity !== 1
@@ -163,6 +167,16 @@ function actionUrlFor(purchase: Purchase, payment: PaymentSnapshot) {
         if (url.protocol === 'https:' && !url.username && !url.password
             && (!original || original.origin !== url.origin || original.pathname !== url.pathname)) return url.href;
     } catch { /* Wait for verified provider evidence instead of reusing the original session. */ }
+}
+
+function isPostpaidInitial(purchase: Purchase) {
+    return purchase.purpose === 'subscription' && purchase.terms?.postpaid === true;
+}
+
+function matchesPurchaseOperation(purchase: Purchase, payment: PaymentSnapshot) {
+    return isPostpaidInitial(purchase)
+        ? payment.postpaidCorrelation?.purpose === 'setup' && payment.postpaidCorrelation.operationId === purchase._id
+        : !payment.postpaidCorrelation && payment.correlation?.operationId === purchase._id && payment.correlation.purpose === purchase.purpose;
 }
 
 function verifyTerms(request: CheckoutRequest, terms: LocalBillingOffer | undefined, offerVersion: string) {
@@ -196,6 +210,9 @@ export async function startProviderPurchase(
         || !isSameScope(terms.conversion.sourceSubscription, adapter.scope)
         || !isSameScope(terms.conversion.sourceOffer, adapter.scope))) throw invalidPurchase('Invalid Lifetime conversion source.');
     const replacement = terms?.replacement;
+    if (terms?.postpaid && (terms.conversion || replacement || (purpose === 'subscription' && (request.interval !== 'month' || !adapter.postpaid)))) {
+        throw invalidPurchase('Postpaid checkout requires a published monthly or Lifetime offer and an on-demand payment connection.');
+    }
     if (replacement) {
         if (purpose !== 'subscription' || terms.conversion || !customer || !replacement.sourceContractId) {
             throw invalidPurchase('Invalid replacement subscription source.');
@@ -239,7 +256,10 @@ export async function startProviderPurchase(
     let knownUrl: string | undefined;
     try {
         await deps.beforeCheckout?.();
-        const result = await adapter.startCheckout(request);
+        const result = isPostpaidInitial(purchase)
+            ? await adapter.postpaid!.startCheckout({ operationId: request.operationId, offer: request.offer, price: request.price,
+                interval: 'month', customer: request.customer, returnUrl: request.returnUrl, cancelUrl: request.cancelUrl, mandateOnly: false })
+            : await adapter.startCheckout(request);
         assertProviderReference(adapter.scope, 'checkout', result.checkout);
         knownCheckout = result.checkout;
         const url = new URL(result.redirectUrl);
@@ -297,8 +317,10 @@ async function verifyPurchase(
     assertProviderReference(purchase.scope, 'payment', payment.payment);
     assertProviderReference(purchase.scope, 'customer', payment.customer);
     if (!isSameReference(checkout, payment.checkout) || (purchase.customer && !isSameReference(purchase.customer, payment.customer))
-        || payment.correlation?.operationId !== purchase._id || payment.correlation.purpose !== purpose || payment.status !== 'succeeded'
-        || payment.reversals !== 'none' || payment.authorization) throw invalidPurchase('The payment does not match the saved purchase.');
+        || !matchesPurchaseOperation(purchase, payment) || payment.status !== 'succeeded'
+        || payment.reversals !== 'none' || (payment.authorization && !isPostpaidInitial(purchase))) {
+        throw invalidPurchase('The payment does not match the saved purchase.');
+    }
     const common: PurchaseProof = {
         receiptId: providerPurchaseReceiptId(payment.payment, purpose), subject: purchase.subject, operationId: purchase._id,
         scope: purchase.scope, offerVersion: purchase.offerVersion, offer: purchase.offer, customer: payment.customer,
@@ -320,6 +342,24 @@ async function verifyPurchase(
             throw invalidPurchase('The payment does not prove this Lifetime purchase.');
         }
         return { ...common, purpose, terms };
+    }
+    if (isPostpaidInitial(purchase)) {
+        const authorization = payment.authorization;
+        const periodStart = new Date(payment.createdAt ?? '');
+        if (!authorization || payment.kind !== 'on_demand' || !adapter.postpaid || terms.interval !== 'month' || !Number.isFinite(+periodStart)
+            || +periodStart < +purchase.createdAt - 60_000 || +periodStart > Date.now() + 60_000
+            || (payment.products.length && (payment.products.length !== 1 || payment.products[0].quantity !== 1
+                || !isSameReference(purchase.offer, payment.products[0].offer)))) {
+            throw invalidPurchase('The initial payment does not prove this postpaid contract.');
+        }
+        assertProviderReference(purchase.scope, 'authorization', authorization);
+        const remote = await adapter.postpaid.retrieveAuthorization(authorization);
+        if (!isSameReference(authorization, remote.authorization) || !isSameReference(payment.customer, remote.customer)
+            || !isSameReference(purchase.offer, remote.offer) || remote.operationId !== purchase._id
+            || remote.status !== 'ready' || !remote.hasPaymentMethod) {
+            throw invalidPurchase('The verified payment method does not match this postpaid checkout.');
+        }
+        return { ...common, purpose, terms, authorization, periodStart, periodEnd: utcMonthBoundary(periodStart, 1), cancelAtPeriodEnd: false };
     }
     if (payment.kind !== 'subscription_start' || payment.products.length || payment.servicePeriods.length !== 1 || !adapter.recurring) {
         throw invalidPurchase('The payment does not prove this subscription purchase.');
@@ -415,7 +455,7 @@ async function reconcile(
     const payment = hintedPayment ?? await deps.adapter.retrievePayment(checkout.payment);
     assertProviderReference(purchase.scope, 'customer', payment.customer);
     if (!isSameReference(checkout.payment, payment.payment) || !isSameReference(purchase.checkout, payment.checkout)
-        || payment.correlation?.operationId !== purchase._id || payment.correlation.purpose !== purchase.purpose
+        || !matchesPurchaseOperation(purchase, payment)
         || (purchase.customer && !isSameReference(purchase.customer, payment.customer))) {
         await purchases(deps.db).updateOne({ _id: purchase._id, status: COMPLETED }, {
             $set: { status: 'needs_review', updatedAt: clock(deps) },
@@ -477,14 +517,16 @@ export async function reconcileProviderPayment(ref: ExternalReference<'payment'>
 }
 
 export async function reconcileProviderPaymentSnapshot(payment: PaymentSnapshot, deps: ReconciliationDependencies): Promise<ProviderPurchaseStatus | null> {
-    if (!payment.checkout || !payment.correlation || payment.kind === 'renewal' || payment.kind === 'authorization' || payment.kind === 'on_demand') return null;
+    const setup = payment.postpaidCorrelation?.purpose === 'setup' ? payment.postpaidCorrelation : undefined;
+    const operation = setup ?? payment.correlation;
+    if (!payment.checkout || !operation || (!setup && ['renewal', 'authorization', 'on_demand'].includes(payment.kind))) return null;
     const checkout = payment.checkout;
     assertProviderReference(deps.adapter.scope, 'payment', payment.payment);
     assertProviderReference(deps.adapter.scope, 'checkout', checkout);
     const rows = purchases(deps.db);
-    const purchase = await rows.findOne({ _id: payment.correlation.operationId });
+    const purchase = await rows.findOne({ _id: operation.operationId });
     if (!purchase || purchase.status === 'paid' || !purchase.activeSlot || !isSameScope(purchase.scope, deps.adapter.scope)
-        || purchase.purpose !== payment.correlation.purpose) return null;
+        || !matchesPurchaseOperation(purchase, payment)) return null;
     if (purchase.checkout) return isSameReference(purchase.checkout, checkout) ? reconcile(purchase, deps, payment) : null;
     // A lost POST response can be recovered through mutual links on a paid
     // payment and checkout. Account and offer proof is required before binding.
@@ -502,17 +544,25 @@ export async function reconcileProviderPaymentSnapshot(payment: PaymentSnapshot,
 }
 
 async function recoverUnlinkedCheckout(purchase: Purchase, deps: ReconciliationDependencies) {
-    if (!deps.adapter.paymentHistory) return null;
-    let page: number | undefined = 0;
+    const postpaid = isPostpaidInitial(purchase);
+    let page: number | undefined = postpaid ? purchase.postpaidHistoryPage ?? 0 : 0;
     for (let searched = 0; searched < 2 && page !== undefined; searched++) {
-        const found = await deps.adapter.paymentHistory.list({
-            customer: purchase.customer, since: purchase.createdAt, status: 'succeeded', operationId: purchase._id, page, limit: 30,
-        });
+        const query: { customer?: ExternalReference<'customer'>; since: Date; operationId: string; page: number; limit: number } = {
+            customer: purchase.customer, since: purchase.createdAt, operationId: purchase._id, page, limit: 30,
+        };
+        const found: { payments: ExternalReference<'payment'>[]; nextPage?: number } | undefined = postpaid
+            ? await deps.adapter.postpaid?.listPayments(query)
+            : await deps.adapter.paymentHistory?.list({ ...query, status: 'succeeded' });
+        if (!found) return null;
         for (const ref of found.payments) {
             const result = await reconcileProviderPayment(ref, deps);
             if (result?.operationId === purchase._id) return result;
         }
         page = found.nextPage;
+    }
+    if (postpaid && (page ?? 0) !== (purchase.postpaidHistoryPage ?? 0)) {
+        await purchases(deps.db).updateOne({ _id: purchase._id, checkout: { $exists: false }, status: COMPLETED },
+            { $set: { postpaidHistoryPage: page ?? 0 } });
     }
     return null;
 }

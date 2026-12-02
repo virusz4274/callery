@@ -26,7 +26,7 @@ export async function settleCanonicalLocalTranscription(subject: string, receipt
             || reserved.includedSeconds !== receipt.includedSeconds || reserved.acceptedAt.getTime() !== receipt.acceptedAt.getTime()) {
             throw new Error('The accepted local transcription receipt does not match its reservation.');
         }
-        const result = settleLocalAudio(account, receipt.id, context.periodId);
+        const result = settleLocalAudio(account, receipt.id, context.periodId, receipt.readyAt);
         if (period.meteringCustomer && result.quantity > 0) {
             if (!receipt.readyAt) throw new Error('Metered transcription requires its durable delivery timestamp.');
             recordMeteredUsage(account, { subject, customer: period.meteringCustomer, contractId: period.contractId }, {

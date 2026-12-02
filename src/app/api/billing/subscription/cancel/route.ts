@@ -7,13 +7,21 @@ import { PaymentProviderError, assertProviderReference } from '@/lib/billing/pro
 import { isPendingLocalPlanChange } from '@/lib/billing-runtime/scheduled-plan-change';
 import { withBillingLease } from '@/lib/billing-runtime/account-lock';
 import { requireBillingUser, billingErrorResponse } from '@/lib/billing-runtime/http';
+import { schedulePostpaidCancellation } from '@/lib/billing-runtime/postpaid-collections';
 
 export async function POST(req: NextRequest) {
     try {
         const caller = await requireBillingUser(req);
         const db = await getMongoDb();
-        return await withBillingLease(db, caller.authSubject, async user => {
+        return await withBillingLease(db, caller.authSubject, async (user, owner) => {
             const account = user.localBilling;
+            if (account?.terms.postpaid && account.source === 'subscription' && account.state !== 'ended'
+                && !user.disabled && !user.softDelete?.isDeleted && !user.billingRecovery?.purgingAt) {
+                const pending = user.billingAccount?.postpaidUsage?.pending;
+                const adapter = pending?.kind === 'renewal' && pending.payment ? await resolveSettlementAdapter(pending.payment) : undefined;
+                await schedulePostpaidCancellation(db, user, owner, adapter);
+                return NextResponse.json({ cancelAtPeriodEnd: true });
+            }
             const subscription = account?.subscription;
             if (!account || !subscription || account.state === 'ended' || user.disabled || user.softDelete?.isDeleted
                 || user.billingRecovery?.purgingAt || isPendingLocalPlanChange(account.planChange)) {

@@ -17,6 +17,8 @@ import { reconcilePendingWalletRefunds } from './wallet-refunds';
 import { advanceLifetimeConversion } from './lifetime-conversion';
 import { processImmediateUpgrades } from './immediate-upgrade';
 import { reconcileLifetimeMetering, reconcileLifetimeMeteringPayment, sweepLifetimeMetering } from './lifetime-metering';
+import { reconcilePostpaidPayment } from './postpaid-collections';
+import { reconcilePostpaidAuthorization, sweepPostpaidLifetimeSetup } from './postpaid-lifetime';
 
 function purchaseDependencies(db: Db, adapter: PaymentProviderAdapter) {
     return { db, adapter, fulfill: (purchase: Parameters<typeof applyPurchasedBilling>[0]) => applyPurchasedBilling(purchase, db, adapter) };
@@ -112,6 +114,7 @@ async function readPayment(adapter: PaymentProviderAdapter, ref: ExternalReferen
 
 async function reconcileEvent(db: Db, event: ProviderEvent, adapter: PaymentProviderAdapter, discoveryPartition?: string) {
     if (event.resource?.kind === 'authorization') {
+        if (await reconcilePostpaidAuthorization(db, adapter, { ...event.resource, kind: 'authorization' })) return;
         await reconcileAutomaticTopupEvent(db, adapter, event);
         return;
     }
@@ -150,6 +153,17 @@ async function reconcileEvent(db: Db, event: ProviderEvent, adapter: PaymentProv
         if (!reversal || reversal.status === 'unknown' || (terminal && reversal.status !== expectedStatus)) {
             throw new Error('The provider reversal is still being verified.');
         }
+    }
+    if (payment.postpaidCorrelation) {
+        if (await reconcilePostpaidPayment(db, adapter, payment)) return;
+        if (payment.reversals !== 'none' || event.relatedPayment) {
+            await applyLocalPaymentChange(db, adapter, payment, providerPurchaseReceiptId(ref, 'wallet_topup'));
+        } else if (payment.kind === 'authorization' && payment.authorization) {
+            await reconcilePostpaidAuthorization(db, adapter, payment.authorization);
+        } else {
+            await reconcileProviderPaymentSnapshot(payment, purchaseDependencies(db, adapter));
+        }
+        return;
     }
     if (await reconcileLifetimeMeteringPayment(db, adapter, payment)) return;
     if (payment.kind === 'authorization' || payment.kind === 'on_demand') {
@@ -232,9 +246,10 @@ export async function reconcilePaymentProvider(db: Db, adapter: PaymentProviderA
     const immediateUpgrades = await processImmediateUpgrades(db, adapter);
     const renewals = await reconcileDueSubscriptions(db, adapter);
     await sweepLifetimeMetering(db, adapter);
+    const postpaidSetup = await sweepPostpaidLifetimeSetup(db, adapter);
     const reversals = await reconcileOpenReversals(db, adapter);
     const walletRefunds = await reconcilePendingWalletRefunds(db, adapter,
         payment => applyLocalPaymentChange(db, adapter, payment, providerPurchaseReceiptId(payment.payment, 'wallet_topup')));
     const closures = await reconcileLocalContractClosures(db, adapter);
-    return { events, purchases, immediateUpgrades, renewals, reversals, reversalDiscovery, walletRefunds, closures };
+    return { events, purchases, immediateUpgrades, renewals, reversals, reversalDiscovery, walletRefunds, closures, postpaidSetup };
 }

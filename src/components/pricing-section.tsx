@@ -35,6 +35,7 @@ function transcriptionAllowance(plan: MarketingPlan) {
 }
 
 function extraUsage(plan: MarketingPlan) {
+  if (plan.overageBilling === 'postpaid') return plan.interval === 'lifetime' ? 'Pay after you use it' : 'Pay after you use it if enabled';
   if (plan.overageBilling !== 'metered') return 'Prepaid credit';
   return plan.interval === 'lifetime' ? 'Usage billed monthly' : 'Billed at renewal if enabled';
 }
@@ -44,8 +45,9 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<{ key: string; message: string } | null>(null);
   const usagePlans = pricing.plans.filter(plan => plan.usage);
+  const postpaidRecurring = pricing.plans.some(plan => plan.interval !== 'lifetime' && plan.overageBilling === 'postpaid');
   const meteredRecurring = pricing.plans.some(plan => plan.interval !== 'lifetime' && plan.overageBilling === 'metered');
-  const prepaidRecurring = pricing.plans.some(plan => plan.interval !== 'lifetime' && plan.overageBilling !== 'metered');
+  const prepaidRecurring = pricing.plans.some(plan => plan.interval !== 'lifetime' && !plan.overageBilling);
   const lifetime = pricing.plans.find(plan => plan.interval === 'lifetime');
   const planCount = pricing.plans.length + (pricing.trial ? 1 : 0);
 
@@ -119,7 +121,7 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
               <ul className={styles.allowances}>
                 <li><Check aria-hidden="true" /><span>{storageAllowance(plan)}</span></li>
                 <li><Check aria-hidden="true" /><span>{transcriptionAllowance(plan)}</span></li>
-                <li><Check aria-hidden="true" /><span>{plan.overageBilling === 'metered' ? extraUsage(plan) : plan.interval === 'lifetime' ? 'No monthly hosting minimum' : 'Add prepaid credit for extra usage'}</span></li>
+                <li><Check aria-hidden="true" /><span>{plan.overageBilling ? extraUsage(plan) : plan.interval === 'lifetime' ? 'No monthly hosting minimum' : 'Add prepaid credit for extra usage'}</span></li>
               </ul>
               {checkoutError?.key === plan.key && <p className={styles.checkoutError} role="alert">{checkoutError.message}</p>}
             </article>
@@ -160,10 +162,13 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
         <section className={styles.usage} aria-labelledby="usage-heading">
           <div className={styles.sectionHeading}>
             <h2 id="usage-heading">Understand what you use.</h2>
-            <p>{(meteredRecurring || prepaidRecurring) && 'Subscription plans use included allowances first. '}
+            <p>{(postpaidRecurring || meteredRecurring || prepaidRecurring) && 'Subscription plans use included allowances first. '}
+              {postpaidRecurring && 'With extra usage enabled on postpaid plans, we charge $5 each time unpaid usage reaches $5. Any balance left is added to your monthly payment. '}
               {meteredRecurring && 'On metered subscriptions, extra storage and transcription are billed at renewal when enabled. '}
               {prepaidRecurring && 'Prepaid plans use credit for extra usage. '}
-              {lifetime && (lifetime.overageBilling === 'metered'
+              {lifetime && (lifetime.overageBilling === 'postpaid'
+                ? 'Lifetime has no recurring base fee. Usage is billed in $5 payments, with any remaining payable balance due monthly.'
+                : lifetime.overageBilling === 'metered'
                 ? 'Lifetime has no recurring base fee. Storage and transcription are billed monthly based on usage.'
                 : 'Lifetime includes access, with storage and transcription paid separately from prepaid credit.')}</p>
           </div>

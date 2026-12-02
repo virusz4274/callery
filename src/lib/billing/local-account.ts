@@ -1,5 +1,6 @@
 import type { ExternalReference, ImmediatePlanChangePreview, Money, RenewalRecoveryTarget, RenewalRetryQuote, UsageMeters } from './providers/contract';
 import type { UsageTariffPair } from './usage-tariff';
+import { postpaidUsageCovers, type PostpaidUsage } from './postpaid-usage';
 export interface LifetimeConversionCheckout {
     sourceContractId: string;
     sourceSubscription: ExternalReference<'subscription'>;
@@ -27,6 +28,7 @@ export interface LocalBillingOffer {
     tariffs: UsageTariffPair;
     allowance: { storageBytes: number; transcriptionSeconds: number };
     usageMeters?: UsageMeters;
+    postpaid?: true;
     lifetimeUsageOffer?: ExternalReference<'offer'>;
     conversion?: LifetimeConversionCheckout;
     replacement?: ReplacementSubscriptionCheckout;
@@ -88,7 +90,7 @@ export interface LocalBillingAccount {
     customer: ExternalReference<'customer'>;
     subscription?: ExternalReference<'subscription'>;
     lifetimeUsageOffer?: ExternalReference<'offer'>;
-    lifetimeUsageCheckout?: { operationId: string; startedAt: Date; checkout?: ExternalReference<'checkout'>; url?: string; nextCheckAt?: Date };
+    lifetimeUsageCheckout?: { operationId: string; startedAt: Date; checkout?: ExternalReference<'checkout'>; url?: string; nextCheckAt?: Date; reviewRequired?: true };
     lifetimeUsage?: {
         subscription: ExternalReference<'subscription'>;
         currentPeriodStart: Date;
@@ -114,7 +116,7 @@ export interface LocalBillingAccount {
     }>;
     reversalPausedAccess?: true;
     offer: ExternalReference<'offer'>;
-    terms: Pick<LocalBillingOffer, 'planKey' | 'displayName' | 'catalogVersion' | 'price' | 'interval' | 'usageMeters'>;
+    terms: Pick<LocalBillingOffer, 'planKey' | 'displayName' | 'catalogVersion' | 'price' | 'interval' | 'usageMeters' | 'postpaid'>;
     paidThrough?: { start: Date; end: Date; payment: ExternalReference<'payment'> };
     initialPayment: ExternalReference<'payment'>;
     activatedAt: Date;
@@ -124,8 +126,10 @@ export interface LocalBillingAccount {
     allowance: LocalBillingOffer['allowance'];
 }
 
-export function lifetimeUsageCovers(account: LocalBillingAccount, at = new Date()) {
-    if (account.source !== 'lifetime' || !account.terms.usageMeters) return true;
+export function lifetimeUsageCovers(account: LocalBillingAccount, at = new Date(), postpaid?: PostpaidUsage) {
+    if (account.source !== 'lifetime') return true;
+    if (account.terms.postpaid) return postpaid?.contractId === account.contractId && postpaidUsageCovers(postpaid, at);
+    if (!account.terms.usageMeters) return true;
     const usage = account.lifetimeUsage;
     return Boolean(usage?.status === 'active' && usage.currentPeriodStart <= at && at < usage.currentPeriodEnd);
 }

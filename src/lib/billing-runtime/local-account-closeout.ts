@@ -61,6 +61,10 @@ export function financialAccountSnapshot(user: User): Partial<User> & Pick<User,
         const { url: _url, ...lifetimeUsageCheckout } = user.localBilling.lifetimeUsageCheckout;
         snapshot.localBilling = { ...user.localBilling, lifetimeUsageCheckout };
     }
+    if (user.billingAccount?.postpaidUsage) {
+        const postpaidUsage = { ...user.billingAccount.postpaidUsage, nextCheckAt: new Date() };
+        snapshot.billingAccount = { ...user.billingAccount, postpaidUsage };
+    }
     return { ...snapshot, _id: user._id, authSubject: user.authSubject, disabled: true, billingSettings: { allowOverage: false } };
 }
 
@@ -89,6 +93,13 @@ async function inspectCloseout(db: Db, account: User, now: Date, adapters?: Bill
     }
     if (await hasUnresolvedProviderPurchase(db, account.authSubject)) return { state: 'pending', reason: 'checkout_unresolved' };
     if (local?.lifetimeUsageCheckout) return { state: 'pending', reason: 'lifetime_usage_setup_unresolved' };
+    const postpaid = ledger?.postpaidUsage;
+    if (postpaid) {
+        if (postpaid.issue) return { state: 'review', reason: postpaid.issue };
+        if (!postpaid.closedAt || postpaid.pending || postpaid.outstandingMicros || postpaid.reservedMicros) {
+            return { state: 'pending', reason: 'postpaid_settlement_unresolved' };
+        }
+    }
     if (local?.lifetimeUsage) {
         const state = await localContractClosureState(db, local.lifetimeUsage.subscription, local.customer);
         if (state !== 'ended') return { state: state === 'scheduled' ? 'scheduled' : 'pending', reason: 'lifetime_usage_not_ended' };

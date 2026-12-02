@@ -21,6 +21,7 @@ import { appliedImmediateUpgradeOwner } from './immediate-upgrade';
 import { matchesReplacementSource, recordReplacedSubscriptionPayment, retainReplacedSubscription, verifyReplacementSource } from './replacement-subscription';
 import { isFullyRefundedPayment } from './subscription-closure-proof';
 import { verifyLocalMeteredCycle } from './metered-renewal';
+import { createPostpaidUsage } from '@/lib/billing/postpaid-usage';
 
 function accountFence(user: User): Filter<User> {
     return {
@@ -81,7 +82,7 @@ async function activatePurchase(user: User, proof: Exclude<VerifiedProviderPurch
     const replacement = proof.purpose === 'subscription' && proof.terms.replacement ? proof.terms.replacement : undefined;
     let cancelAtPeriodEnd = proof.purpose === 'subscription' && proof.cancelAtPeriodEnd;
     if (user.localBilling && !replacement) throw new Error('The account already has a different billing contract.');
-    if (replacement && proof.purpose === 'subscription') {
+    if (replacement && proof.purpose === 'subscription' && proof.subscription) {
         if (!owner || !adapter?.recurring) throw new BillingBusyError();
         const prior = user.localBilling;
         if (await localContractClosureState(db, proof.subscription, proof.customer)) {
@@ -104,10 +105,10 @@ async function activatePurchase(user: User, proof: Exclude<VerifiedProviderPurch
         await retainReplacedSubscription(db, user.authSubject, prior, proof.operationId);
     }
     if (!replacement && user.billingEntitlement?.source !== 'trial') {
-        if (proof.purpose === 'subscription') await retainLocalContractClosure(db, proof.subscription, proof.customer);
+        if (proof.purpose === 'subscription' && proof.subscription) await retainLocalContractClosure(db, proof.subscription, proof.customer);
         throw new Error('The account is no longer eligible to activate this purchase.');
     }
-    const { planKey, displayName, catalogVersion, price, interval, tariffs, allowance, usageMeters, lifetimeUsageOffer } = proof.terms;
+    const { planKey, displayName, catalogVersion, price, interval, tariffs, allowance, usageMeters, lifetimeUsageOffer, postpaid } = proof.terms;
     const tier = proof.purpose === 'lifetime' ? 'lifetime' : 'recurring';
     assertUsageTariff(tariffs.storage);
     assertUsageTariff(tariffs.transcription);
@@ -122,21 +123,29 @@ async function activatePurchase(user: User, proof: Exclude<VerifiedProviderPurch
         throw new Error('Lifetime ownership does not include recurring resource allowances.');
     }
     if (proof.purpose === 'subscription' && usageMeters) {
+        if (!proof.subscription) throw new Error('An on-demand authorization cannot collect native metering.');
         if (interval === 'lifetime' || !await adapter?.recurring?.verifyMeteredSubscription?.({
             customer: proof.customer, subscription: proof.subscription, offer: proof.offer, interval, principal: price, usageMeters,
         })) throw new Error('The customer’s subscription meters could not be verified.');
     }
 
     const now = new Date();
+    const postpaidUsage = proof.purpose === 'subscription' && proof.authorization ? createPostpaidUsage({
+        contractId: proof.operationId, customer: proof.customer, offer: proof.offer, authorization: proof.authorization,
+        purchaseOperationId: proof.operationId, baseMinor: price.amountMinor, cycle: { start: proof.periodStart, end: proof.periodEnd },
+    }) : undefined;
+    if (proof.purpose === 'subscription' && Boolean(postpaid) !== Boolean(postpaidUsage)) throw new Error('The payment setup differs from the accepted collection terms.');
+    const ledger = postpaidUsage ? getBillingAccount(user) : undefined;
     const localBilling: LocalBillingAccount = {
         version: 1, contractId: proof.operationId, source: proof.purpose, state: 'active',
         customer: proof.customer, offer: proof.offer, initialPayment: proof.payment,
         terms: { planKey, ...(displayName ? { displayName } : {}), catalogVersion, price, interval,
-            ...(usageMeters ? { usageMeters } : {}) }, tariffs, allowance,
+            ...(usageMeters ? { usageMeters } : {}), ...(postpaid ? { postpaid } : {}) }, tariffs, allowance,
         ...(lifetimeUsageOffer ? { lifetimeUsageOffer } : {}),
         activatedAt: proof.purpose === 'subscription' ? proof.periodStart : now,
         ...(proof.purpose === 'subscription' ? {
-            subscription: proof.subscription, paidThrough: { start: proof.periodStart, end: proof.periodEnd, payment: proof.payment }, cancelAtPeriodEnd,
+            ...(proof.subscription ? { subscription: proof.subscription } : {}),
+            paidThrough: { start: proof.periodStart, end: proof.periodEnd, payment: proof.payment }, cancelAtPeriodEnd,
         } : {}),
     };
     const activated = await db.collection<User>(Collections.USERS).updateOne({
@@ -147,6 +156,7 @@ async function activatePurchase(user: User, proof: Exclude<VerifiedProviderPurch
     }, {
         $set: { localBilling, planKey, storageAllocation: allowance.storageBytes,
             transcriptionAllocation: allowance.transcriptionSeconds,
+            ...(ledger && postpaidUsage ? { billingAccount: { ...ledger, postpaidUsage, revision: ledger.revision + 1 } } : {}),
             billingEntitlement: { source: proof.purpose, reference: proof.operationId, grantedAt: now },
             ...(!replacement ? { transcriptionUsed: 0, 'billingSettings.allowOverage': false } : {}),
             ...(replacement && !isDeepStrictEqual(user.localBilling?.terms.usageMeters, usageMeters) ? { 'billingSettings.allowOverage': false } : {}),
@@ -186,12 +196,16 @@ async function applyWithAccountFence(proof: VerifiedProviderPurchase, db: Db, ow
                 if (posted) return;
             }
             // A delayed paid checkout after erasure must not recreate the user's profile or renew indefinitely.
-            if (proof.purpose === 'subscription') await retainLocalContractClosure(db, proof.subscription, proof.customer);
+            if (proof.purpose === 'subscription') {
+                if (proof.subscription) await retainLocalContractClosure(db, proof.subscription, proof.customer);
+                else await adapter?.postpaid?.revokeAuthorization(proof.authorization);
+            }
             throw new Error('Payment arrived after account deletion and requires financial review.');
         }
         if (user.disabled || user.teamInvitationPending || user.billingRecovery?.purgingAt) {
             if (proof.purpose === 'subscription' && (!user.localBilling || proof.terms.replacement)) {
-                await retainLocalContractClosure(db, proof.subscription, proof.customer);
+                if (proof.subscription) await retainLocalContractClosure(db, proof.subscription, proof.customer);
+                else await adapter?.postpaid?.revokeAuthorization(proof.authorization);
             }
             throw new Error('This payment needs review before it can be applied to an account.');
         }

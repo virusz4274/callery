@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import test from 'node:test';
 import { confirmManualWalletPurchase } from '../confirmed-wallet-payment';
-import { externalReference, NATIVE_USAGE_EVENT_NAMES, type CheckoutRequest, type UsageMeters } from './contract';
+import { externalReference, NATIVE_USAGE_EVENT_NAMES, type CheckoutRequest, type PostpaidCheckoutRequest, type UsageMeters } from './contract';
 import { createDodoAdapter } from './dodo';
 
 const secret = Buffer.from('synthetic Dodo webhook fixture');
@@ -485,6 +485,201 @@ test('sets up a mandate without charging or granting a base plan', async () => {
     assert.throws(() => confirmManualWalletPurchase({
         operationId: intent.operationId, checkout, customer, offer, credit: checkoutInput.price,
     }, proof), /unreversed one-time payment/);
+});
+
+const postpaidInput: PostpaidCheckoutRequest = {
+    operationId: 'postpaid_setup_demo', customer, offer, interval: 'month', mandateOnly: false,
+    price: { amountMinor: 900, currency: 'USD' }, returnUrl: checkoutInput.returnUrl, cancelUrl: checkoutInput.cancelUrl,
+};
+const postpaidMetadata = (operationId: string, purpose: 'setup' | 'charge') => ({
+    callery_postpaid_operation_id: operationId, callery_postpaid_purpose: purpose,
+});
+const postpaidProduct = {
+    ...product, is_recurring: true, price: {
+        type: 'recurring_price', currency: 'USD', price: 900, tax_inclusive: false, payment_frequency_count: 1,
+        payment_frequency_interval: 'Month', subscription_period_count: 20, subscription_period_interval: 'Year',
+    },
+};
+const postpaidMandate = {
+    ...mandate, quantity: 1, currency: 'USD', billing_mode: 'normal', tax_inclusive: false, created_at: '2026-11-01T00:00:00Z',
+    addons: [], meters: [], credit_entitlement_cart: [], meter_credit_entitlement_cart: [],
+    metadata: { ...postpaidMetadata(postpaidInput.operationId, 'setup'), unrelated_flag: true, unrelated_count: 2 },
+};
+const postpaidInitialPayment = {
+    ...paymentData, subscription_id: authorization.id, subscription_ids: [authorization.id], charge_type: 'new',
+    total_amount: 972, tax: 72, metadata: postpaidMandate.metadata,
+};
+
+test('starts an exact paid initial postpaid checkout and reads its owned saved authorization', async () => {
+    const redirectUrl = 'https://test.checkout.dodopayments.com/session/session_demo';
+    const transport = stub([postpaidProduct, { session_id: checkout.id, checkout_url: redirectUrl }, postpaidInitialPayment, postpaidMandate]);
+    const adapter = createDodoAdapter(config, transport);
+    assert.deepEqual(await adapter.postpaid!.startCheckout(postpaidInput), { checkout, redirectUrl });
+    assert.deepEqual(transport.calls[1], { url: 'https://test.dodopayments.com/checkouts', method: 'POST', body: {
+        product_cart: [{ product_id: offer.id, quantity: 1 }], customer: { customer_id: customer.id }, billing_currency: 'USD', confirm: false,
+        feature_flags: { allow_currency_selection: false, allow_discount_code: false, always_create_new_customer: false },
+        return_url: postpaidInput.returnUrl, cancel_url: postpaidInput.cancelUrl,
+        metadata: postpaidMetadata(postpaidInput.operationId, 'setup'), allowed_payment_method_types: ['credit', 'debit'],
+        subscription_data: { on_demand: { mandate_only: false, product_price: 900, product_currency: 'USD' } },
+    } });
+    const evidence = await adapter.retrievePayment(payment);
+    assert.equal(evidence.netMinor, 900);
+    assert.equal(evidence.kind, 'on_demand');
+    assert.equal(evidence.correlation, undefined);
+    assert.deepEqual(evidence.checkout, checkout);
+    assert.deepEqual(evidence.authorization, authorization);
+    assert.deepEqual(evidence.servicePeriods, []);
+    assert.deepEqual(evidence.postpaidCorrelation, { operationId: postpaidInput.operationId, purpose: 'setup' });
+    assert.deepEqual(await adapter.postpaid!.retrieveAuthorization(authorization), {
+        authorization, customer, offer, status: 'ready', operationId: postpaidInput.operationId,
+        hasPaymentMethod: true, createdAt: postpaidMandate.created_at,
+    });
+});
+
+test('a documented Dodo checkout policy refusal releases the local attempt while ambiguous errors stay fenced', async () => {
+    const transport = stub([
+        postpaidProduct, Response.json({ code: 'CART_AMOUNT_EXCEEDS_LIMIT' }, { status: 422 }),
+        postpaidProduct, Response.json({ code: 'UNFAMILIAR_ERROR' }, { status: 422 }),
+        postpaidProduct, Response.json({ code: 'CART_AMOUNT_EXCEEDS_LIMIT' }, { status: 503 }),
+    ]);
+    const adapter = createDodoAdapter(config, transport);
+    await assert.rejects(adapter.postpaid!.startCheckout(postpaidInput), { code: 'preflight_failed' });
+    await assert.rejects(adapter.postpaid!.startCheckout(postpaidInput), { code: 'uncertain' });
+    await assert.rejects(adapter.postpaid!.startCheckout(postpaidInput), { code: 'uncertain' });
+});
+
+test('starts Lifetime postpaid setup as a saved mandate with zero initial charge', async () => {
+    const redirectUrl = 'https://test.checkout.dodopayments.com/session/session_demo';
+    const transport = stub([
+        { ...postpaidProduct, price: { ...postpaidProduct.price, price: 0 } }, { session_id: checkout.id, checkout_url: redirectUrl },
+        { ...postpaidInitialPayment, total_amount: 0, tax: 0, is_update_payment_method: true },
+    ]);
+    const adapter = createDodoAdapter(config, transport);
+    const setup = { ...postpaidInput, mandateOnly: true, price: { amountMinor: 0, currency: 'USD' } };
+    await assert.rejects(adapter.postpaid!.startCheckout({ ...setup, interval: 'year' }), { code: 'invalid_request' });
+    assert.deepEqual(await adapter.postpaid!.startCheckout(setup), { checkout, redirectUrl });
+    const body = transport.calls[1].body as { subscription_data: unknown };
+    assert.deepEqual(body.subscription_data, { on_demand: { mandate_only: true } });
+    const confirmation = await adapter.retrievePayment(payment);
+    assert.equal(confirmation.netMinor, 0);
+    assert.equal(confirmation.kind, 'authorization');
+    assert.deepEqual(confirmation.authorization, authorization);
+});
+
+test('Lifetime setup recovery separates the consumed checkout, a provider action link and terminal authorization', async () => {
+    const setup = { ...postpaidInitialPayment, total_amount: 0, tax: 0, is_update_payment_method: true, status: 'failed' };
+    const action = 'https://test.checkout.dodopayments.com/pay/payment_demo';
+    const transport = stub([
+        { ...setup, payment_link: 'https://test.checkout.dodopayments.com/session/session_demo' },
+        { ...setup, payment_link: action }, { ...setup, payment_link: 'https://checkout.dodopayments.com/pay/payment_demo' },
+        { ...postpaidMandate, status: 'failed' },
+    ]);
+    const adapter = createDodoAdapter(config, transport);
+    const consumed = await adapter.retrievePayment(payment);
+    assert.equal(consumed.postpaidSetupNoContinuation, true);
+    assert.equal(consumed.customerActionUrl, undefined);
+    const continuation = await adapter.retrievePayment(payment);
+    assert.equal(continuation.postpaidSetupNoContinuation, undefined);
+    assert.equal(continuation.customerActionUrl, action);
+    const unexpected = await adapter.retrievePayment(payment);
+    assert.equal(unexpected.postpaidSetupNoContinuation, undefined);
+    assert.equal(unexpected.customerActionUrl, undefined);
+    assert.equal((await adapter.postpaid!.retrieveAuthorization(authorization)).terminal, true);
+});
+
+test('submits the exact postpaid threshold and combined renewal, scoped to the same consent and without wallet credit', async () => {
+    const transport = stub([
+        postpaidMandate, { payment_id: 'threshold_payment' }, postpaidMandate, { payment_id: 'renewal_payment' },
+        mandate, { ...postpaidMandate, has_payment_method: false },
+    ]);
+    const adapter = createDodoAdapter(config, transport);
+    const submit = { customer, authorization, offer, purchaseOperationId: postpaidInput.operationId };
+    for (const charge of [{ id: 'threshold', amountMinor: 500 }, { id: 'renewal', amountMinor: 1115 }]) {
+        const { id, amountMinor } = charge;
+        const result = await adapter.postpaid!.charge({ ...submit, operationId: id, amount: { amountMinor, currency: 'USD' } });
+        assert.deepEqual(result, externalReference(scope, 'payment', `${id}_payment`));
+        assert.deepEqual(transport.calls.at(-1), { url: `https://test.dodopayments.com/subscriptions/${authorization.id}/charge`, method: 'POST', body: {
+            product_price: amountMinor, product_currency: 'USD', metadata: postpaidMetadata(id, 'charge'),
+            customer_balance_config: { allow_customer_credits_purchase: false, allow_customer_credits_usage: false },
+        } });
+    }
+    await assert.rejects(adapter.postpaid!.charge({ ...submit, operationId: 'wrong-mandate', amount: postpaidInput.price }), { code: 'invalid_request' });
+    await assert.rejects(adapter.postpaid!.charge({ ...submit, operationId: 'missing-card', amount: postpaidInput.price }), { code: 'unsupported' });
+    assert.deepEqual(transport.calls.map(call => call.method), ['GET', 'POST', 'GET', 'POST', 'GET', 'GET']);
+});
+
+test('recovers exact postpaid operations, with payment history, status, and hosted continuation fenced by scope', async () => {
+    const chargeMetadata = postpaidMetadata('charge_operation', 'charge');
+    const failedCharge = {
+        ...postpaidInitialPayment, checkout_session_id: null, charge_type: 'on_demand', status: 'requires_customer_action',
+        payment_link: 'https://test.checkout.dodopayments.com/pay/payment_demo', metadata: chargeMetadata,
+        created_at: '2026-11-01T00:00:00Z', invoice_id: 'invoice_demo',
+    };
+    const paymentRow = { payment_id: payment.id, brand_id: config.brandId, customer: paymentData.customer };
+    const transport = stub([
+        { items: [{ ...paymentRow, metadata: paymentData.metadata }] }, { items: [{ ...paymentRow, metadata: chargeMetadata }] },
+        { items: [postpaidMandate, mandate] }, failedCharge, { ...failedCharge, subscription_ids: ['different_mandate'] },
+        { ...failedCharge, service_periods: [{ subscription_id: authorization.id, starts_at: '2026-11-01T00:00:00Z', ends_at: '2026-12-01T00:00:00Z' }] },
+    ]);
+    const adapter = createDodoAdapter(config, transport);
+    const since = new Date('2026-11-01');
+    assert.deepEqual(await adapter.postpaid!.listPayments({ operationId: 'charge_operation', since, limit: 1 }), { payments: [], nextPage: 1 });
+    assert.deepEqual(await adapter.postpaid!.listPayments({ customer, authorization, operationId: 'charge_operation', since, limit: 1, page: 1 }), {
+        payments: [payment], nextPage: 2,
+    });
+    assert.deepEqual(await adapter.postpaid!.listAuthorizations(customer, since), { authorizations: [authorization] });
+    const query = new URL(transport.calls[1].url).searchParams;
+    assert.equal(query.get('customer_id'), customer.id);
+    assert.equal(query.get('subscription_id'), authorization.id);
+    assert.equal(query.get('brand_id'), config.brandId);
+    const evidence = await adapter.retrievePayment(payment);
+    assert.equal(evidence.status, 'action_required');
+    assert.equal(evidence.customerActionUrl, failedCharge.payment_link);
+    assert.equal(evidence.invoiceReference, failedCharge.invoice_id);
+    assert.equal(evidence.createdAt, failedCharge.created_at);
+    assert.deepEqual(evidence.postpaidCorrelation, { operationId: 'charge_operation', purpose: 'charge' });
+    assert.deepEqual(evidence.authorization, authorization);
+    const inconsistent = await adapter.retrievePayment(payment);
+    assert.equal(inconsistent.kind, 'unknown');
+    assert.equal(inconsistent.authorization, undefined);
+    assert.equal(inconsistent.customerActionUrl, undefined);
+    const contradictoryPeriod = await adapter.retrievePayment(payment);
+    assert.equal(contradictoryPeriod.kind, 'unknown');
+    assert.equal(contradictoryPeriod.authorization, undefined);
+});
+
+test('only a terminal soft postpaid decline with no continuation link permits another charge on hold', async () => {
+    const failure = {
+        ...postpaidInitialPayment, checkout_session_id: null, charge_type: 'on_demand', status: 'failed',
+        error_code: 'INSUFFICIENT_FUNDS', metadata: postpaidMetadata('charge_operation', 'charge'),
+    };
+    const onHold = { ...postpaidMandate, status: 'on_hold' };
+    const transport = stub([
+        failure, { ...failure, error_code: 'STOLEN_CARD' }, { ...failure, status: 'processing' },
+        { ...failure, payment_link: 'https://test.checkout.dodopayments.com/pay/payment_demo' },
+        { ...failure, payment_link: 'https://checkout.dodopayments.com/pay/payment_demo' },
+        onHold, onHold, { payment_id: payment.id },
+    ]);
+    const adapter = createDodoAdapter(config, transport);
+    const retryable = await adapter.retrievePayment(payment);
+    assert.equal(retryable.postpaidRetryable, true);
+    assert.equal(retryable.postpaidChargeNoContinuation, true);
+    const hardFailure = await adapter.retrievePayment(payment);
+    assert.equal(hardFailure.postpaidRetryable, undefined);
+    assert.equal(hardFailure.postpaidChargeNoContinuation, true);
+    assert.equal((await adapter.retrievePayment(payment)).postpaidRetryable, undefined);
+    assert.equal((await adapter.retrievePayment(payment)).postpaidRetryable, undefined);
+    const malformedLink = await adapter.retrievePayment(payment);
+    assert.equal(malformedLink.customerActionUrl, undefined);
+    assert.equal(malformedLink.postpaidRetryable, undefined);
+    assert.equal(malformedLink.postpaidChargeNoContinuation, undefined);
+    assert.equal((await adapter.postpaid!.retrieveAuthorization(authorization)).status, 'unavailable');
+    const result = await adapter.postpaid!.charge({
+        customer, offer, authorization, purchaseOperationId: postpaidInput.operationId,
+        operationId: 'confirmed-retry', amount: postpaidInput.price,
+    });
+    assert.deepEqual(result, payment);
+    assert.equal(transport.calls.filter(call => call.method === 'POST').length, 1);
 });
 
 test('schedules recurring cancellation once and rejects an on-demand mandate on the recurring path', async () => {

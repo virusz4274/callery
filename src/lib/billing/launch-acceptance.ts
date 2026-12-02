@@ -24,6 +24,11 @@ export const METERED_LAUNCH_CHECKS = [
     'meteredUsageDelivery', 'refundsAndDisputes', 'concurrency', 'recoveryAndErasure', 'providerIsolation', 'rollback',
 ] as const;
 
+export const POSTPAID_LAUNCH_CHECKS = [
+    'initialPayments', 'lifetimeUsageSetup', 'thresholdCharges', 'combinedRenewals', 'paymentRecovery',
+    'webhookDelivery', 'refundsAndDisputes', 'concurrency', 'recoveryAndErasure', 'providerIsolation', 'rollback',
+] as const;
+
 const reviewFields = {
     schemaVersion: z.literal(1),
     scope: Scope,
@@ -39,10 +44,11 @@ const reviewFields = {
 const Review = z.discriminatedUnion('engine', [
     z.object({ ...reviewFields, engine: z.literal('local_prepaid'), checks: z.record(z.enum(LOCAL_LAUNCH_CHECKS), z.literal(true)) }).strict(),
     z.object({ ...reviewFields, engine: z.literal('dodo_metered'), checks: z.record(z.enum(METERED_LAUNCH_CHECKS), z.literal(true)) }).strict(),
+    z.object({ ...reviewFields, engine: z.literal('dodo_postpaid'), checks: z.record(z.enum(POSTPAID_LAUNCH_CHECKS), z.literal(true)) }).strict(),
 ]);
 
 export interface LocalLaunchTarget {
-    engine?: 'local_prepaid' | 'dodo_metered';
+    engine?: 'local_prepaid' | 'dodo_metered' | 'dodo_postpaid';
     scope: ProviderScope;
     appOrigin: string;
     paymentBrandId: string;

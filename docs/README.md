@@ -14,7 +14,7 @@ The public website publishes selected guides from this folder under [Documentati
 ## Callery operator runbooks
 
 - [Managed hosting](managed-hosting.md) extends the base installation for the paid service, from fresh production infrastructure through billing acceptance and launch.
-- [Billing](billing.md) covers Dodo offer publication, postpaid metering, legacy prepaid accounting, Test Mode, and live readiness.
+- [Billing](billing.md) covers Dodo offer publication, postpaid overages and combined renewals, legacy billing, Test Mode, and live readiness.
 - [Cloudflare Workers](cloudflare-workers.md) covers the experimental app runtime and its compatibility checks.
 - [Website deployment](website-deployment.md) covers the separate Astro and Cloudflare Pages release.
 

@@ -58,57 +58,46 @@ export async function loadConfiguredDodoRuntime(db: Db, settings: DodoSettings =
         const automaticTopupProduct = productWhenEnabled(settings.DODO_PAYMENTS_TEST_AUTOMATIC_TOPUPS_ENABLED, settings.DODO_PAYMENTS_TEST_MANDATE_PRODUCT_ID);
         const portalEnabled = dodoCustomerPortalEnabled(settings);
         const ready = Boolean(runtime.publication?.offers.length);
+        const postpaid = runtime.publication?.offers.some(offer => offer.postpaid);
+        const walletProduct = postpaid ? undefined : manualWalletProduct;
+        const topupProduct = postpaid ? undefined : automaticTopupProduct;
         return {
             ...runtime, adapter: initializeTestDodoAdapter(scope, settings, {
-                manualWalletTopupsEnabled: Boolean(manualWalletProduct), automaticTopupsEnabled: Boolean(automaticTopupProduct),
+                manualWalletTopupsEnabled: Boolean(walletProduct), automaticTopupsEnabled: Boolean(topupProduct),
                 customerPortalEnabled: portalEnabled,
             }), collectionEnabled: true, collectionStatus: ready ? 'ready' : 'publication_required',
-            manualWalletProduct, automaticTopupProduct, planChangesEnabled: dodoScheduledPlanChangesEnabled(settings), portalEnabled,
+            manualWalletProduct: walletProduct, automaticTopupProduct: topupProduct,
+            planChangesEnabled: !postpaid && dodoScheduledPlanChangesEnabled(settings), portalEnabled,
         };
     }
     if (settings.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED !== 'true') return { ...runtime, collectionStatus: 'paused' };
     const publication = runtime.publication;
-    if (!publication || publication.offers.some(offer => !offer.usageMeters)) return runtime;
-    const manualWalletProduct = productWhenEnabled(settings.DODO_PAYMENTS_LIVE_MANUAL_TOPUPS_ENABLED, settings.DODO_PAYMENTS_LIVE_WALLET_PRODUCT_ID);
-    const automaticTopupProduct = productWhenEnabled(settings.DODO_PAYMENTS_LIVE_AUTOMATIC_TOPUPS_ENABLED, settings.DODO_PAYMENTS_LIVE_MANDATE_PRODUCT_ID);
-    const features: LocalLaunchFeatures = { manualWalletProductId: manualWalletProduct ?? null,
-        automaticTopupProductId: automaticTopupProduct ?? null, customerPortal: dodoCustomerPortalEnabled(settings),
+    if (!publication || publication.offers.some(offer => !offer.postpaid)) return runtime;
+    const features: LocalLaunchFeatures = { manualWalletProductId: null,
+        automaticTopupProductId: null, customerPortal: dodoCustomerPortalEnabled(settings),
         lifetimeUsageProductId: publication.offers.find(offer => offer.interval === 'lifetime')?.lifetimeUsageProductId,
-        scheduledPlanChanges: dodoScheduledPlanChangesEnabled(settings) };
+        scheduledPlanChanges: false };
     try {
-        if ((settings.DODO_PAYMENTS_LIVE_MANUAL_TOPUPS_ENABLED === 'true' && !manualWalletProduct)
-            || (settings.DODO_PAYMENTS_LIVE_AUTOMATIC_TOPUPS_ENABLED === 'true' && !automaticTopupProduct)) {
-            throw new Error('An enabled usage funding feature needs its reviewed product.');
-        }
         const productIds = [...publication.bindings.map(binding => binding.productId),
-            ...publication.offers.map(offer => offer.lifetimeUsageProductId), manualWalletProduct, automaticTopupProduct].filter(Boolean);
+            ...publication.offers.map(offer => offer.lifetimeUsageProductId)].filter(Boolean);
         const versions = new Set(publication.offers.map(offer => offer.catalogVersion));
         if (productIds.length !== new Set(productIds).size || !publication.offers.length || versions.size !== publication.offers.length
             || publication.bindings.length !== publication.offers.length || publication.bindings.some(binding => !versions.has(binding.offerVersion))) {
             throw new Error('The accepted offer catalog and funding products must have distinct bindings.');
         }
-        const offers = publication.offers.flatMap(offer => {
-            const terms = findPublishedOffer(publication, offer.planKey, offer.catalogVersion);
-            const interval = terms.interval === 'lifetime' ? undefined : terms.interval;
-            return [
-                { offer: terms.offer, price: terms.price, purpose: interval ? 'subscription' as const : 'lifetime' as const, interval,
-                    ...(interval ? { usageMeters: terms.usageMeters } : {}) },
-                ...(terms.lifetimeUsageOffer ? [{
-                    offer: terms.lifetimeUsageOffer, price: { currency: terms.price.currency, amountMinor: 0 }, purpose: 'subscription' as const,
-                    interval: 'month' as const, usageMeters: terms.usageMeters,
-                }] : []),
-            ];
-        });
+        const terms = publication.offers.map(offer => findPublishedOffer(publication, offer.planKey, offer.catalogVersion));
+        const offers = terms.filter(offer => offer.interval === 'lifetime').map(({ offer, price }) => ({ offer, price, purpose: 'lifetime' as const }));
+        const postpaidOffers = terms.flatMap(({ offer, interval, price, lifetimeUsageOffer }) => interval === 'month'
+            ? [{ offer, price, interval: 'month' as const, mandateOnly: false }]
+            : lifetimeUsageOffer ? [{ offer: lifetimeUsageOffer, price: { currency: price.currency, amountMinor: 0 },
+                interval: 'month' as const, mandateOnly: true }] : []);
         const { adapter, acceptance } = initializeReviewedDodoAdapter(scope, {
             enabled: true, evidence: JSON.parse(settings.DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON || 'null'),
-            publication: { engine: 'dodo_metered', publicationId: publication._id, bindings: publication.bindings, features },
-            configured: { ...scopedDodoConfiguration(scope, settings), manualWalletTopupsEnabled: Boolean(manualWalletProduct),
-                automaticTopupsEnabled: Boolean(automaticTopupProduct), customerPortalEnabled: features.customerPortal,
-                collectionPolicy: { offers, walletProductId: manualWalletProduct, mandateProductId: automaticTopupProduct,
-                    scheduledPlanChanges: features.scheduledPlanChanges } },
+            publication: { engine: 'dodo_postpaid', publicationId: publication._id, bindings: publication.bindings, features },
+            configured: { ...scopedDodoConfiguration(scope, settings), customerPortalEnabled: features.customerPortal,
+                collectionPolicy: { offers, postpaidOffers, scheduledPlanChanges: false } },
         });
-        return { ...runtime, adapter, acceptance, manualWalletProduct, automaticTopupProduct, collectionEnabled: true, collectionStatus: 'ready',
-            planChangesEnabled: features.scheduledPlanChanges, portalEnabled: features.customerPortal };
+        return { ...runtime, adapter, acceptance, collectionEnabled: true, collectionStatus: 'ready', portalEnabled: features.customerPortal };
     } catch {
         return { ...runtime, collectionStatus: 'acceptance_required' };
     }

@@ -1,5 +1,6 @@
 import { ProcessingPausedError } from '@/lib/processing-pause';
 import { BillingSyncPendingError, OperatingFundingUnavailableError, PrepaidFundingRequiredError } from '@/lib/billing/local-usage-errors';
+import { PostpaidUsageBlockedError } from '@/lib/billing/postpaid-usage';
 import { classifyExternalServiceError } from '@/lib/external-service-incident-classification';
 
 export type ProcessingStage = 'transcription' | 'summary' | 'transliteration' | 'embedding' | 'completed';
@@ -42,7 +43,7 @@ export function processingFailure(error: unknown, fallbackStage: ProcessingStage
         retryAction: fallbackStage === 'transcription' ? 'retry_transcription' : 'resume_enrichment', providerOutcome: 'not_started',
         ...(error.automaticFundingOperationId ? { fundingOperationId: error.automaticFundingOperationId } : {}),
     };
-    if (error instanceof BillingSyncPendingError) return { stage: fallbackStage, state: 'blocked', code: error.code,
+    if (error instanceof BillingSyncPendingError || error instanceof PostpaidUsageBlockedError) return { stage: fallbackStage, state: 'blocked', code: error.code,
         retryAction: fallbackStage === 'transcription' ? 'retry_transcription' : 'resume_enrichment', providerOutcome: 'not_started' };
     const classification = classifyExternalServiceError(error);
     if (fallbackOutcome === 'responded' && (classification.errorKind === 'quota' || classification.errorKind === 'rate_limit')) {

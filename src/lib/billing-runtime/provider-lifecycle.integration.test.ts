@@ -130,6 +130,7 @@ test('an opaque-ID provider runs the local paid billing lifecycle on standalone 
             notificationSettings: { activityDigest: 'off' }, transcriptionSettings: { autoTranscribe: false }, storageSettings: { deletionPolicy: 'never' },
             storageUsed: 0, storageAllocation: 0, storagePeakUsed: 0, transcriptionUsed: 0, transcriptionAllocation: 0,
             totalContacts: 0, totalRecordings: 0, totalDuration: 0, billingSettings: { allowOverage: false },
+            billingEntitlement: { source: 'trial', grantedAt: initialStart },
             googleSync: { status: 'not_connected' },
         });
         const owner = async () => (await users.findOne({ _id }))!;

@@ -7,7 +7,7 @@ const production = process.env.CALLERY_DEPLOYMENT === "production";
 const billingEnabled = process.env.NEXT_PUBLIC_ENABLE_BILLING !== "false";
 const capacity = processingCeilings(billingEnabled);
 const recordingConsumers = capacity.active + Math.min(capacity.active, 8);
-const liveBilling = process.env.DODO_PAYMENTS_LIVE_ENABLED === "true";
+const liveBilling = production && process.env.DODO_PAYMENTS_LIVE_ENABLED === "true";
 const testBilling = !production && process.env.CALLERY_WORKER_DODO_TEST === "true";
 const liveCollection = liveBilling && process.env.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED === "true";
 const manualTopups = liveCollection && process.env.DODO_PAYMENTS_LIVE_MANUAL_TOPUPS_ENABLED === "true";
@@ -22,6 +22,9 @@ const cpuMs = process.env.CALLERY_WORKER_CPU_MS === undefined ? undefined : Numb
 const runtimeOrigin = production ? productionProfile.appOrigin : process.env.NEXT_PUBLIC_APP_URL;
 if (background && (!mediaBucket || !runtimeOrigin || !runtimeOrigin.startsWith("https://"))) {
   throw new Error("Worker background processing requires CALLERY_WORKER_MEDIA_BUCKET and a public HTTPS app origin.");
+}
+if (testBilling && (!background || !billingEnabled)) {
+  throw new Error("Dodo Test Mode on Workers requires CALLERY_WORKER_BACKGROUND=true and NEXT_PUBLIC_ENABLE_BILLING=true.");
 }
 if (cpuMs !== undefined && (!Number.isInteger(cpuMs) || cpuMs < 10 || cpuMs > 300_000)) {
   throw new Error("CALLERY_WORKER_CPU_MS must be an integer from 10 to 300000.");
@@ -79,6 +82,9 @@ export default defineConfig({
             DODO_PAYMENTS_WEBHOOK_KEY: bindings.secret(),
             DODO_PAYMENTS_BUSINESS_ID: bindings.secret(),
             DODO_PAYMENTS_BRAND_ID: bindings.secret(),
+          } : {}),
+          ...(testBilling ? {
+            DODO_PAYMENTS_TEST_PORTAL_REVIEWED: bindings.text(String(process.env.DODO_PAYMENTS_TEST_PORTAL_REVIEWED === "true")),
           } : {}),
           ...(liveCollection ? {
             DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON: bindings.secret(),

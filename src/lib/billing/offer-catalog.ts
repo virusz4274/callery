@@ -22,6 +22,7 @@ const Terms = z.object({
     storageCentsPerMilliGiB: Decimal,
     transcriptionCentsPerWeightedBlock: Decimal,
     meterIds: z.object({ transcription: ProviderOfferId, storage: ProviderOfferId }).strict().optional(),
+    postpaid: z.literal(true).optional(),
     lifetimeUsageProductId: ProviderOfferId.optional(),
 }).strict();
 
@@ -56,13 +57,19 @@ export function prepareOfferPublication(input: unknown, scope: ProviderScope, op
         || rows.some(row => !products.has(row.key))) {
         throw new PaymentProviderError('invalid_request', 'Each offer needs its own plan key and provider product.');
     }
+    if (rows.some(row => row.postpaid) && rows.some(row => !row.postpaid)) {
+        throw new PaymentProviderError('invalid_request', 'Publish postpaid offers in a catalog of their own.');
+    }
     const offers = rows.map((row): CommercialOffer => {
         const lifetime = row.interval === 'lifetime';
         if (['free-trial', 'internal', 'custom'].includes(row.key) || (row.key === 'lifetime') !== lifetime
             || (lifetime && (row.storageBytes || row.weightedSeconds))) {
             throw new PaymentProviderError('invalid_request', 'Lifetime ownership includes no usage allowance. Trial and administrator plans have no paid offer.');
         }
-        if (Boolean(row.lifetimeUsageProductId) !== Boolean(lifetime && row.meterIds)) {
+        if (row.postpaid && (scope.provider !== 'dodo' || row.meterIds || row.interval === 'year' || row.amountMinor < 100)) {
+            throw new PaymentProviderError('invalid_request', 'Postpaid offers require Dodo on-demand, monthly or Lifetime pricing.');
+        }
+        if (Boolean(row.lifetimeUsageProductId) !== Boolean(lifetime && (row.meterIds || row.postpaid))) {
             throw new PaymentProviderError('invalid_request', 'Lifetime metering requires a separate zero-base monthly usage product.');
         }
         if (row.meterIds && (scope.provider !== 'dodo' || row.meterIds.transcription === row.meterIds.storage)) {
@@ -74,6 +81,7 @@ export function prepareOfferPublication(input: unknown, scope: ProviderScope, op
             planKey: row.key, catalogVersion, name: row.name, description: row.description, features: row.features,
             price: { currency: 'USD', amountMinor: row.amountMinor }, interval: row.interval,
             allowance: { storageBytes: row.storageBytes, transcriptionSeconds: row.weightedSeconds },
+            ...(row.postpaid ? { postpaid: true as const } : {}),
             ...(row.lifetimeUsageProductId ? { lifetimeUsageProductId: row.lifetimeUsageProductId } : {}),
             ...(row.meterIds ? { usageMeters: {
                 transcription: { meterId: row.meterIds.transcription, unitAmountDecimal: row.transcriptionCentsPerWeightedBlock },
@@ -84,7 +92,7 @@ export function prepareOfferPublication(input: unknown, scope: ProviderScope, op
                     quantityUnit: 'milliGiB', unitAmountDecimal: row.storageCentsPerMilliGiB, minimumChargeMicros: 0 }),
                 transcription: createUsageTariffSnapshot({ catalogVersion, usageTier, currency: 'usd', kind: 'transcription',
                     quantityUnit: 'weighted_15s_block', unitAmountDecimal: row.transcriptionCentsPerWeightedBlock,
-                    minimumChargeMicros: lifetime || row.meterIds ? 0 : 10_000 }),
+                    minimumChargeMicros: lifetime || row.meterIds || row.postpaid ? 0 : 10_000 }),
             },
         };
     });
@@ -100,6 +108,7 @@ export function offerPublicationInput(publication: Pick<Publication, 'offers' | 
             storageBytes: offer.allowance.storageBytes, weightedSeconds: offer.allowance.transcriptionSeconds,
             storageCentsPerMilliGiB: offer.tariffs.storage.unitAmountDecimal,
             transcriptionCentsPerWeightedBlock: offer.tariffs.transcription.unitAmountDecimal,
+            ...(offer.postpaid ? { postpaid: true as const } : {}),
             ...(offer.usageMeters ? { meterIds: {
                 transcription: offer.usageMeters.transcription.meterId,
                 storage: offer.usageMeters.storage.meterId,
@@ -170,6 +179,7 @@ function bindPublishedOffer(publication: Pick<Publication, 'bindings' | 'scope'>
     if (!binding) throw new PaymentProviderError('unavailable', 'This offer has no verified payment product.');
     return { planKey: offer.planKey, displayName: offer.name, catalogVersion: offer.catalogVersion,
         price: offer.price, interval: offer.interval, tariffs: offer.tariffs, allowance: offer.allowance,
+        ...(offer.postpaid ? { postpaid: true as const } : {}),
         ...(offer.usageMeters ? { usageMeters: offer.usageMeters } : {}),
         ...(offer.lifetimeUsageProductId ? { lifetimeUsageOffer: externalReference(publication.scope, 'offer', offer.lifetimeUsageProductId) } : {}),
         offer: externalReference(publication.scope, 'offer', binding.productId) };

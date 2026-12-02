@@ -96,7 +96,27 @@ export function initializeReviewedDodoAdapter(scope: ProviderScope, launch?: Rev
     });
     const policy = launch.configured.collectionPolicy;
     const features = launch.publication.features;
-    if (policy) {
+    if (policy && launch.publication.engine === 'dodo_postpaid') {
+        const acceptedProducts = new Set(launch.publication.bindings.map(binding => binding.productId));
+        const lifetimeUsage = features?.lifetimeUsageProductId;
+        const postpaid = policy.postpaidOffers ?? [];
+        const bound = [...policy.offers, ...postpaid.filter(offer => !offer.mandateOnly)];
+        const setup = postpaid.filter(offer => offer.mandateOnly);
+        const matchingScope = ({ offer }: (typeof bound)[number]) => offer.kind === 'offer' && offer.provider === scope.provider
+            && offer.merchantAccount === scope.merchantAccount && offer.environment === scope.environment;
+        if (!features || features.manualWalletProductId !== null || features.automaticTopupProductId !== null || features.scheduledPlanChanges
+            || policy.walletProductId || policy.mandateProductId || policy.scheduledPlanChanges || bound.length !== acceptedProducts.size
+            || new Set(bound.map(offer => offer.offer.id)).size !== bound.length
+            || bound.some(offer => !matchingScope(offer) || !acceptedProducts.has(offer.offer.id) || offer.price.currency !== 'USD'
+                || !Number.isSafeInteger(offer.price.amountMinor) || offer.price.amountMinor <= 0)
+            || policy.offers.some(offer => offer.purpose !== 'lifetime' || offer.interval || offer.usageMeters)
+            || postpaid.some(offer => offer.interval !== 'month') || setup.length !== (lifetimeUsage ? 1 : 0)
+            || Boolean(policy.offers.length) !== Boolean(lifetimeUsage)
+            || setup.some(offer => !matchingScope(offer) || offer.offer.id !== lifetimeUsage || acceptedProducts.has(offer.offer.id)
+                || offer.price.currency !== 'USD' || offer.price.amountMinor !== 0)) {
+            throw new PaymentProviderError('unsupported', 'The configured postpaid Dodo products differ from verified launch acceptance.');
+        }
+    } else if (policy) {
         const acceptedProducts = new Set(launch.publication.bindings.map(binding => binding.productId));
         if (features?.lifetimeUsageProductId) {
             if (acceptedProducts.has(features.lifetimeUsageProductId) || launch.publication.engine !== 'dodo_metered') {

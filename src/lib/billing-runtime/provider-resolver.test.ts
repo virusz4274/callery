@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { LOCAL_LAUNCH_CHECKS, METERED_LAUNCH_CHECKS } from '@/lib/billing/launch-acceptance';
+import { LOCAL_LAUNCH_CHECKS, METERED_LAUNCH_CHECKS, POSTPAID_LAUNCH_CHECKS } from '@/lib/billing/launch-acceptance';
 import { prepareOfferPublication, publishOfferCatalog } from '@/lib/billing/offer-catalog';
 import { externalReference } from '@/lib/billing/providers/contract';
 import { MemoryBillingDatabase } from '@/test/billing-fixtures';
@@ -120,17 +120,16 @@ test('production readiness separates scoped Dodo settlement from accepted collec
     assert.equal((await loadConfiguredDodoRuntime(db, confirmed))?.collectionStatus, 'publication_required');
     const input = { offers: [{ key: 'standard', name: 'Standard', description: '', features: [],
         interval: 'month', amountMinor: 1000, storageBytes: 1000, weightedSeconds: 1000,
-        storageCentsPerMilliGiB: '1', transcriptionCentsPerWeightedBlock: '1',
-        meterIds: { storage: 'live-storage-meter', transcription: 'live-transcription-meter' } }],
+        storageCentsPerMilliGiB: '1', transcriptionCentsPerWeightedBlock: '1', postpaid: true }],
     bindings: [{ key: 'standard', productId: 'live-product' }] };
     const published = await publishOfferCatalog(db, prepareOfferPublication(input, scope, { allowLive: true }), null, 'fixture-admin', async () => {});
     assert.equal((await loadConfiguredDodoRuntime(db, confirmed))?.collectionStatus, 'acceptance_required');
     const evidence = {
-        schemaVersion: 1, engine: 'dodo_metered', scope, publicationId: published._id, bindings: published.bindings,
+        schemaVersion: 1, engine: 'dodo_postpaid', scope, publicationId: published._id, bindings: published.bindings,
         appOrigin: settings.NEXT_PUBLIC_APP_URL, paymentBrandId: settings.DODO_PAYMENTS_BRAND_ID,
         reviewedAt: '2020-01-01T00:00:00Z', validUntil: '2099-01-01T00:00:00Z', evidenceReference: 'approval-fixture-1',
-        features: { manualWalletProductId: 'wallet-product', automaticTopupProductId: null, customerPortal: false, scheduledPlanChanges: false },
-        checks: Object.fromEntries(METERED_LAUNCH_CHECKS.map(check => [check, true])),
+        features: { manualWalletProductId: null, automaticTopupProductId: null, customerPortal: false, scheduledPlanChanges: false },
+        checks: Object.fromEntries(POSTPAID_LAUNCH_CHECKS.map(check => [check, true])),
     };
     const readySettings = { ...confirmed, DODO_PAYMENTS_LIVE_MANUAL_TOPUPS_ENABLED: 'true', DODO_PAYMENTS_LIVE_WALLET_PRODUCT_ID: 'wallet-product',
         DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON: JSON.stringify(evidence) };
@@ -138,15 +137,21 @@ test('production readiness separates scoped Dodo settlement from accepted collec
     assert.ok(ready);
     assert.deepEqual(ready?.scope, scope);
     assert.equal(ready?.collectionStatus, 'ready');
-    assert.equal(ready?.manualWalletProduct, 'wallet-product');
+    assert.equal(ready?.manualWalletProduct, undefined);
     assert.equal(ready?.acceptance?.evidenceReference, evidence.evidenceReference);
-    const stale = { ...readySettings, DODO_PAYMENTS_LIVE_WALLET_PRODUCT_ID: 'different-wallet-product' };
+    const stale = { ...readySettings, DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON: JSON.stringify({ ...evidence, engine: 'dodo_metered',
+        checks: Object.fromEntries(METERED_LAUNCH_CHECKS.map(check => [check, true])) }) };
     assert.equal((await loadConfiguredDodoRuntime(db, stale))?.collectionStatus, 'acceptance_required');
     assert.ok((await createConfiguredDodoAdapter(db, { settings: stale, scope })).reversalHistory);
     await assert.rejects(createConfiguredDodoAdapter(db, { settings: stale, scope, requireCollection: true }), /paused/);
     await assert.rejects(ready.adapter.startCheckout({
         operationId: 'live-fixture', purpose: 'wallet_topup', price: { currency: 'USD', amountMinor: 500 },
         offer: externalReference(scope, 'offer', 'unapproved-wallet-product'), customer: { email: 'customer@example.test' },
+        returnUrl: settings.NEXT_PUBLIC_APP_URL, cancelUrl: settings.NEXT_PUBLIC_APP_URL,
+    }), /outside the accepted launch publication/);
+    await assert.rejects(ready.adapter.postpaid!.startCheckout({
+        operationId: 'unapproved-postpaid', interval: 'month', mandateOnly: false, price: { currency: 'USD', amountMinor: 1000 },
+        offer: externalReference(scope, 'offer', 'outside-publication'), customer: { email: 'customer@example.test' },
         returnUrl: settings.NEXT_PUBLIC_APP_URL, cancelUrl: settings.NEXT_PUBLIC_APP_URL,
     }), /outside the accepted launch publication/);
 

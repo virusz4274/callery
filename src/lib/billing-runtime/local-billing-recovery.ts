@@ -38,7 +38,7 @@ export async function processLocalBillingRecovery(db: Db, adapters?: BillingWork
             if (hasBlockingBillingReview(user.billingReview) || user.billingAccount?.walletRefund
                 || Object.keys(user.uploadReservations || {}).length || Object.keys(user.billingAccount?.localUsage?.uploads || {}).length) { result.deferred++; continue; }
             const now = new Date();
-            if (!user.billingRecovery?.purgingAt && !lifetimeUsageCovers(contract, now)) { result.deferred++; continue; }
+            if (!user.billingRecovery?.purgingAt && !lifetimeUsageCovers(contract, now, user.billingAccount?.postpaidUsage)) { result.deferred++; continue; }
             let reason: NonNullable<User['billingRecovery']>['localReason'];
             if (user.billingRecovery?.purgingAt) reason = user.billingRecovery.localReason;
             else if (localServiceCovers(contract, now)) {

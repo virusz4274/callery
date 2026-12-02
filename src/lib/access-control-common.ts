@@ -27,7 +27,7 @@ export function hasBillingIssue(user: User, now = new Date()): AccessResult | nu
     if (user.billingRecovery?.purgingAt) return blocked('Archive deletion is already in progress. Contact your administrator before starting new work.');
     if (user.localBilling) {
         if (user.billingRecovery) return blocked('Restore funded billing before starting new usage. Your archive remains available during recovery.');
-        if (!lifetimeUsageCovers(user.localBilling, now)) return blocked('Set up or restore Lifetime usage billing before starting new work.');
+        if (!lifetimeUsageCovers(user.localBilling, now, user.billingAccount?.postpaidUsage)) return blocked('Set up or restore Lifetime usage billing before starting new work.');
         return localServiceCovers(user.localBilling, now) ? null
             : blocked('Paid service must be confirmed before starting new uploads or transcription.');
     }

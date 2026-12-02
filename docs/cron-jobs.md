@@ -6,7 +6,7 @@ Each endpoint is a `GET` handler requiring `Authorization: Bearer <CRON_SECRET>`
 | --- | --- | --- |
 | `/api/cron/process-exports` | Every 5 minutes | Generate/recover cached exports; delete expired archives and orphaned write intents |
 | `/api/cron/process-usage` | Every 5 minutes | Repair usage receipts, reconcile Dodo payments and renewals, settle prepaid operations, and process billing recovery and closeout. Billing-off mode returns without processing. |
-| `/api/cron/process-metered-usage` | Every minute | Assess retained storage at a new eligible usage window, publish saved usage events, and deliver or reconcile them with Dodo. Billing-off mode returns without processing. |
+| `/api/cron/process-metered-usage` | Every minute | Reconcile and collect due postpaid charges, settle ending accounts, and deliver usage events for existing native metered contracts. Billing-off mode returns without processing. |
 | `/api/cron/process-ingestion` | Every 5 minutes | Recover uploads, process persisted transcription work, abort expired sessions, and retry object cleanup |
 | `/api/cron/process-support` | Every 5 minutes | Deliver queued managed support notifications and recover interrupted delivery |
 | `/api/cron/cleanup-recordings` | Daily at 03:00 | Apply recording retention and retry expired account cleanup |
@@ -31,9 +31,9 @@ curl --fail --silent --show-error \
   "${APP_ORIGIN}/api/cron/process-usage"
 ```
 
-A successful Dodo webhook acknowledgement means the signed delivery was saved. The five-minute usage job completes payment reconciliation. With the Workers launch profile, the native scheduler queues metered delivery every minute in billing mode. Compose and Vercel schedule the authenticated metered endpoint every minute. Configure the same cadence for an external scheduler. Keep payment reconciliation and metered delivery running while checkout is paused. [Hosted native metering acceptance](billing.md#hosted-native-metering-acceptance)
+A successful Dodo webhook acknowledgement means the signed delivery was saved. The five-minute usage job reconciles it against provider records. Each minute, `/api/cron/process-metered-usage` checks saved postpaid payment operations and submits eligible USD 5 usage collections, combined renewals, or final usage charges. Its response includes `postpaidChecked` and `failed`. The Workers launch profile queues the same work every minute. Compose and Vercel call the endpoint on that cadence. Configure the same schedule for an external scheduler. Keep both jobs running while new collection is paused so they can reconcile submitted operations. [Hosted recurring proof](billing.md#hosted-recurring-proof)
 
-Callery journals earned metered usage before delivery. The worker uses the saved event ID and timestamp on retry and looks up ambiguous deliveries in Dodo. Review expired or unconfirmed events in `billing_metered_usage_events` and investigate delivery backlog before the one-hour ingestion window elapses. Keep the original event evidence when resolving an expired delivery. [Dodo event ingestion](https://docs.dodopayments.com/features/usage-based-billing/event-ingestion)
+For existing native metered contracts, the worker assesses retained storage in new usage windows and reuses the original event ID and timestamp for delivery retries. Review expired or unconfirmed events in `billing_metered_usage_events` and investigate delivery backlog before the one-hour ingestion window elapses. Keep the original event evidence when resolving an expired delivery. [Dodo event ingestion](https://docs.dodopayments.com/features/usage-based-billing/event-ingestion)
 
 Export cron and development processing share an atomic worker claim and heartbeat. Cron can resume a stale worker within the two-generation-attempt limit. A job already marked failed requires the user's **Retry export** action; cron does not automatically spend its remaining attempt. Retried jobs keep their original archive identity and fresh-export window. Cleanup claims expired archives and abandoned writes before deleting their bytes, so it cannot delete a renewed part based on an old scan.
 

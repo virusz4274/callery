@@ -35,7 +35,7 @@ export async function getLocalOfferReview() {
             weightedSeconds: offer.allowance.transcriptionSeconds,
             storageRate: offer.tariffs.storage.unitAmountDecimal,
             transcriptionRate: offer.tariffs.transcription.unitAmountDecimal,
-            metered: Boolean(offer.usageMeters),
+            metered: Boolean(offer.usageMeters || offer.postpaid),
         })) ?? [],
     };
 }
@@ -56,13 +56,23 @@ export async function publishLocalOffers(json: string, expectedActiveId: string 
     if (!catalog) throw new Error('The payment connection does not support offer verification.');
     const db = await getMongoDb();
     const draft = prepareOfferPublication(input, adapter.scope, { allowLive: scope.environment === 'live' });
-    if (scope.environment === 'live' && draft.offers.some(offer => !offer.usageMeters)) {
-        throw new Error('Bind Dodo usage meters for every live offer before publishing.');
+    if (scope.environment === 'live' && draft.offers.some(offer => !offer.postpaid)) {
+        throw new Error('Bind Dodo postpaid checkout products for every live offer before publishing.');
     }
     const publication = await publishOfferCatalog(db, draft, expectedActiveId, admin._id.toString(), async offer => {
         const interval = offer.interval === 'lifetime' ? undefined : offer.interval;
+        if (offer.postpaid && interval) {
+            if (!adapter.postpaid) throw new Error('Dodo postpaid offer verification is unavailable.');
+            await adapter.postpaid.verifyOffer({ offer: offer.offer, price: offer.price, interval, mandateOnly: false });
+            return;
+        }
         await catalog.verifyOffer({ offer: offer.offer, price: offer.price, purpose: interval ? 'subscription' : 'lifetime', interval,
             ...(interval && offer.usageMeters ? { usageMeters: offer.usageMeters } : {}) });
+        if (offer.postpaid && offer.lifetimeUsageOffer) {
+            if (!adapter.postpaid) throw new Error('Dodo Lifetime usage offer verification is unavailable.');
+            await adapter.postpaid.verifyOffer({ offer: offer.lifetimeUsageOffer,
+                price: { currency: offer.price.currency, amountMinor: 0 }, interval: 'month', mandateOnly: true });
+        }
         if (offer.lifetimeUsageOffer && offer.usageMeters) {
             await catalog.verifyOffer({ offer: offer.lifetimeUsageOffer, price: { currency: offer.price.currency, amountMinor: 0 },
                 purpose: 'subscription', interval: 'month', usageMeters: offer.usageMeters });

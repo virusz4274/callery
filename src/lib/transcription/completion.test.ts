@@ -13,12 +13,15 @@ const prelude = `const s=()=>globalThis[Symbol.for('vosift.test.common-completio
 const modules: Record<string,string> = {
     '@/lib/db/recordings': `export async function getRecordingById(){if(s().takeoverOnRead&&s().events.includes('save')){s().takeoverOnRead=false;Object.assign(s().recording,{transcriptionResultAttemptId:'new-result',transcriptionAttemptId:'new-attempt',transcriptionJobId:'new-job',transcriptionReceipt:{id:'new-audio'}});}return structuredClone(s().recording);}
         export async function updateRecording(id,owner,patch){Object.assign(s().recording,patch);s().events.push('save');}
-        export async function markTranscriptionUsageReported(id,owner,attempt,report,receipt){s().recording.transcriptionUsageReportId=report;if(receipt)s().recording.transcriptionReceipt.queuedAt=new Date();s().events.push('usage-mark');}`,
+        export async function markTranscriptionUsageReported(id,owner,attempt,report,receipt){const recording=s().recording;if(recording.transcriptionResultAttemptId!==attempt||receipt&&(recording.transcriptionReceipt?.id!==receipt||recording.transcriptionReceipt.queuedAt))return false;recording.transcriptionUsageReportId=report;if(receipt)recording.transcriptionReceipt.queuedAt=new Date();s().events.push('usage-mark');return true;}`,
     '@/lib/db/users': `export async function incrementTranscriptionUsed(){}`,
     '@/lib/config': `export function billingEnabled(){return true;}`,
     '@/lib/billing-runtime/historical-usage': `export async function drainHistoricalMeterOutbox(){} export async function reportHistoricalUsage(){throw new Error('Unexpected legacy audio');}`,
     '@/lib/billing-runtime/transcription-receipt': `export async function settleCanonicalTranscription(owner,receipt){if(!s().recording.fullTranscript)throw new Error('Audio billed before durable source');if(s().settlementError){s().settlementError=false;throw new Error('Ledger interrupted');}s().settlements.add(receipt.id);s().events.push('audio');}`,
-    './execution': `export async function updateDeferredTranscriptionResult(owner,id,previous,execution,patch){if(execution.attemptId!==s().recording.transcriptionAttemptId)throw new Error('Stale attempt');Object.assign(s().recording,patch);s().events.push('save');} export async function updateLegacyTranscriptionResult(owner,id,previous,patch){if(s().recording.transcriptionAttemptId)throw new Error('Stale legacy callback');Object.assign(s().recording,patch);s().events.push('save');} export async function updateTranscriptionAttempt(owner,id,execution,patch){if(execution.attemptId!==s().recording.transcriptionAttemptId)throw new Error('Stale attempt');Object.assign(s().recording,patch);s().events.push('save');}`,
+    './execution': `export async function saveAcceptedTranscriptionResult(owner,id,previous,execution,patch){const recording=s().recording;
+        if(execution.attemptId!==recording.transcriptionAttemptId||execution.jobId!==recording.transcriptionJobId||previous.transcriptionResultAttemptId!==recording.transcriptionResultAttemptId||previous.transcriptionReceipt?.id!==recording.transcriptionReceipt?.id)return false;
+        Object.assign(recording,patch);if(recording.transcriptionReceipt)recording.transcriptionReceipt.readyAt??=new Date();s().events.push('save');return true;
+    } export async function updateTranscriptionAttempt(owner,id,execution,patch){if(execution.attemptId!==s().recording.transcriptionAttemptId)throw new Error('Stale attempt');Object.assign(s().recording,patch);s().events.push('save');}`,
     './enrichment': `export async function finishTranscriptionEnrichment(){s().enrichmentCalls++;s().events.push('enrich');s().plans.push(JSON.stringify(s().recording.aiWorkCheckpoints));if(s().error)throw s().error;Object.assign(s().recording,{transcriptionStatus:'completed',transcriptionEnrichmentPending:false});}`,
     './notifications': `export async function notifyProcessingOutcome(owner,id,outcome){s().events.push('notify:'+outcome);}`,
 };
@@ -53,8 +56,28 @@ test('callback replay preserves checkpoints, and enrichment continuation never r
 
 test('stale normalized results cannot replace a newer transcript or settle its audio',async()=>{
     const f=setup();f.recording.transcriptionAttemptId='new-attempt';
-    await assert.rejects(completeTranscriptionResult('owner',f.recording._id!.toHexString(),result('gemini'),execution),/Stale/);
+    await assert.rejects(completeTranscriptionResult('owner',f.recording._id!.toHexString(),result('gemini'),execution),/newer transcription result/);
     assert.equal(f.recording.fullTranscript,undefined);assert.equal(f.settlements.size,0);assert.equal(f.enrichmentCalls,0);
+});
+
+test('concurrent ordinary and deferred completion settle the same first saved transcript and ready timestamp', async () => {
+    for (const deferredFirst of [false, true]) {
+        const f = setup(), id = f.recording._id!.toHexString();
+        const first = result('soniox');
+        const duplicate = { ...first, segments: [{ ...first.segments[0], text: 'Different duplicate delivery' }] };
+        const [winner, loser] = await Promise.all([
+            acceptTranscriptionResult('owner', id, first, execution, deferredFirst),
+            acceptTranscriptionResult('owner', id, duplicate, execution, !deferredFirst),
+        ]);
+        assert.equal(winner.newlyAccepted, true);
+        assert.equal(loser.newlyAccepted, false);
+        assert.deepEqual(loser.recording.fullTranscript, first.segments);
+        assert.deepEqual(loser.recording.transcriptionReceipt?.readyAt, winner.recording.transcriptionReceipt?.readyAt);
+        assert.ok(f.recording.transcriptionReceipt?.queuedAt);
+        assert.equal(f.events.filter(event => event === 'save').length, 1);
+        assert.equal(f.settlements.size, 1);
+        assert.deepEqual(f.recording.transcriptionCompletionPending, deferredFirst ? execution : undefined);
+    }
 });
 
 

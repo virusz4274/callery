@@ -489,7 +489,8 @@ Installation creates plan templates and indexes. Reviewed publication and author
 | --- | --- |
 | `billing_offer_publications`, `billing_offer_pointers` | Versioned offer snapshots and the active publication scoped to the Dodo business and mode |
 | `users.localBilling` | Verified provider references, paid-through dates, allowances, tariffs, native meter assignments, and Lifetime usage setup |
-| `users.billingAccount` | Revision-fenced reservations, periods, receipts, outbox entries, and legacy prepaid funds |
+| `users.billingAccount` | Revision-fenced usage reservations, periods, receipts, outbox entries, and legacy prepaid funds |
+| `users.billingAccount.postpaidUsage` | Scoped Dodo authorization, monthly billing boundary, reserved exposure, earned unpaid usage, pending collection and payment allocations |
 | `billing_provider_purchases`, `billing_provider_payment_claims` | Recoverable purchase requests and unique verified payment claims |
 | `billing_provider_event_inbox`, `billing_provider_reversal_cursors` | Durable signed deliveries, discovered reversals, and retry checkpoints |
 | `billing_usage_receipts`, `billing_financial_archive`, `billing_wallet_archive` | Usage evidence and compacted accounting history |

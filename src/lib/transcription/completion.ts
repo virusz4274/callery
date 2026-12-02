@@ -5,7 +5,7 @@ import { billingEnabled } from '@/lib/config';
 import { calculateBilledDuration } from '@/lib/utils/billing';
 import { settleCanonicalTranscription } from '@/lib/billing-runtime/transcription-receipt';
 import { assertTranscriptEnvelope, transcriptRevision } from './ai-work-plan';
-import { updateDeferredTranscriptionResult, updateTranscriptionAttempt } from './execution';
+import { saveAcceptedTranscriptionResult, updateTranscriptionAttempt } from './execution';
 import { finishTranscriptionEnrichment } from './enrichment';
 import type { TranscriptionExecution } from './manual';
 import { processingFailure, type ProcessingStatus } from './processing-errors';
@@ -31,7 +31,7 @@ async function settleSavedAudioUsage(owner: string, recordingId: string, saved: 
     if (receipt) {
         if (receipt.queuedAt) return;
         await settleCanonicalTranscription(owner, receipt);
-        await markTranscriptionUsageReported(recordingId, owner, attemptId, receipt.id);
+        await markTranscriptionUsageReported(recordingId, owner, attemptId, receipt.id, receipt.id);
         return;
     }
     if (billingEnabled()) throw new Error('The accepted transcription receipt is unavailable.');
@@ -48,6 +48,7 @@ export async function acceptTranscriptionResult(owner: string, recordingId: stri
     const recording = await getRecordingById(recordingId, owner);
     if (!recording) throw new Error('Recording unavailable before transcript acceptance.');
     const resultAttempt = execution.attemptId;
+    let newlyAccepted = false;
     if (recording.transcriptionResultAttemptId !== resultAttempt) {
         const envelope = recording.transcriptionReceipt?.executionPolicy?.transcriptEnvelope;
         if (envelope) assertTranscriptEnvelope(result.segments, envelope);
@@ -63,12 +64,10 @@ export async function acceptTranscriptionResult(owner: string, recordingId: stri
             transcriptionProvider: result.provider, transcriptionModel: result.model,
             transcriptionCostMultiplier: result.multiplier,
             ...(result.providerResultId ? { externalTranscriptionId: result.providerResultId } : {}),
-            ...(recording.transcriptionReceipt ? { transcriptionReceipt: { ...recording.transcriptionReceipt, readyAt: new Date() } } : {}),
             ...(deferEnrichment ? { transcriptionCompletionPending: execution } : {}),
         };
-        if (deferEnrichment) await updateDeferredTranscriptionResult(owner, recordingId, recording, execution, patch);
-        else await updateTranscriptionAttempt(owner, recordingId, execution, patch);
-        if (recording.searchIndex?.state === 'ready') await removePassageGeneration(owner, recordingId, recording.searchIndex.generation);
+        newlyAccepted = await saveAcceptedTranscriptionResult(owner, recordingId, recording, execution, patch, deferEnrichment);
+        if (newlyAccepted && recording.searchIndex?.state === 'ready') await removePassageGeneration(owner, recordingId, recording.searchIndex.generation);
     }
     const saved = await getRecordingById(recordingId, owner);
     if (!saved) throw new Error('Recording unavailable after transcript acceptance.');
@@ -78,7 +77,7 @@ export async function acceptTranscriptionResult(owner: string, recordingId: stri
         throw new Error('A newer transcription result owns this recording.');
     }
     await settleSavedAudioUsage(owner, recordingId, saved);
-    return { recording: saved, newlyAccepted: recording.transcriptionResultAttemptId !== resultAttempt };
+    return { recording: saved, newlyAccepted };
 }
 
 /** All transports share completion, while callback redelivery never retries failed AI. */

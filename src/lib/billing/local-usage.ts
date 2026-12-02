@@ -4,6 +4,7 @@ import { utcMonthBoundary } from './calendar';
 import { storageMilliGiB } from './catalog';
 import { localServiceCovers, type LocalBillingAccount } from './local-account';
 import { BillingSyncPendingError, PrepaidFundingRequiredError } from './local-usage-errors';
+import { assertPostpaidAdmission, PostpaidUsageBlockedError, updatePostpaidUsage, type PostpaidUsage } from './postpaid-usage';
 import type { ExternalReference } from './providers/contract';
 import { assertWalletAmount, settleWalletReservation, type WalletPrincipalLot, type WalletTotals } from './retail-wallet';
 import {
@@ -20,8 +21,10 @@ export interface LocalUsagePeriod {
     includedSeconds: number;
     consumedSeconds: number;
     storagePeakBytes: number;
-    billingMode?: 'metered';
+    billingMode?: 'metered' | 'postpaid';
     meteringCustomer?: ExternalReference<'customer'>;
+    /** Accepted postpaid uploads keep their own window's peak and hold. */
+    storageHeldMicros?: number;
     /** Chargeable quantity already earned before an immediate allowance increase. */
     storageQuantityOffset?: number;
     storage: UsageAmountAccumulator;
@@ -51,6 +54,7 @@ export interface LocalUsage {
 interface LocalUsageLedger extends WalletTotals {
     fundingLots: Record<string, WalletPrincipalLot>;
     localUsage?: LocalUsage;
+    postpaidUsage?: PostpaidUsage;
     recognizedRevenueMicros: number;
 }
 
@@ -125,7 +129,7 @@ export function ensureLocalPeriod(ledger: LocalUsageLedger, contract: LocalBilli
     const usage = ledger.localUsage ??= { periods: {}, audio: {}, uploads: {}, storageHeldMicros: 0 };
     const previous = usage.periods[window.id];
     if (previous) return previous;
-    const rollout = contract.terms.usageMeters ? undefined : dueUsageTariff(contract, usage, window);
+    const rollout = contract.terms.usageMeters || contract.terms.postpaid ? undefined : dueUsageTariff(contract, usage, window);
     if (rollout) {
         contract.tariffs = rollout.tariffs;
         contract.usageTariffRollout = { ...rollout, state: 'applied', appliedAt: window.start };
@@ -140,6 +144,7 @@ export function ensureLocalPeriod(ledger: LocalUsageLedger, contract: LocalBilli
     return usage.periods[window.id] = {
         ...window, contractId: contract.contractId, allowance: { ...contract.allowance },
         ...(contract.terms.usageMeters ? { billingMode: 'metered', meteringCustomer: contract.customer } as const : {}),
+        ...(contract.terms.postpaid ? { billingMode: 'postpaid' as const } : {}),
         includedSeconds: 0, consumedSeconds: 0, storagePeakBytes: 0,
         storage: createUsageAmountAccumulator(storage), transcription: createUsageAmountAccumulator(transcription),
     };
@@ -165,9 +170,17 @@ export function reserveLocalAudio(ledger: LocalUsageLedger, period: LocalUsagePe
     const key = localUsageKey(input.id);
     if (usage.audio[key]) throw new Error('The original audio reservation must be resumed.');
     const { includedSeconds, quantity, heldMicros } = quoteLocalAudioHold(usage, period, input.consumedSeconds);
-    if (includedSeconds < input.consumedSeconds && !input.allowOverage) throw new PrepaidFundingRequiredError('Included transcription allowance is exhausted. Enable Pay per usage to continue.');
-    if (period.billingMode !== 'metered') requireFunding(ledger, heldMicros);
-    ledger.prepaidReservedMicros += heldMicros;
+    if (includedSeconds < input.consumedSeconds && !input.allowOverage) {
+        if (period.billingMode === 'postpaid') throw new PostpaidUsageBlockedError('Included transcription allowance is exhausted. Enable postpaid overages to continue.');
+        throw new PrepaidFundingRequiredError('Included transcription allowance is exhausted. Enable Pay per usage to continue.');
+    }
+    if (period.billingMode === 'postpaid') {
+        assertPostpaidAdmission(ledger.postpaidUsage, heldMicros, input.acceptedAt);
+        if (heldMicros) updatePostpaidUsage(ledger.postpaidUsage!, { reserveDelta: heldMicros, at: input.acceptedAt });
+    } else {
+        if (period.billingMode !== 'metered') requireFunding(ledger, heldMicros);
+        ledger.prepaidReservedMicros += heldMicros;
+    }
     return usage.audio[key] = {
         id: input.id, periodId: period.id, consumedSeconds: input.consumedSeconds, acceptedAt: input.acceptedAt,
         includedSeconds, quantity, heldMicros, executionPolicy: input.executionPolicy, state: 'reserved',
@@ -177,12 +190,15 @@ export function reserveLocalAudio(ledger: LocalUsageLedger, period: LocalUsagePe
 export function releaseLocalAudio(ledger: LocalUsageLedger, id: string) {
     const reservation = ledger.localUsage?.audio[localUsageKey(id)];
     if (!reservation || reservation.state !== 'reserved') return;
-    ledger.prepaidReservedMicros -= reservation.heldMicros;
+    const period = ledger.localUsage?.periods[reservation.periodId];
+    if (period?.billingMode === 'postpaid') {
+        if (reservation.heldMicros) updatePostpaidUsage(ledger.postpaidUsage!, { reserveDelta: -reservation.heldMicros });
+    } else ledger.prepaidReservedMicros -= reservation.heldMicros;
     reservation.state = 'released';
 }
 
 /** Settle against the accepted period even after a renewal or plan change. */
-export function settleLocalAudio(ledger: LocalUsageLedger, id: string, periodId: string): LocalAudioSettlement {
+export function settleLocalAudio(ledger: LocalUsageLedger, id: string, periodId: string, deliveredAt?: Date): LocalAudioSettlement {
     const usage = ledger.localUsage;
     const key = localUsageKey(id);
     const row = usage?.audio[key], period = usage?.periods[periodId];
@@ -190,7 +206,10 @@ export function settleLocalAudio(ledger: LocalUsageLedger, id: string, periodId:
     const bucket = { ...period.transcription };
     const debitMicros = accumulateUsageCharge(bucket, bucket.quantity + row.quantity).debitMicros;
     const chargedMicros = period.billingMode === 'metered' ? 0 : debitMicros;
-    if (period.billingMode !== 'metered') {
+    if (period.billingMode === 'postpaid') {
+        if (!deliveredAt) throw new Error('Postpaid transcription requires its durable delivery timestamp.');
+        if (row.heldMicros || chargedMicros) updatePostpaidUsage(ledger.postpaidUsage!, { reserveDelta: -row.heldMicros, accrue: chargedMicros, at: deliveredAt });
+    } else if (period.billingMode !== 'metered') {
         settleWalletReservation(ledger, ledger.fundingLots, row.heldMicros, chargedMicros);
         ledger.recognizedRevenueMicros += chargedMicros;
     }
@@ -220,7 +239,8 @@ function storageQuantity(period: LocalUsagePeriod, bytes: number) {
 export function quoteLocalStorageHold(ledger: LocalUsageLedger, period: LocalUsagePeriod, storedBytes: number) {
     const usage = ledger.localUsage!;
     const peakBytes = Math.max(period.storagePeakBytes, assertWalletAmount(storedBytes));
-    const projectedStock = storedBytes + Object.values(usage.uploads).reduce((sum, row) => sum + row.bytes, 0);
+    const projectedStock = storedBytes + Object.values(usage.uploads).reduce((sum, row) =>
+        sum + (period.billingMode !== 'postpaid' || row.acceptedPeriodId === period.id ? row.bytes : 0), 0);
     const actual = storageQuantity(period, peakBytes);
     const projected = storageQuantity(period, Math.max(peakBytes, projectedStock));
     const bucket = { ...period.storage };
@@ -230,9 +250,23 @@ export function quoteLocalStorageHold(ledger: LocalUsageLedger, period: LocalUsa
 }
 
 /** A single hold funds the largest possible retained-storage peak across concurrent uploads. */
-export function syncLocalStorage(ledger: LocalUsageLedger, period: LocalUsagePeriod, storedBytes: number, allowOverage: boolean, settleAcceptedUpload = false) {
+export function syncLocalStorage(ledger: LocalUsageLedger, period: LocalUsagePeriod, storedBytes: number, allowOverage: boolean,
+    settleAcceptedUpload = false, assessRetained = false, at = new Date()) {
     const usage = ledger.localUsage!;
     const { peakBytes, bucket, chargedMicros, heldMicros } = quoteLocalStorageHold(ledger, period, storedBytes);
+    if (period.billingMode === 'postpaid') {
+        const reserveDelta = heldMicros - (period.storageHeldMicros ?? 0);
+        const newExposure = chargedMicros + reserveDelta;
+        if (!settleAcceptedUpload && !assessRetained && newExposure > 0) {
+            if (!allowOverage) throw new PostpaidUsageBlockedError('Included storage is exhausted. Enable postpaid overages to continue.');
+            assertPostpaidAdmission(ledger.postpaidUsage, newExposure, at);
+        }
+        if (reserveDelta || chargedMicros) updatePostpaidUsage(ledger.postpaidUsage!, { reserveDelta, accrue: chargedMicros, at });
+        period.storageHeldMicros = heldMicros;
+        period.storagePeakBytes = peakBytes;
+        period.storage = bucket;
+        return;
+    }
     if (period.billingMode === 'metered') {
         const projected = storedBytes + Object.values(usage.uploads).reduce((sum, row) => sum + row.bytes, 0);
         if (!allowOverage && !settleAcceptedUpload && storageQuantity(period, Math.max(peakBytes, projected)) > period.storage.quantity) {
@@ -268,8 +302,15 @@ export function releaseLocalStorageHold(ledger: LocalUsageLedger) {
 /** Releasing staged bytes cannot need more credit, even after a payment reversal. */
 export function reduceLocalStorageHold(ledger: LocalUsageLedger, period: LocalUsagePeriod, storedBytes: number) {
     const usage = ledger.localUsage!;
-    const projected = storedBytes + Object.values(usage.uploads).reduce((sum, row) => sum + row.bytes, 0);
+    const projected = storedBytes + Object.values(usage.uploads).reduce((sum, row) =>
+        sum + (period.billingMode !== 'postpaid' || row.acceptedPeriodId === period.id ? row.bytes : 0), 0);
     const needed = quoteUsageQuantity(period.storage.tariff, storageQuantity(period, Math.max(projected, period.storagePeakBytes))).floorMicros - period.storage.grossEarnedMicros;
+    if (period.billingMode === 'postpaid') {
+        const released = Math.max(0, (period.storageHeldMicros ?? 0) - needed);
+        if (released) updatePostpaidUsage(ledger.postpaidUsage!, { reserveDelta: -released });
+        period.storageHeldMicros = (period.storageHeldMicros ?? 0) - released;
+        return;
+    }
     const released = Math.max(0, usage.storageHeldMicros - needed);
     ledger.prepaidReservedMicros -= released;
     usage.storageHeldMicros -= released;

@@ -258,14 +258,14 @@ token. They are limited to 30 credential operations per owner per minute.
 | `POST` | `/api/billing/portal` | opens the current customer's available payment portal |
 | `GET` | `/api/billing/invoices` | lists the signed-in customer's scoped Dodo payment history |
 | `GET` | `/api/billing/usage-statement` | reads the account's prepaid usage statement |
-| `GET` | `/api/billing/status` | returns billing, prepaid, processing, and pending-change status |
+| `GET` | `/api/billing/status` | returns billing and processing status, including postpaid balances, pending payments and itemized receipts where applicable |
 | `POST` | `/api/billing/plan-change/preview` | previews an eligible plan change |
 | `POST`, `DELETE` | `/api/billing/plan-change` | requests a plan change or cancels a scheduled change |
 | `GET` | `/api/billing/plan-change/[id]` | reads an owned change operation |
 | `GET`, `POST` | `/api/billing/immediate-upgrade` | reads and advances a supported immediate upgrade |
 | `GET`, `POST` | `/api/billing/lifetime-conversion` | reads and advances a supported Lifetime conversion |
-| `GET`, `POST`, `PATCH` | `/api/billing/usage-topup` | reads prepaid state, creates a top-up, or updates automatic top-up settings |
-| `PATCH` | `/api/billing/settings` | updates overage consent |
+| `GET`, `POST`, `PATCH` | `/api/billing/usage-topup` | reads prepaid state, creates a top-up, or updates automatic top-up settings for legacy prepaid accounts |
+| `PATCH` | `/api/billing/settings` | updates overage consent, opens Lifetime usage setup, or confirms the exact amount of an eligible postpaid retry |
 | `POST` | `/api/billing/webhooks/dodo` | verifies and persists signed payment events for reconciliation |
 
 Managed billing requires `NEXT_PUBLIC_ENABLE_BILLING=true`. Checkout returns a Callery `paymentOperation` ID so the app can check fulfillment. Provider-backed capabilities depend on the configured mode and approval.
@@ -363,4 +363,4 @@ with Atlas/regex fallback and inclusive full-day date filters.
 five minutes in company mode or one hour otherwise. API v1 download links have
 their separate five-minute lifetime.
 
-`GET /api/health` checks process/database readiness. `GET /api/cron/process-usage` reconciles managed payment events and repairs prepaid usage; see [scheduled jobs](cron-jobs.md).
+`GET /api/health` checks process/database readiness. `GET /api/cron/process-usage` reconciles managed payment events and repairs usage receipts. `GET /api/cron/process-metered-usage` runs postpaid collection and existing native meter delivery. See [scheduled jobs](cron-jobs.md).

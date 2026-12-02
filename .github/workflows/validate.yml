@@ -109,6 +109,7 @@ jobs:
           pnpm test:runtime
           pnpm build:runtimes --target=vinext
           pnpm build:runtimes --target=vinext-managed
+          pnpm build:runtimes --target=vinext-worker-dodo-test
 
   source-release:
     if: startsWith(github.ref, 'refs/tags/v')

@@ -60,6 +60,27 @@ export interface CheckoutRequest extends OperationCorrelation {
     cancelUrl: string;
 }
 
+export interface PostpaidCheckoutRequest extends Omit<CheckoutRequest, keyof OperationCorrelation | 'interval' | 'usageMeters'> {
+    operationId: string;
+    interval: 'month' | 'year';
+    /** Lifetime usage setup authorizes collection without an initial charge. */
+    mandateOnly: boolean;
+}
+
+export type PostpaidOffer = Pick<PostpaidCheckoutRequest, 'offer' | 'price' | 'interval' | 'mandateOnly'>;
+
+export interface PostpaidAuthorizationSnapshot {
+    authorization: ExternalReference<'authorization'>;
+    customer: ExternalReference<'customer'>;
+    offer: ExternalReference<'offer'>;
+    status: 'ready' | 'unavailable';
+    /** The provider confirms the mandate cannot be activated again. */
+    terminal?: true;
+    operationId?: string;
+    createdAt?: string;
+    hasPaymentMethod: boolean;
+}
+
 export interface CheckoutRedirect {
     checkout: ExternalReference<'checkout'>;
     redirectUrl: string;
@@ -110,6 +131,13 @@ export interface PaymentSnapshot {
     /** The payment includes a charge for the preceding period's usage. */
     includesUsage?: boolean;
     correlation?: OperationCorrelation;
+    postpaidCorrelation?: { operationId: string; purpose: 'setup' | 'charge' };
+    /** This failed $0 setup has no payment action link beyond its original checkout. */
+    postpaidSetupNoContinuation?: true;
+    /** The terminal on-demand payment has no provider action link. */
+    postpaidChargeNoContinuation?: true;
+    /** A terminal on-demand decline that permits a separately approved retry. */
+    postpaidRetryable?: true;
     planChangeOperationId?: string;
     kind: 'one_time' | 'subscription_start' | 'renewal' | 'plan_change' | 'on_demand' | 'authorization' | 'unknown';
     products: { offer: ExternalReference<'offer'>; quantity: number }[];
@@ -228,6 +256,33 @@ export interface PaymentProviderAdapter {
         /** Returns the number of new events accepted in this batch. */
         ingest(events: readonly NativeUsageEvent[]): Promise<number>;
         retrieve(eventId: string): Promise<NativeUsageEvent | null>;
+    };
+    postpaid?: {
+        verifyOffer(input: PostpaidOffer): Promise<void>;
+        startCheckout(input: PostpaidCheckoutRequest): Promise<CheckoutRedirect>;
+        retrieveAuthorization(ref: ExternalReference<'authorization'>): Promise<PostpaidAuthorizationSnapshot>;
+        listAuthorizations(customer: ExternalReference<'customer'>, since?: Date, limit?: number, page?: number): Promise<{
+            authorizations: ExternalReference<'authorization'>[];
+            nextPage?: number;
+        }>;
+        listPayments(input: {
+            customer?: ExternalReference<'customer'>;
+            authorization?: ExternalReference<'authorization'>;
+            operationId: string;
+            since?: Date;
+            limit?: number;
+            page?: number;
+        }): Promise<{ payments: ExternalReference<'payment'>[]; nextPage?: number }>;
+        charge(input: {
+            /** The caller persists the exact amount and operation before submission. */
+            operationId: string;
+            authorization: ExternalReference<'authorization'>;
+            customer: ExternalReference<'customer'>;
+            offer: ExternalReference<'offer'>;
+            amount: Money;
+            purchaseOperationId: string;
+        }): Promise<ExternalReference<'payment'>>;
+        revokeAuthorization(ref: ExternalReference<'authorization'>): Promise<void>;
     };
     migrationCustomer?: {
         verifyLifetimeOwner(customer: ExternalReference<'customer'>, accountKey: string): Promise<void>;

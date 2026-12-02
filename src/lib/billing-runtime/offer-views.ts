@@ -9,6 +9,6 @@ export function publicOffer(offer: CommercialOffer): PublicPlan {
         price: offer.price.amountMinor / 100, currency: offer.price.currency, interval,
         isPurchasable: true, catalogVersion: offer.catalogVersion,
         storageBytes: offer.allowance.storageBytes, weightedMinutes: offer.allowance.transcriptionSeconds / 60,
-        ...(offer.usageMeters ? { overageBilling: 'metered' as const } : {}),
+        ...(offer.postpaid ? { overageBilling: 'postpaid' as const } : offer.usageMeters ? { overageBilling: 'metered' as const } : {}),
         usagePricing: usagePricePresentation(offer.tariffs.storage.usageTier, offer.tariffs) };
 }

@@ -12,7 +12,7 @@ New subscription checkout requires a published offer for the configured business
 
 To change usage rates for existing prepaid accounts, publish the reviewed catalog, then choose **Schedule rollout of published usage rates**. The rollout applies only to accounts on the same base price, interval, allowances and payment product. Callery records an in-app notice and an accepted send from its configured email service. A failed or disabled email delays the rollout. The earliest change is a monthly usage boundary at least 30 days after both notices. Accepted recordings and staged uploads keep their original rate. A pending plan change or staged upload may defer the rate to a later window, and a verified change to a different plan uses the terms the customer accepted.
 
-For customer receipts and payment-method updates, allow the test portal after reviewing **Settings → Subscriptions** in Dodo. Keep immediate cancellation, subscription updates, subscription pauses, retention offers, and customer-initiated retry disabled. Confirm that cancellation at the next billing date works, then set `DODO_PAYMENTS_TEST_PORTAL_REVIEWED=true` in the test process. Updating the payment method on an overdue subscription can collect the remaining renewal charge. [Dodo customer portal controls](https://docs.dodopayments.com/features/customer-portal) [Dodo payment-method updates](https://docs.dodopayments.com/api-reference/subscriptions/update-payment-method)
+For receipts and payment-method updates, allow the test portal after reviewing **Settings → Subscriptions** in Dodo. Disable subscription changes, pauses, retention offers, and customer-initiated retries. For postpaid, disable both Dodo cancellation controls so Callery can settle usage at its paid boundary before revoking the authorization. For legacy scheduled subscriptions, verify Dodo's next-date cancellation with immediate cancellation disabled. After checking the configured controls, set `DODO_PAYMENTS_TEST_PORTAL_REVIEWED=true` in the test process. [Dodo portal controls](https://docs.dodopayments.com/features/customer-portal) · [Dodo payment-method updates](https://docs.dodopayments.com/api-reference/subscriptions/update-payment-method)
 
 With an active recurring fixture that has passed checkout verification, run `node scripts/dodo-app-sandbox.mjs portal <state-file>`. The diagnostic checks the existing fixture session, paid subscription, and matching Dodo customer before opening a Test Mode portal session. It stores the temporary link in the private state file. In the browser, verify the fixture's subscription, receipt and payment methods, the return to Callery, and the cancellation controls and paid access through the renewal date. Record the browser review separately. [Sandbox diagnostic](../scripts/dodo-app-sandbox.mjs)
 
@@ -20,7 +20,49 @@ Register `/api/billing/webhooks/dodo` against the same test account. Select Dodo
 
 Use `pnpm exec tsx scripts/billing-event-replay.ts report` with `--provider`, `--merchant`, `--environment`, and the intended `MONGODB_URI` in the command process to inspect stuck inbox deliveries. Review the reported row ID and token for a `needs_review` event. To approve another retry cycle, run the same command in `requeue` mode and pass `--row`, `--expected-review`, `--operator`, `--case` and `--confirm`. Use the same `--partition` for a discovered reversal. The inbox retains prior attempts and the operator decision, and the next normal worker run verifies payment evidence. [Inbox replay command](../scripts/billing-event-replay.ts)
 
+## Dodo postpaid setup and acceptance
+
+Publish monthly Standard and Pro offers with `postpaid: true`. Bind each to a distinct tax-exclusive USD recurring product with the published base price. Use no trial days, paid add-ons, meters, or Dodo credit entitlements. Callery opens Dodo's card checkout in on-demand mode and verifies the initial payment and authorization before granting service. The local paid boundary schedules later charges. [Dodo on-demand subscriptions](https://docs.dodopayments.com/developer-resources/ondemand-subscriptions)
+
+For Lifetime, bind the one-time ownership product and a distinct zero-price monthly recurring product as `lifetimeUsageProductId`. Set both included allowances to zero. **Set up usage billing** collects a separate saved card authorization. Lifetime ownership has no recurring base fee. Keep payment collection and signed-webhook reconciliation enabled in the isolated Test Mode app. [Offer catalog](../src/lib/billing/offer-catalog.ts) · [Scheduled jobs](cron-jobs.md)
+
+Customers opt in to billable overage after using included resources. Callery combines earned storage and transcription charges and collects fixed USD 5 principal blocks before tax. An accepted operation can cross USD 5. New chargeable work pauses when outstanding usage and reservations reach the threshold, or when collection is pending or needs review. Confirmed payment settles prior usage and never adds wallet credit. At the monthly boundary, Callery submits one payment for the next base plus the remaining collectible usage. A Lifetime balance below the collection minimum carries forward to a later period. Verify the actual minimum, payment-method eligibility, tax, and recovery for the enabled payment path in Test Mode. [Dodo charge API](https://docs.dodopayments.com/api-reference/subscriptions/create-charge)
+
+### Hosted recurring proof
+
+Use an isolated HTTPS Test Mode deployment, disposable MongoDB database named `callery_dodo_*`, private object storage, and signed `/api/billing/webhooks/dodo` deliveries. Keep the shared self-host deployment separate. Use a fresh synthetic customer with an `@example.invalid` address for each example. Use a fixture offer priced at USD 10 before tax and record the original Callery `paidThrough.start` after each checkout.
+
+1. Complete hosted checkout. Check one USD 10 principal payment, a saved payment method on the same on-demand authorization, and the initial paid period. Enable overage from the customer account.
+2. Deliver the total earned overage in the table at the published fixture rates. Let the worker settle each interim payment. Check that pending collection pauses new chargeable work and confirmed settlement reopens it. Keep the original paid boundary.
+3. At that boundary let the ordinary worker run. Verify one combined renewal, the next calendar month of paid coverage, zero remaining debt, a processed signed delivery for each payment, and the complete fixture payment history. Review the Dodo receipt and Callery statement amounts with any applicable tax.
+
+| Total overage | Interim principal | Renewal principal |
+| --- | --- | --- |
+| USD 3 | Zero interim payments | USD 13, including USD 3 usage |
+| USD 8 | One USD 5 payment | USD 13, including USD 3 usage |
+| USD 12 | Two distinct USD 5 payments | USD 12, including USD 2 usage |
+
+Create three owner-only JSON files directly under the system temporary directory with mode `0600`. In each set `schemaVersion` to `1`, `environment` to `test`, `appOrigin` to the isolated origin, and `cycleStart` to that fixture's original paid start in UTC ISO format. Supply the exact fixture `subject`, `customerId`, `productId`, and `authorizationId`. Set `usageMinor` to `300`, `800`, or `1200`. Each of `initial` and `renewal` contains the corresponding `operationId` and `paymentId`. Include each interim payment in the `thresholds` array in collection order, with the same two fields. Use an empty array for USD 3. An existing USD 8 manifest can continue to use one `threshold` object with no `usageMinor`. Keep the manifests and hosted receipts private.
+
+Set `CALLERY_DODO_TEST_APP_URL`, `CALLERY_DODO_TEST_MONGODB_URI`, `DODO_PAYMENTS_BUSINESS_ID`, `DODO_PAYMENTS_BRAND_ID` and the Test Mode `DODO_PAYMENTS_API_KEY` in the command process. You can provide the key through an owner-only file named by `CALLERY_DODO_TEST_KEY_FILE` instead.
+
+```sh
+node scripts/dodo-postpaid-proof.mjs --check
+node scripts/dodo-postpaid-proof.mjs /tmp/callery-dodo-postpaid-3.json
+node scripts/dodo-postpaid-proof.mjs /tmp/callery-dodo-postpaid-8.json
+node scripts/dodo-postpaid-proof.mjs /tmp/callery-dodo-postpaid-12.json
+```
+
+The verification command uses read-only exact Dodo and Callery lookups. It checks the complete payment list for the fixture, settlement amounts and scope, unchanged paid cadence, local allocation and processed signed deliveries. Its output contains aggregate evidence without customer or provider identifiers. `--check` checks local configuration without connecting. After verifying the three recurring examples, record the following separate hosted cases before live collection. [Postpaid proof](../scripts/dodo-postpaid-proof.mjs)
+
+- Verify Lifetime ownership and saved card setup, a zero-usage month, a subminimum balance, and a paid usage-only month.
+- Exercise fractional-cent usage, repeated thresholds, one operation that crosses the threshold, concurrent reservations, and a threshold payment pending at the renewal boundary.
+- Exercise decline, customer action, lost responses and interrupted processing. Verify the original payment is reconciled before retry and included allowances stay available through their paid term. On a separate fixture, change the card after an authorization goes on hold. Dodo documents that a payment-method update can create a new payment for the balance. Verify the payment ID, operation metadata, signed delivery, and exact Callery allocation before enabling the Live Mode portal. [Dodo payment-method updates](https://docs.dodopayments.com/api-reference/subscriptions/update-payment-method)
+- Verify duplicate and delayed signed delivery, historical refunds and disputes, cancellation, final settlement, account erasure, wrong customer/business/mode rejection, and pausing new collection while accepted evidence reconciles.
+
 ## Native Dodo metering setup
+
+This section documents the cycle-end billing engine for existing native contracts and dedicated Test Mode fixtures.
 
 Configure storage and transcription meters for Standard, Pro, and Lifetime in the selected Dodo business and mode. Give Lifetime its own meter pair and set each plan's unit rates separately. Use **Sum** over the numeric metadata key `quantity` for each meter, leave filters empty, and set the product's free threshold to zero. Callery applies the monthly allowance and sends only chargeable quantities. Configure the matching decimal USD-cent unit rates in Dodo and the Callery catalog. [Dodo usage-based billing](https://docs.dodopayments.com/features/usage-based-billing/introduction) · [Dodo meters](https://docs.dodopayments.com/features/usage-based-billing/meters)
 
@@ -145,34 +187,30 @@ Set `DODO_PAYMENTS_LIVE_COLLECTION_ENABLED=true` and provide the current reviewe
 
 | Record field | Required value |
 | --- | --- |
-| `schemaVersion`, `engine` | `1` (number), `dodo_metered` |
+| `schemaVersion`, `engine` | `1` (number), `dodo_postpaid` |
 | `scope` | `provider` is `dodo`, `environment` is `live`, and `merchantAccount` is the configured business ID |
 | `appOrigin`, `paymentBrandId` | `https://app.getcallery.com` and the configured live brand ID |
 | `publicationId`, `bindings` | Active publication ID and its complete array of `{offerVersion, productId}` pairs. Read these from the active publication as described in the [managed hosting runbook](managed-hosting.md#set-up-and-verify-dodo-payments). |
 | `reviewedAt`, `validUntil`, `evidenceReference` | ISO timestamps for the completed review and future expiry, with a private evidence reference |
-| `checks` | An object with each of `initialPayments`, `renewals`, `lifetimeUsageSetup`, `lifetimeZeroUsageRenewal`, `webhookDelivery`, `meteredUsageDelivery`, `refundsAndDisputes`, `concurrency`, `recoveryAndErasure`, `providerIsolation`, and `rollback` set to `true` after hosted verification |
-| `features` | `manualWalletProductId` and `automaticTopupProductId` each contain the enabled legacy product ID or `null`. `customerPortal` and `scheduledPlanChanges` match the deployment flags. Include `lifetimeUsageProductId` when publishing Lifetime and set it to the distinct monthly usage product. Omit it otherwise. The optional `operatorWalletRefunds` records approval for operator-initiated full wallet refunds. |
+| `checks` | Set `initialPayments`, `lifetimeUsageSetup`, `thresholdCharges`, `combinedRenewals`, `paymentRecovery`, `webhookDelivery`, `refundsAndDisputes`, `concurrency`, `recoveryAndErasure`, `providerIsolation`, and `rollback` to `true` after hosted verification. |
+| `features` | Set `manualWalletProductId` and `automaticTopupProductId` to `null` and `scheduledPlanChanges` to `false`. Match `customerPortal` to `DODO_PAYMENTS_LIVE_PORTAL_REVIEWED`. Include `lifetimeUsageProductId` with the distinct zero-price monthly authorization product when publishing Lifetime. |
 
-For each live capability, match the configured feature to the reviewed launch record.
+Live collection requires a postpaid publication and evidence for the exact threshold and combined renewal design. Leave `DODO_PAYMENTS_LIVE_COLLECTION_ENABLED` disabled until those checks pass. With the live connection configured, webhook receipt, payment and reversal reconciliation, receipt history and already-submitted payment settlement remain available while new collection is paused. Existing Dodo-scheduled renewals can still settle. The usage job reports the active environment and a collection status of `ready`, `paused`, `publication_required`, or `acceptance_required` under `provider.collectionStatus` when its reconciliation succeeds.
 
-- Manual wallet purchases use `DODO_PAYMENTS_LIVE_MANUAL_TOPUPS_ENABLED` and `DODO_PAYMENTS_LIVE_WALLET_PRODUCT_ID`.
-- Automatic funding uses `DODO_PAYMENTS_LIVE_AUTOMATIC_TOPUPS_ENABLED` and a separate `DODO_PAYMENTS_LIVE_MANDATE_PRODUCT_ID`.
-- The restricted customer portal and supported plan changes use `DODO_PAYMENTS_LIVE_PORTAL_REVIEWED` and `DODO_PAYMENTS_LIVE_PLAN_CHANGES_ENABLED`, respectively.
-
-With the live connection configured, webhook receipt, payment and reversal reconciliation, invoice history, and subscription cancellation remain available while new collection is paused. Provider-scheduled renewals and already-submitted payments can still settle. The usage job reports the active environment and a collection status of `ready`, `paused`, `publication_required`, or `acceptance_required` under `provider.collectionStatus` when its reconciliation succeeds.
+Review the Dodo Live Mode cart limit in **Settings → Pricing** against the largest expected checkout, combined renewal and final settlement before opening collection. Test Mode does not enforce that limit. [Dodo cart limits](https://docs.dodopayments.com/changelog/v1.125.8#5-cart-value-limits)
 
 Cancellation can be scheduled at the paid boundary. Ended native recurring subscriptions remain held for financial closeout and replacement checkout. The current terminal proof requires a Dodo subscription snapshot with no meters. Keep final metered invoices in review until the app can verify both the final invoice and terminal subscription evidence. [Terminal subscription proof](../src/lib/billing-runtime/subscription-closure-proof.ts) · [Dodo subscription mapping](../src/lib/billing/providers/dodo.ts)
 
 ## Customer prices and usage
 
-Dodo collects base subscriptions and Lifetime access purchases. For metered offers, Callery tracks included allowances and reports earned usage to Dodo. Dodo collects extra usage on the subscription renewal invoice. Lifetime uses a separate monthly subscription for storage and transcription with a zero base price. Each accepted job keeps its original tariff, allowance reservation, and service period. Older prepaid contracts continue to settle usage from existing wallet credit under their accepted terms.
+Dodo collects initial base payments and Lifetime access purchases. On postpaid offers, Callery tracks included allowances, settles earned overage in USD 5 principal blocks, and charges the next base plus the remaining collectible overage at renewal. Lifetime uses a separate usage authorization with a zero recurring base. Each accepted job keeps its original tariff, allowance reservation, and service period. Existing native contracts keep cycle-end meter settlement, and prepaid contracts use their existing wallet terms.
 
 The published catalog in **Admin → Plans** defines customer prices, included allowances, and usage rates. Installation templates are setup defaults; review the published offer and checkout for purchase terms. Publish and verify offers before selling them. Free Trial grants 10 weighted minutes and 100 MiB for one fixed 30-day period. Admin-funded plans use their assigned limits independently of purchased subscriptions. [Installation defaults](../src/lib/installation-defaults.ts)
 
 Audio duration rounds up to 15 seconds before applying the managed model weight. Soniox `stt-async-v5` uses 1×, Gemini `gemini-3.5-transcribe` uses 3×, and ElevenLabs `scribe_v2` uses 5×. Request limits also depend on the chosen model. Reusing a saved transcript for enrichment keeps its original audio receipt. [Managed processing catalog](../src/lib/billing/catalog.ts)
 
-Storage uses the monthly peak above allowance, measured in milliGiB. Deletion frees current capacity and does not lower an existing peak. Retained excess storage contributes to the next eligible usage window. Customers on metered subscriptions can opt into extra usage in **Billing & Plans**. Annual subscriptions keep monthly allowances and collect extra usage at annual renewal. Lifetime customers set up monthly usage billing in **Billing & Plans** before adding recordings or starting transcription. [Dodo usage ledger](../src/lib/billing-runtime/local-usage-ledger.ts)
+Storage uses the monthly peak above allowance, measured in milliGiB. Deletion frees current capacity and does not lower an existing peak. Retained excess storage contributes to the next eligible usage window. Customers can opt into extra usage in **Billing & Plans**. Existing annual native subscriptions keep monthly allowances and collect extra usage at annual renewal. Lifetime customers set up usage billing in **Billing & Plans** before adding recordings or starting transcription. [Usage ledger](../src/lib/billing-runtime/local-usage-ledger.ts)
 
-Customers can review estimated metered charges for their allowance windows and finalized invoices in **Billing & Plans**. Callery reports metered transcription usage when a result is delivered. A recording that finishes after the billing date can appear on a later invoice. Historical prepaid funding, usage, and reversals remain available. Replayed provider events and resumed jobs use their original accounting records. [Scheduled billing work](cron-jobs.md)
+Customers can review estimated charges, outstanding usage, and finalized payments in **Billing & Plans**. Callery records chargeable transcription after delivering the result. A recording that finishes after the billing cutoff can appear on a later statement under the terms it was accepted on. Historical billing remains available. Replayed provider events and resumed jobs use their original accounting records. [Scheduled billing work](cron-jobs.md)
 
 Keep the app's private storage, processing, email, and authenticated cron configured before opening paid service. Verify hosted payments, signed delivery, and settlement in isolated Test Mode in addition to the disposable acceptance suite. [Managed hosting runbook](managed-hosting.md) · [Release checks](releases.md)

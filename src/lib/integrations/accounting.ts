@@ -7,6 +7,7 @@ import { logger } from '@/lib/logger';
 import { ApiError } from './contracts';
 import { completeLocalUploadUsage, completeTrialUploadAfterLocalActivation, hasAcceptedTrialUpload, reserveLocalUploadUsage, releaseLocalUploadUsage } from '@/lib/billing-runtime/local-usage-ledger';
 import { PrepaidFundingRequiredError } from '@/lib/billing/local-usage-errors';
+import { PostpaidUsageBlockedError } from '@/lib/billing/postpaid-usage';
 import { recordInternalStorageExpense } from './internal-storage-expenses';
 
 type AccountingUser = User & { uploadReservations?: Record<string, number>; uploadReceipts?: Record<string, Date> };
@@ -24,6 +25,7 @@ export async function reserveUpload(owner: string, id: string, bytes: number, da
         }
         try { await reserveLocalUploadUsage(owner, id, bytes, new Date(), db); }
         catch (error) {
+            if (error instanceof PostpaidUsageBlockedError) throw new ApiError(402, error.code, error.message);
             if (error instanceof PrepaidFundingRequiredError) throw new ApiError(402, 'prepaid_credit_required', error.message);
             throw new ApiError(503, 'billing_sync_pending', 'Usage billing is being synchronized. Retry shortly.');
         }

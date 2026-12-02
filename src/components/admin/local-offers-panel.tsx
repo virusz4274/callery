@@ -11,7 +11,7 @@ const template = JSON.stringify({
         key: 'standard', name: 'Standard', description: 'For regular usage', features: ['Email support'],
         interval: 'month', amountMinor: 1000, storageBytes: 2147483648, weightedSeconds: 3600,
         storageCentsPerMilliGiB: '0.02', transcriptionCentsPerWeightedBlock: '0.125',
-        meterIds: { storage: 'replace-with-storage-meter', transcription: 'replace-with-transcription-meter' },
+        postpaid: true,
     }],
     bindings: [{ key: 'standard', productId: 'replace-with-dodo-product' }],
 }, null, 2);
@@ -29,7 +29,7 @@ export function LocalOffersPanel({ review }: { review: Review }) {
     return <Card className="space-y-5 p-5 sm:p-6">
         <div>
             <h2 className="text-lg font-semibold">Dodo {review.environment} catalog</h2>
-            <p className="mt-2 max-w-3xl text-sm text-muted">Bind the Dodo product and both usage meters for each offer. Lifetime also needs a separate zero-base monthly usage product. Live orders require launch approval for the published catalog.</p>
+            <p className="mt-2 max-w-3xl text-sm text-muted">Bind each monthly postpaid offer to its Dodo recurring product. Lifetime pairs a one-time purchase with a separate zero-price monthly product for card authorization. Live orders require launch approval for the published catalog.</p>
         </div>
         {review.offers.length > 0 && <ul className="divide-y divide-border border-y border-border text-sm">
             {review.offers.map(offer => <li key={offer.key} className="grid gap-1 py-2 sm:grid-cols-[1fr_auto]">
@@ -57,7 +57,7 @@ export function LocalOffersPanel({ review }: { review: Review }) {
             <textarea id="local-offers" aria-describedby="local-offers-help" rows={12} value={input}
                 onChange={event => { setInput(event.target.value); setReviewed(false); }}
                 className="w-full rounded-xl border border-border bg-default p-3 font-mono text-xs" spellCheck={false} disabled={pending} />
-            <p id="local-offers-help" className="text-sm text-muted">{review.source ? 'Review each product binding and rate before publishing.' : 'Replace the example product and meter IDs and review the rates before publishing.'}</p>
+            <p id="local-offers-help" className="text-sm text-muted">{review.source ? 'Review each product binding and rate before publishing.' : 'Replace the example product ID and review the rates before publishing.'}</p>
             <label className="flex items-start gap-3 text-sm">
                 <input type="checkbox" className="mt-1" checked={reviewed} onChange={event => setReviewed(event.target.checked)} disabled={pending} />
                 I reviewed the offer amounts, allowances, usage rates and product bindings.

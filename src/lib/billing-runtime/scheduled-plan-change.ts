@@ -30,7 +30,8 @@ function sameRetailRates(account: LocalBillingAccount, target: Omit<LocalBilling
 }
 
 export function isSupportedImmediateUpgrade(account: LocalBillingAccount, target: Omit<LocalBillingOffer, 'offer'>) {
-    return !account.terms.usageMeters && !target.usageMeters && target.price.amountMinor > account.terms.price.amountMinor
+    return !account.terms.usageMeters && !target.usageMeters && !account.terms.postpaid && !target.postpaid
+        && target.price.amountMinor > account.terms.price.amountMinor
         && target.allowance.storageBytes >= account.allowance.storageBytes
         && target.allowance.transcriptionSeconds >= account.allowance.transcriptionSeconds
         && target.interval === account.terms.interval && sameRetailRates(account, target);
@@ -39,7 +40,8 @@ export function isSupportedImmediateUpgrade(account: LocalBillingAccount, target
 export function isSupportedRenewalChange(account: LocalBillingAccount, target: Omit<LocalBillingOffer, 'offer'>, providerIsTest: boolean) {
     const from = account.terms.interval;
     const to = target.interval;
-    if (account.terms.usageMeters || target.usageMeters || from === 'lifetime' || to === 'lifetime' || target.price.amountMinor <= 0) return false;
+    if (account.terms.usageMeters || target.usageMeters || account.terms.postpaid || target.postpaid
+        || from === 'lifetime' || to === 'lifetime' || target.price.amountMinor <= 0) return false;
     if ((from === 'year' || to === 'year') && !providerIsTest) return false;
     if (from !== to) return sameRetailRates(account, target);
     return isSupportedImmediateUpgrade(account, target) || (target.price.amountMinor < account.terms.price.amountMinor

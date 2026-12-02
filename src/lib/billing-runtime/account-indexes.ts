@@ -30,6 +30,11 @@ const lifetimeMeteringIndexes = [
     { key: { ...lifetimeCustomerScope, 'localBilling.lifetimeUsage.nextCheckAt': 1, _id: 1 }, name: 'lifetime_usage_provider_due',
         partialFilterExpression: { 'localBilling.lifetimeUsage.nextCheckAt': { $type: 'date' } } },
 ] as const;
+const postpaidDue = {
+    key: { 'billingAccount.postpaidUsage.customer.provider': 1, 'billingAccount.postpaidUsage.customer.merchantAccount': 1,
+        'billingAccount.postpaidUsage.customer.environment': 1, 'billingAccount.postpaidUsage.nextCheckAt': 1, _id: 1 },
+    name: 'postpaid_settlement_due', partialFilterExpression: { 'billingAccount.postpaidUsage.nextCheckAt': { $type: 'date' } },
+} as const;
 
 /** One manifest is shared by runtime constraints and read-only db:init inspection. */
 export const BILLING_INDEX_GROUPS: InitializationIndexGroup[] = [
@@ -39,7 +44,7 @@ export const BILLING_INDEX_GROUPS: InitializationIndexGroup[] = [
     ] },
     { collection: 'billing_deleted_accounts', indexes: [
         { key: { authSubject: 1 }, unique: true },
-        walletRefundDue, immediateUpgradeDue, appliedUpgradePayment, meteredUsagePending, ...lifetimeMeteringIndexes,
+        walletRefundDue, immediateUpgradeDue, appliedUpgradePayment, meteredUsagePending, postpaidDue, ...lifetimeMeteringIndexes,
         { key: { 'localAutomaticTopup.enrollment.operationId': 1 },
             partialFilterExpression: { 'localAutomaticTopup.enrollment.operationId': { $type: 'string' } } },
         { key: { 'localAutomaticTopup.charge.operationId': 1 },
@@ -85,11 +90,13 @@ export const BILLING_INDEX_GROUPS: InitializationIndexGroup[] = [
         { key: { 'localBilling.customer.provider': 1, 'localBilling.customer.environment': 1,
             'localBilling.customer.merchantAccount': 1, storagePeakPeriodEnd: 1, _id: 1 },
           name: 'metered_storage_window', partialFilterExpression: { 'localBilling.terms.usageMeters': { $exists: true } } },
+        { key: { ...lifetimeCustomerScope, storagePeakPeriodEnd: 1, _id: 1 }, name: 'postpaid_storage_window',
+            partialFilterExpression: { 'localBilling.terms.postpaid': true } },
         { key: { billingAlertsCheckedAt: 1, _id: 1 }, partialFilterExpression: {
             localBilling: { $exists: true },
         } },
         { key: { 'billingEntitlement.source': 1, billingRecoveryCheckedAt: 1 } },
-        walletRefundDue, immediateUpgradeDue, appliedUpgradePayment, meteredUsagePending, ...lifetimeMeteringIndexes,
+        walletRefundDue, immediateUpgradeDue, appliedUpgradePayment, meteredUsagePending, postpaidDue, ...lifetimeMeteringIndexes,
         { key: { 'localBilling.customer.provider': 1, 'localBilling.customer.merchantAccount': 1,
             'localBilling.customer.environment': 1, 'localAutomaticTopup.checkedAt': 1 },
             partialFilterExpression: { 'localBilling.customer.provider': { $type: 'string' } } },

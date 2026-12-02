@@ -242,7 +242,8 @@ export async function sweepLifetimeMetering(db: Db, adapter: PaymentProviderAdap
     for (const name of [Collections.USERS, Collections.BILLING_DELETED_ACCOUNTS]) {
         const accounts = db.collection<User>(name), erased = name === Collections.BILLING_DELETED_ACCOUNTS;
         const customerScope = providerScope('localBilling.customer', adapter.scope);
-        const pending = await accounts.find({ ...customerScope, 'localBilling.lifetimeUsageCheckout.nextCheckAt': { $lte: now } })
+        const pending = await accounts.find({ ...customerScope, 'localBilling.terms.postpaid': { $ne: true },
+            'localBilling.lifetimeUsageCheckout.nextCheckAt': { $lte: now } })
             .sort({ 'localBilling.lifetimeUsageCheckout.nextCheckAt': 1, _id: 1 }).limit(limit).toArray();
         for (const user of pending) {
             const account = user.localBilling!, setup = account.lifetimeUsageCheckout!, target = meteringTarget(account);

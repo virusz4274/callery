@@ -81,7 +81,7 @@ export async function readLifetimeConversion(db: Db, user: User, runtime: Config
     const source = runtime && eligibleSource(user, runtime.adapter);
     const publication = runtime?.publication;
     const quotes = source && publication && runtime?.collectionEnabled
-        ? publication.offers.filter(offer => offer.interval === 'lifetime')
+        ? publication.offers.filter(offer => offer.interval === 'lifetime' && !offer.postpaid)
             .map(offer => quote(user, source.coverage.end, findPublishedOffer(publication, offer.planKey, offer.catalogVersion))) : [];
     return { quotes };
 }

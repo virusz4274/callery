@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getUpgradeablePlans } from '@/app/actions/plans';
-import type { ImmediateUpgradeOperation, ImmediateUpgradeView, PlanChangeQuote, PublicPlan } from '@/lib/billing/public-types';
+import type { ImmediateUpgradeOperation, ImmediateUpgradeView, PlanChangeQuote, PostpaidOverageStatus, PublicPlan } from '@/lib/billing/public-types';
 import { authFetch } from '@/lib/api-client';
 import type { Toast } from '@/components/toast-provider';
 
@@ -13,6 +13,7 @@ type ImmediateUpgradeAction =
 
 export function useBillingActions(toast: ToastFn, hasSubscription = false, immediateUpgradeEnabled = false, billingOwner?: string, refreshBillingStatus?: () => void) {
     const [isTogglingRules, setIsTogglingRules] = useState(false);
+    const [isRetryingPostpaidPayment, setIsRetryingPostpaidPayment] = useState(false);
     const [isLoadingPortal, setIsLoadingPortal] = useState(false);
     const [isCheckingOut, setIsCheckingOut] = useState(false);
     const [availablePlans, setAvailablePlans] = useState<PublicPlan[]>([]);
@@ -270,15 +271,34 @@ export function useBillingActions(toast: ToastFn, hasSubscription = false, immed
         }
     };
 
+    const handlePostpaidRetry = async (retry: NonNullable<PostpaidOverageStatus['retry']>) => {
+        setIsRetryingPostpaidPayment(true);
+        try {
+            const response = await authFetch('/api/billing/settings', {
+                method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ postpaidRetry: retry }),
+            });
+            const data: { error?: string } = await response.json();
+            if (!response.ok) throw new Error(data.error || 'The payment retry could not be started.');
+            toast({ title: 'Payment retry requested', description: 'Check billing for confirmation before taking another payment action.', status: 'default' });
+        } catch (error) {
+            toast({ title: 'Check payment status', description: error instanceof Error ? error.message : 'The payment retry could not be confirmed.', status: 'warning' });
+        } finally {
+            refreshBillingStatus?.();
+            setIsRetryingPostpaidPayment(false);
+        }
+    };
+
     return {
         availablePlans,
         isCheckingOut,
         isLoadingPlans,
         isLoadingPortal,
         isTogglingRules,
+        isRetryingPostpaidPayment,
         handleCheckout,
         handlePortal,
         handleToggleOverage,
+        handlePostpaidRetry,
         handleUpgradeModal,
         handleReplacementModal, handleReplacementCheckout,
         handleImmediateEstimate, handleRenewalFromEstimate, dismissPlanPreview,

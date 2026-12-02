@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import test from 'node:test';
+import { verifyPostpaidThreshold } from './dodo-postpaid-proof.mjs';
+
+function fixture(exampleUsageMinor) {
+    const config = { app: 'https://billing.example.invalid', key: 'dodo_test_fixture', business: 'test-business', brand: 'test-brand' };
+    const usageMinor = exampleUsageMinor ?? 800;
+    const interimNames = ['threshold', 'second-threshold'].slice(0, Math.floor(usageMinor / 500));
+    const interimRefs = interimNames.map(stage => ({ paymentId: `payment-${stage}`, operationId: `operation-${stage}` }));
+    const remainingMinor = usageMinor % 500;
+    const manifest = {
+        schemaVersion: 1, environment: 'test', appOrigin: config.app, subject: 'fixture-subject', customerId: 'fixture-customer',
+        productId: 'fixture-standard', authorizationId: 'fixture-authorization', cycleStart: '2026-01-31T10:00:00.000Z',
+        initial: { paymentId: 'payment-initial', operationId: 'operation-initial' },
+        ...(exampleUsageMinor === undefined ? { threshold: interimRefs[0] } : { usageMinor, thresholds: interimRefs }),
+        renewal: { paymentId: 'payment-renewal', operationId: 'operation-renewal' },
+    };
+    const kind = (type, id) => ({ provider: 'dodo', kind: type, id, merchantAccount: config.business, environment: 'test' });
+    const local = {
+        contractId: 'fixture-contract', purchaseOperationId: manifest.initial.operationId,
+        customer: kind('customer', manifest.customerId), authorization: kind('authorization', manifest.authorizationId), offer: kind('offer', manifest.productId),
+    };
+    const start = new Date(manifest.cycleStart), boundary = new Date('2026-02-28T10:00:00.000Z'), end = new Date('2026-03-31T10:00:00.000Z');
+    const prior = { start, end: boundary }, next = { start: boundary, end };
+    const stages = [
+        { stage: 'initial', reference: manifest.initial, principal: 1000, date: manifest.cycleStart },
+        ...interimNames.map((stage, index) => ({ stage, reference: interimRefs[index], principal: 500,
+            date: `2026-02-1${index}T10:00:00.000Z` })),
+        { stage: 'renewal', reference: manifest.renewal, principal: 1000 + remainingMinor, date: '2026-02-28T10:00:10.000Z' },
+    ];
+    const payments = Object.fromEntries(stages.map(({ stage, reference, principal, date }) => [stage, {
+        payment_id: reference.paymentId, created_at: date, brand_id: config.brand, business_id: config.business,
+        customer: { customer_id: manifest.customerId }, subscription_id: manifest.authorizationId, status: 'succeeded', currency: 'USD', refunds: [], disputes: [],
+        is_multi_subscription: false, is_update_payment_method: false, includes_usage: false,
+        total_amount: principal + principal * 4 / 100, tax: principal * 4 / 100, charge_type: stage === 'initial' ? 'new' : 'on_demand',
+        ...(stage === 'initial' ? { checkout_session_id: 'checkout-initial', subscription_ids: [manifest.authorizationId] } : { subscription_ids: [] }),
+        metadata: { callery_postpaid_operation_id: reference.operationId, callery_postpaid_purpose: stage === 'initial' ? 'setup' : 'charge' },
+    }]));
+    const receipts = Object.fromEntries(stages.slice(1).map(({ stage, reference, principal, date }) => {
+        const renewal = stage === 'renewal';
+        return [createHash('sha256').update(reference.operationId).digest('hex'), {
+            ...local, operationId: reference.operationId, payment: kind('payment', reference.paymentId), kind: renewal ? 'renewal' : 'threshold',
+            cycle: prior, ...(renewal ? { nextCycle: next } : {}), paidAt: new Date(date),
+            baseMinor: renewal ? 1000 : 0, usageMinor: renewal ? remainingMinor : 500, amountMinor: principal, grossMinor: payments[stage].total_amount,
+        }];
+    }));
+    const user = {
+        authSubject: manifest.subject, email: 'fixture@example.invalid', billingSettings: { allowOverage: true },
+        localBilling: { contractId: local.contractId, source: 'subscription', customer: local.customer, offer: local.offer,
+            terms: { price: { currency: 'USD', amountMinor: 1000 }, interval: 'month', postpaid: true },
+            initialPayment: kind('payment', manifest.initial.paymentId), paidThrough: { ...next, payment: kind('payment', manifest.renewal.paymentId) } },
+        billingAccount: { postpaidUsage: { ...local, anchorAt: start, cycle: next, outstandingMicros: 0, reservedMicros: 0, receipts } },
+    };
+    const mandate = {
+        subscription_id: manifest.authorizationId, product_id: manifest.productId, customer: { customer_id: manifest.customerId },
+        status: 'active', brand_id: config.brand, on_demand: true, has_payment_method: true, cancel_at_next_billing_date: false,
+        metadata: { callery_postpaid_operation_id: manifest.initial.operationId, callery_postpaid_purpose: 'setup' },
+    };
+    const calls = [], history = { items: Object.values(payments) }, delivered = new Set(Object.values(payments).map(row => row.payment_id));
+    const fetcher = async (url, options) => {
+        assert.equal(url.origin, 'https://test.dodopayments.com');
+        assert.equal(options.method, 'GET');
+        assert.equal(options.redirect, 'error');
+        assert.equal(options.headers.Authorization, `Bearer ${config.key}`);
+        calls.push(url.pathname);
+        if (url.pathname === `/subscriptions/${manifest.authorizationId}`) return Response.json(mandate);
+        if (url.pathname === '/payments') {
+            assert.equal(url.searchParams.get('brand_id'), config.brand);
+            assert.equal(url.searchParams.get('customer_id'), manifest.customerId);
+            assert.equal(url.searchParams.get('status'), null);
+            return Response.json(history);
+        }
+        return Response.json(Object.values(payments).find(row => `/payments/${row.payment_id}` === url.pathname));
+    };
+    const db = { collection(name) { return { async findOne(query) {
+        if (name === 'users') {
+            assert.deepEqual(query, { authSubject: manifest.subject });
+            return user;
+        }
+        assert.equal(name, 'billing_provider_event_inbox');
+        assert.equal(query['event.resource.environment'], 'test');
+        assert.equal(query['event.resource.merchantAccount'], config.business);
+        assert.equal(query['event.providerEventType'], 'payment.succeeded');
+        assert.deepEqual(query.discoveryPartition, { $exists: false });
+        assert.equal(query.status, 'processed');
+        return delivered.has(query['event.resource.id']) ? { _id: 'row' } : null;
+    } }; } };
+    return { config, manifest, user, mandate, payments, history, delivered, calls,
+        run: () => verifyPostpaidThreshold(config, db, manifest, fetcher) };
+}
+
+test('the original single-threshold manifest verifies the $8 example', async () => {
+    const { run, calls } = fixture();
+    const proof = await run();
+    assert.deepEqual(proof, { stage: 'dodo-postpaid-threshold', environment: 'test', verified: true, automaticDeliveries: 3,
+        currency: 'USD', basePrincipalMinor: 1000, thresholdPayments: 1, thresholdPrincipalMinor: 500, renewalPrincipalMinor: 1300,
+        renewalOveragePrincipalMinor: 300, totalOveragePrincipalMinor: 800, outstandingMicros: 0 });
+    assert.equal(calls.length, 5);
+});
+
+test('verifies each recurring usage example and its exact signed payments and settlement allocations', async (t) => {
+    for (const [usage, interim, renewal] of [[300, 0, 1300], [800, 1, 1300], [1200, 2, 1200]]) {
+        await t.test(`USD ${usage / 100} usage`, async () => {
+            const { run, calls } = fixture(usage);
+            const proof = await run();
+            assert.deepEqual(proof, { stage: 'dodo-postpaid-threshold', environment: 'test', verified: true, automaticDeliveries: interim + 2,
+                currency: 'USD', basePrincipalMinor: 1000, thresholdPayments: interim, thresholdPrincipalMinor: interim * 500,
+                renewalPrincipalMinor: renewal, renewalOveragePrincipalMinor: renewal - 1000,
+                totalOveragePrincipalMinor: usage, outstandingMicros: 0 });
+            assert.equal(calls.length, interim + 4);
+        });
+    }
+});
+
+test('requires distinct ordered interim payments for the $12 example', async (t) => {
+    await t.test('wrong count before any provider reads', async () => {
+        const f = fixture(300);
+        f.manifest.thresholds.push(f.manifest.initial);
+        await assert.rejects(f.run(), /exact number of interim/);
+        assert.deepEqual(f.calls, []);
+    });
+    await t.test('duplicated interim reference before any provider reads', async () => {
+        const f = fixture(1200);
+        f.manifest.thresholds[1] = f.manifest.thresholds[0];
+        await assert.rejects(f.run(), /distinct/);
+        assert.deepEqual(f.calls, []);
+    });
+    await t.test('missing signed delivery for the second interim charge', async () => {
+        const f = fixture(1200);
+        f.delivered.delete(f.manifest.thresholds[1].paymentId);
+        await assert.rejects(f.run(), /processed signed/);
+    });
+    await t.test('payment dates out of sequence', async () => {
+        const f = fixture(1200);
+        f.payments['second-threshold'].created_at = '2026-02-09T10:00:00.000Z';
+        await assert.rejects(f.run(), /order and periods/);
+    });
+});
+
+test('confines all evidence requests to the configured isolated Test Mode scope', async (t) => {
+    await t.test('live key', async () => {
+        const f = fixture();
+        f.config.key = 'dodo_live_example';
+        await assert.rejects(f.run(), /Test Mode key/);
+        assert.deepEqual(f.calls, []);
+    });
+    await t.test('production app', async () => {
+        const f = fixture();
+        f.config.app = f.manifest.appOrigin = 'https://app.getcallery.com';
+        await assert.rejects(f.run(), /isolated HTTPS/);
+        assert.deepEqual(f.calls, []);
+    });
+    await t.test('different merchant on a successful payment', async () => {
+        const f = fixture();
+        f.payments.renewal.business_id = 'different-business';
+        await assert.rejects(f.run(), /authorized fixture operation/);
+    });
+    await t.test('different mandate setup', async () => {
+        const f = fixture();
+        f.mandate.metadata.callery_postpaid_operation_id = 'different-operation';
+        await assert.rejects(f.run(), /fixture mandate/);
+    });
+});
+
+test('rejects split, duplicated, reversed, unprocessed, or incorrectly allocated collections', async (t) => {
+    for (const [label, mutate, expected] of [
+        ['an extra standalone remainder', f => { f.history.items.push({ ...f.payments.renewal, payment_id: 'unwanted-extra' }); }, /unexpected charge/],
+        ['duplicate history row', f => { f.history.items[2] = f.history.items[1]; }, /duplicate/],
+        ['malformed history row', f => { f.history.items[2] = null; }, /unexpected charge/],
+        ['missing usage classification', f => { delete f.payments.renewal.includes_usage; }, /USD principal/],
+        ['malformed discount evidence', f => { f.payments.renewal.discounts = {}; }, /USD principal/],
+        ['missing explicit subscription list', f => { delete f.payments.renewal.subscription_ids; }, /subscription/],
+        ['wrong after-tax principal', f => { f.payments.renewal.tax = 0; }, /USD principal/],
+        ['refunded payment', f => { f.payments.threshold.refunds.push({ status: 'succeeded' }); }, /unreversed/],
+        ['early renewal', f => { f.payments.renewal.created_at = '2026-02-28T09:59:59.000Z'; }, /order and periods/],
+        ['discovery without a processed signed event', f => { f.delivered.delete(f.manifest.renewal.paymentId); }, /signed Dodo payment/],
+        ['reallocated threshold debt', f => { Object.values(f.user.billingAccount.postpaidUsage.receipts)[1].usageMinor = 800; }, /collection journal/],
+        ['changed base renewal cadence', f => { f.user.localBilling.paidThrough.end = new Date('2026-03-28T10:00:00.000Z'); }, /paid cadence/],
+        ['prepaid credit purchase', f => { f.user.billingAccount.prepaidFundedMicros = 5_000_000; }, /wallet funding/],
+    ]) {
+        await t.test(label, async () => {
+            const f = fixture();
+            mutate(f);
+            await assert.rejects(f.run(), expected);
+        });
+    }
+});

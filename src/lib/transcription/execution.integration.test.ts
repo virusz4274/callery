@@ -18,7 +18,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
     return next(specifier, context);
 } });
 const { reserveProcessingSlot, releaseProcessingSlot } = await import('@/lib/processing-coordinator');
-const { updateEnrichmentCheckpoint, updateTranscriptionAttempt } = await import('./execution');
+const { saveAcceptedTranscriptionResult, updateEnrichmentCheckpoint, updateTranscriptionAttempt } = await import('./execution');
 hook.deregister();
 
 function checkpoint(result: string): AiCallCheckpoint {
@@ -79,6 +79,35 @@ test('real MongoDB enrichment checkpoints preserve payload atomicity and reject 
             assert.equal(saved?.aiWorkRevision, 1);
             assert.equal(saved?.summary, results[0].status === 'fulfilled' ? 'First response' : 'Second response');
             assert.equal(saved?.aiWorkCheckpoints?.summary.result, saved?.summary);
+        });
+
+        await t.test('ordinary and deferred acceptance contend for one recording result and preserve its receipt', async () => {
+            const previous = await recordingFixture(db), execution = { jobId: 'owned-job', attemptId: randomUUID() };
+            const recordings = db.collection<Recording>('recordings');
+            const receipt = { id: 'receipt-for-own-attempt', sourceAttemptId: execution.attemptId } as NonNullable<Recording['transcriptionReceipt']>;
+            previous.transcriptionReceipt = receipt;
+            await recordings.updateOne({ _id: previous._id }, { $set: { transcriptionReceipt: receipt,
+                transcriptionJobId: execution.jobId, transcriptionAttemptId: execution.attemptId } });
+            assert.ok(await reserveProcessingSlot(db, { ...execution, owner: previous.authSubject, recordingId: previous._id.toHexString() }));
+            const transcripts = ['Ordinary response', 'Deferred response'].map(text => [{ ...previous.fullTranscript![0], text }]);
+            const accept = (deferred: boolean) => saveAcceptedTranscriptionResult(previous.authSubject, previous._id.toHexString(), previous, execution, {
+                fullTranscript: transcripts[Number(deferred)], transcriptionResultAttemptId: execution.attemptId,
+                ...(deferred ? { transcriptionCompletionPending: execution } : {}),
+            }, deferred);
+            try {
+                const first = await Promise.all([accept(false), accept(true)]);
+                assert.equal(first.filter(Boolean).length, 1);
+                const winner = first.indexOf(true);
+                const saved = await recordings.findOne({ _id: previous._id });
+                assert.deepEqual(saved?.fullTranscript, transcripts[winner]);
+                assert.ok(saved?.transcriptionReceipt?.readyAt instanceof Date);
+                const queuedAt = new Date();
+                await recordings.updateOne({ _id: previous._id }, { $set: { 'transcriptionReceipt.queuedAt': queuedAt } });
+                assert.equal(await accept(winner === 0), false);
+                const reread = await recordings.findOne({ _id: previous._id });
+                assert.deepEqual(reread?.transcriptionReceipt, { ...receipt, readyAt: saved.transcriptionReceipt.readyAt, queuedAt });
+                assert.deepEqual(reread?.transcriptionCompletionPending, winner === 1 ? execution : undefined);
+            } finally { await releaseProcessingSlot(db, execution); }
         });
 
         for (const sameText of [false, true]) await t.test(`a late AI response cannot overwrite a new ASR result (${sameText ? 'identical text' : 'changed text'})`, async () => {

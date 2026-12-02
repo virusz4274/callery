@@ -13,7 +13,7 @@ Its public website is an independent static Astro package in `website/`, served 
 - Storage: private S3-compatible storage, including Cloudflare R2, AWS S3, and MinIO
 - AI: Gemini or a compatible chat and embedding server
 - Transcription: Soniox, ElevenLabs, Gemini, or a compatible Whisper API server
-- Billing: Dodo subscriptions, native postpaid usage meters, and one-time Lifetime checkout
+- Billing: Dodo hosted checkout and on-demand charges, a local postpaid usage ledger, and one-time Lifetime checkout
 - Notifications: MongoDB-backed in-app notifications plus optional browser push
 - Mobile: archived native wrapper; retained authenticated upload/sync APIs
 
@@ -150,6 +150,10 @@ The archive groups recordings toward a 500 MiB source-size target. An
 individual recording can make a part larger. Node exports write ZIP files to
 the operating system's temporary directory before upload. The Workers launch
 profile streams ZIP64 to R2 in bounded multipart writes.
+
+### Managed Billing
+
+Callery saves the posted plan terms, allowances and accepted usage in MongoDB. Dodo hosts checkout and authorizes a saved payment method. The postpaid worker collects USD 5 blocks of earned overage and combines the remaining collectible usage with the next base fee. Lifetime ownership is a one-time purchase with a separate usage authorization. Signed Dodo webhooks wake reconciliation, and the app verifies the payment against the saved operation before applying it. Existing prepaid and native metered accounts continue to settle against their saved terms. [Managed billing](billing.md)
 
 ### Post-Response Work
 

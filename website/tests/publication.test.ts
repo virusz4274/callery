@@ -32,7 +32,7 @@ const fixture = {
             { key: 'standard', name: 'Standard', description: 'Test-only Standard plan.', price: 12, currency: 'USD',
                 interval: 'monthly', storageBytes: 4 * gibibyte, weightedMinutes: 90, available: true, usage: null },
             { key: 'pro', name: 'Pro', description: 'Test-only Pro plan.', price: 24, currency: 'USD', interval: 'monthly',
-                storageBytes: 8 * gibibyte, weightedMinutes: 180, available: false, overageBilling: 'metered', usage: meteredUsage },
+                storageBytes: 8 * gibibyte, weightedMinutes: 180, available: false, overageBilling: 'postpaid', usage: meteredUsage },
             { key: 'lifetime', name: 'Lifetime', description: 'Test-only Lifetime plan.', price: 175, currency: 'USD',
                 interval: 'lifetime', storageBytes: 0, weightedMinutes: 0, available: true, overageBilling: 'metered', usage: lifetimeUsage },
         ],
@@ -248,7 +248,7 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         assert.match(standardCard, /prepaid|prepay/i);
         assert.ok(standardCard.includes(`href="${fixture.sourceAppOrigin}/pricing"`));
         assert.match(proCard, /\$24/);
-        assert.match(proCard, /renewal/i);
+        assert.match(proCard, /Pay after you use extra storage or transcription when enabled/);
         assert.doesNotMatch(proCard, /<a\b[^>]*href=/, 'Unavailable plans have no purchase button');
         const lifetimeText = renderedText(lifetimeCard);
         assert.match(lifetimeText, /\$175\s+once\s*\+\s*usage/i);
@@ -260,6 +260,8 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         assert.ok(planCards.every(card => !/Free trial/i.test(card)));
         const usage = /<section\b[^>]*id="usage-rates"[^>]*>[\s\S]*?<\/section>/.exec(pricing)?.[0];
         assert.ok(usage);
+        assert.match(usage, /charge \$5 each time unpaid usage reaches \$5/);
+        assert.match(usage, /remaining balance is added to your monthly payment/);
         assert.match(usage, /per audio minute/i);
         assert.match(usage, /\$0\.0125\b/, 'Catalog storage rates preserve fractional cents');
         assert.match(usage, /\$0\.0065\b/, 'Lifetime uses its own published storage rate');
@@ -294,6 +296,7 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         assert.match(comingSoonPricing, /name="robots" content="noindex, nofollow"/);
         assert.match(comingSoonPricing, /Planned launch pricing/);
         assert.match(comingSoonPricing, /Managed signup is coming soon/);
+        assert.doesNotMatch(comingSoonPricing, /charge \$5 each time unpaid usage reaches \$5/);
         const previews = [...comingSoonPricing.matchAll(/<article\b[^>]*>[\s\S]*?<\/article>/g)].map(([card]) => card);
         assert.equal(previews.length, 3);
         const previewHeadings = previews.map(card => /<h[23]\b[^>]*>([\s\S]*?)<\/h[23]>/.exec(card)?.[1].trim());

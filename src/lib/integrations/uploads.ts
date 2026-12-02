@@ -19,6 +19,7 @@ import { parseRecordingFilename } from '@/lib/utils/filename-parser';
 import { checkStorageAccess } from '@/lib/access-control';
 import { billingEnabled } from '@/lib/config';
 import { hasAcceptedTrialUpload } from '@/lib/billing-runtime/local-usage-ledger';
+import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { directUploadLengthsVerified } from './upload-policy';
 import { clearStorageFundingDemand, findStorageFundingDemand, rememberAutomaticTopupDemand, storageFundingReadiness } from '@/lib/billing-runtime/automatic-topup-demand';
 import { localUsageWindow } from '@/lib/billing/local-usage';
@@ -312,7 +313,8 @@ export async function assertUploadAccess(session: UploadSession, db: Db, require
     if (!requireStorage) return;
     // Storage is billed when retained. Recheck an open hold before promotion
     // so a session spanning a renewal cannot use the previous window's quote.
-    if (billingEnabled() && hasAcceptedTrialUpload(user, session._id, session.input.fileSize)) return;
+    if (billingEnabled() && user.localBilling?.state === 'active' && !hasBlockingBillingReview(user.billingReview)
+        && hasAcceptedTrialUpload(user, session._id, session.input.fileSize)) return;
     if (billingEnabled() && user.localBilling && user.billingAccount?.localUsage?.uploads[session._id]) {
         await reserveUpload(session.owner, session._id, session.input.fileSize, db);
         return;

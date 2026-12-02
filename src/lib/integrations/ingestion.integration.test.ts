@@ -137,6 +137,31 @@ test('API token isolation, atomic quota, retryable ingestion and standalone reco
             await completeUpload({ ...checkpoint!, state: 'finalizing' });
             const user = await db.collection(Collections.USERS).findOne({ authSubject: owner }); assert.equal(user!.storageUsed, wav.length * 2); assert.equal(user!.totalRecordings, 2);
         });
+        await t.test('active paid activation honors a verified earlier trial upload reservation', async () => {
+            const trialOwner = new ObjectId().toHexString();
+            process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
+            try {
+                await ensureUserProfile(trialOwner, 'frozen-trial@test.invalid');
+                const users = db.collection(Collections.USERS);
+                await users.updateOne({ authSubject: trialOwner }, { $set: { 'transcriptionSettings.autoTranscribe': false,
+                    billingEntitlement: { source: 'trial', grantedAt: new Date() }, trialEndsAt: new Date(Date.now() + 60_000), storageAllocation: wav.length } });
+                const credential = await createApiToken(trialOwner, { name: 'Trial sync', scopes: ['recordings:upload'] }, db);
+                const trialActor = await authenticateApi(new Headers({ Authorization: `Bearer ${credential.secret}` }), db);
+                const session = await createUpload(trialActor, UploadSchema.parse({ fileName: 'trial.wav', fileSize: wav.length }), fingerprint('frozen-trial'), 'simple');
+                objects.set(session.stagingKey, wav);
+                const activatedAt = new Date();
+                await users.updateOne({ authSubject: trialOwner }, { $set: { storageAllocation: 0,
+                    billingEntitlement: { source: 'subscription', reference: 'fixture-paid-trial', grantedAt: activatedAt },
+                    localBilling: contractFixture({ activatedAt, allowance: { storageBytes: 0, transcriptionSeconds: 0 } }) } });
+                const completed = await completeUpload(session);
+                await completeUpload(completed);
+                const user = await users.findOne({ authSubject: trialOwner });
+                assert.equal(user?.totalRecordings, 1);
+                assert.equal(user?.storageUsed, wav.length);
+                assert.equal(user?.uploadReservations?.[session._id], undefined);
+                assert.ok(user?.uploadReceipts?.[session._id]);
+            } finally { process.env.NEXT_PUBLIC_ENABLE_BILLING = 'false'; }
+        });
         await t.test('streaming simple uploads validate bytes and retry one recording', async () => {
             const request = () => { const form = new FormData(); form.set('metadata', JSON.stringify({ fileName: 'simple.wav', fileSize: wav.length })); form.set('file', new Blob([wav], { type: 'audio/wav' }), 'simple.wav'); return new Request('https://app.test/api/v1/recordings', { method: 'POST', body: form }); };
             const one = await simpleUpload(request(), actor, fingerprint('simple')); const two = await simpleUpload(request(), actor, fingerprint('simple'));
