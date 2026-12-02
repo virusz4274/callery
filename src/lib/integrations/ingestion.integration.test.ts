@@ -16,7 +16,7 @@ import { ingestionStorage } from './storage';
 import { apiRecording } from './recordings';
 import { consumeRateLimit } from '@/lib/rate-limit';
 import { simpleUpload } from './simple-upload';
-import { processIngestion } from './worker';
+import { processIngestion, processUploadMaintenance } from './worker';
 import { enqueueTranscription } from './jobs';
 import { deleteUserData } from '@/lib/db/delete-user-data';
 
@@ -28,12 +28,16 @@ test('API token isolation, atomic quota, retryable ingestion and standalone reco
     const objects = new Map<string, Buffer>();
     const parts = new Map<string, Map<number, Buffer>>();
     let failPromotion = false;
+    let failingCleanupKey: string | undefined;
     const wav = Buffer.alloc(16044); wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(16000, 40);
     // State-machine tests exercise real MongoDB concurrency while making storage
     // failures deterministic. The optional storage test below exercises the SDK.
     t.mock.method(ingestionStorage, 'create', async () => { const id = randomUUID(); parts.set(id, new Map()); return id; });
     t.mock.method(ingestionStorage, 'abort', async (_key: string, id: string) => { parts.delete(id); });
-    t.mock.method(ingestionStorage, 'remove', async (key: string) => { objects.delete(key); });
+    t.mock.method(ingestionStorage, 'remove', async (key: string) => {
+        if (key === failingCleanupKey) throw new Error('Fixture storage cleanup failure');
+        objects.delete(key);
+    });
     t.mock.method(ingestionStorage, 'head', async (key: string) => objects.has(key) ? { ContentLength: objects.get(key)!.length, ContentType: 'audio/wav' } : null);
     t.mock.method(ingestionStorage, 'validate', async (key: string) => { if (objects.get(key)?.toString('ascii', 0, 4) !== 'RIFF') throw new ApiError(400, 'invalid_audio', 'Invalid audio'); return 1; });
     t.mock.method(ingestionStorage, 'putPart', async (_key: string, id: string, number: number, body: Buffer) => { parts.get(id)!.set(number, Buffer.from(body)); return { ETag: `part-${number}` }; });
@@ -157,6 +161,40 @@ test('API token isolation, atomic quota, retryable ingestion and standalone reco
             await db.collection<UploadSession>(IntegrationCollections.uploads).updateOne({ _id: busy._id }, { $set: { leaseUntil: new Date(0) } });
             await processIngestion();
             assert.equal((await db.collection(Collections.USERS).findOne({ authSubject: owner }))!.uploadReservations?.[busy._id], undefined);
+        });
+        await t.test('upload maintenance keeps recovery moving and defers rows that would repeat in a drain', async () => {
+            const uploads = db.collection<UploadSession>(IntegrationCollections.uploads);
+            const sessions = await Promise.all(['cleanup-error', 'mobile-resweep', 'cleanup-ready', 'recover'].map(name =>
+                createUpload(actor, UploadSchema.parse({ fileName: `${name}.wav`, fileSize: wav.length }), fingerprint(name))));
+            const [failing, mobile, ready, recovering] = sessions;
+            failingCleanupKey = failing.stagingKey;
+            try {
+                for (const [index, session] of [failing, mobile, ready].entries()) {
+                    await uploads.updateOne({ _id: session._id }, { $set: { state: 'cancelled', cleanupPending: true,
+                        expiresAt: new Date(index), ...(session === mobile ? { mode: 'mobile' } : {}) } });
+                }
+                objects.set(recovering.stagingKey, wav);
+                await uploads.updateOne({ _id: recovering._id }, { $set: { state: 'finalizing' } });
+
+                const first = await processUploadMaintenance(1, db);
+                assert.deepEqual(first, { recovered: 1, cleaned: 0, failed: 1, more: true });
+                const deferredFailure = await uploads.findOne({ _id: failing._id });
+                assert.ok(deferredFailure?.cleanupPending && deferredFailure.maintenanceRetryAt && deferredFailure.maintenanceRetryAt > new Date());
+
+                const second = await processUploadMaintenance(1, db);
+                assert.deepEqual(second, { recovered: 0, cleaned: 1, failed: 0, more: true });
+                const deferredMobile = await uploads.findOne({ _id: mobile._id });
+                assert.ok(deferredMobile?.cleanupPending && deferredMobile.maintenanceRetryAt && deferredMobile.maintenanceRetryAt > new Date());
+
+                assert.deepEqual(await processUploadMaintenance(1, db), { recovered: 0, cleaned: 1, failed: 0, more: false });
+                assert.equal((await uploads.findOne({ _id: ready._id }))?.cleanupPending, false);
+            } finally {
+                failingCleanupKey = undefined;
+                await uploads.updateMany({ _id: { $in: [failing._id, mobile._id] } }, {
+                    $set: { createdAt: new Date(Date.now() - 17 * 60_000) }, $unset: { maintenanceRetryAt: '' },
+                });
+                await processUploadMaintenance(2, db);
+            }
         });
         await t.test('company permission is explicit and is lost immediately after demotion', async () => {
             await db.collection(Collections.SYSTEM_SETTINGS).updateOne({}, { $set: { 'team.enabled': true } });

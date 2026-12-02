@@ -16,7 +16,7 @@ function processingDb(active: number, occupied: number): Db {
 
 test('native schedule staggers expensive jobs and keeps daily and weekly recovery windows', async () => {
     const minute = (value: string) => new Date(`2026-11-02T${value}:00Z`);
-    assert.deepEqual(scheduledTasks(minute('03:00')), ['ingestion']);
+    assert.deepEqual(scheduledTasks(minute('03:00')), ['ingestion', 'uploads']);
     assert.deepEqual(scheduledTasks(minute('03:01')), ['payment-events']);
     assert.deepEqual(scheduledTasks(minute('03:07')), ['billing', 'retention']);
     assert.deepEqual(scheduledTasks(minute('08:08')), ['support', 'digest']);
@@ -40,6 +40,20 @@ test('queue acknowledges saved work and retries a failed invocation or continuat
     actions.length = 0;
     await consumeWorkerJobs([message('recordings')], { RECORDING_QUEUE: { send: async () => { throw new Error('fixture'); } } }, async () => true);
     assert.deepEqual(actions, ['retry']);
+});
+
+test('upload backlog continues separately from the recording repair task', async () => {
+    const completed: string[] = [];
+    const continuations: WorkerJobMessage[] = [];
+    await consumeWorkerJobs(['ingestion', 'uploads', 'uploads'].map(task => ({
+        body: { task }, ack: () => completed.push(task), retry: () => assert.fail('retry'),
+    })), {
+        RECORDING_QUEUE: { send: async () => assert.fail('Upload maintenance stays on the maintenance queue') },
+        MAINTENANCE_QUEUE: { send: async job => { continuations.push(job); } },
+    }, async ({ task }) => task === 'uploads' && continuations.length === 0);
+
+    assert.deepEqual(completed, ['ingestion', 'uploads', 'uploads']);
+    assert.deepEqual(continuations, [{ task: 'uploads' }]);
 });
 
 test('a fill control message reaches the recording consumer without creating a continuation', async () => {

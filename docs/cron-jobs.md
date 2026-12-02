@@ -41,6 +41,8 @@ invocations to recover its saved checkpoints.
 
 Transcription uses a durable MongoDB queue and shared processing pool. Workers send wake messages through Cloudflare Queues after uploads, batch actions, and provider callbacks. Node uses Next.js `after(...)`. Scheduled recovery continues approved batches and repairs interrupted work. Unapproved bulk imports and saved batches remain waiting. See [Transcription batches](transcription-batches.md). Support, exports and billing delivery keep persisted retry state. Failed storage cleanup retains object metadata for retry. Deletion frees capacity without lowering the period's storage peak.
 
+On Cloudflare Workers, a separate upload maintenance task starts every five minutes and queues a continuation while eligible work remains. Each pass gives expiry, funding recovery, finalization recovery, cleanup, and receipt and session retention their own bounded work. Failed rows and repeat mobile cleanup wait before another pass. The scheduled recording repair still runs independently. Node's authenticated ingestion endpoint runs one upload pass and its existing transcription recovery.
+
 Managed support requests are saved before delivery. The support worker shares an
 atomic lease with the immediate `after(...)` wake, processes a bounded batch, and
 permits five submissions per explicitly queued delivery within 24 hours. Retry

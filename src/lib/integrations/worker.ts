@@ -1,44 +1,73 @@
 import { Collections } from '@/lib/mongodb';
-import type { Db } from 'mongodb';
+import type { Db, Filter, Sort } from 'mongodb';
 import { IntegrationCollections, integrationDb } from './database';
-import { cleanupUpload, completeUpload, resumeStorageFundingUploads, type UploadSession } from './uploads';
+import { cleanupUpload, completeUpload, resumeStorageFundingUploads, UPLOAD_MAINTENANCE_RETRY_MS, type UploadSession } from './uploads';
 import { processTranscriptionJobs } from './jobs';
 
 export async function processUploadMaintenance(limit = 20, database?: Db) {
-    const db = database ?? await integrationDb(); const uploads = db.collection<UploadSession>(IntegrationCollections.uploads);
+    const db = database ?? await integrationDb();
+    const uploads = db.collection<UploadSession>(IntegrationCollections.uploads);
     const now = new Date();
-    const expiredFilter = { state: { $in: ['initializing', 'uploading'] as UploadSession['state'][] }, expiresAt: { $lte: now }, leaseUntil: { $lte: now } };
-    const expired = await uploads.find(expiredFilter).sort({ expiresAt: 1 }).limit(limit).project<Pick<UploadSession, '_id'>>({ _id: 1 }).toArray();
+    const due = { maintenanceRetryAt: { $not: { $gt: now } } };
+    const terminalStates: UploadSession['state'][] = ['completed', 'cancelled', 'expired'];
+    let recovered = 0, cleaned = 0, failed = 0, more = false;
+
+    // Each stage gets a bounded page even when another has a large backlog.
+    const page = async (filter: Filter<UploadSession>, sort: Sort) => {
+        const rows = await uploads.find({ ...filter, ...due }).sort(sort).limit(limit + 1).toArray();
+        more ||= rows.length > limit;
+        return rows.slice(0, limit);
+    };
+    const defer = (session: UploadSession) => uploads.updateOne({ _id: session._id, state: session.state, leaseUntil: session.leaseUntil,
+        cleanupPending: session.cleanupPending }, { $max: { maintenanceRetryAt: new Date(Date.now() + UPLOAD_MAINTENANCE_RETRY_MS) } });
+    const visit = async (sessions: UploadSession[], work: (session: UploadSession) => Promise<void>) => {
+        for (const session of sessions) {
+            try { await work(session); }
+            catch { failed++; await defer(session); }
+        }
+    };
+
+    const expiredFilter: Filter<UploadSession> = { state: { $in: ['initializing', 'uploading'] }, expiresAt: { $lte: now }, leaseUntil: { $lte: now }, ...due };
+    const expired = await page(expiredFilter, { expiresAt: 1 });
     if (expired.length) await uploads.updateMany({ ...expiredFilter, _id: { $in: expired.map(session => session._id) } }, { $set: { state: 'expired', cleanupPending: true } });
-    let recovered = 0; let cleaned = 0; let failed = await resumeStorageFundingUploads(db, limit, now);
-    const pending = await uploads.find({ $or: [{ state: 'finalizing', leaseUntil: { $lte: now } }, { cleanupPending: true, state: { $in: ['completed', 'cancelled', 'expired'] }, leaseUntil: { $lte: now } }] }).limit(limit).toArray();
-    for (const session of pending) {
-        try {
-            if (session.state === 'finalizing') { await completeUpload(session, db); recovered++; }
-            else { await cleanupUpload(session, db); cleaned++; }
-        } catch { failed++; }
-    }
+
+    const funding = await resumeStorageFundingUploads(db, limit, now);
+    failed += funding.failed;
+    more ||= funding.more;
+
+    await visit(await page({ state: 'finalizing', leaseUntil: { $lte: now } }, { expiresAt: 1 }), async session => {
+        await completeUpload(session, db);
+        recovered++;
+    });
+    await visit(await page({ cleanupPending: true, state: { $in: terminalStates }, leaseUntil: { $lte: now } }, { expiresAt: 1 }), async session => {
+        await cleanupUpload(session, db);
+        // A still-valid mobile PUT can recreate staging; wait before sweeping it again.
+        if (session.mode === 'mobile') await defer(session);
+        cleaned++;
+    });
+
     // Keep deduplication keys for at least seven days. Keep sessions/receipts
     // until cleanup has completed. Settled receipts compact after one day so a
     // busy CRM cannot grow a user's MongoDB document without bound.
-    const oldKeysFilter = { createdAt: { $lt: new Date(now.valueOf() - 7 * 86400_000) }, state: 'completed' as const, cleanupPending: false, requestKey: { $exists: true } };
-    const oldKeys = await uploads.find(oldKeysFilter).limit(limit).project<Pick<UploadSession, '_id'>>({ _id: 1 }).toArray();
+    const oldKeysFilter: Filter<UploadSession> = { createdAt: { $lt: new Date(+now - 7 * 86400_000) }, state: 'completed', cleanupPending: false, requestKey: { $type: 'string' }, ...due };
+    const oldKeys = await page(oldKeysFilter, { createdAt: 1 });
     if (oldKeys.length) await uploads.updateMany({ ...oldKeysFilter, _id: { $in: oldKeys.map(session => session._id) } }, { $unset: { requestKey: '' } });
-    const settled = await uploads.find({ state: 'completed', cleanupPending: false, completedAt: { $lt: new Date(now.valueOf() - 86400_000) }, receiptCompacted: { $ne: true } }).limit(limit).toArray();
-    for (const session of settled) {
+    const settled = await page({ state: 'completed', cleanupPending: false,
+        completedAt: { $lt: new Date(+now - 86400_000) }, receiptCompacted: { $in: [null, false] } }, { completedAt: 1 });
+    await visit(settled, async session => {
         await db.collection(Collections.USERS).updateOne({ authSubject: session.owner }, { $unset: { [`uploadReceipts.${session._id}`]: '' } });
-        await db.collection<UploadSession>(IntegrationCollections.uploads).updateOne({ _id: session._id, state: 'completed' }, { $set: { receiptCompacted: true } });
-    }
-    const old = await uploads.find({ createdAt: { $lt: new Date(Date.now() - 30 * 86400_000) }, state: { $in: ['completed', 'cancelled', 'expired'] }, cleanupPending: false }).limit(limit).toArray();
-    for (const session of old) {
+        await uploads.updateOne({ _id: session._id, state: 'completed' }, { $set: { receiptCompacted: true } });
+    });
+    const old = await page({ createdAt: { $lt: new Date(+now - 30 * 86400_000) }, state: { $in: terminalStates }, cleanupPending: false }, { createdAt: 1 });
+    await visit(old, async session => {
         await db.collection(Collections.USERS).updateOne({ authSubject: session.owner }, { $unset: { [`uploadReceipts.${session._id}`]: '' } });
         await uploads.deleteOne({ _id: session._id, cleanupPending: false });
-    }
-    return { recovered, cleaned, failed };
+    });
+    return { recovered, cleaned, failed, more };
 }
 
 export async function processIngestion(limit = 20, database?: Db) {
     const db = database ?? await integrationDb();
-    const result = await processUploadMaintenance(limit, db);
-    return { ...result, transcriptionJobs: await processTranscriptionJobs(undefined, db) };
+    const { recovered, cleaned, failed } = await processUploadMaintenance(limit, db);
+    return { recovered, cleaned, failed, transcriptionJobs: await processTranscriptionJobs(undefined, db) };
 }

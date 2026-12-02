@@ -11,7 +11,7 @@ interface QueueDelivery {
     retry(): void;
 }
 
-const maintenanceTasks: readonly MaintenanceTask[] = ['ingestion', 'payment-events', 'billing', 'support', 'exports', 'retention', 'digest'];
+const maintenanceTasks: readonly MaintenanceTask[] = ['ingestion', 'uploads', 'payment-events', 'billing', 'support', 'exports', 'retention', 'digest'];
 
 function backgroundJob(body: unknown): WorkerJobMessage | undefined {
     if (!body || typeof body !== 'object' || !('task' in body)) return;
@@ -28,7 +28,7 @@ export function scheduledTasks(now: Date): MaintenanceTask[] {
     const minute = now.getUTCMinutes();
     const hour = now.getUTCHours();
     const tasks: MaintenanceTask[] = [];
-    if (minute % 5 === 0) tasks.push('ingestion');
+    if (minute % 5 === 0) tasks.push('ingestion', 'uploads');
     if (minute % 5 === 1) tasks.push('payment-events');
     if (minute % 5 === 2) tasks.push('billing');
     if (minute % 5 === 3) tasks.push('support');
@@ -106,20 +106,30 @@ async function runWorkerJob(job: WorkerJobMessage, bindings: CalleryWorkerBindin
 async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorkerBindings): Promise<boolean> {
     switch (task) {
         case 'ingestion': {
-            const [{ processUploadMaintenance }, { repairTranscriptionQueue }, { readProcessingCoordinator }] = await Promise.all([
-                import('@/lib/integrations/worker'), import('@/lib/integrations/jobs'), import('@/lib/processing-coordinator'),
+            const [{ repairTranscriptionQueue }, { readProcessingCoordinator }] = await Promise.all([
+                import('@/lib/integrations/jobs'), import('@/lib/processing-coordinator'),
             ]);
             const db = await getMongoDb();
             await repairTranscriptionQueue(db);
-            const uploads = await processUploadMaintenance(5, db);
             const queue = bindings.RECORDING_QUEUE;
             if (queue) await queue.send({ task: 'recordings', fillCapacity: true, recoverCallbacks: true });
             const oldest = await db.collection<{ createdAt: Date }>('integration_jobs').findOne({ state: 'pending' },
                 { sort: { createdAt: 1 }, projection: { _id: 0, createdAt: 1 } });
             const coordinator = await readProcessingCoordinator(db);
             logger.info('[worker] Recording queue snapshot', { pendingAgeMs: oldest ? Date.now() - oldest.createdAt.valueOf() : 0,
-                active: coordinator.slots.length, providerWaits: coordinator.waits.length, uploads });
+                active: coordinator.activeCount, providerWaits: coordinator.providerWaitCount });
             return false;
+        }
+        case 'uploads': {
+            const { processUploadMaintenance } = await import('@/lib/integrations/worker');
+            const result = await processUploadMaintenance(5, await getMongoDb());
+            if (result.recovered > 0) {
+                await bindings.RECORDING_QUEUE?.send({ task: 'recordings' }).catch(() => {
+                    logger.warn('[worker] Recording wake failed after upload recovery. Scheduled recovery remains available.');
+                });
+            }
+            if (result.failed) logger.warn('[worker] Upload maintenance failures.', result);
+            return result.more;
         }
         case 'payment-events': {
             if (!billingEnabled()) return false;

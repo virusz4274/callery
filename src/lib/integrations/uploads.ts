@@ -24,6 +24,8 @@ import { clearStorageFundingDemand, findStorageFundingDemand, rememberAutomaticT
 import { localUsageWindow } from '@/lib/billing/local-usage';
 import { logger } from '@/lib/logger';
 
+export const UPLOAD_MAINTENANCE_RETRY_MS = 60_000;
+
 export interface UploadSession {
     _id: string; owner: string; integrationId: string; requestKey?: string; fingerprint: string;
     input: UploadInput; prepared: PreparedUploadContext;
@@ -33,6 +35,8 @@ export interface UploadSession {
     cleanupPending: boolean; errorCode?: string; autoQueued?: boolean;
     verifiedDuration?: number;
     completedAt?: Date;
+    receiptCompacted?: boolean | null;
+    maintenanceRetryAt?: Date;
     /** Persisted before any upload URL is issued; recovery must preserve this hold. */
     bulkImportId?: string;
     fundingWait?: { operationId: string; expiresAt: Date };
@@ -183,19 +187,21 @@ export async function initializeUpload(session: UploadSession, database?: Db) {
 export async function resumeStorageFundingUploads(db: Db, limit: number, now = new Date()) {
     const uploads = db.collection<UploadSession>(IntegrationCollections.uploads);
     let failed = 0;
-    const waiting = uploads.find({ state: { $in: ['waiting_for_funding', 'initializing'] }, 'fundingWait.operationId': { $type: 'string' },
-        leaseUntil: { $lte: now } }).sort({ leaseUntil: 1, createdAt: 1 }).limit(limit);
-    for await (const session of waiting) {
+    const waiting = await uploads.find({ state: { $in: ['waiting_for_funding', 'initializing'] }, 'fundingWait.operationId': { $type: 'string' },
+        leaseUntil: { $lte: now }, maintenanceRetryAt: { $not: { $gt: now } } }).sort({ leaseUntil: 1, createdAt: 1 }).limit(limit + 1).toArray();
+    for (const session of waiting.slice(0, limit)) {
         const wait = session.fundingWait!;
         const filter = { _id: session._id, owner: session.owner, integrationId: session.integrationId,
             state: session.state, leaseUntil: session.leaseUntil, 'fundingWait.operationId': wait.operationId };
+        const defer = () => uploads.updateOne(filter, { $max: { maintenanceRetryAt: new Date(Date.now() + UPLOAD_MAINTENANCE_RETRY_MS) } });
         try {
             const expired = wait.expiresAt <= now || session.expiresAt <= now;
             const readiness = expired ? 'unavailable' : await storageFundingReadiness(db, session, now);
             if (readiness === 'waiting') {
                 await uploads.updateOne(filter, { $set: { leaseUntil: new Date(Math.min(+now + 60_000, +wait.expiresAt)) } });
             } else if (readiness === 'ready') {
-                await initializeUpload(session, db);
+                const resumed = await initializeUpload(session, db);
+                if (resumed.fundingWait) await defer();
             } else {
                 const terminal = await uploads.updateOne(filter, { $set: { state: expired ? 'expired' : 'cancelled',
                     cleanupPending: session.state === 'initializing', errorCode: expired ? 'funding_wait_expired' : 'prepaid_credit_required', leaseUntil: new Date(0) } });
@@ -203,9 +209,10 @@ export async function resumeStorageFundingUploads(db: Db, limit: number, now = n
             }
         } catch (error) {
             if (!(error instanceof ApiError && error.code === 'upload_busy')) failed++;
+            await defer();
         }
     }
-    return failed;
+    return { failed, more: waiting.length > limit };
 }
 export async function ownedUpload(actor: ApiActor, id: string) {
     const session = await (await integrationDb()).collection<UploadSession>(IntegrationCollections.uploads).findOne({ _id: id, owner: actor.token.owner, integrationId: actor.token.integrationId });
