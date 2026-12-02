@@ -28,7 +28,6 @@ This is beta software. The supported first release is built from source with nat
 *   [**AI Assistant Connections**](docs/mcp-platforms.md): MCP and OAuth setup for ChatGPT, Claude, Gemini, and compatible clients. The public website renders these guides under `/docs`; each app instance provides its live OpenAPI contract at `/api/v1/openapi.json` and credentials in **Settings → Integrations**.
 *   [**Architecture**](docs/architecture.md): System overview, tech stack, and diagrams.
 *   [**Data Model**](docs/data-model.md): MongoDB schema and types.
-*   [**Historical Branch Reconciliation**](docs/branch-reconciliation.md): Archived integration evidence, superseded by the current guides.
 *   [**Dependency Review**](docs/dependency-review.md): Current packages, security decisions and upgrade validation.
 *   [**API Reference**](docs/api-reference.md): API endpoints documentation.
 *   [**Cron Jobs**](docs/cron-jobs.md): Exports, retention, digests, and billing retries.

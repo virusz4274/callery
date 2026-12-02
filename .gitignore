@@ -86,5 +86,13 @@ __pycache__/
 /docs/pricing-website-handoff.md
 /docs/postpaid-overage-implementation-plan.md
 
+# Internal engineering plans, audit notes, and working backlogs stay local.
+/private-internal/
+/docs/scaling-and-billing-follow-ups.md
+/docs/prelaunch-cleanup-plan.md
+/docs/ai-agent-integration-plan.md
+/docs/branch-reconciliation.md
+/feature-gaps.md
+
 # Unrelated private rental-business planning archive; preserve local files.
 /ps5-cloud-streaming/

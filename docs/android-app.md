@@ -2,10 +2,9 @@
 
 The Capacitor wrapper, Android project and native UI are archived. Their historical
 source was preserved at commit `c8d65599e48aba828e43fde6d839079e46f49f6f` under the
-backup branch `codex/backup-2026-10-05-6dd47cef-new-works`. That branch and the
-machine-local bundle may not exist in another checkout; see
-[the reconciliation record](branch-reconciliation.md) for the original recovery
-references. There is no maintained native client or replacement release in this branch.
+backup branch `codex/backup-2026-10-05-6dd47cef-new-works`. That branch and its
+machine-local recovery bundle may not exist in another checkout. There is no
+maintained native client or replacement release in this branch.
 
 The web app/PWA and reusable backend endpoints remain active:
 

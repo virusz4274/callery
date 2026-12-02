@@ -14,14 +14,12 @@ The public website publishes selected guides from this folder under [Documentati
 ## Callery operator runbooks
 
 - [Managed hosting](managed-hosting.md) extends the base installation for the paid service, from fresh production infrastructure through billing acceptance and launch.
-- [Billing](billing.md) covers Dodo offer publication, prepaid accounting, Test Mode, and live readiness.
+- [Billing](billing.md) covers Dodo offer publication, postpaid metering, legacy prepaid accounting, Test Mode, and live readiness.
 - [Cloudflare Workers](cloudflare-workers.md) covers the experimental app runtime and its compatibility checks.
 - [Website deployment](website-deployment.md) covers the separate Astro and Cloudflare Pages release.
 
 ## Developer Reference
 
-- [Pre-launch cleanup](prelaunch-cleanup-plan.md): Dodo-only implementation, remaining compatibility cleanup, and verification.
-- [AI Agent Integration Plan](ai-agent-integration-plan.md): draft plan for public ChatGPT, remote MCP, OAuth, agent search, uploads, and other AI clients
 - [Dependency Review](dependency-review.md): current toolchain, security fixes, compatibility decisions and upgrade checks
 - [Architecture](architecture.md): system shape, async flows, security boundaries, and repository layout
 - [API Reference](api-reference.md): Server Actions, route handlers, signed upload flow, webhooks, and cron endpoints
@@ -43,7 +41,3 @@ The public website publishes selected guides from this folder under [Documentati
 - Optional Dodo Payments billing, browser push, SMTP delivery, and transcription providers
 - Archived Android wrapper; reusable upload/sync APIs remain for a future client
 - Admin health pings MongoDB and checks the S3 bucket with `HeadBucket`; AI and transcription checks inspect configuration without paid provider calls
-
-## Historical Records
-
-- [Branch Reconciliation — October 5, 2026](branch-reconciliation.md): archived integration inputs and recovery references; implementation and verification notes are superseded by the maintained guides above.
