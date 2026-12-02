@@ -52,22 +52,34 @@ export function fuseRecordingRanks(lexicalIds: string[], vectorIds: string[]): {
     }
     return [...scores].map(([id, score]) => ({ id, score })).sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
 }
-function sourceMatch(recording: Recording, query: string): SemanticSearchMatch[] {
-    const terms = patterns(query);
-    const index = recording.fullTranscript?.findIndex(segment => terms.some(term => new RegExp(term, 'iu').test(segment.text))) ?? -1;
-    if (index < 0) return [];
-    const segment = recording.fullTranscript![index];
-    const match: SemanticSearchMatch = { text: segment.text.slice(0, 600), segmentIndex: index,
-        transcriptRevision: recording.searchIndex?.transcriptRevision ?? '' };
-    if (typeof segment.start === 'number' && Number.isFinite(segment.start) && segment.start >= 0) match.start = segment.start;
-    if (typeof segment.end === 'number' && Number.isFinite(segment.end) && segment.end >= 0) match.end = segment.end;
-    return [match];
+function sourceMatch(recording: Recording, expressions: RegExp[]): SemanticSearchMatch[] {
+    const segments = recording.fullTranscript ?? [];
+    for (const expression of expressions) {
+        for (const [segmentIndex, segment] of segments.entries()) {
+            const hit = expression.exec(segment.text);
+            if (!hit) continue;
+            const maxLength = 600;
+            const before = Math.max(0, Math.floor((maxLength - hit[0].length) / 2));
+            let from = Math.max(0, Math.min(hit.index - before, segment.text.length - maxLength));
+            let to = Math.min(segment.text.length, from + maxLength);
+            const splitsPair = (index: number) => /[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(segment.text.slice(Math.max(0, index - 1), index + 1));
+            if (splitsPair(from)) from++;
+            if (splitsPair(to)) to--;
+            // Keyword retrieval reads live text. It cannot verify the indexed revision of that text.
+            const match: SemanticSearchMatch = { text: segment.text.slice(from, to), segmentIndex, offset: hit.index, transcriptRevision: '' };
+            if (typeof segment.start === 'number' && Number.isFinite(segment.start) && segment.start >= 0) match.start = segment.start;
+            if (typeof segment.end === 'number' && Number.isFinite(segment.end) && segment.end >= 0) match.end = segment.end;
+            return [match];
+        }
+    }
+    return [];
 }
 
 export async function retrieveRecordings(owner: string, input: SemanticSearchInput): Promise<RetrievalResult> {
     const db = await getMongoDb(), filter = recordingSearchFilter(owner, input);
     const page = Math.max(1, Math.min(100_000, Math.floor(input.page ?? 1))), pageSize = Math.max(1, Math.min(50, Math.floor(input.pageSize ?? 10)));
     const terms = patterns(input.query), fields = ['summary', 'contactName', 'phoneNumber', 'fileName', 'standardizedDisplayName', 'tags', 'fullTranscript.text'];
+    const sourceExpressions = [terms[0], terms.slice(1).join('|')].filter(Boolean).map(term => new RegExp(term, 'iu'));
     const lexicalFilter = { ...filter, $or: terms.flatMap(term => fields.map(field => ({ [field]: { $regex: term, $options: 'i' }, ...(field === 'summary' ? { 'derivedContentStale.summary': { $ne: true } } : {}) }))) };
     const recordings = db.collection<Recording>(Collections.RECORDINGS);
     let profile: EmbeddingProfile | undefined;
@@ -119,7 +131,7 @@ export async function retrieveRecordings(owner: string, input: SemanticSearchInp
             recordings.countDocuments(lexicalFilter),
         ]);
         const selected = rows.map((recording, index) => ({ ...recording, searchScore: 1 / (61 + skip + index) }));
-        const matches = Object.fromEntries(selected.map(recording => [recording._id.toString(), sourceMatch(recording, input.query)]));
+        const matches = Object.fromEntries(selected.map(recording => [recording._id.toString(), sourceMatch(recording, sourceExpressions)]));
         return { results: await hydrateRecordingContacts(owner, selected), matches, coverage, totalCount,
             hasMore: totalCount > skip + rows.length, mode, fallbackReason };
     }
@@ -137,9 +149,9 @@ export async function retrieveRecordings(owner: string, input: SemanticSearchInp
     const matches: Record<string, SemanticSearchMatch[]> = {};
     for (const recording of selected) {
         const id = recording._id.toString();
-        matches[id] = vectorPassages.filter(passage => passage.recordingId === id).slice(0, 3).map(passage => ({ text: passage.text, segmentIndex: passage.sources[0].segmentIndex,
+        matches[id] = vectorPassages.filter(passage => passage.recordingId === id).slice(0, 3).map(passage => ({ text: passage.text, segmentIndex: passage.sources[0].segmentIndex, offset: passage.sources[0].from,
             transcriptRevision: passage.transcriptRevision, ...(passage.start !== undefined ? { start: passage.start } : {}), ...(passage.end !== undefined ? { end: passage.end } : {}) }));
-        if (!matches[id].length) matches[id] = sourceMatch(recording, input.query);
+        if (!matches[id].length) matches[id] = sourceMatch(recording, sourceExpressions);
     }
     return { results: await hydrateRecordingContacts(owner, selected), matches, coverage, totalCount: ranking.length,
         hasMore: ranking.length > page * pageSize, mode, resultLimit: RANKING_WINDOW };

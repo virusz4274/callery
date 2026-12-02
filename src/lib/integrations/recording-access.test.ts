@@ -10,11 +10,20 @@ const state = { owner: '', input: undefined as unknown, results: [] as Recording
 (globalThis as Record<symbol, unknown>)[Symbol.for('callery.test.integration-search')] = state;
 registerHooks({ resolve(specifier, context, next) {
     if (specifier === '@/lib/search/retrieval' && context.parentURL?.endsWith('/integrations/recording-access.ts')) return {
-        url: 'data:text/javascript,' + encodeURIComponent(`export async function retrieveRecordings(owner,input){const s=globalThis[Symbol.for('callery.test.integration-search')];s.owner=owner;s.input=input;return {results:s.results,matches:Object.fromEntries(s.results.map(r=>[r._id.toString(),[{text:'delivery moved',segmentIndex:2,start:12,transcriptRevision:'revision'}]])),coverage:{ready:1,pending:0,failed:0,total:1},totalCount:1,hasMore:false,mode:'vector',resultLimit:200};}`), shortCircuit: true,
+        url: 'data:text/javascript,' + encodeURIComponent(`export async function retrieveRecordings(owner,input){const s=globalThis[Symbol.for('callery.test.integration-search')];s.owner=owner;s.input=input;return {results:s.results,matches:Object.fromEntries(s.results.map(r=>[r._id.toString(),[{text:'delivery moved',segmentIndex:2,offset:6,start:12,transcriptRevision:'revision'}]])),coverage:{ready:1,pending:0,failed:0,total:1},totalCount:1,hasMore:false,mode:'vector',resultLimit:200};}`), shortCircuit: true,
+    };
+    if (specifier === './database' && context.parentURL?.endsWith('/integrations/recordings.ts')) return {
+        url: 'data:text/javascript,' + encodeURIComponent(`export async function integrationDb() {
+            const { results } = globalThis[Symbol.for('callery.test.integration-search')];
+            return { collection() { return { async findOne(filter) {
+                return results.find(recording => recording._id.equals(filter._id) && recording.authSubject === filter.authSubject);
+            } }; } };
+        }`), shortCircuit: true,
     };
     return next(specifier, context);
 } });
-const { RecordingSearchSchema, TranscriptPageSchema, searchAccessibleRecordings, transcriptPage, MAX_TRANSCRIPT_CHARACTERS } = await import('./recording-access');
+const { RecordingSearchSchema, TranscriptPageSchema, searchAccessibleRecordings, transcriptPage, MAX_TRANSCRIPT_CHARACTERS,
+    readAccessibleTranscriptContext, transcriptContext } = await import('./recording-access');
 const date = new Date('2026-11-11T12:00:00Z');
 const row = (text = 'hello') => ({ _id: new ObjectId(), authSubject: 'owner', r2Key: 'secret/key', summaryEmbedding: [1, 2], fileName: 'call.wav',
     recordedAt: date, createdAt: date, updatedAt: date, summary: 'summary', transcriptionStatus: 'completed',
@@ -61,6 +70,7 @@ test('search uses the token owner, whitelists records, and returns authenticated
     assert.equal(link.pathname, '/recordings'); assert.equal(link.searchParams.get('id'), state.results[0]._id.toString());
     assert.equal(link.searchParams.get('segment'), '2'); assert.equal(link.searchParams.get('t'), '12');
     assert.equal(link.searchParams.get('revision'), 'revision');
+    assert.equal(record.matches[0].offset, 6);
     const serialized = JSON.stringify(result);
     for (const field of ['secret/key', 'summaryEmbedding', 'aiWorkPlan', 'searchIndexWork', 'fullTranscript', 'authSubject']) assert.ok(!serialized.includes(field), field);
     const companyOnly = { ...actor, principal: { ...actor.principal, scopes: ['company:recordings:read'] } } satisfies ApiActor;
@@ -82,4 +92,61 @@ test('transcript cursor pages preserve complete large segments and reject stale 
         (error: unknown) => error instanceof ApiError && error.code === 'transcript_changed');
     assert.throws(() => transcriptPage(recording, { cursor: 'invalid' }), (error: unknown) => error instanceof ApiError && error.code === 'invalid_cursor');
     assert.throws(() => transcriptPage(recording, { revision: 'old-revision' }), (error: unknown) => error instanceof ApiError && error.code === 'transcript_changed');
+});
+
+test('context uses the current transcript around the requested segment and enforces personal access', async () => {
+    const recording = row();
+    recording.fullTranscript = Array.from({ length: 9 }, (_, index) => ({
+        text: `Corrected statement ${index}`, speakerId: 'speaker-1', start: index * 30, end: index * 30 + 20, words: [],
+        source: { text: 'Original provider text', words: [] },
+    }));
+    recording.speakerNames = { 'speaker-1': 'Synthetic manager' };
+    const otherRecording = { ...row(), authSubject: 'other' };
+    state.results = [recording, otherRecording];
+    const id = recording._id.toString();
+    const revision = transcriptPage(recording, {}).revision;
+    const context = await readAccessibleTranscriptContext(actor, id, { segmentIndex: 4, offset: 2, revision });
+    assert.equal(context.anchorSegmentIndex, 4);
+    assert.equal(context.anchorOffset, 2);
+    assert.equal(context.revision, revision);
+    assert.equal(context.truncated, false);
+    assert.deepEqual(context.segments.map(segment => segment.segmentIndex), [1, 2, 3, 4, 5, 6, 7]);
+    assert.equal(context.segments[3].speakerLabel, 'Synthetic manager');
+    assert.equal(context.segments[3].text, 'Corrected statement 4');
+    const link = new URL(context.segments[3].url);
+    assert.equal(link.searchParams.get('revision'), revision);
+    assert.equal(link.searchParams.get('t'), '120');
+    assert.ok(!JSON.stringify(context).includes('Original provider text'));
+    await assert.rejects(readAccessibleTranscriptContext(actor, otherRecording._id.toString(), { segmentIndex: 0 }),
+        (error: unknown) => error instanceof ApiError && error.status === 404);
+    const companyOnly = { ...actor, principal: { ...actor.principal, scopes: ['company:recordings:read'] } } satisfies ApiActor;
+    await assert.rejects(readAccessibleTranscriptContext(companyOnly, id, { segmentIndex: 0 }),
+        (error: unknown) => error instanceof ApiError && error.status === 403);
+    assert.throws(() => transcriptContext(recording, { segmentIndex: 4, revision: 'old-revision' }),
+        (error: unknown) => error instanceof ApiError && error.code === 'transcript_changed');
+    for (const target of [{ segmentIndex: 9 }, { segmentIndex: 4, offset: 100 }]) {
+        assert.throws(() => transcriptContext(recording, target),
+            (error: unknown) => error instanceof ApiError && error.code === 'invalid_transcript_target');
+    }
+});
+
+test('context prioritizes a Unicode-safe anchor and budgets room for neighbors', () => {
+    const long = row('😀'.repeat(12_000));
+    const offset = 10_001;
+    const context = transcriptContext(long, { segmentIndex: 0, offset });
+    const [anchor] = context.segments;
+    assert.equal(context.truncated, true);
+    assert.ok(anchor.from < offset && anchor.to > offset);
+    assert.ok(anchor.text.length <= 8_000 && anchor.text.isWellFormed());
+    const recording = row('large preceding context '.repeat(1_000));
+    const template = recording.fullTranscript![0];
+    recording.fullTranscript!.push({ ...template, text: 'The actual decision' }, { ...template, text: 'The next steps' });
+    const neighbors = transcriptContext(recording, { segmentIndex: 1 });
+    assert.equal(neighbors.truncated, true);
+    assert.deepEqual(neighbors.segments.slice(1).map(segment => segment.text), ['The actual decision', 'The next steps']);
+    assert.ok(neighbors.segments.reduce((sum, segment) => sum + segment.text.length, 0) <= 8_000);
+    template.text = 'x'.repeat(6_000);
+    const complete = transcriptContext(recording, { segmentIndex: 1 });
+    assert.equal(complete.truncated, false);
+    assert.equal(complete.segments[0].text, template.text);
 });

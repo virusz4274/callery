@@ -24,11 +24,19 @@ export const TranscriptPageSchema = z.object({
     limit: z.coerce.number().int().min(1).max(100).default(50),
     revision: z.string().min(1).max(128).optional(),
 }).strict();
+export const TranscriptContextSchema = z.object({
+    segmentIndex: z.number().int().nonnegative(),
+    offset: z.number().int().nonnegative().optional(),
+    revision: TranscriptPageSchema.shape.revision,
+}).strict();
 const CursorSchema = z.object({ revision: z.string().min(1).max(128), segment: z.number().int().nonnegative(), offset: z.number().int().nonnegative() }).strict();
 export const MAX_TRANSCRIPT_CHARACTERS = 16_000;
+const CONTEXT_CHARACTERS = 8_000;
+const CONTEXT_NEIGHBORS = 3;
 
 export function evidenceResponse(id: string, match: SemanticSearchMatch) {
     return { text: match.text, segmentIndex: match.segmentIndex, transcriptRevision: match.transcriptRevision,
+        ...(match.offset !== undefined ? { offset: match.offset } : {}),
         ...(match.start !== undefined ? { start: match.start } : {}), ...(match.end !== undefined ? { end: match.end } : {}),
         url: recordingAppUrl(id, match) };
 }
@@ -47,14 +55,31 @@ export async function searchAccessibleRecordings(actor: ApiActor, raw: unknown) 
         ...(result.fallbackReason ? { fallbackReason: result.fallbackReason } : {}) };
 }
 
+function transcriptReader(recording: Recording) {
+    const segments = recording.fullTranscript || [];
+    const recordingId = recording._id.toString();
+    const speakers = Array.from(new Set(segments.map(segment => segment.speakerId).filter(Boolean)));
+    const revision = transcriptRevision(segments);
+    return { recordingId, segments, revision, readSegment(segmentIndex: number, from: number, to: number) {
+        const source = segments[segmentIndex];
+        return { segmentIndex, from, to, text: source.text.slice(from, to), speakerId: source.speakerId,
+            speakerLabel: speakerLabel(source.speakerId, speakers, recording.speakerNames),
+            ...(source.start !== undefined ? { start: source.start } : {}), ...(source.end !== undefined ? { end: source.end } : {}),
+            url: recordingAppUrl(recordingId, { segmentIndex, start: source.start, transcriptRevision: revision }) };
+    } };
+}
+
+function splitsSurrogatePair(text: string, offset: number) {
+    const before = text.charCodeAt(offset - 1), after = text.charCodeAt(offset);
+    return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+}
+
 /** Bound both segment count and text. A large segment is continued by cursor. */
 export function transcriptPage(recording: Recording, raw: unknown) {
     const parsed = TranscriptPageSchema.safeParse(raw);
     if (!parsed.success) throw new ApiError(400, 'invalid_query', 'Use a valid transcript cursor, revision, and limit of 1–100.');
     const { cursor, limit } = parsed.data;
-    const segments = recording.fullTranscript || [];
-    const speakers = Array.from(new Set(segments.map(segment => segment.speakerId).filter(Boolean)));
-    const revision = transcriptRevision(segments);
+    const { recordingId, segments, revision, readSegment } = transcriptReader(recording);
     let segment = 0, offset = 0;
     if (cursor) {
         try {
@@ -75,19 +100,61 @@ export function transcriptPage(recording: Recording, raw: unknown) {
         // Do not split a UTF-16 surrogate pair at a page boundary.
         if (end < source.text.length && end > offset && /[\uD800-\uDBFF]/.test(source.text[end - 1])) end--;
         if (end === offset && source.text.length > offset) break;
-        rows.push({ segmentIndex: segment, from: offset, to: end, text: source.text.slice(offset, end), speakerId: source.speakerId,
-            speakerLabel: speakerLabel(source.speakerId, speakers, recording.speakerNames),
-            ...(source.start !== undefined ? { start: source.start } : {}), ...(source.end !== undefined ? { end: source.end } : {}),
-            url: recordingAppUrl(recording._id.toString(), { segmentIndex: segment, start: source.start, transcriptRevision: revision }) });
+        rows.push(readSegment(segment, offset, end));
         remaining -= end - offset;
         if (end < source.text.length) offset = end;
         else { segment++; offset = 0; }
     }
-    return { recordingId: recording._id.toString(), url: recordingAppUrl(recording._id.toString()), revision,
+    return { recordingId, url: recordingAppUrl(recordingId), revision,
         transcriptionStatus: recording.transcriptionStatus, speakerNames: recording.speakerNames ?? {}, derivedContentStale: recording.derivedContentStale ?? {}, totalSegments: segments.length, segments: rows,
         nextCursor: segment < segments.length ? Buffer.from(JSON.stringify({ revision, segment, offset })).toString('base64url') : null };
 }
 
 export async function readAccessibleTranscript(actor: ApiActor, id: string, raw: unknown) {
     return transcriptPage(await apiRecording(actor, id, 'read'), raw);
+}
+
+export function transcriptContext(recording: Recording, raw: unknown) {
+    const parsed = TranscriptContextSchema.safeParse(raw);
+    if (!parsed.success) throw new ApiError(400, 'invalid_query', 'Use a nonnegative transcript segment index and optional character offset and revision.');
+    const { segmentIndex, offset = 0 } = parsed.data;
+    const { recordingId, segments, revision, readSegment } = transcriptReader(recording);
+    if (parsed.data.revision && parsed.data.revision !== revision) throw new ApiError(409, 'transcript_changed', 'The transcript changed. Search again for the current passage.');
+    const anchor = segments[segmentIndex];
+    if (!anchor || offset > anchor.text.length) throw new ApiError(400, 'invalid_transcript_target', 'The transcript segment or character offset is out of range.');
+
+    // Take the requested passage first, then use the remaining space for its closest neighbors.
+    const anchorStart = Math.max(0, Math.min(offset - CONTEXT_CHARACTERS / 2, anchor.text.length - CONTEXT_CHARACTERS));
+    const neighbors = Array.from({ length: CONTEXT_NEIGHBORS }, (_, i) => [segmentIndex - i - 1, segmentIndex + i + 1])
+        .flat().filter(index => index >= 0 && index < segments.length);
+    const rows = [];
+    let remaining = CONTEXT_CHARACTERS, truncated = false;
+    let neighborCharacters = neighbors.reduce((total, index) => total + segments[index].text.length, 0);
+    for (const [position, index] of [segmentIndex, ...neighbors].entries()) {
+        const { text } = segments[index];
+        let budget = remaining;
+        if (position > 0) {
+            neighborCharacters -= text.length;
+            const equalShare = Math.floor(remaining / (neighbors.length - position + 1));
+            budget = Math.max(equalShare, remaining - neighborCharacters);
+        }
+        let from = index === segmentIndex ? anchorStart : index < segmentIndex ? Math.max(0, text.length - budget) : 0;
+        let to = Math.min(text.length, from + budget);
+        if (splitsSurrogatePair(text, from)) from++;
+        if (splitsSurrogatePair(text, to)) to--;
+        if (from > 0 || to < text.length) truncated = true;
+        if (to > from || !text.length) {
+            rows.push(readSegment(index, from, to));
+            remaining -= to - from;
+        }
+    }
+    return { recordingId, url: recordingAppUrl(recordingId), revision, anchorSegmentIndex: segmentIndex, anchorOffset: offset,
+        segments: rows.sort((a, b) => a.segmentIndex - b.segmentIndex), truncated };
+}
+
+/** A research connection may inspect only its owner's transcript, including API-key callers. */
+export async function readAccessibleTranscriptContext(actor: ApiActor, id: string, raw: unknown) {
+    requireScope(actor, 'recordings:read');
+    const personal: ApiActor = { ...actor, principal: { ...actor.principal, scopes: ['recordings:read'] } };
+    return transcriptContext(await apiRecording(personal, id, 'read'), raw);
 }

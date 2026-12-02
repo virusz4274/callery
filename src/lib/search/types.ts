@@ -14,6 +14,8 @@ export interface SemanticSearchInput {
 export interface SemanticSearchMatch {
     text: string;
     segmentIndex: number;
+    /** UTF-16 offset of the match within the starting segment. */
+    offset?: number;
     start?: number;
     end?: number;
     transcriptRevision: string;

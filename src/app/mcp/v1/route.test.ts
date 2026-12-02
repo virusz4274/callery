@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import type { ApiActor } from '@/lib/integrations/tokens';
+import { GET as protectedResource } from '../../.well-known/oauth-protected-resource/[...resource]/route';
 
 const state = { audience: '', calls: 0, limited: false, actor: { principal: { owner: 'owner', scopes: ['recordings:read'] } } as ApiActor };
 (globalThis as Record<symbol, unknown>)[Symbol.for('callery.test.mcp-route')] = state;
@@ -24,8 +25,23 @@ test('MCP route challenges missing credentials, validates MCP audience, and does
         assert.equal(response.status, 401);
         assert.equal(state.audience, 'mcp');
         assert.match(response.headers.get('WWW-Authenticate')!, /oauth-protected-resource\/mcp\/v1/);
+        assert.match(response.headers.get('WWW-Authenticate')!, /scope="recordings:read offline_access"/);
         assert.equal(response.headers.get('Cache-Control'), 'no-store');
     }
+});
+
+test('MCP discovery offers the initial read grant while HTTP API scopes remain available', async () => {
+    const request = new Request('https://app.example.com');
+    const metadata = async (resource: string) =>
+        (await protectedResource(request, { params: Promise.resolve({ resource: [resource, 'v1'] }) })).json();
+    const mcp = await metadata('mcp');
+    assert.equal(mcp.resource, 'https://app.example.com/mcp/v1');
+    assert.deepEqual(mcp.scopes_supported, ['recordings:read', 'offline_access']);
+    assert.match(mcp.resource_documentation, /mcp-platforms/);
+    const api = await metadata('api');
+    assert.equal(api.resource, 'https://app.example.com/api/v1');
+    assert.ok(api.scopes_supported.includes('recordings:upload'));
+    assert.match(api.resource_documentation, /integration-api/);
 });
 
 test('MCP route returns scope metadata, bounded requests, and rate-limit guidance', async () => {

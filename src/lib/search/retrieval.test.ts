@@ -93,11 +93,14 @@ function passage(row: Recording): RecordingPassage {
 }
 
 test('semantic passage retrieval returns a detail absent from summaries with source navigation and scoped filters', async () => {
-    const state = setup(), owned = recording(); state.recordings.push(owned); state.passages.push(passage(owned));
+    const state = setup(), owned = recording(); state.recordings.push(owned);
+    const indexed = passage(owned);
+    state.passages.push({ ...indexed, text: indexed.text.slice(4), sources: [{ ...indexed.sources[0], from: 4 }] });
     const result = await retrieveRecordings('owner', { query: 'When should the parcel arrive?', contactId: owned.contactId!.toString(), startDate: '2026-11-01', endDate: '2026-11-06' });
     assert.equal(result.mode, 'vector'); assert.equal(result.results[0]._id.toString(), owned._id.toString());
     assert.equal(result.resultLimit, 200);
     assert.equal(result.matches[owned._id.toString()][0].start, 45);
+    assert.equal(result.matches[owned._id.toString()][0].offset, 4);
     assert.ok(result.matches[owned._id.toString()][0].text.includes('Friday'));
     assert.deepEqual(result.coverage, { ready: 1, pending: 0, failed: 0, total: 1 });
     const filter = (state.pipeline![0].$vectorSearch as Row).filter as Row;
@@ -121,6 +124,24 @@ test('an unavailable vector index uses labelled keyword retrieval without reques
     assert.equal(result.mode, 'fallback'); assert.equal(result.fallbackReason, 'vector_unavailable'); assert.equal(state.embeddingCalls, 0);
     assert.deepEqual(result.results.map(row => row._id.toString()), [owned._id.toString()]);
     assert.equal(result.resultLimit, undefined);
+});
+
+test('keyword fallback centers its excerpt on the matching phrase in a long segment', async () => {
+    const state = setup(); state.ready = false;
+    const prefix = '😃'.repeat(900) + ' • ';
+    const phrase = 'shipment on Friday';
+    const owned = recording();
+    const first = { ...owned.fullTranscript![0], text: 'An earlier shipment was discussed.' };
+    const second = { ...first, text: prefix + phrase + '🚚'.repeat(900) };
+    owned.fullTranscript = [first, second];
+    state.recordings.push(owned);
+    const result = await retrieveRecordings('owner', { query: 'Shipment on Friday' });
+    const [match] = result.matches[owned._id.toString()];
+    assert.equal(match.segmentIndex, 1);
+    assert.equal(match.offset, prefix.length);
+    assert.ok(match.text.includes(phrase));
+    assert.ok(match.text.length <= 600 && match.text.isWellFormed());
+    assert.equal(match.transcriptRevision, '');
 });
 
 test('keyword fallback pages beyond 200 matching recordings with exact scoped counts', async t => {

@@ -67,9 +67,10 @@ resources. Use discovery to obtain authorization/token endpoints, retain and
 validate OAuth state in the client, and register exact callback URLs. Do not use
 browser session tokens or an AI tool argument as OAuth credential storage.
 
-New AI connections start with personal recording read access. Upload, download,
-and explicit transcription need separate grants. Company-wide OAuth access is
-not offered in this release; existing company API-key permissions still apply.
+The initial MCP OAuth challenge requests `recordings:read` and `offline_access`
+for personal recording access and token refresh. Upload, download, and explicit
+transcription need separate grants. Company-wide access uses existing company
+API-key permissions.
 Users manage/disconnect OAuth apps alongside API keys in Settings → Integrations.
 Disconnecting a grant, revoking account access, or disabling/deleting an account
 prevents future authorized requests. API-key rotation does not refresh an OAuth
@@ -272,7 +273,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/jso
 ```
 
 List results support `page` (default 1), `limit` (default 20, max 100), `search`,
-`source`, `externalId`, `startDate`, `endDate`, `archiveState=active|archived|all`,
+`source`, `externalId`, `contactId`, `startDate`, `endDate`, `archiveState=active|archived|all`,
 `isStarred=true|false`, and repeated `tags` parameters. Every requested tag must
 match, ignoring case and surrounding whitespace. Use at most 20 tags of 64
 characters. Recording lists are newest first and use literal case-insensitive
@@ -287,6 +288,22 @@ uncertain outcome are flagged for review rather than blindly submitted again.
 Download URLs expire after five minutes. Outbound webhooks are deferred.
 
 ### Search recordings and read transcript pages
+
+When a request names a person, resolve the contact before filtering by `contactId`.
+The resolver requires personal `recordings:read`. It checks normalized names of
+contacts linked to your recordings and tries prefix matches if there is no exact
+match.
+
+```sh
+curl -G -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode 'name=Alex Rivera' \
+  "$BASE_URL/api/v1/recordings/contacts/resolve"
+```
+
+The resolver returns `status` (`matched`, `ambiguous`, or `not_found`), `contacts`,
+and `hasMore`. It returns up to five candidates with `contactId`, `name`, and
+`lastRecordedAt`. Ask which person the user meant when the result is ambiguous.
+Use a selected `contactId` on either list or semantic search requests.
 
 Semantic search is an additive endpoint; the existing list `search` parameter
 keeps its literal matching behavior. Search requires personal `recordings:read`
@@ -307,16 +324,30 @@ The start cannot be after the end. It returns
 `recordings`, `page`, `pageSize`, `totalCount`, `hasMore`, `mode`, `coverage`, and
 where applicable `resultLimit` and `fallbackReason`. Each recording has an app
 `url`, summary, and `matches` with text, segment index, transcript revision,
-available timestamps, and a link to that passage.
+available timestamps, and a link to that passage. The optional `offset` is a
+zero-based UTF-16 text position within the matching segment.
 
 Search reuses Callery's transcript-passage and keyword retrieval. `coverage`
 reports ready/pending/failed/total transcript indexing; unavailable vectors
-produce explicit keyword fallback. The semantic result window is bounded, not
-an exhaustive count of every related recording. Search does not queue indexing,
-regenerate embeddings, or retranscribe audio. Contact identity, anonymous speaker
-labels, and a person's name mentioned in speech are different kinds of evidence.
+produce explicit keyword fallback. The semantic result window is bounded. Search
+reads existing recording indexes and transcripts. Keep contact identity, speaker
+labels, and names mentioned in speech distinct when presenting evidence.
 
-Use bounded transcript pages instead of reading an entire long transcript:
+For context around a hit, send its `segmentIndex`, any available `offset`, and a
+nonempty `transcriptRevision` as `revision`. The context endpoint requires personal `recordings:read` and
+returns the corrected passage with up to three neighboring segments on each side
+and a limit of 8,000 UTF-16 characters of transcript text. Each fragment includes
+its source offsets and a Callery link. If `revision` no longer matches, the
+endpoint returns `409 transcript_changed`. Search again before verifying the
+passage.
+
+```sh
+curl -G -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode 'segmentIndex=42' --data-urlencode 'offset=180' \
+  "$BASE_URL/api/v1/recordings/RECORDING_ID/transcript/context"
+```
+
+Use bounded transcript pages to read sequentially through a longer section.
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" \

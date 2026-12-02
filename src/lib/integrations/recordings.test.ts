@@ -51,3 +51,17 @@ test('invalid organization query parameters fail before accessing recordings', a
     }
     assert.equal(state.queries, 0);
 });
+
+test('contact lists combine the linked contact, owner, date, and archive filters', async () => {
+    const contactId = new ObjectId();
+    await listRecordings(actor, new URLSearchParams({ contactId: contactId.toString(), archiveState: 'all', endDate: '2026-11-01' }));
+    assert.deepEqual(state.filter, {
+        authSubject: 'synthetic-owner', contactId, recordedAt: { $lte: new Date('2026-11-01T23:59:59.999Z') },
+    });
+    state.queries = 0;
+    for (const invalid of ['', 'not-an-object-id']) {
+        await assert.rejects(listRecordings(actor, new URLSearchParams({ contactId: invalid })),
+            (error: unknown) => error instanceof ApiError && error.code === 'invalid_query');
+    }
+    assert.equal(state.queries, 0);
+});

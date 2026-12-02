@@ -1,9 +1,8 @@
 # Connect AI assistants to Callery
 
 Callery exposes a remote MCP endpoint at **`https://YOUR_CALLERY_ORIGIN/mcp/v1`**.
-Replace the origin with your instance's public HTTPS address. Your computer does
-not need to run a local MCP process. The same service is intended for ChatGPT,
-Claude, Gemini where eligible, and other compatible clients.
+Replace the origin with your instance's public HTTPS address. Use the same endpoint
+when setting up Codex, ChatGPT, Claude, or Gemini where eligible.
 
 This document describes connection configuration and release preparation. It is
 not evidence that a public listing has been approved or that a particular mobile
@@ -13,8 +12,9 @@ client has passed testing. Platform availability and requirements can change.
 
 For ChatGPT and public user-facing connections, choose **OAuth**. The client
 discovers Callery's authorization endpoints, opens Callery sign-in and consent,
-and receives a resource-bound token. A new connection requests personal recording
-read access; transcription and other actions require their own permissions.
+and receives a resource-bound token. The initial MCP OAuth challenge requests
+`recordings:read` for personal recording access and `offline_access` for token
+refresh. Explicit transcription needs its own permission.
 
 For clients that support a fixed bearer credential, create a separately named API
 key in **Settings → Integrations**. Put it in that client's secure credential
@@ -31,9 +31,11 @@ reuse browser session tokens as integration credentials.
 | Tool | Purpose |
 | --- | --- |
 | `search_recordings` | Find conversations with optional contact/date filters and return evidence and Callery links. |
-| `list_recordings` | Browse the personal recording archive with archive, star, tag, keyword and date filters. |
+| `list_recordings` | Browse the personal recording archive with contact, date, archive, star, tag, and keyword filters. |
+| `resolve_recording_contact` | Look up a person by name among contacts linked to your recordings. If several contacts match, use the candidates to clarify who you mean. |
 | `get_recording` | Read metadata, summary, and processing state. |
 | `get_transcript` | Read bounded transcript pages. |
+| `get_transcript_context` | Read the passage around a search hit and get timestamped links when timing is available. |
 | `open_upload` | Return the Callery upload page; it does not transfer a file or start transcription. |
 | `request_transcription` | Request processing with the separate transcription permission. |
 
@@ -42,20 +44,40 @@ authorized playback. Results do not create public shares or return permanent
 bucket URLs. The HTTP API separately supports real file uploads and explicitly
 authorized audio downloads; see the [integration API guide](integration-api.md).
 
-Start with questions such as:
+### Research across calls
 
-- “Use Callery to find calls where we discussed changing the delivery date.”
-- “Show the relevant transcript passages and links to those recordings.”
-- “Open Callery so I can upload a new recording.”
+Try asking, “Did we ever settle on a delivery date, and did it change? Link to the passages where we agreed.”
 
-Names mentioned in a transcript are not verified speaker identities. Search
-reports missing indexing coverage and keyword fallback; searching does not
-automatically start indexing or retranscription.
+1. The assistant can resolve a named contact before searching. If multiple contacts
+   match, it can ask which one you mean. A name mentioned in a transcript establishes
+   only that the name was mentioned.
+2. It can search with the requested contact and date filters and try up to two
+   alternate phrasings if the evidence is thin. Listing by contact can establish the
+   order of calls. Search reports incomplete indexing and keyword fallback.
+3. For each relevant hit, the assistant can call `get_transcript_context` with the
+   recording ID, segment index, any available offset, and a nonempty
+   `transcriptRevision` as `revision`. If the
+   transcript has changed, it can search again to get current evidence.
+4. The assistant can compare calls and cite each commitment with a private Callery
+   link. It should flag incomplete or inconclusive evidence. The research flow uses
+   read tools throughout.
 
 Both list and search tools accept `archiveState` (`active`, `archived`, or `all`),
 boolean `isStarred`, and up to 20 `tags`. All requested tags must match, ignoring
 case and surrounding whitespace. Transcript results use saved corrections and
 assigned speaker labels; stale summaries are suppressed until refreshed.
+
+## Codex
+
+Add the remote endpoint to Codex and complete Callery's OAuth sign-in. If Codex
+prompts for a separate login, run `codex mcp login callery`.
+
+```sh
+codex mcp add callery --url https://YOUR_CALLERY_ORIGIN/mcp/v1
+```
+
+Try the research prompt above in a fresh Codex session. Open a citation and check
+that the recording and passage match the answer. [Codex MCP setup](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
 
 ## ChatGPT web and Android
 
@@ -131,14 +153,25 @@ or MCP implementation alone:
 - Accurate permission and processing-usage descriptions. Legal attestations are
   completed by the publisher.
 
-Suggested positive review cases: find a topic, filter by date/contact, inspect a
-transcript page, follow a recording link, and open the upload page. Add a scoped
-transcription case if that write tool is included in the reviewed configuration.
-Negative cases: inaccessible recording ID, missing action scope, and revoked
-connection. Use synthetic data and record expected IDs/results before running.
+Use the same synthetic archive and prompts in Codex, Gemini, and Claude. Record
+the client version, connection method, expected recording IDs, and results.
+
+| Synthetic case | Prompt and expected behavior |
+| --- | --- |
+| Late, paraphrased evidence | Ask, “What happened to the freight schedule?” when a passage late in a long call says the shipment moved. Check that the assistant locates and cites that passage. |
+| Changing commitments | Put an agreement for Tuesday in an earlier call and a change to Friday in a later call. Ask, “Did the delivery date change?” Check the dates and playback targets for both citations. |
+| Duplicate contact names | Link recordings to two contacts named Alex. Ask about a call with Alex and check that the assistant asks which contact you mean. |
+| Corrected transcript | Save an edit after the search and before reading context. Check that a stale revision prompts a fresh search before the assistant quotes the corrected passage. |
+| Missing or inaccessible evidence | Ask about a topic absent from the connected account or present only in a second account. Check that the assistant reports which evidence it found and surfaces incomplete coverage when reported. |
+
+For every research case, check that no transcription job, recording change, or
+public share was created. Check revoked connections, inaccessible recording IDs,
+and the upload-page handoff with the same synthetic accounts. If the review includes
+the transcription tool, test it separately with and without the required permission.
 
 | Release check | Current status |
 | --- | --- |
+| Codex connection and multi-step research | Not tested in a platform account |
 | ChatGPT web connection and OAuth | Not tested in a platform account |
 | ChatGPT Android use and sign-in return | Not tested |
 | Claude web/mobile connector | Not tested in a platform account |

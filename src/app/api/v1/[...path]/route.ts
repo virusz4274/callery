@@ -13,7 +13,8 @@ import { simpleUpload } from '@/lib/integrations/simple-upload';
 import { recordingJobStatus, requestTranscription } from '@/lib/integrations/jobs';
 import { openApiDocument } from '@/lib/integrations/openapi';
 import { directUploadLengthsVerified, expectedPartLength } from '@/lib/integrations/upload-policy';
-import { readAccessibleTranscript, RecordingSearchSchema, searchAccessibleRecordings } from '@/lib/integrations/recording-access';
+import { readAccessibleTranscript, readAccessibleTranscriptContext, RecordingSearchSchema, searchAccessibleRecordings } from '@/lib/integrations/recording-access';
+import { resolveRecordingContact } from '@/lib/integrations/recording-contacts';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -59,7 +60,19 @@ async function dispatch(request: NextRequest, context: Context) {
         }
         if (path[0] === 'recordings') {
             if (path.length === 2 && path[1] === 'search' && method === 'POST') return respond(await searchAccessibleRecordings(actor, await jsonBody(request, RecordingSearchSchema)));
+            if (path.length === 3 && path[1] === 'contacts' && path[2] === 'resolve' && method === 'GET') {
+                return respond(await resolveRecordingContact(actor, Object.fromEntries(request.nextUrl.searchParams)));
+            }
             if (path.length === 3 && path[2] === 'transcript' && method === 'GET') return respond(await readAccessibleTranscript(actor, path[1], Object.fromEntries(request.nextUrl.searchParams)));
+            if (path.length === 4 && path[2] === 'transcript' && path[3] === 'context' && method === 'GET') {
+                const query = Object.fromEntries(request.nextUrl.searchParams);
+                const { segmentIndex, offset, ...other } = query;
+                return respond(await readAccessibleTranscriptContext(actor, path[1], {
+                    ...other,
+                    segmentIndex: /^\d+$/.test(segmentIndex ?? '') ? Number(segmentIndex) : segmentIndex,
+                    offset: /^\d+$/.test(offset ?? '') ? Number(offset) : offset,
+                }));
+            }
             if (path.length === 1 && method === 'GET') return respond(await listRecordings(actor, request.nextUrl.searchParams));
             if (path.length === 1 && method === 'POST') {
                 requireScope(actor, 'recordings:upload');

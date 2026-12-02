@@ -17,6 +17,12 @@ export function openApiDocument() {
         speakerNames: { type: 'object', additionalProperties: { type: 'string' }, description: 'User-assigned names keyed by diarized speaker ID; never inferred from name mentions.' },
         derivedContentStale: { type: 'object', properties: { summary: { type: 'boolean' }, transliteration: { type: 'boolean' }, embedding: { type: 'boolean' } }, description: 'AI outputs awaiting refresh after transcript correction. A stale summary is returned as null.' },
     };
+    const nonnegativeInteger = { type: 'integer', minimum: 0 };
+    const contactId = { type: 'string', pattern: '^[a-fA-F0-9]{24}$' };
+    const transcriptFragment = { type: 'object', properties: {
+        segmentIndex: nonnegativeInteger, from: nonnegativeInteger, to: nonnegativeInteger, text: { type: 'string' },
+        speakerId: { type: 'string' }, speakerLabel: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, url: { type: 'string', format: 'uri' },
+    } };
     const recording = { type: 'object', required: ['id', 'fileName', 'fileSize', 'recordedAt', 'transcriptionStatus'], properties: { id: { type: 'string' }, url: { type: 'string', format: 'uri', description: 'Authenticated Callery app link; does not grant access.' }, contactId: { type: ['string', 'null'] }, contactName: { type: ['string', 'null'] }, phoneNumber: { type: 'string' }, fileName: { type: 'string' }, displayName: { type: 'string' }, fileSize: { type: 'integer' }, mimeType: { type: 'string' }, duration: { type: 'integer' }, recordedAt: { type: 'string', format: 'date-time' }, createdAt: { type: 'string', format: 'date-time' }, updatedAt: { type: 'string', format: 'date-time' }, transcriptionStatus: { enum: ['pending', 'processing', 'completed', 'failed'] }, tags: { type: 'array', items: { type: 'string' } }, isArchived: { type: 'boolean' }, isStarred: { type: 'boolean' }, source: { type: ['string', 'null'] }, externalId: { type: ['string', 'null'] }, metadata: { type: 'object' } } };
     const upload = { type: 'object', additionalProperties: false, required: ['fileName', 'fileSize'], properties: { fileName: { type: 'string', minLength: 1, maxLength: 255 }, fileSize: { type: 'integer', minimum: 1, maximum: MAX_FILE_BYTES }, mimeType: { type: 'string', maxLength: 127 }, recordedAt: { type: 'string', format: 'date-time', description: 'ISO timestamp with timezone.' }, contactId: { type: ['string', 'null'], pattern: '^[a-fA-F0-9]{24}$' }, contactName: { type: ['string', 'null'], maxLength: 200 }, phoneNumber: { type: 'string', maxLength: 40 }, tags: { type: 'array', maxItems: 50, items: { type: 'string', minLength: 1, maxLength: 64 } }, source: { type: 'string', minLength: 1, maxLength: 100 }, externalId: { type: 'string', minLength: 1, maxLength: 255, description: 'Requires source; unique per owner and source.' }, metadata: { type: 'object', description: 'JSON object, at most 16 KiB and five nesting levels.' } } };
     return {
@@ -31,15 +37,24 @@ export function openApiDocument() {
             '/recordings': {
                 get: { ...operation('List accessible recordings', 'recordings:read or company:recordings:read', { type: 'object', properties: { recordings: { type: 'array', items: ref('Recording') }, page: { type: 'integer' }, limit: { type: 'integer' }, totalCount: { type: 'integer' }, totalPages: { type: 'integer' } } }), parameters: [
                     ...['page', 'limit', 'search', 'source', 'externalId', 'startDate', 'endDate'].map(name => ({ name, in: 'query', schema: name === 'page' || name === 'limit' ? { type: 'integer', minimum: 1, maximum: name === 'limit' ? 100 : 100000 } : { type: 'string' } })),
+                    { name: 'contactId', in: 'query', schema: contactId },
                     ...Object.entries(organization).map(([name, schema]) => ({ name, in: 'query', schema, ...(name === 'tags' ? { style: 'form', explode: true } : {}) })),
                 ] },
                 post: { ...startUpload('Upload one file through the server'), parameters: [idem], requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['metadata', 'file'], properties: { metadata: { type: 'string', description: 'UploadInput serialized as JSON. This field MUST precede file.' }, file: { type: 'string', format: 'binary', description: `Maximum ${simpleUploadLimit()} bytes; runtime body limits may be lower.` } } } } } } },
             },
             '/recordings/search': { post: operation('Search personal recordings by meaning and keywords, with evidence and index coverage', 'recordings:read', ref('RecordingSearchResult'), ref('RecordingSearchInput')) },
+            '/recordings/contacts/resolve': { get: { ...operation('Resolve a linked personal recording contact by name', 'recordings:read', ref('RecordingContactResolution')), parameters: [
+                { name: 'name', in: 'query', required: true, schema: { type: 'string', minLength: 1, maxLength: 200 } },
+            ] } },
             '/recordings/{id}/transcript': { parameters: [id], get: { ...operation('Read a bounded transcript page; stale cursors return 409 transcript_changed', 'recordings:read or company:recordings:read', ref('TranscriptPage')), parameters: [
                 { name: 'cursor', in: 'query', schema: { type: 'string', maxLength: 1024 } },
                 { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
                 { name: 'revision', in: 'query', schema: { type: 'string', maxLength: 128 } },
+            ] } },
+            '/recordings/{id}/transcript/context': { parameters: [id], get: { ...operation('Read a short window around a transcript match in an owned recording', 'recordings:read', ref('TranscriptContext')), parameters: [
+                { name: 'segmentIndex', in: 'query', required: true, schema: nonnegativeInteger },
+                { name: 'offset', in: 'query', schema: nonnegativeInteger, description: 'UTF-16 offset within the anchor segment, as returned by search.' },
+                { name: 'revision', in: 'query', schema: { type: 'string', minLength: 1, maxLength: 128 }, description: 'Expected transcript revision. A stale revision returns 409 transcript_changed.' },
             ] } },
             '/recordings/{id}': { parameters: [id], get: operation('Read recording and available transcript', 'recordings:read or company:recordings:read', ref('RecordingDetail')) },
             '/recordings/{id}/download': { parameters: [id], get: operation('Create a five-minute playback/download URL', 'recordings:download or company:recordings:download', { type: 'object', properties: { url: { type: 'string', format: 'uri' }, expiresAt: { type: 'string', format: 'date-time' } } }) },
@@ -62,7 +77,8 @@ export function openApiDocument() {
                 ...organization,
             } },
             SearchEvidence: { type: 'object', required: ['text', 'segmentIndex', 'transcriptRevision', 'url'], properties: {
-                text: { type: 'string' }, segmentIndex: { type: 'integer' }, transcriptRevision: { type: 'string' },
+                text: { type: 'string' }, segmentIndex: { type: 'integer' }, transcriptRevision: { type: 'string', description: 'Expected revision for indexed evidence. Omit the context revision parameter when this value is empty.' },
+                offset: { ...nonnegativeInteger, description: 'UTF-16 position of the match within the anchor segment.' },
                 start: { type: 'number' }, end: { type: 'number' }, url: { type: 'string', format: 'uri' },
             } },
             RecordingSearchResult: { type: 'object', required: ['recordings', 'page', 'pageSize', 'totalCount', 'hasMore', 'mode', 'coverage'], properties: {
@@ -74,7 +90,18 @@ export function openApiDocument() {
             TranscriptPage: { type: 'object', required: ['recordingId', 'url', 'revision', 'totalSegments', 'segments', 'nextCursor'], description: 'At most 16000 UTF-16 text characters and limit fragments per page. A large segment can continue in the next page. Timestamps exist only when supplied by transcription.', properties: {
                 ...transcriptMetadata,
                 recordingId: { type: 'string' }, url: { type: 'string', format: 'uri' }, revision: { type: 'string' }, transcriptionStatus: { type: 'string' }, totalSegments: { type: 'integer' }, nextCursor: { type: ['string', 'null'] },
-                segments: { type: 'array', items: { type: 'object', properties: { segmentIndex: { type: 'integer' }, from: { type: 'integer' }, to: { type: 'integer' }, text: { type: 'string' }, speakerId: { type: 'string' }, speakerLabel: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, url: { type: 'string', format: 'uri' } } } },
+                segments: { type: 'array', items: transcriptFragment },
+            } },
+            TranscriptContext: { type: 'object', required: ['recordingId', 'url', 'revision', 'anchorSegmentIndex', 'anchorOffset', 'segments', 'truncated'], properties: {
+                recordingId: { type: 'string' }, url: { type: 'string', format: 'uri' }, revision: { type: 'string' },
+                anchorSegmentIndex: nonnegativeInteger, anchorOffset: nonnegativeInteger, segments: { type: 'array', maxItems: 7, items: transcriptFragment },
+                truncated: { type: 'boolean', description: 'Some text within the requested context window was omitted to respect the response limit.' },
+            } },
+            RecordingContactResolution: { type: 'object', required: ['status', 'contacts', 'hasMore'], properties: {
+                status: { enum: ['matched', 'ambiguous', 'not_found'] }, hasMore: { type: 'boolean' },
+                contacts: { type: 'array', maxItems: 5, items: { type: 'object', required: ['contactId', 'name', 'lastRecordedAt'], properties: {
+                    contactId, name: { type: 'string' }, lastRecordedAt: { type: 'string', format: 'date-time' },
+                } } },
             } },
             TranscriptSegment: { type: 'object', additionalProperties: false, required: ['text', 'speakerId', 'words'], properties: {
                 text: { type: 'string' }, speakerId: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, transliteratedText: { type: 'string' },

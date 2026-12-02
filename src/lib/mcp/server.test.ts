@@ -20,9 +20,10 @@ async function call(method: string, params: unknown, id = 1) {
     return JSON.parse(body);
 }
 
-test('MCP discovery exposes six typed operations with accurate write annotations', async () => {
+test('MCP discovery exposes typed research operations with accurate annotations and scopes', async () => {
     const initialized = await call('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
     assert.equal(initialized.result.protocolVersion, '2025-11-25');
+    assert.match(initialized.result.instructions, /alternate phrasings/);
     const list = await call('tools/list', {});
     assert.deepEqual(list.result.tools.map((tool: { name: string }) => tool.name), MCP_TOOLS.map(tool => tool.name));
     const transcribe = list.result.tools.find((tool: { name: string }) => tool.name === 'request_transcription');
@@ -32,11 +33,23 @@ test('MCP discovery exposes six typed operations with accurate write annotations
     assert.equal(transcribe.annotations.openWorldHint, true);
     assert.equal(list.result.tools.find((tool: { name: string }) => tool.name === 'open_upload').annotations.readOnlyHint, true);
     assert.ok(list.result.tools.every((tool: { inputSchema: unknown }) => tool.inputSchema));
+    const context = list.result.tools.find((tool: { name: string }) => tool.name === 'get_transcript_context');
+    const contact = list.result.tools.find((tool: { name: string }) => tool.name === 'resolve_recording_contact');
+    for (const tool of [context, contact]) {
+        assert.equal(tool.annotations.readOnlyHint, true);
+        assert.equal(tool.annotations.openWorldHint, false);
+        assert.deepEqual(tool.securitySchemes, [{ type: 'oauth2', scopes: ['recordings:read'] }]);
+    }
+    assert.deepEqual(context.inputSchema.required.sort(), ['recordingId', 'segmentIndex']);
+    assert.equal(context.inputSchema.properties.segmentIndex.type, 'integer');
+    assert.equal(context.inputSchema.properties.offset.type, 'integer');
+    assert.deepEqual(contact.inputSchema.required, ['name']);
     for (const name of ['list_recordings', 'search_recordings']) {
         const tool = list.result.tools.find((tool: { name: string }) => tool.name === name);
         assert.deepEqual(tool.inputSchema.properties.archiveState.enum, ['active', 'archived', 'all']);
         assert.equal(tool.inputSchema.properties.isStarred.type, 'boolean');
         assert.equal(tool.inputSchema.properties.tags.type, 'array');
+        assert.equal(tool.inputSchema.properties.contactId.type, 'string');
     }
 });
 
@@ -54,8 +67,10 @@ test('MCP strips company privileges and enforces write/read scopes at invocation
     await assert.rejects(invokeCalleryTool(actor, 'request_transcription', { recordingId: '012345678901234567890123' }),
         (error: unknown) => error instanceof ApiError && error.status === 403);
     const companyOnly = { ...actor, principal: { ...actor.principal, scopes: ['company:recordings:read'] } } satisfies ApiActor;
-    await assert.rejects(invokeCalleryTool(companyOnly, 'search_recordings', { query: 'delivery' }),
-        (error: unknown) => error instanceof ApiError && error.status === 403);
+    for (const tool of ['search_recordings', 'resolve_recording_contact', 'get_transcript_context']) {
+        await assert.rejects(invokeCalleryTool(companyOnly, tool, {}),
+            (error: unknown) => error instanceof ApiError && error.status === 403);
+    }
     const response = await call('tools/call', { name: 'request_transcription', arguments: { recordingId: '012345678901234567890123' } });
     assert.equal(response.result.isError, true);
     assert.equal(JSON.parse(response.result.content[0].text).error.code, 'insufficient_scope');

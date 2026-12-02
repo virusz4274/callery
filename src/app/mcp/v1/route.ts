@@ -2,7 +2,7 @@ import { wakeRecordingJobs } from '@/lib/integrations/dispatch-wake';
 import { authenticateApi } from '@/lib/integrations/tokens';
 import { apiRateLimit } from '@/lib/integrations/http';
 import { ApiError } from '@/lib/integrations/contracts';
-import { integrationOAuthChallenge } from '@/lib/integrations/oauth';
+import { integrationOAuthChallenge, MCP_INITIAL_SCOPES } from '@/lib/integrations/oauth-resource';
 import { createCalleryMcpHandler } from '@/lib/mcp/server';
 import { getConfiguredPublicAppOrigin } from '@/lib/public-url';
 
@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     } catch (error) {
         const failure = error instanceof ApiError ? error : new ApiError(500, 'internal_error', 'Callery could not complete this request.');
         return Response.json({ error: { code: failure.code, message: failure.message } }, { status: failure.status,
-            headers: { ...cors, 'Cache-Control': 'no-store', ...(failure.status === 401 ? { 'WWW-Authenticate': integrationOAuthChallenge('mcp') } : {}),
+            headers: { ...cors, 'Cache-Control': 'no-store', ...(failure.status === 401 ? { 'WWW-Authenticate': integrationOAuthChallenge('mcp', MCP_INITIAL_SCOPES) } : {}),
                 ...(failure.retryAfter ? { 'Retry-After': String(failure.retryAfter) } : {}) } });
     }
 }

@@ -31,6 +31,11 @@ export async function listRecordings(actor: ApiActor, params: URLSearchParams) {
         tags: params.has('tags') ? params.getAll('tags') : undefined });
     if (!organization.success) throw new ApiError(400, 'invalid_query', 'Use active, archived or all, a boolean star filter, and at most 20 nonempty tags of 64 characters.');
     const filter: Filter<Recording> = { ...(!company ? { authSubject: actor.principal.owner } : {}), ...organizationFilter(organization.data) };
+    const contactId = params.get('contactId');
+    if (contactId !== null) {
+        if (!/^[a-f\d]{24}$/i.test(contactId)) throw new ApiError(400, 'invalid_query', 'Use a valid recording contact ID.');
+        filter.contactId = new ObjectId(contactId);
+    }
     const source = params.get('source'); const externalId = params.get('externalId');
     if (source) filter['integration.source'] = source;
     if (externalId) filter['integration.externalId'] = externalId;
