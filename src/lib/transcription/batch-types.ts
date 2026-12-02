@@ -39,6 +39,14 @@ export interface BatchResponse {
     error?: string;
 }
 
+export type BatchRecordingProgress = Pick<BatchRecording, 'id' | 'status' | 'jobState' | 'error' | 'processingStatus' | 'processingProgress'>;
+
+export interface BatchProgress extends Pick<BatchResponse, 'id' | 'status' | 'updatedAt' | 'completedCount' | 'failedCount' | 'error'> {
+    recordings: BatchRecordingProgress[];
+}
+
+export const MAX_BATCH_PROGRESS_IDS = 10;
+
 export interface TranscriptionImport {
     _id: string;
     owner: string;

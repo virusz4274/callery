@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mockRecordings } from './fixtures/recordings';
-import type { BatchResponse, TranscriptionWorkspace, WaitingRecording } from '../src/lib/transcription/batch-types';
+import type { BatchProgress, BatchResponse, TranscriptionWorkspace, WaitingRecording } from '../src/lib/transcription/batch-types';
 
 test.use({ serviceWorkers: 'block', timezoneId: 'America/Los_Angeles' });
 test.setTimeout(60_000);
@@ -13,23 +13,42 @@ function waitingRecording(id: string, dateKey: string | null, duration = 60): Wa
     };
 }
 
-async function mockBatchWorkspace(page: Page) {
-    const unexpected = await mockRecordings(page, { url: '/upload', open: false });
+async function mockBatchWorkspace(page: Page, options: { batches?: BatchResponse[]; pageSize?: number } = {}) {
+    const unexpected = await mockRecordings(page, { url: 'about:blank', open: false });
     const state: TranscriptionWorkspace = {
         waiting: [waitingRecording('new-first', '2026-10-17', 90), { ...waitingRecording('new-second', '2026-10-17', 30), fileName: 'Call second_20261017_003100.wav' }, waitingRecording('older', '2026-10-16'), waitingRecording('unknown', null)],
-        batches: [],
+        batches: options.batches ?? [],
         providers: [{ id: 'gemini', name: 'Gemini', description: 'Fixture provider', multiplier: 1 }],
         waitingTotal: 4, batchesTotal: 0, waitingNextCursor: null, batchesNextCursor: null,
     };
     const writes: Array<{ id?: string; action?: string; recordingIds?: string[]; acknowledgeProviderOutcome?: boolean }> = [];
+    const workspaceReads: string[] = [];
+    const progressReads: string[][] = [];
     let importsCreated = 0;
     await page.route('**/api/transcription/**', async route => {
         const request = route.request();
-        const path = new URL(request.url()).pathname;
+        const { pathname: path, searchParams } = new URL(request.url());
         if (path === '/api/transcription/workspace' && request.method() === 'GET') {
+            const after = searchParams.get('batchesAfter');
+            workspaceReads.push(after || 'first');
+            const start = Number(after) || 0;
+            const end = options.pageSize ? start + options.pageSize : state.batches.length;
             state.waitingTotal = state.waiting.length;
             state.batchesTotal = state.batches.length;
-            return route.fulfill({ json: structuredClone(state) });
+            return route.fulfill({ json: {
+                ...structuredClone(state), waiting: start ? [] : state.waiting, batches: state.batches.slice(start, end),
+                batchesNextCursor: end < state.batches.length ? String(end) : null,
+            } });
+        }
+        if (path === '/api/transcription/workspace/progress' && request.method() === 'GET') {
+            const ids = searchParams.getAll('batch');
+            progressReads.push(ids);
+            const batches: BatchProgress[] = state.batches.filter(batch => ids.includes(batch.id)).map(batch => ({
+                id: batch.id, status: batch.status, updatedAt: batch.updatedAt,
+                completedCount: batch.completedCount, failedCount: batch.failedCount, error: batch.error,
+                recordings: batch.recordings.map(recording => ({ id: recording.id, status: recording.status, jobState: recording.jobState })),
+            }));
+            return route.fulfill({ json: { batches } });
         }
         if (path === '/api/transcription/imports') {
             importsCreated++;
@@ -77,8 +96,38 @@ async function mockBatchWorkspace(page: Page) {
     await page.goto('/transcription');
     await expect(page.getByRole('heading', { name: 'Transcription', exact: true })).toBeVisible();
     await expect(page.getByText('Recording new-first', { exact: true })).toBeVisible();
-    return { state, writes, unexpected, importsCreated: () => importsCreated };
+    return { state, writes, workspaceReads, progressReads, unexpected, importsCreated: () => importsCreated };
 }
+
+test('polls an active batch on a loaded page without fetching history again', async ({ page }) => {
+    const recording = waitingRecording('active-recording', '2026-10-17');
+    const active: BatchResponse = {
+        id: 'batch-active', name: 'Older running batch', dateKey: recording.dateKey, provider: 'gemini',
+        recordingIds: [recording.id], recordings: [{ ...recording, status: 'pending', jobState: 'pending' }],
+        totalDuration: 60, completedCount: 0, failedCount: 0, status: 'running',
+        createdAt: '2026-10-17T13:00:00Z', updatedAt: '2026-10-17T13:01:00Z',
+    };
+    const historical: BatchResponse = { ...active, id: 'batch-history', name: 'Newer completed batch', status: 'completed', completedCount: 1,
+        recordings: [{ ...recording, status: 'completed', jobState: 'completed' }], createdAt: '2026-10-18T13:00:00Z' };
+    const fixture = await mockBatchWorkspace(page, { batches: [historical, active], pageSize: 1 });
+    expect(fixture.progressReads).toEqual([]);
+    await page.getByRole('tab', { name: /Saved batches/ }).click();
+    await page.getByRole('button', { name: 'Load more batches' }).click();
+    await expect(page.getByRole('heading', { name: active.name, exact: true })).toBeVisible();
+    await expect.poll(() => fixture.progressReads.length).toBeGreaterThan(0);
+    active.status = 'completed';
+    active.updatedAt = '2026-10-17T13:02:00Z';
+    active.completedCount = 1;
+    active.recordings[0].status = 'completed';
+    active.recordings[0].jobState = 'completed';
+    await expect(page.getByRole('heading', { name: active.name, exact: true })).toBeHidden({ timeout: 12_000 });
+    await page.getByRole('tab', { name: /History/ }).click();
+    await expect(page.getByRole('heading', { name: active.name, exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: historical.name, exact: true })).toBeVisible();
+    expect(fixture.workspaceReads).toEqual(['first', '1']);
+    expect(fixture.progressReads.length).toBeGreaterThan(1);
+    expect(fixture.progressReads.every(ids => ids.length === 1 && ids[0] === active.id)).toBe(true);
+});
 
 for (const width of [1280, 390]) {
     test(`save, reopen, edit, run and pause a date batch at ${width}px`, async ({ page }, testInfo) => {

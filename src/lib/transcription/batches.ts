@@ -9,13 +9,14 @@ import { assertManagedTranscriptionLimits } from '@/lib/billing/catalog';
 import type { Recording, SystemSettings, User } from '@/lib/db/types';
 import { ApiError } from '@/lib/integrations/contracts';
 import { integrationDb, IntegrationCollections } from '@/lib/integrations/database';
-import { Collections } from '@/lib/mongodb';
+import { Collections, getMongoDb } from '@/lib/mongodb';
 import { getTeamSettings } from '@/lib/team-policy';
 import { buildTranscriptionFileSizeError, isTranscriptionFileSizeAllowed } from '@/lib/transcription-limits';
 import { calculateBilledDuration, isKnownAudioDuration } from '@/lib/utils/billing';
 import { resolveTranscriptionProvider } from '@/services/transcription';
 import { TranscriptionFactory } from '@/services/transcription/factory';
-import type { BatchRecording, BatchResponse, BatchSelection, TranscriptionBatch, TranscriptionImport, TranscriptionWorkspace, WaitingRecording } from './batch-types';
+import { MAX_BATCH_PROGRESS_IDS, type BatchProgress, type BatchRecording, type BatchRecordingProgress, type BatchResponse, type BatchSelection,
+    type TranscriptionBatch, type TranscriptionImport, type TranscriptionWorkspace, type WaitingRecording } from './batch-types';
 import { defaultTranscriptionModel as defaultModel } from './model';
 import type { ProcessingStatus } from './processing-errors';
 
@@ -32,9 +33,13 @@ function selectedProvider(policy: EffectiveTranscriptionPolicy, provider: string
     try { return effectiveTranscriptionProvider(policy, provider, model); }
     catch (error) { invalid(error instanceof Error ? error.message : 'This transcription provider or model is not available.'); }
 }
+const RECORDING_PROGRESS_PROJECTION = {
+    _id: 1, transcriptionStatus: 1, processingStatus: 1, transcriptionEnrichmentPending: 1,
+} as const;
 const RECORDING_METADATA_PROJECTION = {
-    _id: 1, fileName: 1, standardizedDisplayName: 1, duration: 1, recordedAt: 1,
-    recordingDateKey: 1, bulkImportId: 1, transcriptionStatus: 1, processingStatus: 1, transcriptionEnrichmentPending: 1,
+    ...RECORDING_PROGRESS_PROJECTION,
+    fileName: 1, standardizedDisplayName: 1, duration: 1, recordedAt: 1,
+    recordingDateKey: 1, bulkImportId: 1,
 } as const;
 const RecordingIdsSchema = z.array(z.string().regex(/^[a-f\d]{24}$/i)).min(1).max(1000)
     .refine(ids => new Set(ids).size === ids.length, 'Select each recording only once.');
@@ -116,31 +121,60 @@ function metadata(recording: Recording): WaitingRecording {
     };
 }
 
-async function batchResponse(db: Db, batch: TranscriptionBatch): Promise<BatchResponse> {
-    const [recordings, jobs] = await Promise.all([
-        db.collection<Recording>(Collections.RECORDINGS).find({ authSubject: batch.owner, _id: { $in: batch.recordingIds.map(id => new ObjectId(id)) } }, { projection: RECORDING_METADATA_PROJECTION }).toArray(),
-        db.collection<BatchJob>(IntegrationCollections.jobs).find({ owner: batch.owner, batchId: batch._id }, { projection: { recordingId: 1, state: 1, error: 1, processingStatus: 1 } }).toArray(),
-    ]);
-    const byId = new Map(recordings.map(recording => [recording._id.toHexString(), recording]));
-    const jobsByRecording = new Map(jobs.map(job => [job.recordingId, job]));
-    const items = batch.recordingIds.flatMap(id => {
-        const recording = byId.get(id);
-        if (!recording) return [];
-        const job = jobsByRecording.get(id);
-        return [{ ...metadata(recording), status: recording.transcriptionStatus,
-            processingStatus: job?.processingStatus || recording.processingStatus,
-            processingProgress: processingProgress({ ...recording, processingStatus: job?.processingStatus || recording.processingStatus }),
-            ...(job ? { jobState: job.state, ...(job.error ? { error: job.error } : {}) } : {}) }];
-    });
+function recordingProgress(id: string, recording: Recording, job?: BatchJob): BatchRecordingProgress {
+    const processingStatus = job?.processingStatus || recording.processingStatus;
+    return { id, status: recording.transcriptionStatus, processingStatus,
+        processingProgress: processingProgress({ ...recording, processingStatus }),
+        ...(job ? { jobState: job.state, ...(job.error ? { error: job.error } : {}) } : {}) };
+}
+
+function batchProgress(batch: TranscriptionBatch, items: BatchRecordingProgress[]): BatchProgress {
     return {
-        id: batch._id, name: batch.name, dateKey: batch.dateKey, recordingIds: batch.recordingIds,
-        recordings: items, provider: batch.provider, ...(batch.model ? { model: batch.model } : {}),
-        status: batch.status, createdAt: batch.createdAt.toISOString(), updatedAt: batch.updatedAt.toISOString(),
-        totalDuration: batch.totalDuration,
+        id: batch._id, status: batch.status, updatedAt: batch.updatedAt.toISOString(), recordings: items,
         completedCount: items.filter(item => item.jobState ? item.jobState === 'completed' : item.status === 'completed').length,
         failedCount: items.filter(item => item.jobState ? ['failed', 'needs_review'].includes(item.jobState) : item.status === 'failed').length,
         ...(batch.error ? { error: batch.error } : {}),
     };
+}
+
+async function loadBatchRecordings(db: Db, owner: string, batches: TranscriptionBatch[], projection: typeof RECORDING_PROGRESS_PROJECTION) {
+    const recordingIds = [...new Set(batches.flatMap(batch => batch.recordingIds))];
+    const [recordings, jobs] = await Promise.all([
+        db.collection<Recording>(Collections.RECORDINGS).find({ authSubject: owner, _id: { $in: recordingIds.map(id => new ObjectId(id)) } }, { projection }).toArray(),
+        db.collection<BatchJob>(IntegrationCollections.jobs).find({ owner, batchId: { $in: batches.map(batch => batch._id) } },
+            { projection: { _id: 0, batchId: 1, recordingId: 1, state: 1, error: 1, processingStatus: 1 } }).toArray(),
+    ]);
+    const byId = new Map(recordings.map(recording => [recording._id.toHexString(), recording]));
+    const jobsByRecording = new Map(jobs.map(job => [`${job.batchId}:${job.recordingId}`, job]));
+    return (batch: TranscriptionBatch) => batch.recordingIds.flatMap(id => {
+        const recording = byId.get(id);
+        return recording ? [{ recording, progress: recordingProgress(id, recording, jobsByRecording.get(`${batch._id}:${id}`)) }] : [];
+    });
+}
+
+async function batchResponses(db: Db, owner: string, batches: TranscriptionBatch[]): Promise<BatchResponse[]> {
+    if (!batches.length) return [];
+    const items = await loadBatchRecordings(db, owner, batches, RECORDING_METADATA_PROJECTION);
+    return batches.map(batch => {
+        const recordings = items(batch).map(({ recording, progress }) => ({ ...metadata(recording), ...progress }));
+        return { ...batchProgress(batch, recordings), name: batch.name, dateKey: batch.dateKey, recordingIds: batch.recordingIds,
+            recordings, provider: batch.provider, ...(batch.model ? { model: batch.model } : {}),
+            createdAt: batch.createdAt.toISOString(), totalDuration: batch.totalDuration };
+    });
+}
+
+async function batchResponse(db: Db, batch: TranscriptionBatch): Promise<BatchResponse> {
+    return (await batchResponses(db, batch.owner, [batch]))[0];
+}
+
+export async function readTranscriptionBatchProgress(owner: string, ids: string[], database?: Db): Promise<BatchProgress[]> {
+    if (!ids.length || ids.length > MAX_BATCH_PROGRESS_IDS || ids.some(id => !/^[a-f\d]{24}$/i.test(id))) invalid('Invalid batch progress selection.');
+    const db = database ?? await getMongoDb();
+    const batches = await db.collection<TranscriptionBatch>(BATCHES).find(visibleBatches(owner, { _id: { $in: [...new Set(ids)] } }),
+        { projection: { recordingIds: 1, status: 1, updatedAt: 1, error: 1 } }).toArray();
+    if (!batches.length) return [];
+    const rows = await loadBatchRecordings(db, owner, batches, RECORDING_PROGRESS_PROJECTION);
+    return batches.map(batch => batchProgress(batch, rows(batch).map(({ progress }) => progress)));
 }
 
 async function completeReservation(db: Db, batch: TranscriptionBatch): Promise<boolean> {
@@ -353,10 +387,13 @@ function decodeCursor(value: string | null | undefined): Record<string, unknown>
     } catch { invalid('Invalid workspace page cursor.'); }
 }
 
+function visibleBatches(owner: string, filter?: Filter<TranscriptionBatch>): Filter<TranscriptionBatch> {
+    return { ...filter, owner, removing: { $ne: true }, reservationUpdate: { $exists: false } };
+}
+
 export async function listTranscriptionWorkspace(owner: string, options: { waitingAfter?: string | null; batchesAfter?: string | null } = {}, database?: Db): Promise<TranscriptionWorkspace> {
-    const db = database || await integrationDb();
+    const db = database ?? await getMongoDb();
     await actor(db, owner);
-    await withOwnerLock(db, owner, () => repairOwner(db, owner));
     const skipWaiting = options.waitingAfter === 'end';
     const skipBatches = options.batchesAfter === 'end';
     const waitingCursor = skipWaiting ? null : decodeCursor(options.waitingAfter);
@@ -373,7 +410,7 @@ export async function listTranscriptionWorkspace(owner: string, options: { waiti
             { ...sameDate, recordedAt: new Date(date), _id: { $lt: new ObjectId(id) } },
         ];
     }
-    const batchesQuery: Filter<TranscriptionBatch> = { owner, removing: { $ne: true }, reservationUpdate: { $exists: false } };
+    const batchesQuery = visibleBatches(owner);
     if (batchesCursor) {
         const { date, id } = batchesCursor;
         if (typeof date !== 'string' || !Number.isFinite(new Date(date).getTime()) || typeof id !== 'string' || !ObjectId.isValid(id)) invalid('Invalid batches cursor.');
@@ -383,7 +420,7 @@ export async function listTranscriptionWorkspace(owner: string, options: { waiti
         skipWaiting ? Promise.resolve([] as Recording[]) : db.collection<Recording>(Collections.RECORDINGS).find(waitingQuery, { projection: RECORDING_METADATA_PROJECTION }).sort({ recordingDateKey: -1, recordedAt: -1, _id: -1 }).limit(WAITING_PAGE_SIZE + 1).toArray(),
         skipBatches ? Promise.resolve([] as TranscriptionBatch[]) : db.collection<TranscriptionBatch>(BATCHES).find(batchesQuery).sort({ createdAt: -1, _id: -1 }).limit(BATCH_PAGE_SIZE + 1).toArray(),
         db.collection<Recording>(Collections.RECORDINGS).countDocuments(waitingBase),
-        db.collection<TranscriptionBatch>(BATCHES).countDocuments({ owner, removing: { $ne: true }, reservationUpdate: { $exists: false } }),
+        db.collection<TranscriptionBatch>(BATCHES).countDocuments(visibleBatches(owner)),
         getTeamSettings(db), db.collection<SystemSettings>(Collections.SYSTEM_SETTINGS).findOne({}),
     ]);
     const pageWaiting = waiting.slice(0, WAITING_PAGE_SIZE);
@@ -392,7 +429,7 @@ export async function listTranscriptionWorkspace(owner: string, options: { waiti
     const lastBatch = pageBatches.at(-1);
     const policy = providerPolicy(settings);
     return {
-        waiting: pageWaiting.map(metadata), batches: await Promise.all(pageBatches.map(batch => batchResponse(db, batch))),
+        waiting: pageWaiting.map(metadata), batches: await batchResponses(db, owner, pageBatches),
         providers: TranscriptionFactory.getAvailableProviders()
             .filter(provider => policy.multipliers[provider.id] !== undefined && (!team.enabled || (team.transcriptionMode !== 'off' && provider.id === team.transcriptionProvider)))
             .map(provider => ({ id: provider.id, name: provider.name, description: provider.description, multiplier: effectiveTranscriptionProvider(policy, provider.id).multiplier })),

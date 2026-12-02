@@ -88,8 +88,9 @@ export function TranscriptionPage() {
         setPending(id);
         setActionError(undefined);
         try {
-            await mutateTranscriptionBatch(id, mutation);
-            await workspace.mutate();
+            const { batch } = await mutateTranscriptionBatch(id, mutation);
+            if (batch && mutation.action !== 'edit') await workspace.applyBatchUpdate(batch);
+            else await workspace.mutate();
             toast({ title: mutation.action === 'remove' ? 'Batch removed. Recordings returned to Waiting.' : mutation.action === 'pause' ? 'Batch paused' : mutation.action === 'resume' || mutation.action === 'retry' || mutation.action === 'start' ? 'Batch started' : 'Batch updated', status: 'success' });
         } catch (cause) {
             setActionError(cause instanceof Error ? cause.message : 'Unable to update this batch.');
@@ -145,7 +146,7 @@ export function TranscriptionPage() {
                 <Alert.Content>
                     <Alert.Title>{actionError ? 'Unable to update transcription' : 'Unable to load transcription'}</Alert.Title>
                     <Alert.Description>{actionError || workspace.error?.message}</Alert.Description>
-                    <Button size="sm" variant="secondary" className="mt-3" onPress={() => void workspace.mutate().catch(() => undefined)}><RefreshCw className="size-4" />Refresh workspace</Button>
+                    <Button size="sm" variant="secondary" className="mt-3" onPress={() => void workspace.refresh().catch(() => undefined)}><RefreshCw className="size-4" />Refresh workspace</Button>
                 </Alert.Content>
             </Alert>}
 

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { MongoClient, ObjectId, type Db } from 'mongodb';
 import type { Recording } from '@/lib/db/types';
-import { createTranscriptionBatch, createTranscriptionImport, listTranscriptionWorkspace, repairTranscriptionBatchReservations, updateTranscriptionBatch } from './batches';
-import type { TranscriptionBatch } from './batch-types';
+import { createTranscriptionBatch, createTranscriptionImport, listTranscriptionWorkspace, readTranscriptionBatchProgress, repairTranscriptionBatchReservations, updateTranscriptionBatch } from './batches';
+import { MAX_BATCH_PROGRESS_IDS, type TranscriptionBatch } from './batch-types';
 import { MANAGED_TRANSCRIPTION_PROVIDERS } from '@/lib/billing/catalog';
 
 async function fixture(db: Db, owner: string, count = 3, dateKey: string | null = '2026-10-18') {
@@ -150,14 +150,26 @@ test('persistent transcription batches reserve, recover and pause safely on stan
         await t.test('progress waits for attached AI processing and failed attempts remain reviewable', async () => {
             const [recording] = await fixture(db, 'progress', 1);
             const batch = await createTranscriptionBatch('progress', { recordingIds: [recording._id.toHexString()], provider: 'gemini' }, db);
+            const [otherRecording] = await fixture(db, 'other-progress', 1);
+            const otherBatch = await createTranscriptionBatch('other-progress', { recordingIds: [otherRecording._id.toHexString()], provider: 'gemini' }, db);
             await db.collection<Recording>('recordings').updateOne({ _id: recording._id }, { $set: { transcriptionStatus: 'completed', transcriptionEnrichmentPending: true } });
             await db.collection<{ _id: string; owner: string; batchId: string; recordingId: string; state: string; error?: string }>('integration_jobs').insertOne({ _id: `batch:${batch.id}:${recording._id}`, owner: 'progress', batchId: batch.id, recordingId: recording._id.toHexString(), state: 'running' });
+            const locks = db.collection<{ _id: string; token: string; until: Date }>('transcription_batch_locks');
+            await locks.insertOne({ _id: 'progress', token: 'fixture-edit', until: new Date(Date.now() + 60_000) });
             let view = await listTranscriptionWorkspace('progress', {}, db);
             assert.equal(view.batches[0].completedCount, 0);
+            const samples = await readTranscriptionBatchProgress('progress', [batch.id, otherBatch.id, batch.id], db);
+            assert.deepEqual(samples.map(sample => sample.id), [batch.id]);
+            assert.equal(samples[0].completedCount, 0);
+            assert.equal(samples[0].recordings[0].jobState, 'running');
+            assert.equal('fileName' in samples[0].recordings[0], false);
+            assert.equal((await locks.findOne({ _id: 'progress' }))?.token, 'fixture-edit');
+            await assert.rejects(readTranscriptionBatchProgress('progress', Array(MAX_BATCH_PROGRESS_IDS + 1).fill(batch.id), db), /Invalid batch progress/);
             await db.collection('integration_jobs').updateOne({ batchId: batch.id }, { $set: { state: 'needs_review', error: 'Provider outcome uncertain.' } });
             view = await listTranscriptionWorkspace('progress', {}, db);
             assert.equal(view.batches[0].failedCount, 1);
             assert.equal(view.batches[0].recordings[0].error, 'Provider outcome uncertain.');
+            assert.equal((await readTranscriptionBatchProgress('progress', [batch.id], db))[0].failedCount, 1);
         });
 
         await t.test('managed batches use approved weights and models for display and quota admission despite self-host overrides', async () => {
