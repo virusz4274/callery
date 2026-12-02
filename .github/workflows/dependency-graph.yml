@@ -1,0 +1,55 @@
+name: Submit dependency graph
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - package.json
+      - website/package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - .nvmrc
+      - .github/workflows/dependency-graph.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-graph-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  submit:
+    # Submission gets a write token only for trusted default-branch work.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Generate the app and website dependency graph from the lockfile
+        env:
+          SBOM_DIR: ${{ runner.temp }}/callery-sbom
+        run: |
+          corepack enable pnpm
+          corepack prepare pnpm@12.14.0 --activate
+          mkdir -p "$SBOM_DIR"
+          pnpm --filter callery --filter @callery/website sbom \
+            --lockfile-only --sbom-format spdx \
+            --out "$SBOM_DIR/callery.spdx.json"
+      - name: Submit the shared lockfile graph to GitHub
+        uses: advanced-security/spdx-dependency-submission-action@b009efcf8b9d562a4569d2028c276522232e631f # v0.4.0
+        with:
+          filePath: ${{ runner.temp }}/callery-sbom
+          filePattern: callery.spdx.json
+          manifestPath: pnpm-lock.yaml
+          correlator: callery-pnpm-workspace
+          token: ${{ github.token }}

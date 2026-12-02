@@ -1,0 +1,73 @@
+version: 2
+
+updates:
+  # pnpm uses the npm ecosystem. Both workspace projects share this lockfile.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 5
+    versioning-strategy: increase
+    # Group routine updates by compatibility boundary. Major upgrades stay
+    # separate; these version-only rules do not exclude security updates.
+    groups:
+      react-and-next:
+        applies-to: version-updates
+        patterns:
+          - next
+          - eslint-config-next
+          - react
+          - react-dom
+          - react-server-dom-webpack
+          - "@types/react"
+          - "@types/react-dom"
+        update-types: [minor, patch]
+      authentication:
+        applies-to: version-updates
+        patterns:
+          - better-auth
+          - "@better-auth/*"
+        update-types: [minor, patch]
+      workers-tooling:
+        applies-to: version-updates
+        patterns:
+          - cf
+          - vinext
+          - "@vinext/*"
+          - vite
+          - "@vitejs/*"
+          - "@cloudflare/vite-plugin"
+        update-types: [minor, patch]
+      service-worker:
+        applies-to: version-updates
+        patterns:
+          - serwist
+          - "@serwist/*"
+        update-types: [minor, patch]
+      website:
+        applies-to: version-updates
+        patterns:
+          - astro
+          - "@astrojs/*"
+        update-types: [minor, patch]
+      other-minor-and-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:30"
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 2
+    groups:
+      actions-minor-and-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
