@@ -81,12 +81,13 @@ __pycache__/
 /video/
 /docs/callery-product-video-plan.md
 
-# Private business planning and financial analysis stay local.
+# All private business discussions and internal plans live in this separate repo.
 /private-business/
+
+# Retired private-note paths: keep guards against accidental public commits.
+# Store new notes inside /private-business/ instead of recreating these paths.
 /docs/pricing-website-handoff.md
 /docs/postpaid-overage-implementation-plan.md
-
-# Internal engineering plans, audit notes, and working backlogs stay local.
 /private-internal/
 /docs/scaling-and-billing-follow-ups.md
 /docs/prelaunch-cleanup-plan.md
