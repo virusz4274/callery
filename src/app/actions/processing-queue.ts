@@ -1,9 +1,10 @@
 'use server';
 
 import { requireCurrentAdmin } from '@/lib/admin-auth';
-import { getMongoDb } from '@/lib/mongodb';
-import { readProcessingCoordinator, updateProcessingLimits, type ProcessingLimits } from '@/lib/processing-coordinator';
-import { mutateProcessingCoordinator, releaseRecordingProcessingLease } from '@/lib/processing-coordinator';
+import { Collections, getMongoDb } from '@/lib/mongodb';
+import type { Recording } from '@/lib/db/types';
+import { mutateProcessingCoordinator, providerWaitUsesCapacity, readProcessingCoordinator, releaseRecordingProcessingLease,
+    updateProcessingLimits, type ProcessingLimits } from '@/lib/processing-coordinator';
 import { z } from 'zod';
 import { logAdminAction } from './audit-log';
 import { readProviderCooldowns } from '@/lib/transcription/provider-cooldowns';
@@ -11,38 +12,58 @@ import { wakeRecordingJobs } from '@/lib/integrations/dispatch-wake';
 
 const capacityChanges = z.object({ active: z.number().int(), asyncGlobal: z.number().int(), asyncPerProvider: z.number().int(),
     asyncPerOwner: z.number().int() }).partial().strict().refine(changes => Object.values(changes).some(value => value !== undefined));
+const reviewFilter = { 'processingLease.reviewAt': { $type: 'date' as const } };
+const reviewLimit = 50;
 
 export async function getProcessingQueueStatus() {
     await requireCurrentAdmin();
     const db = await getMongoDb();
-    const [current, cooldowns] = await Promise.all([readProcessingCoordinator(db), readProviderCooldowns(db)]);
+    const recordings = db.collection<Recording>(Collections.RECORDINGS);
+    const [current, cooldowns, parked, parkedCount] = await Promise.all([readProcessingCoordinator(db), readProviderCooldowns(db),
+        recordings.find(reviewFilter, { projection: { authSubject: 1, 'processingLease.jobId': 1, 'processingLease.attemptId': 1 } })
+            .sort({ 'processingLease.reviewAt': 1, _id: 1 }).limit(reviewLimit).toArray(), recordings.countDocuments(reviewFilter)]);
     const waitingByProvider = new Map<string, number>();
-    for (const wait of current.waits) waitingByProvider.set(wait.provider, (waitingByProvider.get(wait.provider) ?? 0) + 1);
+    const now = new Date();
+    for (const wait of current.waits) if (providerWaitUsesCapacity(wait, now)) {
+        waitingByProvider.set(wait.provider, (waitingByProvider.get(wait.provider) ?? 0) + 1);
+    }
     const providerCapacity = [...new Set([...waitingByProvider.keys(), ...cooldowns.keys()])].sort().map(provider => {
         const waiting = waitingByProvider.get(provider) ?? 0;
         return { provider, waiting, limit: current.limits.asyncPerProvider, atCapacity: waiting >= current.limits.asyncPerProvider,
             cooldownUntil: cooldowns.get(provider)?.toISOString() };
     });
+    const reviews = new Map(parked.flatMap(({ _id, authSubject, processingLease }) => processingLease?.jobId && processingLease.attemptId
+        ? [[processingLease.attemptId, { jobId: processingLease.jobId, attemptId: processingLease.attemptId, recordingId: _id.toHexString(), owner: authSubject }]]
+        : []));
+    let review = parkedCount;
+    for (const item of [...current.slots.filter(slot => slot.state === 'quarantined'), ...current.waits.filter(wait => wait.state === 'unknown')]) {
+        if (reviews.has(item.attemptId)) continue;
+        review++;
+        reviews.set(item.attemptId, { jobId: item.jobId, attemptId: item.attemptId, recordingId: item.recordingId, owner: item.owner });
+    }
     return { limits: current.limits, configuredLimits: current.configuredLimits, ceilings: current.ceilings, providerCapacity,
-        active: current.slots.length, waiting: current.waits.length,
-        review: current.slots.filter(slot => slot.state === 'quarantined').length + current.waits.filter(wait => wait.state === 'unknown').length,
-        reviews: [...current.slots.filter(slot => slot.state === 'quarantined'), ...current.waits.filter(wait => wait.state === 'unknown')]
-            .map(item => ({ jobId: item.jobId, attemptId: item.attemptId, recordingId: item.recordingId, owner: item.owner })) };
+        active: current.activeCount, waiting: current.providerWaitCount, review, reviews: [...reviews.values()].slice(0, reviewLimit) };
 }
 
-/** Explicit confirmation releases capacity only; it never acknowledges an expense or replays work. */
+/** Explicit confirmation clears the recording guard and any remaining provider reservation. */
 export async function reconcileProcessingQueueReview(raw: { jobId: string; attemptId: string; providerStopped: true }) {
     const admin = await requireCurrentAdmin(), db = await getMongoDb();
     const input = z.object({ jobId: z.string().min(1).max(1000), attemptId: z.string().min(1).max(500), providerStopped: z.literal(true) }).strict().parse(raw);
     const reviewed = await mutateProcessingCoordinator(db, current => {
         const match = current.slots.find(item => item.jobId === input.jobId && item.attemptId === input.attemptId && item.state === 'quarantined')
             || current.waits.find(item => item.jobId === input.jobId && item.attemptId === input.attemptId && item.state === 'unknown');
-        if (!match) throw new Error('This processing review changed. Refresh before continuing.');
+        if (!match) return;
         return { next: { ...current, slots: current.slots.filter(item => item.jobId !== input.jobId || item.attemptId !== input.attemptId),
             waits: current.waits.filter(item => item.jobId !== input.jobId || item.attemptId !== input.attemptId) }, result: match };
     });
     if (reviewed) await releaseRecordingProcessingLease(db, reviewed.owner, reviewed.recordingId, input);
+    else {
+        const released = await db.collection<Recording>(Collections.RECORDINGS).updateOne({ ...reviewFilter, 'processingLease.kind': 'processing',
+            'processingLease.jobId': input.jobId, 'processingLease.attemptId': input.attemptId }, { $unset: { processingLease: '' } });
+        if (!released.matchedCount) throw new Error('This processing review changed. Refresh before continuing.');
+    }
     await logAdminAction(admin._id.toString(), 'ASYNC_JOB_RETRY', { purpose: 'processing_capacity_reconciled', ...input }, input.jobId, 'SYSTEM');
+    wakeRecordingJobs({ fillCapacity: true });
     return { success: true };
 }
 

@@ -32,7 +32,7 @@ export function ProcessingQueueSettings() {
                 <summary className="min-h-11 cursor-pointer rounded py-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-accent">Advanced provider limits</summary>
                 <ProviderLimitsForm live={data.limits} configured={data.configuredLimits} max={data.ceilings.async} onSaved={refresh} />
             </details>
-            {data.reviews.length > 0 && <div className="space-y-3 border-t border-border pt-4"><h3 className="font-medium">Provider outcomes needing review</h3><p className="text-sm text-muted">Check the provider dashboard before releasing capacity. A release does not retry processing or change billing.</p>{data.reviews.map(item => <ReviewCapacity key={`${item.jobId}:${item.attemptId}`} item={item} onSaved={refresh} />)}</div>}
+            {data.reviews.length > 0 && <div className="space-y-3 border-t border-border pt-4"><h3 className="font-medium">Provider outcomes needing review</h3><p className="text-sm text-muted">Check the provider dashboard before clearing the recording’s processing lock.</p>{data.review > data.reviews.length && <p className="text-sm text-muted">Showing {data.reviews.length} of {data.review} reviews.</p>}{data.reviews.map(item => <ReviewCapacity key={`${item.jobId}:${item.attemptId}`} item={item} onSaved={refresh} />)}</div>}
         </> : !error && <p role="status" className="text-sm text-muted">Loading processing limits…</p>}
     </Surface>;
 }
@@ -50,7 +50,7 @@ function ReviewCapacity({ item, onSaved }: { item: { jobId: string; attemptId: s
         <Button variant="secondary" className="min-h-11" isDisabled={!checked || pending} onPress={() => {
             setPending(true); setError('');
             void reconcileProcessingQueueReview({ jobId: item.jobId, attemptId: item.attemptId, providerStopped: true }).then(onSaved).catch(() => setError('The review changed or could not be saved. Reload before trying again.')).finally(() => setPending(false));
-        }}>Release capacity</Button>{error && <p role="alert" className="text-sm text-danger">{error}</p>}
+        }}>Clear processing lock</Button>{error && <p role="alert" className="text-sm text-danger">{error}</p>}
     </div>;
 }
 

@@ -8,7 +8,7 @@ import { workerBindings, type MaintenanceTask, type WorkerJobMessage, type Worke
 /** Queue messages wake consumers. The MongoDB pool still grants each execution lease. */
 export async function publishRecordingWork(queue: WorkerRecordingQueue, options: { db?: Db; recoverCallbacks?: boolean } = {}): Promise<void> {
     const coordinator = await readProcessingCoordinator(options.db ?? await getMongoDb());
-    const available = coordinator.limits.active - coordinator.slots.length;
+    const available = coordinator.limits.active - coordinator.activeCount;
     const count = Math.max(options.recoverCallbacks ? 1 : 0, available);
     const message: WorkerJobMessage = { task: 'recordings' };
     if (count > 1 && queue.sendBatch) {
@@ -27,8 +27,8 @@ export function wakeRecordingJobs(options?: { fillCapacity?: boolean }): void {
                 await queue.send({ task: 'recordings', ...(options?.fillCapacity ? { fillCapacity: true } : {}) });
             }
             else {
-                const { processTranscriptionJobs } = await import('./jobs');
-                await processTranscriptionJobs();
+                const { dispatchTranscriptionJobs } = await import('./jobs');
+                await dispatchTranscriptionJobs();
             }
         } catch {
             logger.error('[recording-worker] Wake failed; saved work remains eligible.');

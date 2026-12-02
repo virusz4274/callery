@@ -74,18 +74,18 @@ whole recording; intermediate requests state their 192-token limit and the final
 summary remains limited to 512 tokens. Accepted v1 plans and checkpoints retain
 their original prompts, models, request identities and chunk layout.
 
-An accepted asynchronous request with no completion after 24 hours is marked for
-review; it is never resubmitted automatically. Unknown provider waits retain
-their capacity reservation. An interrupted synchronous call with an unknown
-outcome holds an execution slot for review. Administrators can release that
-capacity after confirming the provider request stopped; this does not retry the
-recording or acknowledge a financial outcome.
+An accepted asynchronous request keeps its provider reservation for up to 24
+hours while waiting for a result. After that it enters review and frees the
+reservation. An interrupted synchronous call frees its execution slot when
+it enters review. The original recording stays locked for review, and a late
+callback can still settle its matching attempt. Administrators can clear the
+recording's processing lock after confirming that the provider request stopped.
 
 ## Operations
 
 On Node and Docker, keep `/api/cron/process-ingestion` scheduled every five minutes
 with the existing cron bearer secret. The Workers launch profile uses its native
-schedule and Cloudflare Queues. Starts, resumes, and callbacks wake the dispatcher.
+schedule and Cloudflare Queues. Starts, resumes, and callbacks wake dispatch.
 Scheduled recovery repairs interrupted reservations and job creation and continues
 approved work. MongoDB stores imports, batches, execution attempts, and the shared
 capacity coordinator.

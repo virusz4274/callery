@@ -15,7 +15,7 @@ import { readProviderCooldowns, recordProviderCooldown } from '@/lib/transcripti
 import { logger } from '@/lib/logger';
 import { workerBindings } from '@/lib/worker-bindings';
 import { dispatchFundingReadiness, findDispatchFundingDemand } from '@/lib/billing-runtime/automatic-topup-demand';
-import { acquireRecordingMutationLease, acquireRecordingProcessingLease, claimExpiredProcessingSlot, markProviderWait, ownsProcessingSlot, quarantineProcessingSlot, quarantineUnsubmittedAudio, readProcessingCoordinator,
+import { acquireRecordingMutationLease, acquireRecordingProcessingLease, claimExpiredProcessingSlot, markProviderWait, ownsProcessingSlot, parkProcessingReview, providerHasCapacity, quarantineProcessingSlot, quarantineUnsubmittedAudio, readProcessingCoordinator,
     releaseProcessingSlot, releaseRecordingMutationLease, releaseRecordingProcessingLease, renewProcessingSlot, reserveProcessingSlot, settleProviderWait,
     PROCESSING_LEASE_MS, type ProcessingSlot } from '@/lib/processing-coordinator';
 
@@ -518,7 +518,7 @@ async function recoverProcessingPool(db: Db) {
                 await releaseRecordingProcessingLease(db, slot.owner, slot.recordingId, execution);
             } else if (slot.until <= new Date() && slot.paidStarted) {
                 if (slot.asyncProvider) { await markProviderWait(db, execution, 'unknown'); await releaseProcessingSlot(db, execution); }
-                else await quarantineProcessingSlot(db, execution);
+                else if (await parkProcessingReview(db, slot)) await releaseProcessingSlot(db, execution);
             }
             continue;
         }
@@ -529,7 +529,12 @@ async function recoverProcessingPool(db: Db) {
             await releaseRecordingProcessingLease(db, job.owner, job.recordingId, execution);
             continue;
         }
-        if (!interruptedAdmission && (!expired && slot.state === 'quarantined' || slot.until > new Date())) continue;
+        if (job.state === 'needs_review' || job.state === 'failed') {
+            if (slot.asyncProvider) { await markProviderWait(db, execution, 'unknown'); await releaseProcessingSlot(db, execution); }
+            else if (await parkProcessingReview(db, slot)) await releaseProcessingSlot(db, execution);
+            continue;
+        }
+        if (!interruptedAdmission && slot.until > new Date()) continue;
         if (recording?.transcriptionCompletionPending?.attemptId === slot.attemptId) {
             await releaseProcessingSlot(db, execution);
             await settleProviderWait(db, execution);
@@ -582,29 +587,32 @@ async function recoverProcessingPool(db: Db) {
         await clearQueuedRecording(db, job, { status, message: 'Processing was interrupted. Review before retrying.' });
         if (safe) { await releaseProcessingSlot(db, execution, true); await releaseRecordingProcessingLease(db, job.owner, job.recordingId, execution); }
         else if (slot.asyncProvider) { await markProviderWait(db, execution, 'unknown'); await releaseProcessingSlot(db, execution); }
-        else await quarantineProcessingSlot(db, execution);
+        else if (await parkProcessingReview(db, slot)) await releaseProcessingSlot(db, execution);
     }
     for (const wait of (await readProcessingCoordinator(db)).waits) {
         const job = await jobs.findOne({ _id: wait.jobId, attemptId: wait.attemptId });
         if (job?.state === 'completed' || job?.state === 'failed' && job.processingStatus?.providerOutcome !== 'unknown') { await settleProviderWait(db, wait); continue; }
-        if (wait.state === 'unknown' || wait.until > new Date()) continue;
-        const status = processingFailure(new Error('No provider completion arrived within 24 hours. Review before retrying.'), 'transcription', 'unknown');
-        await jobs.updateOne({ _id: wait.jobId, attemptId: wait.attemptId, state: { $in: ['running', 'submitted'] } }, { $set: { state: 'needs_review', processingStatus: status, error: 'No provider completion arrived within 24 hours.' } });
-        await recordings.updateOne({ _id: new ObjectId(wait.recordingId), authSubject: wait.owner, transcriptionAttemptId: wait.attemptId, transcriptionEnrichmentPending: { $ne: true } }, { $set: { transcriptionStatus: 'failed', processingStatus: status, updatedAt: new Date() } });
-        await markProviderWait(db, wait, 'unknown');
+        if (wait.until > new Date()) continue;
+        if (wait.state !== 'unknown') {
+            const status = processingFailure(new Error('No provider completion arrived within 24 hours. Review before retrying.'), 'transcription', 'unknown');
+            await jobs.updateOne({ _id: wait.jobId, attemptId: wait.attemptId, state: { $in: ['running', 'submitted'] } }, { $set: { state: 'needs_review', processingStatus: status, error: 'No provider completion arrived within 24 hours.' } });
+            await recordings.updateOne({ _id: new ObjectId(wait.recordingId), authSubject: wait.owner, transcriptionAttemptId: wait.attemptId, transcriptionStatus: 'processing', transcriptionEnrichmentPending: { $ne: true } }, { $set: { transcriptionStatus: 'failed', processingStatus: status, updatedAt: new Date() } });
+            await markProviderWait(db, wait, 'unknown');
+        }
+        if (await parkProcessingReview(db, wait)) await settleProviderWait(db, wait);
     }
 }
 
-async function* pendingOwners(jobs: Collection<IngestionJob>, lastOwner: string | undefined, deadline: number,
-    activeOwners: string[]) {
+async function* pendingOwners(jobs: Collection<IngestionJob>, filter: Filter<IngestionJob>, lastOwner: string | undefined,
+    deadline: number, activeOwners: string[]) {
     const ranges = lastOwner ? [{ lower: lastOwner }, { lower: '', upper: lastOwner }] : [{ lower: '' }];
     const passes = activeOwners.length ? [{ $nin: activeOwners }, { $in: activeOwners }] : [{}];
-    for (const filter of passes) {
+    for (const ownerFilter of passes) {
         for (const range of ranges) {
             let lower = range.lower;
             while (Date.now() < deadline) {
-                const row = await jobs.findOne({ state: 'pending', owner: {
-                    ...filter, $gt: lower, ...(range.upper ? { $lte: range.upper } : {}),
+                const row = await jobs.findOne({ ...filter, owner: {
+                    ...ownerFilter, $gt: lower, ...(range.upper ? { $lte: range.upper } : {}),
                 } }, { sort: { owner: 1 }, projection: { _id: 0, owner: 1 } });
                 if (!row) break;
                 lower = row.owner;
@@ -614,16 +622,46 @@ async function* pendingOwners(jobs: Collection<IngestionJob>, lastOwner: string 
     }
 }
 
+async function* pendingJobGroups(jobs: Collection<IngestionJob>, batches: Collection<TranscriptionBatch>,
+    pool: Awaited<ReturnType<typeof readProcessingCoordinator>>, deadline: number) {
+    const active = pool.slots.filter(slot => slot.state !== 'quarantined');
+    const activeOwners = [...new Set(active.map(slot => slot.owner))];
+    const heldRecordings = [...new Set([...pool.slots, ...pool.waits].map(attempt => attempt.recordingId))];
+    const plain: Filter<IngestionJob> = { state: 'pending', ...(heldRecordings.length ? { recordingId: { $nin: heldRecordings } } : {}) };
+    // Give the final free slot to the other kind of work when both are ready.
+    // At capacity one, alternate when there is an eligible job in each kind.
+    let preferred: boolean | undefined;
+    if (pool.limits.active === 1 && pool.lastDispatchedSearchIndex !== undefined) preferred = !pool.lastDispatchedSearchIndex;
+    if (active.length > 0 && active.length === pool.limits.active - 1) {
+        if (active.every(slot => slot.searchIndex)) preferred = false;
+        if (active.every(slot => !slot.searchIndex)) preferred = true;
+    }
+    for (const searchIndex of preferred === undefined ? [undefined] : [preferred, !preferred]) {
+        const filter: Filter<IngestionJob> = searchIndex === undefined ? plain : {
+            ...plain, kind: searchIndex ? 'search_index' : { $ne: 'search_index' },
+        };
+        for await (const owner of pendingOwners(jobs, filter, pool.lastOwner, deadline, activeOwners)) {
+            const paused = searchIndex === true ? [] : await batches.find({ owner, status: { $in: ['paused', 'needs_review'] } },
+                { projection: { _id: 1 } }).limit(128).toArray();
+            const candidates = jobs.find({ ...filter, owner, ...(paused.length ? {
+                $or: [{ enrichmentContinuation: true }, { batchId: { $nin: paused.map(batch => batch._id) } }],
+            } : {}) }).sort({ readyAt: 1, createdAt: 1, _id: 1 }).batchSize(24);
+            yield { owner, candidates };
+        }
+    }
+}
+
 async function claimPoolJob(db: Db, deadline: number, retry = 0): Promise<{ job: IngestionJob; slot: ProcessingSlot; options: ManualTranscriptionOptions } | undefined> {
     const jobs = db.collection<IngestionJob>(IntegrationCollections.jobs);
     const pool = await readProcessingCoordinator(db);
-    if (pool.slots.length >= pool.limits.active) return;
+    if (pool.activeCount >= pool.limits.active) return;
     const batches = db.collection<TranscriptionBatch>('transcription_batches');
     const pauseNewAudio = process.env.CALLERY_PAUSE_RECORDING_ADMISSION === 'true';
     const cooldowns = billingEnabled() ? await readProviderCooldowns(db) : undefined;
-    for await (const owner of pendingOwners(jobs, pool.lastOwner, deadline, [...new Set(pool.slots.map(slot => slot.owner))])) {
+    let team: Awaited<ReturnType<typeof getTeamSettings>> | undefined;
+    for await (const { owner, candidates } of pendingJobGroups(jobs, batches, pool, deadline)) {
         const batchStatuses = new Map<string, TranscriptionBatch['status'] | undefined>();
-        const candidates = jobs.find({ state: 'pending', owner }).sort({ readyAt: 1, createdAt: 1, _id: 1 }).batchSize(24);
+        let preferences: User['transcriptionSettings'] | undefined;
         for await (const candidate of candidates) {
             if (Date.now() >= deadline) return;
             if (candidate.batchId) {
@@ -639,17 +677,23 @@ async function claimPoolJob(db: Db, deadline: number, retry = 0): Promise<{ job:
             if (!recording) { await jobs.updateOne({ _id: candidate._id, state: 'pending' }, { $set: { state: 'failed', error: 'Recording unavailable.' } }); continue; }
             if (pauseNewAudio && candidate.kind !== 'search_index' && !recording.transcriptionEnrichmentPending) continue;
             if (recording.processingLease?.kind === 'edit' && recording.processingLease.until > new Date()) continue;
+            if (recording.processingLease?.kind === 'processing' && (recording.processingLease.reviewAt
+                && !candidate.enrichmentContinuation || recording.processingLease.jobId !== candidate._id
+                || recording.processingLease.attemptId !== candidate.attemptId)) continue;
             if (candidate.fundingWait?.resumedAt && candidate.fundingWait.expiresAt <= new Date()) {
                 await failFundingWait(db, candidate, { _id: candidate._id, owner, state: 'pending', 'fundingWait.operationId': candidate.fundingWait.operationId });
                 continue;
             }
             let options = candidate.fundingWait?.resumedAt ? candidate.dispatchOptions ?? candidate.options : candidate.options;
             if (candidate.automatic && !candidate.fundingWait?.resumedAt) {
-                const user = await db.collection<User>(Collections.USERS).findOne({ authSubject: owner }), team = await getTeamSettings(db);
-                options = { provider: team.enabled ? team.transcriptionProvider : user?.transcriptionSettings.defaultProvider,
-                    model: team.enabled ? team.transcriptionModel : user?.transcriptionSettings.defaultModel };
+                team ??= await getTeamSettings(db);
+                if (!team.enabled) preferences ??= (await db.collection<User>(Collections.USERS).findOne({ authSubject: owner }))?.transcriptionSettings;
+                options = { provider: team.enabled ? team.transcriptionProvider : preferences?.defaultProvider,
+                    model: team.enabled ? team.transcriptionModel : preferences?.defaultModel };
             }
             if (options.provider && !recording.transcriptionEnrichmentPending && cooldowns?.has(options.provider)) continue;
+            const hintedProvider = !recording.transcriptionEnrichmentPending && asynchronousTranscriptionProvider(options.provider, recording.duration);
+            if (hintedProvider && !providerHasCapacity(pool.waits, pool.limits, hintedProvider, owner)) continue;
             let provider: string | undefined;
             if (candidate.kind !== 'search_index') {
                 try {
@@ -665,12 +709,16 @@ async function claimPoolJob(db: Db, deadline: number, retry = 0): Promise<{ job:
             }
             if (provider && !recording.transcriptionEnrichmentPending && cooldowns?.has(provider)) continue;
             const asyncProvider = recording.transcriptionEnrichmentPending ? undefined : asynchronousTranscriptionProvider(provider, recording.duration);
+            if (asyncProvider && !providerHasCapacity(pool.waits, pool.limits, asyncProvider, owner)) continue;
             const slot = await reserveProcessingSlot(db, { owner, recordingId: candidate.recordingId, jobId: candidate._id,
-                attemptId: randomUUID(), asyncProvider, expectedLastOwner: pool.lastOwner ?? null });
+                attemptId: randomUUID(), asyncProvider, ...(candidate.kind === 'search_index' ? { searchIndex: true } : {}),
+                expectedLastDispatch: pool.lastDispatchedAttempt ?? null });
             if (!slot) {
                 const latest = await readProcessingCoordinator(db);
-                if (latest.slots.length >= latest.limits.active) return;
-                if (retry < Math.max(10, pool.limits.active) && latest.lastOwner !== pool.lastOwner) return claimPoolJob(db, deadline, retry + 1);
+                if (latest.activeCount >= latest.limits.active) return;
+                if (retry < Math.max(10, pool.limits.active) && latest.lastDispatchedAttempt !== pool.lastDispatchedAttempt) {
+                    return claimPoolJob(db, deadline, retry + 1);
+                }
                 continue;
             }
             const execution = { jobId: candidate._id, attemptId: slot.attemptId, slotId: slot.slotId };
@@ -771,7 +819,10 @@ async function runPoolJob(db: Db, claimed: NonNullable<Awaited<ReturnType<typeof
         await clearQueuedRecording(db, job, { status, message });
         if (status.providerOutcome === 'unknown') {
             if (slot.asyncProvider) { await markProviderWait(db, execution, 'unknown'); await releaseProcessingSlot(db, execution); }
-            else await quarantineProcessingSlot(db, execution);
+            else {
+                await quarantineProcessingSlot(db, execution);
+                if (await parkProcessingReview(db, slot)) await releaseProcessingSlot(db, execution);
+            }
         } else { await releaseProcessingSlot(db, execution, true); await releaseRecordingProcessingLease(db, job.owner, job.recordingId, execution); }
     } finally {
         clearInterval(heartbeat);
@@ -859,7 +910,7 @@ async function dispatchTranscriptionWork(limit: number | undefined, db: Db) {
     return { processed, completedCallbacks, materialized };
 }
 
-export async function dispatchTranscriptionJobs(limit = 5, database?: Db) {
+export async function dispatchTranscriptionJobs(limit?: number, database?: Db) {
     const result = await dispatchTranscriptionWork(limit, database || await integrationDb());
     return result.processed + result.completedCallbacks || Number(result.materialized);
 }

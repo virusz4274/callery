@@ -100,7 +100,7 @@ Important design points:
 - webhook processing is idempotent through `transcription_webhook_events`, and attempt identities fence stale responses
 - weighted transcription usage is reported only once per processing run
 - ingestion cron recovers interrupted work; uncertain provider outcomes require explicit review before retry
-- callbacks save accepted transcripts before queueing enrichment; uncertain calls retain reviewable capacity until their provider outcome is reconciled
+- callbacks save accepted transcripts before queueing enrichment. Uncertain attempts retain their per-recording review lock after releasing shared capacity
 
 See [transcription batches](transcription-batches.md) for pause, retry, and enrichment recovery behavior.
 

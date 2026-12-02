@@ -157,14 +157,16 @@ does not overwrite customization or choose between duplicate documents.
 Open **Admin → Settings → Processing capacity** and use **Active processing
 jobs** to control how many recording jobs the installation runs at once.
 Manual requests, auto-transcription, and approved batches share this capacity.
-The dispatcher rotates among eligible accounts and can give idle slots to an
-account with more work.
+The dispatcher rotates among eligible accounts and gives idle slots to accounts
+with more work. When transcription and search indexing both have eligible jobs,
+the dispatcher gives each a turn within the same configured limit.
 
 Use **Advanced provider limits** to control outstanding asynchronous requests
 across the installation, per provider, and per account. An asynchronous
 request releases its active execution slot after submission and keeps its
-provider reservation until the result arrives or an administrator resolves an
-uncertain outcome. For example, with a per-provider limit of two, two
+provider reservation until the result arrives, an administrator clears the review,
+or the 24-hour wait ends. The recording remains available for explicit review.
+For example, with a per-provider limit of two, two
 outstanding Soniox requests can make the next Soniox request wait even when an
 active processing slot is free.
 

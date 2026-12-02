@@ -12,10 +12,12 @@ export const PROCESSING_LEASE_MS = 10 * 60_000;
 export const PROVIDER_WAIT_MS = 24 * 60 * 60_000;
 export const PROCESSING_INDEX_GROUPS: InitializationIndexGroup[] = [{ collection: 'recordings', indexes: [
     { key: { 'processingLease.jobId': 1 }, name: 'recording_processing_lease', partialFilterExpression: { 'processingLease.jobId': { $type: 'string' } } },
+    { key: { 'processingLease.reviewAt': 1, _id: 1 }, name: 'recording_processing_review', partialFilterExpression: { 'processingLease.reviewAt': { $type: 'date' } } },
 ] }, { collection: 'integration_jobs', indexes: [
     { key: { state: 1, owner: 1, readyAt: 1, createdAt: 1, _id: 1 }, name: 'processing_owner_ready' },
     { key: { attemptId: 1, owner: 1, recordingId: 1 }, name: 'processing_attempt_owner', partialFilterExpression: { attemptId: { $type: 'string' } } },
 ] }, { collection: 'transcription_batches', indexes: [
+    { key: { owner: 1, status: 1, _id: 1 }, name: 'processing_owner_batch_status' },
     { key: { status: 1, materialized: 1, materializedAt: 1, _id: 1 }, name: 'processing_batch_materialization' },
     { key: { status: 1, reconciledAt: 1, _id: 1 }, name: 'processing_batch_reconciliation' },
 ] }, { collection: 'billing_provider_attempts', indexes: [
@@ -33,15 +35,32 @@ export interface ProcessingSlot extends ProcessingIdentity {
     slotId: number; owner: string; recordingId: string; token: string; until: Date;
     state: 'reserved' | 'running' | 'quarantined'; paidStarted?: boolean; asyncProvider?: string;
     audioAdmissionPhase?: 'reserving' | 'submitting';
+    searchIndex?: true;
 }
 export interface ProviderWait extends ProcessingIdentity {
     owner: string; recordingId: string; provider: string; state: 'reserved' | 'submitted' | 'unknown'; until: Date;
 }
 export interface ProcessingCoordinator {
     _id: string; version: 2; revision: number; limits: ProcessingLimits; slots: ProcessingSlot[]; waits: ProviderWait[]; lastOwner?: string;
+    lastDispatchedAttempt?: string;
+    lastDispatchedSearchIndex?: boolean;
 }
 const same = (left: ProcessingIdentity, right: ProcessingIdentity) => left.jobId === right.jobId && left.attemptId === right.attemptId;
 const currentCeilings = () => processingCeilings(billingEnabled());
+
+function slotUsesCapacity(slot: ProcessingSlot) {
+    return slot.state !== 'quarantined';
+}
+
+export function providerWaitUsesCapacity(wait: ProviderWait, now: Date) {
+    return wait.state !== 'unknown' || wait.until > now;
+}
+
+export function providerHasCapacity(waits: ProviderWait[], limits: ProcessingLimits, provider: string, owner: string, now = new Date()) {
+    const active = waits.filter(wait => providerWaitUsesCapacity(wait, now));
+    return active.length < limits.asyncGlobal && active.filter(wait => wait.provider === provider).length < limits.asyncPerProvider
+        && active.filter(wait => wait.owner === owner).length < limits.asyncPerOwner;
+}
 
 function effectiveLimits(limits: ProcessingLimits, ceilings: ProcessingCeilings): ProcessingLimits {
     return { active: Math.min(limits.active, ceilings.active), asyncGlobal: Math.min(limits.asyncGlobal, ceilings.async),
@@ -64,7 +83,9 @@ async function readStoredCoordinator(db: Db): Promise<ProcessingCoordinator> {
 export async function readProcessingCoordinator(db: Db) {
     const saved = await readStoredCoordinator(db);
     const ceilings = currentCeilings();
-    return { ...saved, configuredLimits: saved.limits, limits: effectiveLimits(saved.limits, ceilings), ceilings };
+    const now = new Date();
+    return { ...saved, configuredLimits: saved.limits, limits: effectiveLimits(saved.limits, ceilings), ceilings,
+        activeCount: saved.slots.filter(slotUsesCapacity).length, providerWaitCount: saved.waits.filter(wait => providerWaitUsesCapacity(wait, now)).length };
 }
 
 /** All capacity decisions commit in one document: no transactions or approximate counters. */
@@ -88,23 +109,24 @@ export async function updateProcessingLimits(changes: Partial<ProcessingLimits>,
     await mutateProcessingCoordinator(db, current => ({ next: { ...current, limits: { ...current.limits, ...changes } }, result: true }));
 }
 export async function reserveProcessingSlot(db: Db, input: { owner: string; recordingId: string; jobId: string; attemptId: string;
-    asyncProvider?: string; expectedLastOwner?: string | null }): Promise<ProcessingSlot | undefined> {
-    const { expectedLastOwner, ...identity } = input;
+    asyncProvider?: string; searchIndex?: true; expectedLastDispatch?: string | null }): Promise<ProcessingSlot | undefined> {
+    const { expectedLastDispatch, ...identity } = input;
     const ceilings = currentCeilings();
     return mutateProcessingCoordinator(db, current => {
-        if (expectedLastOwner !== undefined && (current.lastOwner ?? null) !== expectedLastOwner) return;
+        if (expectedLastDispatch !== undefined && (current.lastDispatchedAttempt ?? null) !== expectedLastDispatch) return;
         const limits = effectiveLimits(current.limits, ceilings);
-        if (current.slots.length >= limits.active || current.slots.some(slot => slot.recordingId === input.recordingId || slot.jobId === input.jobId)
+        const active = current.slots.filter(slotUsesCapacity);
+        if (active.length >= limits.active || current.slots.some(slot => slot.recordingId === input.recordingId || slot.jobId === input.jobId)
             || current.waits.some(wait => wait.recordingId === input.recordingId || wait.jobId === input.jobId)) return;
-        if (input.asyncProvider && (current.waits.length >= limits.asyncGlobal || current.waits.filter(wait => wait.provider === input.asyncProvider).length >= limits.asyncPerProvider
-            || current.waits.filter(wait => wait.owner === input.owner).length >= limits.asyncPerOwner)) return;
-        const occupied = new Set(current.slots.map(slot => slot.slotId));
+        if (input.asyncProvider && !providerHasCapacity(current.waits, limits, input.asyncProvider, input.owner)) return;
+        const occupied = new Set(active.map(slot => slot.slotId));
         let slotId = 0;
         while (occupied.has(slotId)) slotId++;
         const slot: ProcessingSlot = { ...identity, slotId, token: randomUUID(), state: 'reserved', until: new Date(Date.now() + PROCESSING_LEASE_MS) };
         const waits = input.asyncProvider ? [...current.waits, { jobId: input.jobId, attemptId: input.attemptId, owner: input.owner, recordingId: input.recordingId,
             provider: input.asyncProvider, state: 'reserved' as const, until: new Date(Date.now() + PROVIDER_WAIT_MS) }] : current.waits;
-        return { next: { ...current, slots: [...current.slots, slot], waits, lastOwner: input.owner }, result: slot };
+        return { next: { ...current, slots: [...current.slots, slot], waits, lastOwner: input.owner,
+            lastDispatchedAttempt: slot.attemptId, lastDispatchedSearchIndex: Boolean(slot.searchIndex) }, result: slot };
     });
 }
 export async function renewProcessingSlot(db: Db, execution: ProcessingIdentity, paidStarted = false): Promise<boolean> {
@@ -179,6 +201,18 @@ export async function acquireRecordingProcessingLease(db: Db, owner: string, id:
 export async function releaseRecordingProcessingLease(db: Db, owner: string, id: string, execution: ProcessingIdentity): Promise<void> {
     await db.collection<Recording>(Collections.RECORDINGS).updateOne({ _id: new ObjectId(id), authSubject: owner, 'processingLease.kind': 'processing',
         'processingLease.jobId': execution.jobId, 'processingLease.attemptId': execution.attemptId }, { $unset: { processingLease: '' } });
+}
+
+/** Keep the exact recording fenced for review after the execution and provider-wait windows close. */
+export async function parkProcessingReview(db: Db, execution: ProcessingSlot | ProviderWait) {
+    const saved = await db.collection<Recording>(Collections.RECORDINGS).updateOne({
+        _id: new ObjectId(execution.recordingId), authSubject: execution.owner, 'processingLease.kind': 'processing',
+        'processingLease.jobId': execution.jobId, 'processingLease.attemptId': execution.attemptId, 'processingLease.reviewAt': { $exists: false },
+    }, { $set: { 'processingLease.reviewAt': new Date() } });
+    return Boolean(saved.matchedCount || await db.collection<Recording>(Collections.RECORDINGS).findOne({
+        _id: new ObjectId(execution.recordingId), authSubject: execution.owner, 'processingLease.kind': 'processing',
+        'processingLease.jobId': execution.jobId, 'processingLease.attemptId': execution.attemptId, 'processingLease.reviewAt': { $type: 'date' },
+    }, { projection: { _id: 1 } }));
 }
 export async function assertProcessingLease(owner: string, id: string, execution: ProcessingIdentity, database?: Db): Promise<void> {
     const db = database || await getMongoDb();

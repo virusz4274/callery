@@ -45,7 +45,7 @@ function matches(row: Row, filter: Row): boolean {
                 if (operator === '$in') return (operand as unknown[]).some(item => equal(actual, item));
                 if (operator === '$nin') return !(operand as unknown[]).some(item => equal(actual, item));
                 if (operator === '$ne') return !equal(actual, operand);
-                if (operator === '$type') return operand === 'string' && typeof actual === 'string';
+                if (operator === '$type') return operand === 'string' && typeof actual === 'string' || operand === 'date' && actual instanceof Date;
                 if (operator === '$lte') return actual !== undefined && compare(actual, operand) <= 0;
                 if (operator === '$lt') return actual !== undefined && compare(actual, operand) < 0;
                 if (operator === '$gte') return actual !== undefined && compare(actual, operand) >= 0;
@@ -797,24 +797,16 @@ test('bounded search continuations retain saved work and resume with a fresh att
     assert.equal(state.calls.length, 0);
     await enqueueTranscription('owner', recordings[1]._id.toString(), {}, `manual:${recordings[1]._id}`, false, db);
     database.collection('integration_jobs').values.find(item => item._id === `manual:${recordings[1]._id}`)!.readyAt = new Date(+(job.readyAt as Date) + 1);
-    let entered!: () => void;
-    let finish!: () => void;
-    const running = new Promise<void>(resolve => { entered = resolve; });
-    const gate = new Promise<void>(resolve => { finish = resolve; });
+    assert.equal(await processTranscriptionJobs(1, db), 1);
+    assert.equal(state.calls.length, 1, 'A pending transcription gets a turn before the next indexing slice');
+    assert.equal(state.searchCalls.length, 1);
     state.onSearchRun = async () => {
         assert.deepEqual(source.searchIndexWork, checkpoint, 'Continuation must reuse committed passage progress');
-        entered(); await gate;
     };
-    const resumed = processTranscriptionJobs(1, db);
-    await running;
+    assert.equal(await processTranscriptionJobs(1, db), 1);
     assert.equal(state.searchCalls[1].execution.jobId, request.jobId);
     assert.notEqual(state.searchCalls[1].execution.attemptId, firstAttempt);
-    assert.equal(await processTranscriptionJobs(1, db), 0, 'Continuation excludes concurrent ASR work');
-    assert.equal(state.calls.length, 0);
-    finish();
-    assert.equal(await resumed, 1);
     assert.equal(job.state, 'completed');
-    assert.equal(await processTranscriptionJobs(1, db), 1);
     assert.equal(state.calls.length, 1);
 });
 
@@ -876,9 +868,12 @@ test('an uncertain search-only attempt requires acknowledgement and never contam
     await requestTranscription('owner', recording, { provider: 'gemini' }, true);
     assert.equal(database.collection('integration_jobs').values.length, 2, 'A pending search job must not impersonate an ASR request');
     state.onSearchRun = undefined;
-    await processTranscriptionJobs(1, db);
+    assert.equal(await processTranscriptionJobs(1, db), 1);
+    assert.equal(state.calls.length, 1);
+    assert.equal(job.state, 'pending');
+    assert.equal(await processTranscriptionJobs(1, db), 1);
     assert.equal(job.state, 'completed');
-    assert.equal(state.calls.length, 0);
+    assert.equal(state.calls.length, 1);
 });
 
 test('a known search-only failure can be explicitly retried without ASR or recording mutations', async () => {
@@ -1307,5 +1302,53 @@ for (const submitted of [false, true]) test(`expired local audio ${submitted ? '
     await processTranscriptionJobs(0, db);
     assert.equal(cancellations, submitted ? 0 : 2);
     assert.equal(job.state, submitted ? 'needs_review' : 'failed');
-    assert.equal((await readProcessingCoordinator(db)).slots.length, submitted ? 1 : 0);
+    assert.equal((await readProcessingCoordinator(db)).slots.length, 0);
+    assert.equal(Boolean(recording.processingLease?.reviewAt), submitted);
+});
+
+test('two uncertain attempts retain their recording guards while unrelated work uses the pool', async () => {
+    const { db, database, recordings, state } = setup(3);
+    await updateProcessingLimits({ active: 2 }, db);
+    for (const recording of recordings) {
+        await enqueueTranscription('owner', recording._id.toHexString(), { provider: 'gemini' }, `manual:${recording._id}`, false, db);
+    }
+    state.onRun = async () => { throw new Error('Provider response was lost'); };
+    assert.equal(await dispatchTranscriptionJobs(2, db), 2);
+    const pool = await readProcessingCoordinator(db);
+    assert.equal(pool.activeCount, 0);
+    assert.equal(pool.slots.length, 0);
+    const jobs = database.collection('integration_jobs').values;
+    for (const [index, job] of jobs.slice(0, 2).entries()) {
+        assert.equal(job.state, 'needs_review');
+        assert.equal((recordings[index] as Recording).processingLease?.attemptId, job.attemptId);
+        assert.ok((recordings[index] as Recording).processingLease?.reviewAt);
+    }
+    state.onRun = undefined;
+    assert.equal(await dispatchTranscriptionJobs(1, db), 1);
+    assert.equal(jobs[2].state, 'completed');
+    assert.equal(state.calls.length, 3);
+});
+
+test('an async review uses provider capacity only during the wait window and keeps its recording guarded', async () => {
+    const { db, database, recordings } = setup(2);
+    const [recording, next] = recordings as unknown as Recording[];
+    const jobId = `manual:${recording._id}`, attemptId = 'unknown-provider-attempt';
+    await updateProcessingLimits({ asyncPerProvider: 1 }, db);
+    await enqueueTranscription('owner', recording._id.toHexString(), {}, jobId, false, db);
+    const slot = await reserveProcessingSlot(db, { owner: 'owner', recordingId: recording._id.toHexString(), jobId, attemptId, asyncProvider: 'soniox' });
+    assert.ok(slot);
+    assert.ok(await acquireRecordingProcessingLease(db, 'owner', recording._id.toHexString(), slot));
+    await releaseProcessingSlot(db, slot);
+    const job = database.collection('integration_jobs').values[0];
+    Object.assign(job, { state: 'submitted', attemptId });
+    Object.assign(recording, { transcriptionStatus: 'processing', transcriptionJobId: jobId, transcriptionAttemptId: attemptId });
+    const request = { owner: 'owner', recordingId: next._id.toHexString(), jobId: 'other-job', attemptId: 'other-attempt', asyncProvider: 'soniox' };
+    assert.equal(await reserveProcessingSlot(db, request), undefined);
+    (database.collection('processing_coordinator').values[0].waits as Row[])[0].until = new Date(0);
+    await processTranscriptionJobs(0, db);
+    assert.equal(job.state, 'needs_review');
+    assert.equal((await readProcessingCoordinator(db)).waits.length, 0);
+    assert.ok(recording.processingLease?.reviewAt);
+    assert.ok(await reserveProcessingSlot(db, request));
+    await assertQueuedWebhookExecution('owner', recording._id.toHexString(), { jobId, attemptId }, db);
 });
