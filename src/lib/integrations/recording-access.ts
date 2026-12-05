@@ -9,6 +9,7 @@ import { recordingAppUrl } from './recording-links';
 import { requireScope, type ApiActor } from './tokens';
 import { OrganizationFilterSchema } from '@/lib/recording-metadata';
 import { currentSummary, speakerLabel } from '@/lib/transcript-content';
+import { recordCompanyArchiveAccess } from '@/lib/company-archive-audit';
 
 export const RecordingSearchSchema = OrganizationFilterSchema.extend({
     query: z.string().trim().min(1).max(2000),
@@ -111,7 +112,10 @@ export function transcriptPage(recording: Recording, raw: unknown) {
 }
 
 export async function readAccessibleTranscript(actor: ApiActor, id: string, raw: unknown) {
-    return transcriptPage(await apiRecording(actor, id, 'read'), raw);
+    const recording = await apiRecording(actor, id, 'read');
+    const page = transcriptPage(recording, raw);
+    await recordCompanyArchiveAccess(actor.user, recording.authSubject, 'COMPANY_RECORDING_VIEW', id, { channel: 'integration', view: 'transcript' });
+    return page;
 }
 
 export function transcriptContext(recording: Recording, raw: unknown) {

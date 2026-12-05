@@ -3,18 +3,13 @@ import type { Recording } from '../types';
 import { getTeamSettings } from '@/lib/team-policy';
 import type { Db, ObjectId } from 'mongodb';
 import type { User } from '../types';
+import { retentionCutoff, TeamRetentionPolicySchema } from '@/lib/team-config';
 
-const POLICY_DAYS: Record<string, number> = {
-    '3m': 90,
-    '6m': 180,
-    '1y': 365,
-};
-
-const retentionPolicies = Object.keys(POLICY_DAYS);
+const retentionPolicies = TeamRetentionPolicySchema.options.filter(policy => policy !== 'never');
 
 export async function retentionCandidates(db: Db, after?: ObjectId, limit = 20) {
     const team = await getTeamSettings(db);
-    if (team.enabled && !POLICY_DAYS[team.retentionPolicy]) return [];
+    if (team.enabled && !retentionCutoff(team.retentionPolicy, new Date())) return [];
     return db.collection<User>(Collections.USERS).find({
         ...(after ? { _id: { $gt: after } } : {}),
         ...(team.enabled ? {} : { 'storageSettings.deletionPolicy': { $in: retentionPolicies } }),
@@ -25,8 +20,7 @@ export async function recordingRetentionCutoff(db: Db, authSubject: string, now:
     const team = await getTeamSettings(db);
     const user = await db.collection<User>(Collections.USERS).findOne({ authSubject }, { projection: { _id: 1, 'storageSettings.deletionPolicy': 1 } });
     if (!user) return null;
-    const days = POLICY_DAYS[team.enabled ? team.retentionPolicy : user.storageSettings?.deletionPolicy];
-    return days ? new Date(now.valueOf() - days * 86_400_000) : null;
+    return retentionCutoff(team.enabled ? team.retentionPolicy : user.storageSettings?.deletionPolicy, now);
 }
 
 /**
@@ -47,7 +41,7 @@ export async function getExpiredRecordings(
             storageSettings: { deletionPolicy: string };
         }>(Collections.USERS)
         .find(team.enabled ? {} : {
-            'storageSettings.deletionPolicy': { $in: ['3m', '6m', '1y'] },
+            'storageSettings.deletionPolicy': { $in: retentionPolicies },
         })
         .project({ authSubject: 1, 'storageSettings.deletionPolicy': 1 })
         .toArray();
@@ -56,20 +50,15 @@ export async function getExpiredRecordings(
 
     for (const user of usersWithPolicies) {
         const policy = team.enabled ? team.retentionPolicy : user.storageSettings.deletionPolicy;
-        const days = POLICY_DAYS[policy];
-
-        if (!days) {
-            continue;
-        }
-
-        const cutoffDate = new Date(now);
-        cutoffDate.setDate(cutoffDate.getDate() - days);
+        const cutoffDate = retentionCutoff(policy, now);
+        if (!cutoffDate) continue;
 
         const expiredRecordings = await db
             .collection<Recording>(Collections.RECORDINGS)
             .find({
                 authSubject: user.authSubject,
                 recordedAt: { $lt: cutoffDate },
+                apiDeletion: { $exists: false },
             })
             .limit(batchSize)
             .toArray();

@@ -7,17 +7,32 @@ import type { ApiActor } from './tokens';
 import { ApiError } from './contracts';
 
 const symbol = Symbol.for('callery.test.recording-reader');
-const state = { filter: {} as Record<string, unknown>, queries: 0 };
+const state = { filter: {} as Record<string, unknown>, queries: 0, pipeline: [] as Record<string, unknown>[], rows: [] as Record<string, unknown>[] };
 (globalThis as Record<symbol, unknown>)[symbol] = state;
 const hook = registerHooks({ resolve(specifier, context, next) {
     if (specifier === './database' && context.parentURL?.endsWith('/integrations/recordings.ts')) return {
-        url: 'data:text/javascript,' + encodeURIComponent(`export async function integrationDb(){const s=globalThis[Symbol.for('callery.test.recording-reader')];return {collection(){return {find(filter){s.filter=filter;s.queries++;const cursor={sort(){return cursor},skip(){return cursor},limit(){return cursor},async toArray(){return []}};return cursor},async countDocuments(){return 0}}}};}`), shortCircuit: true,
+        url: 'data:text/javascript,' + encodeURIComponent(`export async function integrationDb(){const s=globalThis[Symbol.for('callery.test.recording-reader')];return {collection(){return {find(filter){s.filter=filter;s.queries++;const cursor={sort(){return cursor},skip(){return cursor},limit(){return cursor},async toArray(){return []}};return cursor},async countDocuments(){return 0},aggregate(pipeline){s.pipeline=pipeline;return {async toArray(){return s.rows}}}}}};}`), shortCircuit: true,
     };
     return next(specifier, context);
 } });
-const { recordingResponse, listRecordings } = await import('./recordings');
+const { recordingResponse, listRecordings, readRecordingStatusBatch, RecordingStatusBatchSchema } = await import('./recordings');
 hook.deregister();
 const actor = { principal: { owner: 'synthetic-owner', scopes: ['recordings:read'] } } as ApiActor;
+
+test('batch recording status deduplicates IDs, keeps queries owner-scoped and projects only status', async () => {
+    const known = new ObjectId();
+    const missing = new ObjectId();
+    state.rows = [{ _id: known, updatedAt: new Date(0), transcriptionStatus: 'completed', hasTranscript: true,
+        summaryAvailable: true, deletionPending: false, fullTranscript: ['private content'], summary: 'private summary' }];
+    const input = RecordingStatusBatchSchema.parse({ recordingIds: [missing.toHexString(), known.toHexString().toUpperCase(), known.toHexString()] });
+    const response = await readRecordingStatusBatch(actor, input);
+    assert.deepEqual(state.pipeline[0], { $match: { _id: { $in: [missing, known] }, authSubject: actor.principal.owner } });
+    assert.deepEqual(response.recordings[0], { id: missing.toHexString(), found: false });
+    assert.equal(response.recordings[1].summaryAvailable, true);
+    assert.equal(response.recordings.length, 2);
+    assert.doesNotMatch(JSON.stringify(response), /private (content|summary)/);
+    assert.equal(RecordingStatusBatchSchema.safeParse({ recordingIds: Array(101).fill(known.toHexString()) }).success, false);
+});
 
 test('recording detail is a reader projection with corrected content and explicit AI staleness', () => {
     const date = new Date();

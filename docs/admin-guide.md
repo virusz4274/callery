@@ -154,6 +154,16 @@ value. Use the provider dashboard to confirm the limits available to the
 configured account before raising its outstanding request limit. The control
 panel also shows work awaiting providers and outcomes needing review.
 
+The same panel shows the count and oldest age for queued jobs and pending API
+recording deletions. Each count displays **1,000+** above 1,000. Scheduled jobs
+show the latest successful recording-recovery and retention-cleanup runs. The
+panel marks recovery overdue after 15 minutes and cleanup overdue after 26 hours
+without a successful run. A newer failed run takes precedence and preserves the
+last success timestamp. These checks report scheduler execution and storage
+errors. Individual recording failures are still visible in the processing queue.
+For a new installation showing **No run recorded**, check the configured
+[scheduler](cron-jobs.md) after its first expected run.
+
 ## Announcements
 
 Announcements are system-wide notices shown in the app.

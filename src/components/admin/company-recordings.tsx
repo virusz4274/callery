@@ -21,12 +21,27 @@ export function CompanyRecordings({ data, administration }: {
     const [exporting, startExportTransition] = useTransition();
     const selectedEmployee = params.get('employeeId');
     useEffect(() => {
-        if (!selectedEmployee) return;
+        if (!selectedEmployee || exporting) return;
         let active = true;
-        const refresh = () => getExportStatus(selectedEmployee).then(job => { if (active) setExportJob(job); }).catch(e => { if (active) setError(e instanceof Error ? e.message : 'Export status unavailable.'); });
-        void refresh(); const timer = setInterval(refresh, 5000);
-        return () => { active = false; clearInterval(timer); };
-    }, [selectedEmployee]);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const employeeId = selectedEmployee;
+        async function refresh() {
+            let delay = 5000;
+            try {
+                const job = await getExportStatus(employeeId);
+                if (active) setExportJob(job);
+                const firstLink = job?.status === 'completed' && job.parts[0];
+                const expires = firstLink ? Date.parse(firstLink.expiresAt) : NaN;
+                // Renew completed links near expiry instead of reissuing them on every status poll.
+                if (Number.isFinite(expires)) delay = Math.max(delay, expires - Date.now() - 60_000);
+            } catch (e) {
+                if (active) setError(e instanceof Error ? e.message : 'Export status unavailable.');
+            }
+            if (active) timer = setTimeout(refresh, delay);
+        }
+        void refresh();
+        return () => { active = false; clearTimeout(timer); };
+    }, [selectedEmployee, exporting]);
     const navigate = (updates: Record<string, string>) => {
         const next = new URLSearchParams(params); for (const [key, value] of Object.entries(updates)) { if (value) next.set(key, value); else next.delete(key); }
         startTransition(() => router.push(`${pathname}?${next}`));

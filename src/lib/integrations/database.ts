@@ -2,6 +2,7 @@ import { type Db } from 'mongodb';
 import { getMongoDb } from '@/lib/mongodb';
 import { workerBindings } from '@/lib/worker-bindings';
 import { ApiError } from './contracts';
+import { RECORDING_WEBHOOK_DELIVERIES, RECORDING_WEBHOOKS } from './recording-webhook-events';
 import type { InitializationIndexGroup } from '@/lib/db/index-definitions';
 
 export const IntegrationCollections = { tokens: 'integration_tokens', uploads: 'integration_uploads', jobs: 'integration_jobs' } as const;
@@ -21,6 +22,14 @@ export const INTEGRATION_INDEX_GROUPS: InitializationIndexGroup[] = [
         { key: { hash: 1 }, unique: true, name: 'token_hash_unique' },
         { key: { owner: 1, createdAt: -1 }, name: 'token_owner' },
     ] },
+    { collection: RECORDING_WEBHOOKS, indexes: [
+        { key: { owner: 1, slot: 1 }, unique: true, name: 'recording_webhook_owner_slot' },
+    ] },
+    { collection: RECORDING_WEBHOOK_DELIVERIES, indexes: [
+        { key: { state: 1, nextAttemptAt: 1, _id: 1 }, name: 'recording_webhook_delivery_due' },
+        { key: { owner: 1, webhookId: 1, createdAt: -1, _id: -1 }, name: 'recording_webhook_delivery_history' },
+        { key: { expiresAt: 1 }, expireAfterSeconds: 0, name: 'recording_webhook_delivery_expiry' },
+    ] },
     { collection: IntegrationCollections.uploads, indexes: [
         { key: { owner: 1, integrationId: 1, requestKey: 1 }, unique: true, partialFilterExpression: { requestKey: { $type: 'string' } }, name: 'upload_request_unique' },
         { key: { state: 1, expiresAt: 1, leaseUntil: 1 }, name: 'upload_worker' },
@@ -34,6 +43,7 @@ export const INTEGRATION_INDEX_GROUPS: InitializationIndexGroup[] = [
         { key: { state: 1, createdAt: 1 }, name: 'job_worker_oldest' },
         { key: { batchId: 1, state: 1 }, name: 'batch_job_state' },
         { key: { owner: 1, kind: 1, searchProfileId: 1, state: 1, recordingId: 1 }, name: 'search_index_owner_queue' },
+        { key: { createdAt: 1, _id: 1 }, partialFilterExpression: { 'webhookEvents.0': { $exists: true } }, name: 'recording_webhook_outbox' },
     ] },
     { collection: 'transcription_batches', indexes: [
         { key: { owner: 1, createdAt: -1 }, name: 'transcription_batch_owner' },
@@ -44,6 +54,8 @@ export const INTEGRATION_INDEX_GROUPS: InitializationIndexGroup[] = [
         { key: { ingestionId: 1 }, unique: true, partialFilterExpression: { ingestionId: { $type: 'string' } }, name: 'ingestion_unique' },
         { key: { authSubject: 1, 'integration.source': 1, 'integration.externalId': 1 }, unique: true, partialFilterExpression: { 'integration.externalId': { $type: 'string' }, 'integration.source': { $type: 'string' } }, name: 'external_recording_unique' },
         { key: { authSubject: 1, bulkImportId: 1, transcriptionBatchId: 1, recordingDateKey: -1 }, name: 'transcription_waiting' },
+        { key: { 'apiDeletion.retryAt': 1, _id: 1 }, name: 'api_recording_deletion_due', partialFilterExpression: { 'apiDeletion.retryAt': { $type: 'date' } } },
+        { key: { 'apiDeletion.requestedAt': 1 }, name: 'api_recording_deletion_oldest', partialFilterExpression: { 'apiDeletion.requestedAt': { $type: 'date' } } },
     ] },
 ];
 

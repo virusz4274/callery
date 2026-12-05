@@ -19,6 +19,11 @@ export function openApiDocument() {
     };
     const nonnegativeInteger = { type: 'integer', minimum: 0 };
     const contactId = { type: 'string', pattern: '^[a-fA-F0-9]{24}$' };
+    const deliveryId = { name: 'deliveryId', in: 'path', required: true, schema: { type: 'string' } };
+    const tokenOnly = (summary: string, scope: string, schema: unknown, body?: unknown, status = '200') => ({
+        ...operation(summary, scope, schema, body, status), security: [{ apiToken: [] }], 'x-required-scope': scope,
+    });
+    const deletion = tokenOnly('Request permanent deletion of an owned recording', 'recordings:delete', ref('RecordingDeletion'), undefined, '202');
     const transcriptFragment = { type: 'object', properties: {
         segmentIndex: nonnegativeInteger, from: nonnegativeInteger, to: nonnegativeInteger, text: { type: 'string' },
         speakerId: { type: 'string' }, speakerLabel: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, url: { type: 'string', format: 'uri' },
@@ -26,7 +31,7 @@ export function openApiDocument() {
     const recording = { type: 'object', required: ['id', 'fileName', 'fileSize', 'recordedAt', 'transcriptionStatus'], properties: { id: { type: 'string' }, url: { type: 'string', format: 'uri', description: 'Authenticated Callery app link; does not grant access.' }, contactId: { type: ['string', 'null'] }, contactName: { type: ['string', 'null'] }, phoneNumber: { type: 'string' }, fileName: { type: 'string' }, displayName: { type: 'string' }, fileSize: { type: 'integer' }, mimeType: { type: 'string' }, duration: { type: 'integer' }, recordedAt: { type: 'string', format: 'date-time' }, createdAt: { type: 'string', format: 'date-time' }, updatedAt: { type: 'string', format: 'date-time' }, transcriptionStatus: { enum: ['pending', 'processing', 'completed', 'failed'] }, tags: { type: 'array', items: { type: 'string' } }, isArchived: { type: 'boolean' }, isStarred: { type: 'boolean' }, source: { type: ['string', 'null'] }, externalId: { type: ['string', 'null'] }, metadata: { type: 'object' } } };
     const upload = { type: 'object', additionalProperties: false, required: ['fileName', 'fileSize'], properties: { fileName: { type: 'string', minLength: 1, maxLength: 255 }, fileSize: { type: 'integer', minimum: 1, maximum: MAX_FILE_BYTES }, mimeType: { type: 'string', maxLength: 127 }, recordedAt: { type: 'string', format: 'date-time', description: 'ISO timestamp with timezone.' }, contactId: { type: ['string', 'null'], pattern: '^[a-fA-F0-9]{24}$' }, contactName: { type: ['string', 'null'], maxLength: 200 }, phoneNumber: { type: 'string', maxLength: 40 }, tags: { type: 'array', maxItems: 50, items: { type: 'string', minLength: 1, maxLength: 64 } }, source: { type: 'string', minLength: 1, maxLength: 100 }, externalId: { type: 'string', minLength: 1, maxLength: 255, description: 'Requires source; unique per owner and source.' }, metadata: { type: 'object', description: 'JSON object, at most 16 KiB and five nesting levels.' } } };
     return {
-        openapi: '3.1.0', info: { title: 'Callery Recording API', version: '1.0.0', description: 'Use your instance URL and a named API token from Settings → Integrations. Uploads follow account/company processing policy. Results are retrieved by polling. Upload/read tokens may trigger account-configured automatic transcription; transcription scope controls explicit requests.' }, servers: [{ url: '/api/v1' }],
+        openapi: '3.1.0', info: { title: 'Callery Recording API', version: '1.0.0', description: 'Use your instance URL and a named API token from Settings → Integrations. Uploads follow account/company processing policy. Retrieve results by polling, in batches, or with signed outbound events where supported. Upload/read tokens may trigger account-configured automatic transcription; transcription scope controls explicit requests.' }, servers: [{ url: '/api/v1' }],
         paths: {
             '/capabilities': { get: operation('Discover API limits and upload modes', null, ref('Capabilities')) },
             '/me': { get: operation('Read token permissions and effective account policy', 'authenticated', ref('AccountCapabilities')) },
@@ -43,6 +48,10 @@ export function openApiDocument() {
                 post: { ...startUpload('Upload one file through the server'), parameters: [idem], requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['metadata', 'file'], properties: { metadata: { type: 'string', description: 'UploadInput serialized as JSON. This field MUST precede file.' }, file: { type: 'string', format: 'binary', description: `Maximum ${simpleUploadLimit()} bytes; runtime body limits may be lower.` } } } } } } },
             },
             '/recordings/search': { post: operation('Search personal recordings by meaning and keywords, with evidence and index coverage', 'recordings:read', ref('RecordingSearchResult'), ref('RecordingSearchInput')) },
+            '/recordings/status': { post: operation('Read processing status for up to 100 accessible recording IDs', 'recordings:read or company:recordings:read',
+                ref('RecordingStatusBatch'), { type: 'object', additionalProperties: false, required: ['recordingIds'], properties: {
+                    recordingIds: { type: 'array', minItems: 1, maxItems: 100, items: contactId },
+                } }) },
             '/recordings/contacts/resolve': { get: { ...operation('Resolve a linked personal recording contact by name', 'recordings:read', ref('RecordingContactResolution')), parameters: [
                 { name: 'name', in: 'query', required: true, schema: { type: 'string', minLength: 1, maxLength: 200 } },
             ] } },
@@ -56,9 +65,22 @@ export function openApiDocument() {
                 { name: 'offset', in: 'query', schema: nonnegativeInteger, description: 'UTF-16 offset within the anchor segment, as returned by search.' },
                 { name: 'revision', in: 'query', schema: { type: 'string', minLength: 1, maxLength: 128 }, description: 'Expected transcript revision. A stale revision returns 409 transcript_changed.' },
             ] } },
-            '/recordings/{id}': { parameters: [id], get: operation('Read recording and available transcript', 'recordings:read or company:recordings:read', ref('RecordingDetail')) },
+            '/recordings/{id}': { parameters: [id], get: operation('Read recording and available transcript', 'recordings:read or company:recordings:read', ref('RecordingDetail')),
+                delete: { ...deletion, responses: { ...deletion.responses, '200': response(ref('RecordingDeletion'), 'No recording remains under this owner and ID') } } },
             '/recordings/{id}/download': { parameters: [id], get: operation('Create a five-minute playback/download URL', 'recordings:download or company:recordings:download', { type: 'object', properties: { url: { type: 'string', format: 'uri' }, expiresAt: { type: 'string', format: 'date-time' } } }) },
             '/recordings/{id}/transcribe': { parameters: [id], post: operation('Queue transcription of an owned recording', 'recordings:transcribe', { type: 'object', properties: { jobId: { type: 'string' }, recordingId: { type: 'string' }, state: { const: 'queued' } } }, { type: 'object', additionalProperties: false, properties: { provider: { enum: ['soniox', 'elevenlabs', 'gemini', 'openai_compat'] }, model: { type: 'string', minLength: 1, maxLength: 120 }, acknowledgeProviderOutcome: { type: 'boolean', description: 'Explicitly confirm that an uncertain previous provider outcome has been reviewed before retrying.' } } }, '202') },
+            '/webhooks': {
+                get: tokenOnly('List outbound webhooks', 'webhooks:manage', { type: 'array', items: ref('RecordingWebhook') }),
+                post: tokenOnly('Create a webhook with a one-time signing secret', 'webhooks:manage', { allOf: [ref('RecordingWebhook'), {
+                    type: 'object', required: ['signingSecret'], properties: { signingSecret: { type: 'string' } },
+                }] }, { type: 'object', additionalProperties: false, required: ['url'], properties: { url: { type: 'string', format: 'uri' } } }, '201'),
+            },
+            '/webhooks/{id}': { parameters: [id], delete: tokenOnly('Disable an outbound webhook', 'webhooks:manage',
+                { type: 'object', properties: { deleted: { const: true } } }) },
+            '/webhooks/{id}/deliveries': { parameters: [id], get: tokenOnly('List recent deliveries', 'webhooks:manage',
+                { type: 'array', items: ref('RecordingWebhookDelivery') }) },
+            '/webhooks/{id}/deliveries/{deliveryId}/replay': { parameters: [id, deliveryId],
+                post: tokenOnly('Queue a retained delivery for replay with the same event ID', 'webhooks:manage', ref('RecordingWebhookDelivery'), undefined, '202') },
             '/openapi.json': { get: { summary: 'OpenAPI contract', security: [], responses: { '200': { description: 'OpenAPI 3.1 document', content: json({ type: 'object' }) } } } },
         },
         components: { securitySchemes: { apiToken: { type: 'http', scheme: 'bearer', bearerFormat: `${API_TOKEN_PREFIX}...`, description: `Available scopes: ${SCOPES.join(', ')}` }, oauth2: { type: 'oauth2', flows: { authorizationCode: {
@@ -67,9 +89,30 @@ export function openApiDocument() {
                 'recordings:download': 'Download personal audio', 'recordings:transcribe': 'Request transcription', offline_access: 'Refresh this connection',
             },
         } } } }, schemas: {
-            Capabilities: { type: 'object', required: ['apiVersion', 'authentication', 'uploadModes', 'maxFileSize', 'simpleUploadMaxFileSize', 'partSize', 'uploadSessionSeconds', 'signedUrlSeconds', 'formats', 'maxTranscriptionFileSize', 'notifications'], properties: { apiVersion: { const: 'v1' }, authentication: { const: 'api-token' }, authenticationMethods: { type: 'array', items: { enum: ['api-token', 'oauth2'] } }, mcpEndpoint: { const: '/mcp/v1' }, uploadModes: { type: 'array', items: { enum: ['direct-multipart', 'multipart-form'] } }, maxFileSize: { type: 'integer', minimum: 1, maximum: MAX_FILE_BYTES }, simpleUploadMaxFileSize: { type: 'integer', maximum: 25 * 1024 ** 2 }, partSize: { const: PART_BYTES }, uploadSessionSeconds: { const: 86400 }, signedUrlSeconds: { const: 900 }, formats: { type: 'array', items: { enum: ['mp3', 'wav', 'm4a', 'mp4', 'webm'] } }, maxTranscriptionFileSize: { const: 2 * 1024 ** 3 }, notifications: { const: 'polling' } } },
+            Capabilities: { type: 'object', required: ['apiVersion', 'authentication', 'uploadModes', 'maxFileSize', 'simpleUploadMaxFileSize', 'partSize', 'uploadSessionSeconds', 'signedUrlSeconds', 'formats', 'maxTranscriptionFileSize', 'notifications'], properties: { apiVersion: { const: 'v1' }, authentication: { const: 'api-token' }, authenticationMethods: { type: 'array', items: { enum: ['api-token', 'oauth2'] } }, mcpEndpoint: { const: '/mcp/v1' }, uploadModes: { type: 'array', items: { enum: ['direct-multipart', 'multipart-form'] } }, maxFileSize: { type: 'integer', minimum: 1, maximum: MAX_FILE_BYTES }, simpleUploadMaxFileSize: { type: 'integer', maximum: 25 * 1024 ** 2 }, partSize: { const: PART_BYTES }, uploadSessionSeconds: { const: 86400 }, signedUrlSeconds: { const: 900 }, formats: { type: 'array', items: { enum: ['mp3', 'wav', 'm4a', 'mp4', 'webm'] } }, maxTranscriptionFileSize: { const: 2 * 1024 ** 3 }, notifications: { const: 'polling' }, recordingStatusBatchSize: { const: 100 }, outboundWebhooks: { type: 'boolean', description: 'Whether this runtime supports registering and dispatching signed recording webhooks.' } } },
             AccountCapabilities: { type: 'object', required: ['user', 'scopes', 'expiresAt', 'storageUsed', 'storageAllocation', 'processing', 'retention'], properties: { user: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, role: { type: 'string' } } }, scopes: { type: 'array', items: { enum: [...SCOPES] } }, expiresAt: { type: ['string', 'null'], format: 'date-time' }, storageUsed: { type: 'number' }, storageAllocation: { type: 'number' }, processing: { type: 'object', properties: { mode: { enum: ['off', 'automatic', 'manual'] }, provider: { type: 'string' } } }, retention: { type: 'string' } } },
             UploadInput: upload, Recording: { ...recording, properties: { ...recording.properties, ...transcriptMetadata } },
+            RecordingDeletion: { type: 'object', required: ['id', 'state'], properties: { id: contactId, state: { enum: ['pending', 'deleted'] } } },
+            RecordingStatusBatch: { type: 'object', required: ['recordings'], properties: { recordings: { type: 'array', maxItems: 100, items: {
+                type: 'object', required: ['id', 'found'], properties: {
+                    id: contactId, found: { type: 'boolean' }, updatedAt: { type: 'string', format: 'date-time' },
+                    transcriptionStatus: { enum: ['pending', 'processing', 'completed', 'failed'] }, processingStatus: { type: ['object', 'null'] },
+                    processingProgress: { type: 'object', properties: { transcriptAvailable: { type: 'boolean' }, enrichmentState: { type: 'string' } } },
+                    summaryAvailable: { type: 'boolean' }, deletionPending: { type: 'boolean' },
+                },
+            } } } },
+            RecordingWebhook: { type: 'object', required: ['id', 'url', 'createdAt'], properties: {
+                id: { type: 'string' }, url: { type: 'string', format: 'uri' }, createdAt: { type: 'string', format: 'date-time' },
+            } },
+            RecordingWebhookDelivery: { type: 'object', properties: {
+                id: { type: 'string' }, state: { enum: ['pending', 'delivered', 'failed'] }, attempts: nonnegativeInteger,
+                nextAttemptAt: { type: ['string', 'null'], format: 'date-time' }, lastAttemptAt: { type: ['string', 'null'], format: 'date-time' },
+                lastHttpStatus: { type: ['integer', 'null'] }, lastOutcome: { type: ['string', 'null'] },
+                expiresAt: { type: 'string', format: 'date-time' }, event: { type: 'object', properties: {
+                    id: { type: 'string' }, type: { enum: ['recording.processing_completed', 'recording.processing_failed', 'recording.deleted'] },
+                    occurredAt: { type: 'string', format: 'date-time' }, recordingId: contactId, status: { enum: ['completed', 'failed', 'needs_review', 'deleted'] },
+                } },
+            } },
             RecordingSearchInput: { type: 'object', additionalProperties: false, required: ['query'], properties: {
                 query: { type: 'string', minLength: 1, maxLength: 2000 }, page: { type: 'integer', minimum: 1, maximum: 100000, default: 1 },
                 pageSize: { type: 'integer', minimum: 1, maximum: 50, default: 10 }, contactId: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' },

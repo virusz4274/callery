@@ -39,12 +39,14 @@ the key owns its uploads; there is no arbitrary upload-on-behalf-of-user field.
 | `recordings:read` | List/read the owner's recordings, summaries, and transcripts |
 | `recordings:download` | Get short-lived audio playback/download URLs |
 | `recordings:transcribe` | Explicitly request transcription of an owned recording |
+| `recordings:delete` | Request permanent deletion of an owned recording |
+| `webhooks:manage` | Manage outbound events for this account on supported runtimes |
 | `company:recordings:read` | Read the company archive, for current company administrators |
 | `company:recordings:download` | Download company audio, for current company administrators |
 
 Company permissions are explicit and checked against the administrator's current
 role on every request. All uploads belong to the token creator. API tokens cannot
-manage credentials, authenticate to browser/admin APIs, or replace share/upload
+manage API keys, authenticate to browser/admin APIs, or replace share/upload
 completion tokens. Token management endpoints require an instance-native session.
 
 **Automatic transcription follows account/company settings**, including for
@@ -285,7 +287,71 @@ detail includes available transcript/summary and the latest persisted processing
 job state. Poll it with backoff until transcription is completed or failed. Explicit
 transcription returns `202` after work is persisted. Provider submissions with an
 uncertain outcome are flagged for review rather than blindly submitted again.
-Download URLs expire after five minutes. Outbound webhooks are deferred.
+Download URLs expire after five minutes.
+
+### Reconcile processing status in batches
+
+`POST /api/v1/recordings/status` accepts `{"recordingIds":["<Callery recording ID>"]}`
+with up to 100 IDs per request. Use the IDs saved alongside your source's
+external call IDs. The response contains one entry per distinct ID in request
+order. It reports whether the recording was found, its current processing
+status, whether the transcript and summary are available, and whether deletion is
+pending. A missing or inaccessible recording returns `found: false`. This
+endpoint returns status only. Fetch recording detail to read the result.
+
+Use this endpoint to reconcile outstanding work after a restart or missed event.
+The key needs `recordings:read` or a current administrator's
+`company:recordings:read` permission.
+
+### Delete a completed recording
+
+`DELETE /api/v1/recordings/{id}` requires a named API key with
+`recordings:delete`. The recording must belong to the account owning the key.
+Company archive mode also requires that account to be a current company
+administrator. The server returns `202` and `state: "pending"` when permanent
+deletion is queued. Callery's scheduler retries interrupted removal.
+Reissue the same request to check progress. `200` with `state: "deleted"` means
+there is no recording under that ID for the API key's owner. While deletion is
+pending the API blocks new audio download URLs and explicit transcription.
+Previously generated Callery export archives can contain the recording until
+their seven-day expiry. Remove the integration's own copies separately.
+
+### Receive signed recording events
+
+Check `outboundWebhooks` in `GET /api/v1/capabilities`. Node.js and Docker
+deployments support signed delivery through the ingestion scheduler. Cloudflare
+Workers deployments use polling or batch status.
+
+Create a named key with `webhooks:manage`, then call
+`POST /api/v1/webhooks` with `{"url":"https://integration.example.com/callery"}`.
+The response includes a `signingSecret` once. Keep it with the receiving
+service's credentials. Each owner can register up to five public HTTPS
+destinations on port 443. Each endpoint remains tied to its creating key.
+Key rotation preserves the endpoint. Key expiry, revocation or account disablement
+stops further sends. The registration applies to new events for that account.
+Preserve the instance authentication secret when restoring a backup. If that secret
+is replaced, recreate the endpoints to issue new signing secrets.
+
+Events have `id`, `type`, `occurredAt`, `recordingId`, and `status`. Types
+are `recording.processing_completed`, `recording.processing_failed` (including
+`needs_review`), and `recording.deleted` after API, library or scheduled
+retention deletion completes. Use a separate
+read key to retrieve the available transcript or summary.
+
+Verify `Callery-Webhook-Signature` against `v1=` followed by the hex HMAC-SHA256
+of the literal `Callery-Webhook-Timestamp`, a period, and the raw request body.
+Use the returned secret as text, check timestamp freshness in Unix seconds, and
+compare signatures in constant time. Deduplicate on the event ID (also available
+in `Callery-Webhook-Id`). Respond with a 2xx status once the event is saved.
+Deliveries may repeat or arrive out of order. Fetch current state before applying
+an event to the external call record.
+
+List endpoints with `GET /api/v1/webhooks`. Inspect the latest 50 attempts with
+`GET /api/v1/webhooks/{id}/deliveries`. Requeue a retained delivery with
+`POST /api/v1/webhooks/{id}/deliveries/{deliveryId}/replay`. Replays keep the
+event ID, and delivery history is retained for 30 days. Connection errors,
+408, 429, and 5xx responses retry with backoff. Remove an endpoint with
+`DELETE /api/v1/webhooks/{id}`.
 
 ### Search recordings and read transcript pages
 

@@ -7,7 +7,7 @@ Each endpoint is a `GET` handler requiring `Authorization: Bearer <CRON_SECRET>`
 | `/api/cron/process-exports` | Every 5 minutes | Generate/recover cached exports; delete expired archives and orphaned write intents |
 | `/api/cron/process-usage` | Every 5 minutes | Reconcile payments and reversals and repair usage receipts when billing is enabled |
 | `/api/cron/process-postpaid-usage` | Every minute | Reconcile eligible charges and account closeout when billing is enabled |
-| `/api/cron/process-ingestion` | Every 5 minutes | Recover uploads, process persisted transcription work, abort expired sessions, and retry object cleanup |
+| `/api/cron/process-ingestion` | Every 5 minutes | Recover uploads, process persisted transcription work, retry API recording deletion and object cleanup, and deliver outbound recording events |
 | `/api/cron/process-support` | Every 5 minutes | Recover queued email delivery when support intake is enabled |
 | `/api/cron/cleanup-recordings` | Daily at 03:00 | Apply recording retention and retry expired account cleanup |
 | `/api/cron/digest` | Daily at 08:00 | Send eligible weekly/monthly digests when email is configured |

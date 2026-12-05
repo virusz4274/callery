@@ -15,6 +15,7 @@ import { getMongoDb } from '@/lib/mongodb';
 import { workerBindings } from '@/lib/worker-bindings';
 import { wakeExportJobs } from '@/lib/export-processor/dispatch';
 import { logger } from '@/lib/logger';
+import { recordCompanyArchiveAccessForSubject } from '@/lib/company-archive-audit';
 
 function dispatchExport(jobId: string, authSubject: string) {
     if (workerBindings()) {
@@ -79,7 +80,7 @@ export async function startExport(targetUserId?: string) {
 export async function getExportStatus(targetUserId?: string) {
     const actorSubject = await getAuthSubjectFromSession();
     const authSubject = actorSubject ? await resolveExportSubject(actorSubject, targetUserId) : null;
-    if (!authSubject) return null;
+    if (!actorSubject || !authSubject) return null;
 
     const db = await getMongoDb();
     const recoveryId = await getRecoveryExport(authSubject, db);
@@ -88,6 +89,9 @@ export async function getExportStatus(targetUserId?: string) {
 
     const current = await refreshExportDownloadLinks(job);
     const response = toExportJobResponse(current);
+    if (actorSubject !== authSubject && response.parts.some(part => part.url)) {
+        await recordCompanyArchiveAccessForSubject(actorSubject, authSubject, 'COMPANY_EXPORT_LINK', response.id, { partCount: response.parts.length });
+    }
     if (current.status !== 'failed') return response;
     try { return { ...response, ...await getExportRetryAvailability(current, db) }; }
     catch { return { ...response, retryAvailable: false, retryUnavailableReason: 'Retry availability could not be checked. Refresh the export status and try again.' }; }

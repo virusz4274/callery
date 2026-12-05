@@ -19,6 +19,7 @@ import { simpleUpload } from './simple-upload';
 import { processIngestion, processUploadMaintenance } from './worker';
 import { enqueueTranscription } from './jobs';
 import { deleteUserData } from '@/lib/db/delete-user-data';
+import { requestRecordingDeletion, processRecordingDeletions } from './recording-deletions';
 
 test('API token isolation, atomic quota, retryable ingestion and standalone recovery', { skip: !process.env.VOSIFT_TEST_MONGODB_URI }, async t => {
     const saved = { ...process.env };
@@ -168,6 +169,37 @@ test('API token isolation, atomic quota, retryable ingestion and standalone reco
             assert.equal(one.recordingId, two.recordingId);
             const wrong = new FormData(); wrong.set('file', new Blob([wav]), 'simple.wav'); wrong.set('metadata', '{}');
             await assert.rejects(simpleUpload(new Request('https://app.test/api', { method: 'POST', body: wrong }), actor, fingerprint('wrong-order')), ApiError);
+        });
+        await t.test('API deletion is scoped, retries storage errors and decrements accounting once', async () => {
+            const allowed = { ...actor, principal: { ...actor.principal, scopes: [...actor.principal.scopes, 'recordings:delete' as const] } };
+            const outsider = { ...otherActor, principal: { ...otherActor.principal, scopes: ['recordings:delete' as const] } };
+            const session = await createUpload(actor, UploadSchema.parse({ fileName: 'delete.wav', fileSize: wav.length }), fingerprint('delete'));
+            objects.set(session.stagingKey, wav);
+            const completed = await completeUpload(session);
+            const id = completed.recordingId!;
+            const users = db.collection(Collections.USERS);
+            const recordings = db.collection(Collections.RECORDINGS);
+            const before = await users.findOne({ authSubject: owner });
+            await assert.rejects(requestRecordingDeletion(actor, id), (error: unknown) => error instanceof ApiError && error.code === 'insufficient_scope');
+            assert.equal((await requestRecordingDeletion(outsider, id)).state, 'deleted');
+            assert.equal((await requestRecordingDeletion(allowed, id)).state, 'pending');
+            assert.equal((await requestRecordingDeletion(allowed, id)).state, 'pending');
+            await assert.rejects(apiRecording(actor, id, 'download'), ApiError);
+            failingCleanupKey = session.finalKey;
+            try {
+                assert.equal((await processRecordingDeletions(db)).failed, 1);
+                assert.ok(objects.has(session.finalKey));
+                assert.equal((await users.findOne({ authSubject: owner }))!.storageUsed, before!.storageUsed);
+            } finally {
+                failingCleanupKey = undefined;
+            }
+            await recordings.updateOne({ _id: new ObjectId(id) }, { $set: { 'apiDeletion.retryAt': new Date(0) } });
+            await Promise.all([processRecordingDeletions(db), processRecordingDeletions(db)]);
+            assert.equal((await requestRecordingDeletion(allowed, id)).state, 'deleted');
+            assert.ok(!objects.has(session.finalKey));
+            const after = await users.findOne({ authSubject: owner });
+            assert.equal(after!.storageUsed, before!.storageUsed - wav.length);
+            assert.equal(after!.totalRecordings, before!.totalRecordings - 1);
         });
         await t.test('cancellation and expiration release capacity and retain failed cleanup', async () => {
             const session = await createUpload(actor, UploadSchema.parse({ fileName: 'cancel.wav', fileSize: wav.length }), fingerprint('cancel'));

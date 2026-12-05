@@ -8,6 +8,7 @@ import type { TranscriptionBatch } from '@/lib/transcription/batch-types';
 import { getTeamSettings } from '@/lib/team-policy';
 import { IntegrationCollections, integrationDb } from './database';
 import { ApiError, fingerprint } from './contracts';
+import { recordingWebhookOutcome, type RecordingWebhookEvent } from './recording-webhook-events';
 import { processingFailure, type ProcessingStatus } from '@/lib/transcription/processing-errors';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
 import { asynchronousTranscriptionProvider } from '@/lib/transcription/provider-dispatch';
@@ -36,6 +37,7 @@ export interface IngestionJob {
     kind?: 'search_index' | 'enrichment';
     searchProfileId?: string;
     searchTranscriptRevision?: string;
+    webhookEvents?: RecordingWebhookEvent[];
     attemptHistory?: { attemptId?: string; state: IngestionJob['state']; error?: string; processingStatus?: ProcessingStatus; startedAt?: Date; submittedAt?: Date; archivedAt: Date }[];
 }
 const BATCH_MATERIALIZATION_LIMIT = 16;
@@ -299,16 +301,17 @@ export async function settleQueuedTranscription(owner: string, recordingId: stri
     const jobId = execution?.jobId || recording.transcriptionJobId;
     const attemptId = execution?.attemptId || recording.transcriptionAttemptId;
     if (!jobId || !attemptId || recording.transcriptionJobId !== jobId || recording.transcriptionAttemptId !== attemptId) return;
+    const state = recording.transcriptionStatus === 'completed' ? 'completed'
+        : recording.processingStatus && recording.processingStatus.state !== 'needs_review'
+            && recording.processingStatus.providerOutcome !== 'unknown' ? 'failed' : 'needs_review';
     const job = await db.collection<IngestionJob>(IntegrationCollections.jobs).findOneAndUpdate({
         _id: jobId, owner, recordingId, attemptId, state: { $in: ['running', 'submitted', 'needs_review'] },
     }, { $set: {
-        state: recording.transcriptionStatus === 'completed' ? 'completed'
-            : recording.processingStatus && recording.processingStatus.state !== 'needs_review'
-                && recording.processingStatus.providerOutcome !== 'unknown' ? 'failed' : 'needs_review',
+        state,
         error: recording.transcriptionStatus === 'completed' ? '' : recording.transcriptionError || 'Provider processing failed. Review before retrying.',
         ...(recording.processingStatus ? { processingStatus: recording.processingStatus } : {}),
         leaseUntil: new Date(0),
-    }, $unset: { leaseOwner: '' } }, { returnDocument: 'after' });
+    }, $unset: { leaseOwner: '' }, ...recordingWebhookOutcome({ _id: jobId, owner, recordingId, attemptId }, state, recording.updatedAt) }, { returnDocument: 'after' });
     if (job) {
         await clearQueuedRecording(db, job); await releaseSlot(db, job);
         if (job.state !== 'needs_review' || job.processingStatus?.providerOutcome !== 'unknown') {
@@ -494,8 +497,10 @@ async function recoverProcessingPool(db: Db) {
                 ? { stage: 'transcription', state: 'blocked', code: 'processing_interrupted', retryAction: 'retry_transcription', providerOutcome: 'not_started' }
                 : processingFailure(new Error('Processing was interrupted. Review the provider outcome before retrying.'), recording?.transcriptionEnrichmentPending ? 'summary' : 'transcription', 'unknown');
         const message = 'Processing was interrupted. Review its saved progress before retrying.';
+        const state = safe ? 'failed' : 'needs_review';
         const changed = await jobs.updateOne({ _id: job._id, attemptId: slot.attemptId, leaseUntil: job.leaseUntil, state: { $in: ['running', 'submitted'] } }, {
-            $set: { state: safe ? 'failed' : 'needs_review', processingStatus: status, error: message, leaseUntil: new Date(0) }, $unset: { leaseOwner: '' },
+            $set: { state, processingStatus: status, error: message, leaseUntil: new Date(0) }, $unset: { leaseOwner: '' },
+            ...recordingWebhookOutcome(job, state),
         });
         if (!changed.matchedCount) continue;
         if (sameSearchSource && work) {
@@ -521,7 +526,10 @@ async function recoverProcessingPool(db: Db) {
         if (wait.until > new Date()) continue;
         if (wait.state !== 'unknown') {
             const status = processingFailure(new Error('No provider completion arrived within 24 hours. Review before retrying.'), 'transcription', 'unknown');
-            await jobs.updateOne({ _id: wait.jobId, attemptId: wait.attemptId, state: { $in: ['running', 'submitted'] } }, { $set: { state: 'needs_review', processingStatus: status, error: 'No provider completion arrived within 24 hours.' } });
+            await jobs.updateOne({ _id: wait.jobId, attemptId: wait.attemptId, state: { $in: ['running', 'submitted'] } }, {
+                $set: { state: 'needs_review', processingStatus: status, error: 'No provider completion arrived within 24 hours.' },
+                ...(job ? recordingWebhookOutcome(job, 'needs_review') : {}),
+            });
             await recordings.updateOne({ _id: new ObjectId(wait.recordingId), authSubject: wait.owner, transcriptionAttemptId: wait.attemptId, transcriptionStatus: 'processing', transcriptionEnrichmentPending: { $ne: true } }, { $set: { transcriptionStatus: 'failed', processingStatus: status, updatedAt: new Date() } });
             await markProviderWait(db, wait, 'unknown');
         }
@@ -623,7 +631,10 @@ async function claimPoolJob(db: Db, deadline: number, retry = 0): Promise<{ job:
                     options = { ...options, ...(checked.providerId ? { provider: checked.providerId } : {}), ...(checked.model ? { model: checked.model } : {}) };
                 } catch (error) {
                     const status = processingFailure(error, recording.transcriptionEnrichmentPending ? 'summary' : 'transcription', 'not_started');
-                    await jobs.updateOne({ _id: candidate._id, state: 'pending' }, { $set: { state: 'failed', error: error instanceof Error ? error.message : 'Processing unavailable.', processingStatus: status } });
+                    await jobs.updateOne({ _id: candidate._id, state: 'pending' }, {
+                        $set: { state: 'failed', error: error instanceof Error ? error.message : 'Processing unavailable.', processingStatus: status },
+                        ...recordingWebhookOutcome(candidate, 'failed'),
+                    });
                     await clearQueuedRecording(db, candidate, { status, message: error instanceof Error ? error.message : 'Processing unavailable.' });
                     continue;
                 }
@@ -692,7 +703,9 @@ async function runPoolJob(db: Db, claimed: NonNullable<Awaited<ReturnType<typeof
             await releaseProcessingSlot(db, execution, true); await releaseRecordingProcessingLease(db, job.owner, job.recordingId, execution); return true;
         }
         if (recording.transcriptionStatus === 'completed' && !job.retranscribe && !recording.transcriptionEnrichmentPending) {
-            await jobs.updateOne({ _id: job._id, attemptId: slot.attemptId }, { $set: { state: 'completed' } });
+            await jobs.updateOne({ _id: job._id, attemptId: slot.attemptId, state: 'running' }, {
+                $set: { state: 'completed' }, ...recordingWebhookOutcome(job, 'completed'),
+            });
             await clearQueuedRecording(db, job); await releaseProcessingSlot(db, execution, true); await releaseRecordingProcessingLease(db, job.owner, job.recordingId, execution); return false;
         }
         const result = await executeTranscription(job.owner, job.recordingId, options, execution);
@@ -729,7 +742,11 @@ async function runPoolJob(db: Db, claimed: NonNullable<Awaited<ReturnType<typeof
             const unsubmitted = await quarantineUnsubmittedAudio(db, execution);
             if (unsubmitted) await cancelAudioAdmission(db, unsubmitted);
         }
-        await jobs.updateOne({ _id: job._id, attemptId: slot.attemptId, state: { $in: ['running', 'submitted'] } }, { $set: { state: status.state === 'needs_review' || status.providerOutcome === 'unknown' ? 'needs_review' : 'failed', error: message.slice(0, 500), processingStatus: status, leaseUntil: new Date(0) }, $unset: { leaseOwner: '' } });
+        const state = status.state === 'needs_review' || status.providerOutcome === 'unknown' ? 'needs_review' : 'failed';
+        await jobs.updateOne({ _id: job._id, attemptId: slot.attemptId, state: { $in: ['running', 'submitted'] } }, {
+            $set: { state, error: message.slice(0, 500), processingStatus: status, leaseUntil: new Date(0) }, $unset: { leaseOwner: '' },
+            ...recordingWebhookOutcome(job, state),
+        });
         await clearQueuedRecording(db, job, { status, message });
         if (status.providerOutcome === 'unknown') {
             if (slot.asyncProvider) { await markProviderWait(db, execution, 'unknown'); await releaseProcessingSlot(db, execution); }

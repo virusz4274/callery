@@ -8,6 +8,7 @@ import { RECORDING_STATUS_PROJECTION } from './db/recordings/list-projection';
 import { canDeleteTeamRecording, type TeamSettings } from './team-config';
 import { getTeamSettings } from './team-settings';
 import { revokeAccountCredentials } from './account-revocation';
+import { recordCompanyArchiveAccess } from './company-archive-audit';
 
 export { getTeamSettings } from './team-settings';
 
@@ -15,26 +16,34 @@ async function getRecordingAccess(id: string, actorSubject: string) {
     if (!ObjectId.isValid(id)) return null;
     const db = await getMongoDb();
     const [team, actor] = await Promise.all([getTeamSettings(), db.collection<User>(Collections.USERS).findOne({ authSubject: actorSubject }, {
-        projection: { role: 1, disabled: 1, 'softDelete.isDeleted': 1, teamInvitationPending: 1 },
+        projection: { authSubject: 1, email: 1, role: 1, disabled: 1, 'softDelete.isDeleted': 1, teamInvitationPending: 1 },
     })]);
     if (!actor || actor.disabled || actor.softDelete?.isDeleted || actor.teamInvitationPending) return null;
-    const scope = team.enabled && actor.role === 'admin' ? {} : { authSubject: actorSubject };
-    return { collection: db.collection<Recording>(Collections.RECORDINGS), filter: { _id: new ObjectId(id), ...scope }, team };
+    const companyAdmin = team.enabled && actor.role === 'admin' ? actor : null;
+    const scope = companyAdmin ? {} : { authSubject: actorSubject };
+    return { collection: db.collection<Recording>(Collections.RECORDINGS), filter: { _id: new ObjectId(id), ...scope }, team, companyAdmin };
 }
 
 /** Caller identity must come from the authenticated session, never an input field. */
-export async function getRecordingForActor(id: string, actorSubject: string): Promise<Recording | null> {
+export async function getRecordingForActor(id: string, actorSubject: string, auditChannel?: 'browser' | 'recording-api'): Promise<Recording | null> {
     const access = await getRecordingAccess(id, actorSubject);
     const recording = await access?.collection.findOne(access.filter);
     if (!recording) return null;
-    return (await hydrateRecordingContacts(recording.authSubject, [recording]))[0];
+    const [hydrated] = await hydrateRecordingContacts(recording.authSubject, [recording]);
+    if (auditChannel && access?.companyAdmin) {
+        await recordCompanyArchiveAccess(access.companyAdmin, recording.authSubject, 'COMPANY_RECORDING_VIEW', id, { channel: auditChannel });
+    }
+    return hydrated;
 }
 
 export async function getRecordingPlaybackForActor(id: string, actorSubject: string) {
     const access = await getRecordingAccess(id, actorSubject);
     if (!access) return null;
-    const recording = await access.collection.findOne<Pick<Recording, 'r2Key'>>(access.filter, { projection: { _id: 0, r2Key: 1 } });
-    return recording ? { ...recording, lifetime: await playbackUrlLifetime(access.team) } : null;
+    const recording = await access.collection.findOne<Pick<Recording, 'r2Key' | 'authSubject'>>(access.filter, {
+        projection: { _id: 0, r2Key: 1, authSubject: 1 },
+    });
+    if (!recording) return null;
+    return { ...recording, lifetime: await playbackUrlLifetime(access.team), companyAdmin: access.companyAdmin };
 }
 
 export async function getRecordingStatusForActor(id: string, actorSubject: string) {

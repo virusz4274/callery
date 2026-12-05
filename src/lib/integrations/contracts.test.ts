@@ -54,7 +54,9 @@ test('bounded JSON and typed errors provide actionable status without leaking in
 });
 test('OpenAPI documents every implemented public operation and valid schema references', () => {
     const document = openApiDocument(); assert.equal(document.openapi, '3.1.0');
-    for (const path of ['/capabilities', '/me', '/uploads', '/uploads/{id}', '/uploads/{id}/parts', '/uploads/{id}/complete', '/recordings', '/recordings/search', '/recordings/contacts/resolve', '/recordings/{id}', '/recordings/{id}/transcript', '/recordings/{id}/transcript/context', '/recordings/{id}/download', '/recordings/{id}/transcribe', '/openapi.json']) assert.ok(path in document.paths, path);
+    for (const path of ['/capabilities', '/me', '/uploads', '/uploads/{id}', '/uploads/{id}/parts', '/uploads/{id}/complete', '/recordings', '/recordings/search', '/recordings/status', '/recordings/contacts/resolve', '/recordings/{id}', '/recordings/{id}/transcript', '/recordings/{id}/transcript/context', '/recordings/{id}/download', '/recordings/{id}/transcribe', '/webhooks', '/webhooks/{id}/deliveries', '/webhooks/{id}/deliveries/{deliveryId}/replay', '/openapi.json']) assert.ok(path in document.paths, path);
+    assert.equal(document.paths['/recordings/{id}'].delete['x-required-scope'], 'recordings:delete');
+    assert.equal(document.paths['/webhooks'].post['x-required-scope'], 'webhooks:manage');
     for (const path of ['/recordings/{id}/transcript/context', '/recordings/contacts/resolve'] as const) {
         const operation = document.paths[path].get;
         assert.ok('x-required-scope' in operation);

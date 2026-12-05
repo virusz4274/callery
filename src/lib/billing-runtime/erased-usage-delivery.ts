@@ -29,9 +29,9 @@ async function retainErasedUsageDelivery(db: Db, subject: string, receipt: Recor
 
 /** A callback and erasure can race. Save proof for the exact receipt being
  * removed, then retry from the newer receipt if the comparison loses. */
-async function removeRecordingWithProof<T>(db: Db, subject: string, id: ObjectId, remove: (filter: Filter<Recording>) => Promise<T | null>) {
+async function removeRecordingWithProof<T>(db: Db, subject: string, id: ObjectId, remove: (filter: Filter<Recording>) => Promise<T | null>, extraFilter: Filter<Recording> = {}) {
     const recordings = db.collection<Recording>(Collections.RECORDINGS);
-    const owned = { _id: id, authSubject: subject };
+    const owned = { _id: id, authSubject: subject, ...extraFilter };
     for (let attempt = 0; attempt < 10; attempt++) {
         const current = await recordings.findOne(owned, { projection: { transcriptionReceipt: 1 } });
         if (!current) return null;
@@ -45,9 +45,10 @@ async function removeRecordingWithProof<T>(db: Db, subject: string, id: ObjectId
 
 /** Return the deleted pre-image for media and statistics cleanup, null when
  * already absent, or undefined if concurrent settlement requires a retry. */
-export async function deleteRecordingWithBillingProof(db: Db, subject: string, id: ObjectId) {
+export async function deleteRecordingWithBillingProof(db: Db, subject: string, id: ObjectId, apiDeletionLease?: Date) {
     const recordings = db.collection<Recording>(Collections.RECORDINGS);
-    return removeRecordingWithProof(db, subject, id, filter => recordings.findOneAndDelete(filter));
+    return removeRecordingWithProof(db, subject, id, filter => recordings.findOneAndDelete(filter),
+        apiDeletionLease ? { 'apiDeletion.retryAt': apiDeletionLease } : { apiDeletion: { $exists: false } });
 }
 
 export async function eraseRecordingsWithBillingProof(db: Db, subject: string, ids?: ObjectId[]) {

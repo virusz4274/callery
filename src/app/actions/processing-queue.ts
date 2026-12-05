@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { logAdminAction } from './audit-log';
 import { readProviderCooldowns } from '@/lib/transcription/provider-cooldowns';
 import { wakeRecordingJobs } from '@/lib/integrations/dispatch-wake';
+import { readDeletionBacklog, readMaintenanceStatus, readProcessingBacklog } from '@/lib/maintenance-status';
 
 const capacityChanges = z.object({ active: z.number().int(), asyncGlobal: z.number().int(), asyncPerProvider: z.number().int(),
     asyncPerOwner: z.number().int() }).partial().strict().refine(changes => Object.values(changes).some(value => value !== undefined));
@@ -19,9 +20,10 @@ export async function getProcessingQueueStatus() {
     await requireCurrentAdmin();
     const db = await getMongoDb();
     const recordings = db.collection<Recording>(Collections.RECORDINGS);
-    const [current, cooldowns, parked, parkedCount] = await Promise.all([readProcessingCoordinator(db), readProviderCooldowns(db),
+    const [current, cooldowns, parked, parkedCount, backlog, schedules, deletions] = await Promise.all([readProcessingCoordinator(db), readProviderCooldowns(db),
         recordings.find(reviewFilter, { projection: { authSubject: 1, 'processingLease.jobId': 1, 'processingLease.attemptId': 1 } })
-            .sort({ 'processingLease.reviewAt': 1, _id: 1 }).limit(reviewLimit).toArray(), recordings.countDocuments(reviewFilter)]);
+            .sort({ 'processingLease.reviewAt': 1, _id: 1 }).limit(reviewLimit).toArray(), recordings.countDocuments(reviewFilter),
+        readProcessingBacklog(db).catch(() => null), readMaintenanceStatus(db).catch(() => null), readDeletionBacklog(db).catch(() => null)]);
     const waitingByProvider = new Map<string, number>();
     const now = new Date();
     for (const wait of current.waits) if (providerWaitUsesCapacity(wait, now)) {
@@ -41,7 +43,7 @@ export async function getProcessingQueueStatus() {
         review++;
         reviews.set(item.attemptId, { jobId: item.jobId, attemptId: item.attemptId, recordingId: item.recordingId, owner: item.owner });
     }
-    return { limits: current.limits, configuredLimits: current.configuredLimits, ceilings: current.ceilings, providerCapacity,
+    return { limits: current.limits, configuredLimits: current.configuredLimits, ceilings: current.ceilings, providerCapacity, backlog, schedules, deletions,
         active: current.activeCount, waiting: current.providerWaitCount, review, reviews: [...reviews.values()].slice(0, reviewLimit) };
 }
 

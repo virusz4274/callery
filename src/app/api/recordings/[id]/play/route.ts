@@ -4,6 +4,7 @@ import { ObjectId } from 'mongodb';
 import { getUserFromRequest } from '@/lib/auth-utils';
 import { getRecordingPlaybackForActor } from '@/lib/team-policy';
 import { getSignedR2Url } from '@/lib/r2';
+import { recordCompanyArchiveAccess } from '@/lib/company-archive-audit';
 
 const privatePlaybackHeaders = { 'Cache-Control': 'private, no-store' };
 
@@ -30,6 +31,9 @@ export async function GET(
 
         const { lifetime } = recording;
         const playbackUrl = await getSignedR2Url(recording.r2Key, lifetime);
+        if (recording.companyAdmin) {
+            await recordCompanyArchiveAccess(recording.companyAdmin, recording.authSubject, 'COMPANY_RECORDING_AUDIO_LINK', id, { channel: 'recording-api' });
+        }
 
         return NextResponse.json({
             playbackUrl,

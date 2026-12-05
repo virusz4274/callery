@@ -3,6 +3,7 @@ import type { Db, Filter, Sort } from 'mongodb';
 import { IntegrationCollections, integrationDb } from './database';
 import { cleanupUpload, completeUpload, UPLOAD_MAINTENANCE_RETRY_MS, type UploadSession } from './uploads';
 import { processTranscriptionJobs } from './jobs';
+import { processRecordingDeletions } from './recording-deletions';
 
 export async function processUploadMaintenance(limit = 20, database?: Db) {
     const db = database ?? await integrationDb();
@@ -59,11 +60,16 @@ export async function processUploadMaintenance(limit = 20, database?: Db) {
         await db.collection(Collections.USERS).updateOne({ authSubject: session.owner }, { $unset: { [`uploadReceipts.${session._id}`]: '' } });
         await uploads.deleteOne({ _id: session._id, cleanupPending: false });
     });
-    return { recovered, cleaned, failed, more };
+    const deletions = await processRecordingDeletions(db, Math.min(5, limit));
+    return { recovered, cleaned, failed: failed + deletions.failed, more: more || deletions.more };
 }
 
 export async function processIngestion(limit = 20, database?: Db) {
     const db = database ?? await integrationDb();
     const { recovered, cleaned, failed } = await processUploadMaintenance(limit, db);
-    return { recovered, cleaned, failed, transcriptionJobs: await processTranscriptionJobs(undefined, db) };
+    const { processRecordingWebhooks } = await import('./recording-webhooks');
+    const [transcriptionJobs, recordingWebhooks] = await Promise.all([
+        processTranscriptionJobs(undefined, db), processRecordingWebhooks(db),
+    ]);
+    return { recovered, cleaned, failed, transcriptionJobs, recordingWebhooks };
 }

@@ -96,16 +96,17 @@ async function runWorkerJob(job: WorkerJobMessage, bindings: CalleryWorkerBindin
 
     const fence = { _id: task, 'lease.token': lease.token };
     try {
-        const more = await runMaintenanceTask(task, bindings);
-        await runs.updateOne(fence, { $set: { lastSucceededAt: new Date() }, $unset: { lease: '' } });
-        return more;
+        const result = await runMaintenanceTask(task, bindings);
+        const field = typeof result === 'boolean' || !result.failed ? 'lastSucceededAt' : 'lastFailedAt';
+        await runs.updateOne(fence, { $max: { [field]: new Date() }, $unset: { lease: '' } });
+        return typeof result === 'boolean' ? result : result.more;
     } catch (error) {
-        await runs.updateOne(fence, { $set: { lastFailedAt: new Date() }, $unset: { lease: '' } });
+        await runs.updateOne(fence, { $max: { lastFailedAt: new Date() }, $unset: { lease: '' } });
         throw error;
     }
 }
 
-async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorkerBindings): Promise<boolean> {
+async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorkerBindings): Promise<boolean | { more: boolean; failed: boolean }> {
     switch (task) {
         case 'ingestion': {
             const [{ repairTranscriptionQueue }, { readProcessingCoordinator }] = await Promise.all([
@@ -183,7 +184,8 @@ async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorker
         }
         case 'retention': {
             const { processRecordingRetention } = await import('@/lib/db/recordings/retention-worker');
-            return (await processRecordingRetention()).more;
+            const result = await processRecordingRetention();
+            return { more: result.more, failed: result.storageErrors > 0 };
         }
         case 'digest': {
             const { processActivityDigest } = await import('@/lib/email/digest-worker');

@@ -8,23 +8,35 @@ import { Collections, getMongoDb } from '@/lib/mongodb';
 import { getRequiredSystemSettings } from '@/lib/db/users';
 import { updateSystemSettingsDocument } from '@/lib/db/system-settings';
 import { getTeamSettings, withTeamAccessLock } from '@/lib/team-policy';
-import { TeamSettingsSchema, type TeamSettings } from '@/lib/team-config';
+import { shortensTeamRetention, TeamRetentionPolicySchema, TeamSettingsSchema, type TeamRetentionPolicy, type TeamSettings } from '@/lib/team-config';
+import { createTeamRetentionPreview, requireTeamRetentionPreview } from '@/lib/db/recordings/retention-preview';
 import { billingEnabled, emailProvider } from '@/lib/config';
 import { sendNotificationEmail } from '@/lib/email';
 import { getConfiguredPublicAppOrigin } from '@/lib/public-url';
 import { TranscriptionFactory } from '@/services/transcription/factory';
 import type { TeamInvitation } from '@/lib/team-invitations';
-import type { Recording, User } from '@/lib/db/types';
-import { toRecordingResponse } from '@/lib/db/converters';
+import type { User } from '@/lib/db/types';
+import { toRecordingListResponse, type RecordingListRow } from '@/lib/db/converters';
 import { buildRecordingsQuery } from '@/lib/db/recordings/query-utils';
 import { hydrateRecordingContacts } from '@/lib/db/recordings/hydrate-contacts';
+import { RECORDING_LIST_PROJECTION } from '@/lib/db/recordings/list-projection';
 import { logAdminAction } from './audit-log';
 
 function escapeHtml(value: string): string {
     return value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 }
 
-export async function saveTeamSettings(input: TeamSettings) {
+export async function previewTeamRetention(proposedPolicy: TeamRetentionPolicy) {
+    const admin = await requireCurrentAdmin();
+    if (billingEnabled()) throw new Error('Team mode requires a self-host deployment with billing disabled.');
+    const proposed = TeamRetentionPolicySchema.parse(proposedPolicy);
+    const team = await getTeamSettings();
+    const current = team.enabled ? team.retentionPolicy : 'never';
+    if (!shortensTeamRetention(current, proposed)) throw new Error('The saved retention policy changed. Reload company settings.');
+    return createTeamRetentionPreview(await getMongoDb(), admin.authSubject, current, proposed);
+}
+
+export async function saveTeamSettings(input: TeamSettings, previewToken?: string) {
     const admin = await requireCurrentAdmin();
     const data = TeamSettingsSchema.parse(input);
     return withTeamAccessLock(async () => {
@@ -36,6 +48,9 @@ export async function saveTeamSettings(input: TeamSettings) {
             throw new Error('The selected transcription provider is not configured.');
         }
         const db = await getMongoDb();
+        const retentionPolicy = current.enabled ? current.retentionPolicy : 'never';
+        const retentionImpact = data.enabled && shortensTeamRetention(retentionPolicy, data.retentionPolicy)
+            ? await requireTeamRetentionPreview(db, admin.authSubject, retentionPolicy, data.retentionPolicy, previewToken) : null;
         if (data.enabled && !current.enabled) {
             const identity = await db.collection('user').findOne({ _id: new ObjectId(admin.authSubject) });
             if (!identity?.emailVerified) throw new Error('Verify your administrator email first.');
@@ -48,7 +63,7 @@ export async function saveTeamSettings(input: TeamSettings) {
             if (!sent) throw new Error('Company setup requires working email delivery.');
         }
         await updateSystemSettingsDocument({ team: data, ...(data.enabled ? { allowSignups: false } : {}) });
-        await logAdminAction(admin._id.toString(), 'SETTINGS_UPDATE', { team: data }, 'system', 'SYSTEM');
+        await logAdminAction(admin._id.toString(), 'SETTINGS_UPDATE', { team: data, ...(retentionImpact ? { retentionImpact } : {}) }, 'system', 'SYSTEM');
         revalidatePath('/', 'layout');
         return { success: true as const };
     });
@@ -119,15 +134,16 @@ export async function getCompanyRecordings(input: { page?: number; employeeId?: 
     const query = buildRecordingsQuery(employee?.authSubject || '', { ...options, archiveState: 'all' });
     if (!employee) delete query.authSubject;
     const limit = 25;
+    const collection = db.collection<RecordingListRow>(Collections.RECORDINGS);
     const [rows, total] = await Promise.all([
-        db.collection<Recording>(Collections.RECORDINGS).find(query).sort({ recordedAt: -1, _id: -1 }).skip((options.page - 1) * limit).limit(limit).toArray(),
-        db.collection<Recording>(Collections.RECORDINGS).countDocuments(query),
+        collection.find(query, { projection: RECORDING_LIST_PROJECTION }).sort({ recordedAt: -1, _id: -1 }).skip((options.page - 1) * limit).limit(limit).toArray(),
+        collection.countDocuments(query),
     ]);
     const bySubject = new Map(users.map(u => [u.authSubject, u]));
     const hydrated = (await Promise.all([...new Set(rows.map(r => r.authSubject))].map(subject => hydrateRecordingContacts(subject, rows.filter(r => r.authSubject === subject))))).flat();
     const byId = new Map(hydrated.map(r => [r._id.toString(), r]));
     return { total, page: options.page, totalPages: Math.max(1, Math.ceil(total / limit)),
-        recordings: rows.map(r => ({ ...toRecordingResponse(byId.get(r._id.toString()) || r),
+        recordings: rows.map(r => ({ ...toRecordingListResponse(byId.get(r._id.toString()) || r),
             uploaderName: bySubject.get(r.authSubject)?.name || bySubject.get(r.authSubject)?.email || 'Former employee' })),
     };
 }

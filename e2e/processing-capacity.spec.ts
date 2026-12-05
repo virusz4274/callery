@@ -44,6 +44,10 @@ test('active and advanced capacity edits save independently under live provider 
             }
             const atCapacity = limits.asyncPerProvider <= 3;
             return route.fulfill({ json: { limits, configuredLimits: limits, ceilings: { active: 8, async: 20 }, active: 2, waiting: 3, review: 0, reviews: [],
+                backlog: { count: 1000, more: true, oldestAt: new Date(Date.now() - 30 * 60_000).toISOString() },
+                deletions: { count: 2, more: false, oldestAt: new Date(Date.now() - 10 * 60_000).toISOString() },
+                schedules: [{ task: 'ingestion', state: 'overdue', lastSucceededAt: '2026-11-01T12:00:00Z', lastFailedAt: null },
+                    { task: 'retention', state: 'unknown', lastSucceededAt: null, lastFailedAt: null }],
                 providerCapacity: [{ provider: 'soniox', waiting: 3, limit: limits.asyncPerProvider, atCapacity,
                     ...(atCapacity ? { cooldownUntil: '2099-01-01T00:00:00Z' } : {}) }] } });
         }
@@ -54,6 +58,11 @@ test('active and advanced capacity edits save independently under live provider 
     const active = page.getByRole('spinbutton', { name: 'Active processing jobs' });
     const provider = page.getByRole('spinbutton', { name: 'Awaiting one provider' });
     await expect(active).toHaveAttribute('max', '8');
+    await expect(page.getByText(/queued\. Oldest job queued/)).toBeVisible();
+    const scheduled = page.getByRole('region', { name: 'Scheduled jobs' });
+    await expect(scheduled.getByText('Overdue', { exact: true })).toBeVisible();
+    await expect(scheduled.getByText('No run recorded', { exact: true })).toBeVisible();
+    await expect(scheduled.getByText(/2 recording deletions pending\. Oldest deletion requested/)).toBeVisible();
     await expect(page.getByText(/Soniox.*is at capacity/)).toBeVisible();
     await expect(page.getByText(/New submissions can resume after/)).toBeVisible();
     await expect(provider).toBeHidden();

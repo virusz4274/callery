@@ -5,6 +5,7 @@ import { getRecordingForActor, playbackUrlLifetime } from '@/lib/team-policy';
 import { toRecordingResponse } from '@/lib/db/converters';
 import { getSignedR2Url } from '@/lib/r2';
 import { logger } from '@/lib/logger';
+import { recordCompanyArchiveAccessForSubject } from '@/lib/company-archive-audit';
 
 export async function GET(
     request: NextRequest,
@@ -25,7 +26,7 @@ export async function GET(
     }
 
     try {
-        const recording = await getRecordingForActor(id, authSubject);
+        const recording = await getRecordingForActor(id, authSubject, 'recording-api');
         if (!recording) {
             return NextResponse.json({ error: 'Recording not found' }, { status: 404 });
         }
@@ -33,6 +34,7 @@ export async function GET(
         let playbackUrl: string | undefined;
         try {
             playbackUrl = await getSignedR2Url(recording.r2Key, await playbackUrlLifetime());
+            await recordCompanyArchiveAccessForSubject(authSubject, recording.authSubject, 'COMPANY_RECORDING_AUDIO_LINK', id, { channel: 'recording-api' });
         } catch (error) {
             logger.error('Failed to generate playback URL for recording route:', error);
         }

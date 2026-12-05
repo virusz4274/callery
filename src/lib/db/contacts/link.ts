@@ -1,12 +1,14 @@
-import { ObjectId } from 'mongodb';
+import { ObjectId, type Db } from 'mongodb';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { Contact } from '../types';
 
 export async function recalculateContactStats(
     contactId: string | ObjectId,
-    authSubject: string
+    authSubject: string,
+    database?: Db,
+    excludePendingDeletions = false,
 ): Promise<{ totalRecordings: number; lastRecordingAt: Date | null }> {
-    const db = await getMongoDb();
+    const db = database ?? await getMongoDb();
     const cId = new ObjectId(contactId);
 
     const stats = await db
@@ -16,6 +18,7 @@ export async function recalculateContactStats(
                 $match: {
                     authSubject,
                     contactId: cId,
+                    ...(excludePendingDeletions ? { apiDeletion: { $exists: false } } : {}),
                 },
             },
             {

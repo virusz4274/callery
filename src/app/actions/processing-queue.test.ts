@@ -4,6 +4,8 @@ import { registerHooks } from 'node:module';
 import type { ProcessingCoordinator } from '@/lib/processing-coordinator';
 
 type Fixture = { allowed: boolean; coordinator: ProcessingCoordinator; audits: unknown[]; releases: number; tables: Set<string>; wakes: number;
+    jobs: { count: number; oldest: Date | null }; runs: { _id: string; lastSucceededAt?: Date; lastFailedAt?: Date }[];
+    deletions: { count: number; oldest: Date | null };
     parked: { _id: { toHexString: () => string }; authSubject: string; processingLease: { jobId: string; attemptId: string } }[] };
 const key = Symbol.for('callery.test.processing-admin');
 const shared = globalThis as typeof globalThis & { [key]: Fixture };
@@ -15,8 +17,13 @@ const hook = registerHooks({ resolve(specifier, context, next) {
         './audit-log': `export async function logAdminAction(...args){s().audits.push(args);}`,
         '@/lib/integrations/dispatch-wake': `export function wakeRecordingJobs(options){if(options?.fillCapacity)s().wakes++;}`,
         '@/lib/transcription/provider-cooldowns': `export async function readProviderCooldowns(){return new Map();}`,
-        '@/lib/mongodb': `export const Collections={RECORDINGS:'recordings'}; export async function getMongoDb(){return {collection(name){s().tables.add(name);return {
-            async findOne(){return structuredClone(s().coordinator);},find(){return {sort(){return this;},limit(){return this;},async toArray(){return s().parked;}};},
+        '@/lib/mongodb': `export const Collections={RECORDINGS:'recordings'}; export async function getMongoDb(){return {collection(name){s().tables.add(name);
+            const aggregate = backlogName => pipeline => ({async next(){const backlog=s()[backlogName];return backlog.count
+                ? {count:Math.min(backlog.count,pipeline[2].$limit),oldestAt:backlog.oldest} : null;}});
+            if(name==='integration_jobs')return {aggregate:aggregate('jobs')};
+            if(name==='worker_task_runs')return {find(){return {async toArray(){return s().runs;}};}};
+            return {
+            aggregate:aggregate('deletions'),async findOne(){return structuredClone(s().coordinator);},find(){return {sort(){return this;},limit(){return this;},async toArray(){return s().parked;}};},
             async countDocuments(){return s().parked.length;},async updateOne(filter,update){if(name==='recordings'){
                 if(filter['processingLease.reviewAt']){const index=s().parked.findIndex(row=>row.processingLease.jobId===filter['processingLease.jobId']&&row.processingLease.attemptId===filter['processingLease.attemptId']);
                     if(index===-1)return {matchedCount:0};s().parked.splice(index,1);}
@@ -28,7 +35,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
 const { getProcessingQueueStatus, saveProcessingQueueLimits, reconcileProcessingQueueReview } = await import('./processing-queue');
 after(() => hook.deregister());
 function setup(): Fixture {
-    return shared[key] = { allowed: true, audits: [], releases: 0, tables: new Set(), wakes: 0, parked: [], coordinator: { _id: 'pool', version: 2, revision: 0,
+    return shared[key] = { allowed: true, audits: [], releases: 0, tables: new Set(), wakes: 0, parked: [], jobs: { count: 0, oldest: null }, deletions: { count: 0, oldest: null }, runs: [], coordinator: { _id: 'pool', version: 2, revision: 0,
         limits: { active: 2, asyncGlobal: 4, asyncPerProvider: 2, asyncPerOwner: 2 }, waits: [], slots: [
             { slotId: 0, jobId: 'synthetic-review', attemptId: 'old', owner: 'owner', recordingId: '000000000000000000000001', token: 'old', until: new Date(0), state: 'quarantined', paidStarted: true },
             { slotId: 1, jobId: 'synthetic-current', attemptId: 'current', owner: 'owner', recordingId: '000000000000000000000002', token: 'current', until: new Date(Date.now() + 600000), state: 'running' },
@@ -85,7 +92,28 @@ test('explicit provider review releases only its exact uncertain attempt and tou
     await reconcileProcessingQueueReview({ jobId: 'synthetic-review', attemptId: 'old', providerStopped: true });
     assert.equal(fixture.coordinator.slots.length, 1); assert.equal(fixture.coordinator.slots[0].attemptId, 'current');
     assert.equal(fixture.releases, 1); assert.equal(fixture.audits.length, 1);
-    assert.deepEqual(fixture.tables, new Set(['processing_coordinator', 'recordings']));
+    assert.deepEqual(fixture.tables, new Set(['processing_coordinator', 'recordings', 'integration_jobs', 'worker_task_runs']));
+});
+
+test('operator status reports bounded backlog and distinguishes overdue, failed and unseen schedules', async () => {
+    const fixture = setup();
+    const now = Date.now();
+    const oldest = new Date(now - 30 * 60_000);
+    fixture.jobs = { count: 20_000, oldest };
+    fixture.deletions = { count: 2, oldest };
+    fixture.runs = [{ _id: 'ingestion', lastSucceededAt: oldest }];
+    const beforeRetention = await getProcessingQueueStatus();
+    assert.deepEqual(beforeRetention.backlog, { count: 1_000, more: true, oldestAt: oldest.toISOString() });
+    assert.deepEqual(beforeRetention.deletions, { count: 2, more: false, oldestAt: oldest.toISOString() });
+    assert.deepEqual(beforeRetention.schedules?.map(row => row.state), ['overdue', 'unknown']);
+
+    const lastFailure = new Date(now - 2 * 60_000);
+    fixture.runs.push({ _id: 'retention', lastSucceededAt: oldest, lastFailedAt: lastFailure });
+    const failure = await getProcessingQueueStatus();
+    assert.deepEqual(failure.schedules?.[1], { task: 'retention', state: 'failed', lastSucceededAt: oldest.toISOString(), lastFailedAt: lastFailure.toISOString() });
+
+    fixture.runs[1].lastSucceededAt = new Date(now);
+    assert.equal((await getProcessingQueueStatus()).schedules?.[1]?.state, 'healthy');
 });
 
 test('parked review frees the active pool and clears only its saved recording guard', async () => {

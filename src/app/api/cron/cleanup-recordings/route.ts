@@ -6,6 +6,7 @@ import { purgeExpiredSoftDeletedUsers } from '@/lib/db/users/soft-delete';
 import { logger } from '@/lib/logger';
 import { serverEnv } from '@/lib/config';
 import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { recordMaintenanceResult } from '@/lib/maintenance-status';
 
 /**
  * Cron endpoint to enforce automatic deletion policies.
@@ -91,6 +92,7 @@ export async function GET(request: NextRequest) {
                 `[cleanup-recordings] Purged ${purgeResult.purged} soft-deleted user(s). R2 errors during purge: ${purgeResult.r2Errors}`
             );
         }
+        await recordMaintenanceResult('retention', totalR2Errors === 0 && purgeResult.r2Errors === 0);
 
         if (expiredByUser.length === 0 && purgeResult.purged === 0) {
             logger.info('[cleanup-recordings] No expired recordings or users pending permanent deletion');
@@ -120,6 +122,7 @@ export async function GET(request: NextRequest) {
         });
 
     } catch (error) {
+        await recordMaintenanceResult('retention', false);
         logger.error('[cleanup-recordings] Error during cleanup:', error);
         return NextResponse.json(
             {

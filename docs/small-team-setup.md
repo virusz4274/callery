@@ -22,6 +22,13 @@ Members upload, search, play, download, export and organise their own recordings
 
 Delete recordings separately, with the recording deletion confirmation. The administration log records explicit company recording deletions. A company retention policy applies to active and former employees. The scheduler uses 90, 180 or 365 days for three months, six months or one year, based on the recording date. Changing policy can delete old uploads at the next cleanup. Keep the cleanup and export [scheduled jobs](cron-jobs.md) configured.
 
+Shortening retention, including enabling company mode with a timed policy, starts
+with a preview of eligible recordings and storage. Review and confirm the
+preview within five minutes. If the count or bytes change before submission,
+Callery asks for a fresh preview. The scheduler applies the saved policy.
+The admin audit also records cross-employee recording detail views and when
+playback, download or export links are issued.
+
 Transcription is off, manual on request, or automatic after upload, using one company provider/model. Leaving the model blank uses the provider’s deployment configuration. Members cannot override retention or processing through their settings or direct requests. Transcription failures do not prevent the original audio backup. Provider processing already underway may finish after a policy change.
 
 Storage usage includes former employees and has no team quotas. Administrators exporting a former employee receive the export notification themselves. Completed export archives are retained for seven days; download URLs last 15 minutes and can be refreshed from the export panel. Playback links last five minutes. A storage URL already issued remains valid until its expiry even after access is removed. Keep the audio bucket private; a publicly readable bucket would bypass application permissions.
@@ -47,6 +54,22 @@ aws --profile callery-backup --endpoint-url "$storageEndpoint" s3 sync "s3://$ba
 ```
 
 The encrypted configuration backup must include the authentication secret, Google token encryption key and its version, signing keys for upload/share/sync tokens, database and storage credentials, bucket/endpoint settings, email credentials/sender, OAuth client credentials and callbacks, push keys, cron secret, selected transcription credentials/models, and the saved public HTTPS origin. Preserve any additional filled deployment fields. Never commit credentials or put their values in the manifest. Losing the Google encryption key makes stored Contacts tokens unreadable.
+
+Once all three copies are complete, create a checksum manifest. Replace
+`callery-config.encrypted` with your encrypted configuration archive. Keep the
+database archive, encrypted configuration and manifest outside the bucket mirror.
+
+```powershell
+node scripts/verify-selfhost-backup.mjs create --mongo callery-mongo.archive.gz --bucket callery-audio-backup --config callery-config.encrypted --manifest callery-backup-manifest.json
+```
+
+Keep the manifest with the snapshot. Before a restore or after copying a snapshot
+to a second location, run the same command with `verify` and point it to the three
+copies. The tool checks file bytes, mirrored object paths and object counts. The
+manifest contains hashes and totals without local paths, object names or secret
+values. Verification covers the copied files, so compare the mirror with the
+source bucket at backup time and complete the isolated restore below to confirm
+that the backup is usable.
 
 ## Restore and verify
 

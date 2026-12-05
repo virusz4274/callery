@@ -66,7 +66,7 @@ test('small team admission, archive permissions, removal, processing and recover
         process.env.EMAIL_PROVIDER = 'smtp';
         t.mock.method(getEmailService()!, 'send', async (input: SendEmailInput) => { emails.push(input); });
         const auth = createAuth(db, async input => { emails.push(input); });
-        const { saveTeamSettings, inviteTeamMember, revokeTeamInvitation, getCompanyRecordings, getTeamAdministration } = await import('@/app/actions/team');
+        const { previewTeamRetention, saveTeamSettings, inviteTeamMember, revokeTeamInvitation, getCompanyRecordings, getTeamAdministration } = await import('@/app/actions/team');
         const { deleteUserMutation, restoreUserMutation, updateUserRoleMutation } = await import('@/app/actions/admin/users/mutations');
         const { createShareLink } = await import('@/app/actions/sharing');
         const { deleteRecordings } = await import('@/app/actions/delete-recordings');
@@ -189,6 +189,10 @@ test('small team admission, archive permissions, removal, processing and recover
             assert.equal(own.status, 200); assert.equal(new URL((await own.json()).playbackUrl).searchParams.get('X-Amz-Expires'), '300');
             assert.equal((await playback(request(googleToken), { params: Promise.resolve({ id: recordingId }) })).status, 404);
             assert.equal((await playback(request(adminToken), { params: Promise.resolve({ id: recordingId }) })).status, 200);
+            const links = await db.collection(Collections.ADMIN_LOGS).find({ action: 'COMPANY_RECORDING_AUDIO_LINK' }).toArray();
+            assert.equal(links.length, 1);
+            assert.equal(links[0].adminId, admin._id.toString());
+            assert.equal(links[0].targetId, recordingId);
             await assert.rejects(inActionContext(memberToken, () => getCompanyRecordings()), /Unauthorized/);
             await assert.rejects(inActionContext(memberToken, () => startExport(admin._id.toString())), /Unauthorized/);
             await assert.rejects(inActionContext(memberToken, () => getExportStatus(admin._id.toString())), /Unauthorized/);
@@ -265,12 +269,18 @@ test('small team admission, archive permissions, removal, processing and recover
             assert.equal(storedJob?.processedRecordings, 1);
             assert.ok(objects.get(storedJob!.parts[0].key)!.length > 0);
             assert.equal(emails.filter(email => email.subject.includes('Export is Ready')).at(-1)?.to, admin.email);
+            assert.equal(await db.collection(Collections.ADMIN_LOGS).countDocuments({ action: 'COMPANY_EXPORT_LINK', targetId: job.id }), 1);
         });
 
         await t.test('company retention reaches former employees; restore cannot revive old tokens; last admin stays active', async () => {
             await db.collection<Recording>(Collections.RECORDINGS).updateOne({ _id: new ObjectId(recordingId) }, { $set: { recordedAt: new Date('2020-01-01') } });
             assert.equal((await getExpiredRecordings()).length, 0);
-            await inActionContext(adminToken, () => saveTeamSettings({ ...team, retentionPolicy: '3m' }));
+            await assert.rejects(inActionContext(adminToken, () => saveTeamSettings({ ...team, retentionPolicy: '3m' })), /Review the retention impact/);
+            const review = await inActionContext(adminToken, () => previewTeamRetention('3m'));
+            assert.equal(review.count, 1);
+            assert.equal(review.bytes, audio.length);
+            assert.equal((await getExpiredRecordings()).length, 0);
+            await inActionContext(adminToken, () => saveTeamSettings({ ...team, retentionPolicy: '3m' }, review.token));
             assert.equal((await getExpiredRecordings())[0].authSubject, member.authSubject);
             await inActionContext(adminToken, () => restoreUserMutation(member._id.toString()));
             assert.equal((await findUserByAuthSubject(member.authSubject))?.disabled, false);

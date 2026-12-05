@@ -6,6 +6,7 @@ import { removeStoredObjects } from '@/lib/storage-cleanup';
 import type { ExportJob, Recording, User } from './types';
 import { assertNotLastAdmin, getTeamSettings, revokeUserSessions, withTeamAccessLock } from '@/lib/team-policy';
 import { IntegrationCollections } from '@/lib/integrations/database';
+import { RECORDING_WEBHOOKS, RECORDING_WEBHOOK_DELIVERIES } from '@/lib/integrations/recording-webhook-events';
 import { cleanupUpload, type UploadSession } from '@/lib/integrations/uploads';
 import { retainFinancialSettlement } from '@/lib/billing-runtime/local-account-closeout';
 import { revokeExportObjects } from '@/lib/export-processor/object-lifecycle';
@@ -124,6 +125,8 @@ async function deleteUserDataUnlocked(subject: string, dependencies: CleanupDepe
         await db.collection(collection).deleteMany({ authSubject: subject });
     }
     await db.collection(IntegrationCollections.tokens).deleteMany({ owner: subject });
+    await db.collection(RECORDING_WEBHOOKS).deleteMany({ owner: subject });
+    await db.collection(RECORDING_WEBHOOK_DELIVERIES).deleteMany({ owner: subject });
     await db.collection('integration_oauth_connections').deleteMany({ owner: subject });
     for (const name of ['oauthAccessToken', 'oauthRefreshToken']) await db.collection(name).deleteMany({ userId: { $in: storedIdentityIds(subject) } });
     await db.collection(IntegrationCollections.jobs).deleteMany({ owner: subject, state: { $ne: 'submitted' } });

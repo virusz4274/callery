@@ -25,6 +25,14 @@ export interface TranscriptionSegment {
  * Recording document stored in MongoDB.
  */
 export interface Recording {
+    apiDeletion?: {
+        requestedAt: Date;
+        retryAt: Date;
+        auditId: ObjectId;
+        actorId: string;
+        actorEmail: string;
+        tokenId: string;
+    };
     processingLease?: { token: string; kind: 'processing' | 'edit'; jobId?: string; attemptId?: string; until: Date; transcriptRevision?: string; reviewAt?: Date };
     speakerNames?: Record<string, string>;
     transcriptEdit?: { version: number; updatedAt: Date; updatedBy: string };

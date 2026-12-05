@@ -6,6 +6,7 @@ import { Button, Surface } from '@heroui/react';
 import { getProcessingQueueStatus, reconcileProcessingQueueReview, saveProcessingQueueLimits } from '@/app/actions/processing-queue';
 import { ClientFormattedDate } from '@/components/client-formatted-date';
 import type { ProcessingLimits } from '@/lib/processing-coordinator';
+import { formatDistanceToNow } from 'date-fns';
 
 export function ProcessingQueueSettings() {
     const { data, error, mutate } = useSWR('admin-processing-queue', () => getProcessingQueueStatus(), { refreshInterval: 10_000, shouldRetryOnError: false });
@@ -17,6 +18,10 @@ export function ProcessingQueueSettings() {
         {error && <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-danger">Could not refresh processing status.<Button variant="secondary" onPress={() => void refresh().catch(() => {})}>Retry</Button></div>}
         {data ? <>
             <p role="status" className="text-sm tabular-nums text-muted">{data.active} of {data.limits.active} active slots in use. {data.waiting} awaiting providers. {data.review} needing review.</p>
+            {data.backlog ? <p className="text-sm tabular-nums text-muted">
+                {data.backlog.count.toLocaleString()}{data.backlog.more ? '+' : ''} queued.
+                {data.backlog.oldestAt && <> Oldest job queued {formatDistanceToNow(new Date(data.backlog.oldestAt), { addSuffix: true })}.</>}
+            </p> : <p className="text-sm text-muted">Queue age unavailable.</p>}
             <ActiveLimitForm live={data.limits.active} configured={data.configuredLimits.active} max={data.ceilings.active} onSaved={refresh} />
             {(sharedProviderCapacityReached || blockedProviders.length > 0) && <div role="status" className="space-y-2 rounded-lg border border-warning/30 p-3 text-sm">
                 <h3 className="font-medium">Provider availability</h3>
@@ -33,8 +38,36 @@ export function ProcessingQueueSettings() {
                 <ProviderLimitsForm live={data.limits} configured={data.configuredLimits} max={data.ceilings.async} onSaved={refresh} />
             </details>
             {data.reviews.length > 0 && <div className="space-y-3 border-t border-border pt-4"><h3 className="font-medium">Provider outcomes needing review</h3><p className="text-sm text-muted">Check the provider dashboard before clearing the recording’s processing lock.</p>{data.review > data.reviews.length && <p className="text-sm text-muted">Showing {data.reviews.length} of {data.review} reviews.</p>}{data.reviews.map(item => <ReviewCapacity key={`${item.jobId}:${item.attemptId}`} item={item} onSaved={refresh} />)}</div>}
+            <ScheduledJobs schedules={data.schedules} deletions={data.deletions} />
         </> : !error && <p role="status" className="text-sm text-muted">Loading processing limits…</p>}
     </Surface>;
+}
+
+type ScheduleStatus = Pick<Awaited<ReturnType<typeof getProcessingQueueStatus>>, 'schedules' | 'deletions'>;
+
+const scheduleNames = { ingestion: 'Recording recovery', retention: 'Retention cleanup' };
+const scheduleStates = { healthy: 'On schedule', overdue: 'Overdue', failed: 'Latest run had errors', unknown: 'No run recorded' };
+
+function ScheduledJobs({ schedules, deletions }: ScheduleStatus) {
+    return <section className="space-y-2 border-t border-border pt-4" aria-labelledby="processing-scheduled-jobs">
+        <h3 id="processing-scheduled-jobs" className="font-medium">Scheduled jobs</h3>
+        {schedules ? <dl className="space-y-2 text-sm">
+            {schedules.map(({ task, state, lastSucceededAt, lastFailedAt }) => (
+                <div key={task} className="grid gap-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-3">
+                    <dt>{scheduleNames[task]}</dt>
+                    <dd className="text-muted">
+                        <span className={state === 'failed' || state === 'overdue' ? 'font-semibold text-foreground' : 'font-medium'}>{scheduleStates[state]}</span>
+                        {state === 'failed' && lastFailedAt && <> on <ClientFormattedDate date={lastFailedAt} formatString="PPp" /></>}
+                        {lastSucceededAt && <div>Last success <ClientFormattedDate date={lastSucceededAt} formatString="PPp" /></div>}
+                    </dd>
+                </div>
+            ))}
+        </dl> : <p className="text-sm text-muted">Scheduled job history unavailable.</p>}
+        {deletions ? <p className="text-sm tabular-nums text-muted">
+            {deletions.count.toLocaleString()}{deletions.more ? '+' : ''} recording {deletions.count === 1 ? 'deletion' : 'deletions'} pending.
+            {deletions.oldestAt && <> Oldest deletion requested {formatDistanceToNow(new Date(deletions.oldestAt), { addSuffix: true })}.</>}
+        </p> : <p className="text-sm text-muted">Recording deletion backlog unavailable.</p>}
+    </section>;
 }
 
 const providerNames: Record<string, string> = { soniox: 'Soniox', elevenlabs: 'ElevenLabs', gemini: 'Gemini', openai_compat: 'OpenAI-compatible' };

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { type AnyBulkWriteOperation, type Db } from 'mongodb';
+import { ObjectId, type AnyBulkWriteOperation, type Db } from 'mongodb';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { User } from '@/lib/db/types';
 import { assertBillingQuantity } from '@/lib/billing/amounts';
@@ -36,6 +36,7 @@ export interface BillingAccount {
     localUsage?: LocalUsage;
     postpaidUsage?: import('@/lib/billing/postpaid-usage').PostpaidUsage;
     postpaidStorageOpening?: { start: Date; bytes: number };
+    apiRecordingDeletions?: Record<string, Date>;
 }
 
 export const ledgerKey = (id: string) => createHash('sha256').update(id).digest('hex');
@@ -70,11 +71,14 @@ export async function mutateBillingAccount<T>(subject: string, change: (account:
         await compactAccount(account, subject, db);
         const result = await change(account, user, db);
         const uploadUpdates = Object.fromEntries(uploadFields.flatMap((field, index) => isDeepStrictEqual(user[field], previousUploadFields[index]) ? [] : [[field, user[field]]]));
+        const uploadFence = Object.fromEntries(uploadFields.flatMap((field, index) => Object.hasOwn(uploadUpdates, field)
+            ? [[field, previousUploadFields[index] === undefined ? { $exists: false } : previousUploadFields[index]]] : []));
         const revision = account.revision;
         account.revision++;
         const updated = await db.collection<User>(collection).updateOne({ _id: user._id,
             ...(user.billingAccount ? { 'billingAccount.revision': revision } : { billingAccount: { $exists: false } }),
             ...admissionFence,
+            ...uploadFence,
         }, { $set: { billingAccount: account, updatedAt: new Date(), ...uploadUpdates,
             ...(user.localBilling && !isDeepStrictEqual(user.localBilling, admissionFence.localBilling) ? { localBilling: user.localBilling } : {}),
             ...(user.transcriptionUsed !== originalTranscriptionUsed ? { transcriptionUsed: user.transcriptionUsed } : {}),
@@ -87,6 +91,16 @@ export async function mutateBillingAccount<T>(subject: string, change: (account:
 /** Archive before removing hot-document receipts; permanent archive keys preserve replay safety. */
 async function compactAccount(account: BillingAccount, subject: string, db: Db) {
     const cutoff = Date.now() - 40 * 86400_000, costCutoff = Date.now() - 3600_000;
+    const deletionCutoff = Date.now() - 86400_000;
+    const retired = Object.entries(account.apiRecordingDeletions ?? {})
+        .filter(([, appliedAt]) => +appliedAt < deletionCutoff).slice(0, 100);
+    if (retired.length) {
+        const retained = await db.collection(Collections.RECORDINGS).find({
+            _id: { $in: retired.map(([id]) => new ObjectId(id)) }, authSubject: subject,
+        }, { projection: { _id: 1 } }).toArray();
+        const active = new Set(retained.map(row => row._id.toString()));
+        for (const [id] of retired) if (!active.has(id)) delete account.apiRecordingDeletions![id];
+    }
     const local = account.localUsage;
     if (Object.keys(account.receipts).length + Object.keys(account.includedAudio || {}).length + Object.keys(local?.audio || {}).length
         + Object.keys(account.cancelledAudioAdmissions || {}).length >= 1000

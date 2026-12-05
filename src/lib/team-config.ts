@@ -1,9 +1,24 @@
 import { z } from 'zod';
 
+export const TeamRetentionPolicySchema = z.enum(['never', '3m', '6m', '1y']);
+export type TeamRetentionPolicy = z.infer<typeof TeamRetentionPolicySchema>;
+
+const retentionDays = { never: Infinity, '3m': 90, '6m': 180, '1y': 365 } as const;
+
+export function shortensTeamRetention(current: TeamRetentionPolicy, proposed: TeamRetentionPolicy) {
+    return retentionDays[proposed] < retentionDays[current];
+}
+
+export function retentionCutoff(policy: unknown, now: Date): Date | null {
+    const parsed = TeamRetentionPolicySchema.safeParse(policy);
+    if (!parsed.success || parsed.data === 'never') return null;
+    return new Date(now.getTime() - retentionDays[parsed.data] * 86_400_000);
+}
+
 export const TeamSettingsSchema = z.object({
     enabled: z.boolean(),
     companyName: z.string().trim().min(1).max(100),
-    retentionPolicy: z.enum(['never', '3m', '6m', '1y']),
+    retentionPolicy: TeamRetentionPolicySchema,
     transcriptionMode: z.enum(['off', 'manual', 'automatic']),
     transcriptionProvider: z.enum(['soniox', 'elevenlabs', 'gemini', 'openai_compat']),
     transcriptionModel: z.string().trim().max(120).optional(),

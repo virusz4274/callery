@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_TEAM_SETTINGS, TeamSettingsSchema, canAccessTeamRecording, canDeleteTeamRecording, isInvitationPending } from './team-config';
+import { DEFAULT_TEAM_SETTINGS, TeamSettingsSchema, canAccessTeamRecording, canDeleteTeamRecording, isInvitationPending, retentionCutoff, shortensTeamRetention } from './team-config';
 
 test('team access grants administrators company visibility while personal admins stay account-scoped', () => {
     const team = { ...DEFAULT_TEAM_SETTINGS, enabled: true, companyName: 'Small team' };
@@ -31,4 +31,15 @@ test('company settings reject invented roles, policies and hidden fields', () =>
     for (const patch of [{ companyName: '' }, { retentionPolicy: '1d' }, { transcriptionMode: 'optional' }, { allowSignups: true }, { enabled: 'true' }]) {
         assert.equal(TeamSettingsSchema.safeParse({ ...valid, ...patch }).success, false);
     }
+});
+
+test('shorter company retention needs a preview and all runners use an elapsed-day cutoff', () => {
+    assert.equal(shortensTeamRetention('never', '1y'), true);
+    assert.equal(shortensTeamRetention('6m', '3m'), true);
+    assert.equal(shortensTeamRetention('3m', '3m'), false);
+    assert.equal(shortensTeamRetention('3m', '6m'), false);
+    assert.equal(shortensTeamRetention('1y', 'never'), false);
+    const now = new Date('2026-05-01T12:30:00-04:00');
+    assert.equal(retentionCutoff('3m', now)?.toISOString(), '2026-01-31T16:30:00.000Z');
+    assert.equal(retentionCutoff('never', now), null);
 });

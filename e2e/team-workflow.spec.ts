@@ -30,6 +30,27 @@ for (const width of [390, 1280]) {
         expect(fixture.unexpected).toEqual([]);
     });
 
+    test(`an administrator reviews the effect before shortening retention at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 900 });
+        const fixture = await mockAdmin(page, '/admin/team-settings?team=1', name => name === 'previewTeamRetention'
+            ? { count: 2, bytes: 1024, cutoff: '2026-06-03T12:00:00.000Z', token: 'retention-review-fixture' }
+            : { success: true });
+        await page.getByRole('button', { name: /Until the administrator deletes them/ }).click();
+        await page.getByRole('option', { name: 'Three months', exact: true }).click();
+        await page.getByRole('button', { name: 'Review retention change' }).click();
+        const dialog = page.getByRole('dialog', { name: 'Shorten company retention?' });
+        await expect(dialog.getByText(/2 recordings \(1 KB\).*permanent deletion/)).toBeVisible();
+        expect(fixture.calls.find(call => call.name === 'previewTeamRetention')?.args).toEqual(['3m']);
+        expect(fixture.calls.filter(call => call.name === 'saveTeamSettings')).toHaveLength(0);
+        await dialog.getByRole('button', { name: 'Save retention change' }).click();
+        await expect(page.getByText('Company settings saved.', { exact: true })).toBeVisible();
+        expect(fixture.calls.find(call => call.name === 'saveTeamSettings')?.args).toEqual([
+            expect.objectContaining({ retentionPolicy: '3m' }), 'retention-review-fixture',
+        ]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        expect(fixture.unexpected).toEqual([]);
+    });
+
     test(`invitations and employee removal retain the archive at ${width}px`, async ({ page }) => {
         await page.setViewportSize({ width, height: 900 });
         const fixture = await mockAdmin(page, '/admin/users?team=1', () => ({ success: true }));
@@ -59,9 +80,11 @@ for (const width of [390, 1280]) {
             if (name === 'startExport') return { success: true, jobId: 'export-fixture' };
             if (name === 'getExportStatus') return null;
             if (name === 'getRecordingDetailsAction') return { success: true, recording: companyRecording };
-            if (name === 'getPlaybackUrlAction') return { playbackUrl };
             return { success: true };
         });
+        await page.route(`**/api/recordings/${companyRecording.id}/play`, route => route.fulfill({
+            json: { playbackUrl, expiresAt: Date.now() + 300_000 },
+        }));
         await expect(page.getByText(/User 02 \(access removed\)/).first()).toBeVisible();
         await expect(page.getByText('Uploaded by User 01').filter({ visible: true })).toBeVisible();
         await page.getByLabel('Search recordings', { exact: true }).fill('customer');

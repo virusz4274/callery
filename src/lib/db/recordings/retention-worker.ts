@@ -21,13 +21,13 @@ export async function processRecordingRetention(now = new Date()) {
         if (Date.now() >= deadline || result.scanned >= 24) break;
         const cutoff = await recordingRetentionCutoff(db, user.authSubject, now);
         if (!cutoff) { after = user._id; continue; }
-        const candidates = await recordings.find({ authSubject: user.authSubject, recordedAt: { $lt: cutoff } })
+        const candidates = await recordings.find({ authSubject: user.authSubject, recordedAt: { $lt: cutoff }, apiDeletion: { $exists: false } })
             .sort({ recordedAt: 1, _id: 1 }).limit(Math.min(4, 24 - result.scanned))
             .project<Pick<Recording, '_id' | 'r2Key'>>({ _id: 1, r2Key: 1 }).toArray();
         for (const candidate of candidates) {
             if (Date.now() >= deadline) break;
             result.scanned++;
-            const filter = { _id: candidate._id, authSubject: user.authSubject, r2Key: candidate.r2Key, recordedAt: { $lt: cutoff } };
+            const filter = { _id: candidate._id, authSubject: user.authSubject, r2Key: candidate.r2Key, recordedAt: { $lt: cutoff }, apiDeletion: { $exists: false } };
             if (!await recordings.findOne(filter, { projection: { _id: 1 } })) continue;
             try { await deleteFromR2(candidate.r2Key); }
             catch { result.storageErrors++; continue; }

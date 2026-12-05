@@ -13,6 +13,7 @@ import { isAtlasUnavailableError, searchRecordingsByAtlas } from '@/lib/db/searc
 import { revalidatePath } from 'next/cache';
 import { GetRecordingsOptionsSchema, RecordingIdSchema, UpdateRecordingSchema, GetRecordingsOptionsInput } from '@/lib/schemas';
 import type { UpdateRecordingInput } from '@/lib/db/types';
+import { recordCompanyArchiveAccess } from '@/lib/company-archive-audit';
 
 // Re-export specific input type if needed by client, or just use the schema inferred type
 export type GetRecordingsOptions = GetRecordingsOptionsInput;
@@ -161,6 +162,9 @@ export async function getPlaybackUrlAction(id: string) {
         }
 
         const playbackUrl = await getSignedR2Url(recording.r2Key, recording.lifetime);
+        if (recording.companyAdmin) {
+            await recordCompanyArchiveAccess(recording.companyAdmin, recording.authSubject, 'COMPANY_RECORDING_AUDIO_LINK', parseResult.data, { channel: 'browser' });
+        }
         return { playbackUrl };
     } catch (error) {
         logger.error('Error generating playback URL:', error);
@@ -180,7 +184,7 @@ export async function getRecordingDetailsAction(id: string) {
     }
 
     try {
-        const recording = await getRecordingForActor(parseResult.data, authSubject);
+        const recording = await getRecordingForActor(parseResult.data, authSubject, 'browser');
         if (!recording) {
             return { error: 'Recording not found' };
         }

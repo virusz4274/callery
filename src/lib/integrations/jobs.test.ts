@@ -71,6 +71,10 @@ function patch(row: Row, update: Row, inserting = false) {
         const target = parts.slice(0, -1).reduce<Row | undefined>((value, part) => value?.[part] as Row | undefined, row);
         if (target) delete target[parts.at(-1)!];
     }
+    for (const [field, value] of Object.entries(update.$addToSet as Row || {})) {
+        const entries = row[field] as unknown[] | undefined ?? [];
+        if (!entries.some(entry => JSON.stringify(entry) === JSON.stringify(value))) row[field] = [...entries, copy(value)];
+    }
 }
 class Rows {
     values: Row[] = [];
@@ -255,6 +259,10 @@ test('callback/job reconciliation preserves a known blocked enrichment outcome',
     await settleQueuedTranscription('owner', id, { jobId, attemptId }, db);
     const job = database.collection('integration_jobs').values[0];
     assert.equal(job.state, 'failed'); assert.deepEqual(job.processingStatus, details);
+    const [event] = job.webhookEvents as Row[];
+    assert.equal(event.type, 'recording.processing_failed');
+    assert.equal(event.recordingId, id);
+    assert.equal(event.status, 'failed');
 });
 
 test('simultaneous worker calls cannot enter a second recording pipeline', async () => {
@@ -443,6 +451,8 @@ test('a policy rejection before provider execution clears the marker and publish
     assert.equal((recordings[0] as Row).transcriptionQueuedJobId, undefined);
     assert.equal(recordings[0].transcriptionStatus, 'failed');
     assert.equal(((recordings[0] as Row).processingStatus as Row).providerOutcome, 'not_started');
+    const [event] = database.collection('integration_jobs').values[0].webhookEvents as Row[];
+    assert.equal(event.type, 'recording.processing_failed');
 });
 
 test('cron repairs a marker left behind by terminal queue settlement', async () => {

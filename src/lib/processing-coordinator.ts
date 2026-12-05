@@ -188,10 +188,10 @@ export async function ownsProcessingSlot(db: Db, execution: ProcessingIdentity):
 }
 export async function acquireRecordingProcessingLease(db: Db, owner: string, id: string, slot: ProcessingSlot, previousAttemptId?: string): Promise<boolean> {
     const rows = db.collection<Recording>(Collections.RECORDINGS), recording = await rows.findOne({ _id: new ObjectId(id), authSubject: owner });
-    if (!recording) return false;
+    if (!recording || recording.apiDeletion) return false;
     const lease = recording.processingLease;
     if (lease && !(lease.kind === 'edit' && lease.until <= new Date()) && !(lease.kind === 'processing' && lease.jobId === slot.jobId && lease.attemptId === previousAttemptId)) return false;
-    const result = await rows.updateOne({ _id: recording._id, authSubject: owner, updatedAt: recording.updatedAt,
+    const result = await rows.updateOne({ _id: recording._id, authSubject: owner, updatedAt: recording.updatedAt, apiDeletion: { $exists: false },
         ...(lease ? { 'processingLease.token': lease.token } : { processingLease: { $exists: false } }) }, { $set: { processingLease: {
             token: slot.token, kind: 'processing', jobId: slot.jobId, attemptId: slot.attemptId, until: slot.until,
             ...(recording.fullTranscript ? { transcriptRevision: transcriptRevision(recording.fullTranscript) } : {}),

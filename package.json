@@ -33,7 +33,7 @@
     "test": "tsx --test --import ./src/test/env-test-setup.ts \"src/**/*.test.ts\"",
     "test:e2e": "playwright test",
     "test:dependencies": "node --test scripts/dependency-security.test.mjs",
-    "test:release": "node --test scripts/release-tooling.test.mjs scripts/ci-billing-smoke.test.mjs scripts/dodo-acceptance-transport.test.mjs scripts/dodo-postpaid-proof.test.mjs scripts/production-app.test.mjs",
+    "test:release": "node --test scripts/release-tooling.test.mjs scripts/ci-billing-smoke.test.mjs scripts/dodo-acceptance-transport.test.mjs scripts/dodo-postpaid-proof.test.mjs scripts/production-app.test.mjs scripts/verify-selfhost-backup.test.mjs",
     "audit:secrets": "node scripts/scan-secrets.mjs",
     "acceptance:selfhost": "node scripts/ci-acceptance.mjs --billing=false --checks",
     "acceptance:managed": "node scripts/ci-acceptance.mjs --billing=true",

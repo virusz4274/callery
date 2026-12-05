@@ -116,13 +116,18 @@ export async function deleteRecordings(recordingIds: string[], authSubject: stri
         .find({
             _id: { $in: objectIds },
             authSubject,
+            apiDeletion: { $exists: false },
         }, { projection: { _id: 1 } })
         .toArray();
 
     await removeRecordingDerivedData(candidates.map(recording => recording._id.toString()), authSubject, db);
     const { deleteRecordingWithBillingProof } = await import('@/lib/billing-runtime/erased-usage-delivery');
+    const { enqueueRecordingDeletionWebhook } = await import('@/lib/integrations/recording-webhooks');
     const recordings: Recording[] = [];
     for (const { _id } of candidates) {
+        // Callers retire storage first. Delivery is gated on removal of the
+        // recording row, so a scheduler restart cannot announce erasure early.
+        await enqueueRecordingDeletionWebhook(db, { owner: authSubject, recordingId: _id.toHexString(), occurredAt: new Date() });
         const removed = await deleteRecordingWithBillingProof(db, authSubject, _id);
         if (removed) recordings.push(removed);
     }

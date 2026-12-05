@@ -6,7 +6,7 @@ import { authenticateApi, requireScope } from '@/lib/integrations/tokens';
 import { apiHandler, apiRateLimit, apiResponse, corsHeaders, jsonBody } from '@/lib/integrations/http';
 import { cancelUpload, completeUpload, createUpload, ensureUploading, ownedUpload, uploadResponse } from '@/lib/integrations/uploads';
 import { ingestionStorage } from '@/lib/integrations/storage';
-import { apiRecording, listRecordings, recordingResponse } from '@/lib/integrations/recordings';
+import { apiRecording, listRecordings, readRecordingStatusBatch, recordingResponse, RecordingStatusBatchSchema } from '@/lib/integrations/recordings';
 import { getSignedR2Url } from '@/lib/r2';
 import { getTeamSettings } from '@/lib/team-policy';
 import { simpleUpload } from '@/lib/integrations/simple-upload';
@@ -15,6 +15,10 @@ import { openApiDocument } from '@/lib/integrations/openapi';
 import { directUploadLengthsVerified, expectedPartLength } from '@/lib/integrations/upload-policy';
 import { readAccessibleTranscript, readAccessibleTranscriptContext, RecordingSearchSchema, searchAccessibleRecordings } from '@/lib/integrations/recording-access';
 import { resolveRecordingContact } from '@/lib/integrations/recording-contacts';
+import { requestRecordingDeletion } from '@/lib/integrations/recording-deletions';
+import { createRecordingWebhook, deleteRecordingWebhook, listRecordingWebhookDeliveries, listRecordingWebhooks, replayRecordingWebhookDelivery, webhookEndpointSchema } from '@/lib/integrations/recording-webhooks';
+import { recordingWebhooksSupported } from '@/lib/integrations/recording-webhook-events';
+import { recordCompanyArchiveAccess } from '@/lib/company-archive-audit';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -23,13 +27,23 @@ async function dispatch(request: NextRequest, context: Context) {
     return apiHandler(async requestId => {
         const path = (await context.params).path; const method = request.method;
         if (method === 'GET' && path.join('/') === 'openapi.json') return Response.json(openApiDocument(), { headers: { ...corsHeaders, 'Cache-Control': 'no-store', 'X-Request-Id': requestId } });
-        if (method === 'GET' && path.join('/') === 'capabilities') return apiResponse({ apiVersion: 'v1', authentication: 'api-token', authenticationMethods: ['api-token', 'oauth2'], mcpEndpoint: '/mcp/v1', uploadModes: [...(directUploadLengthsVerified() ? ['direct-multipart'] : []), 'multipart-form'], maxFileSize: directUploadLengthsVerified() ? MAX_FILE_BYTES : simpleUploadLimit(), simpleUploadMaxFileSize: simpleUploadLimit(), partSize: PART_BYTES, uploadSessionSeconds: SESSION_MS / 1000, signedUrlSeconds: URL_SECONDS, formats: ['mp3', 'wav', 'm4a', 'mp4', 'webm'], maxTranscriptionFileSize: 2 * 1024 ** 3, notifications: 'polling' }, 200, requestId);
+        if (method === 'GET' && path.join('/') === 'capabilities') return apiResponse({ apiVersion: 'v1', authentication: 'api-token', authenticationMethods: ['api-token', 'oauth2'], mcpEndpoint: '/mcp/v1', uploadModes: [...(directUploadLengthsVerified() ? ['direct-multipart'] : []), 'multipart-form'], maxFileSize: directUploadLengthsVerified() ? MAX_FILE_BYTES : simpleUploadLimit(), simpleUploadMaxFileSize: simpleUploadLimit(), partSize: PART_BYTES, uploadSessionSeconds: SESSION_MS / 1000, signedUrlSeconds: URL_SECONDS, formats: ['mp3', 'wav', 'm4a', 'mp4', 'webm'], maxTranscriptionFileSize: 2 * 1024 ** 3, notifications: 'polling', recordingStatusBatchSize: 100, outboundWebhooks: recordingWebhooksSupported() }, 200, requestId);
         const actor = await authenticateApi(request.headers);
         await apiRateLimit(actor, method === 'POST' && (path.join('/') === 'uploads' || path.join('/') === 'recordings'));
         const respond = (data: unknown, status = 200) => apiResponse(data, status, requestId);
         if (path.join('/') === 'me' && method === 'GET') {
             const team = await getTeamSettings();
             return respond({ user: { id: actor.user._id.toString(), name: actor.user.name, role: actor.user.role }, scopes: actor.principal.scopes, expiresAt: actor.principal.expiresAt?.toISOString() ?? null, storageUsed: actor.user.storageUsed, storageAllocation: actor.user.storageAllocation, processing: team.enabled ? { mode: team.transcriptionMode, provider: team.transcriptionProvider } : { mode: actor.user.transcriptionSettings.autoTranscribe ? 'automatic' : 'manual', provider: actor.user.transcriptionSettings.defaultProvider }, retention: team.enabled ? team.retentionPolicy : actor.user.storageSettings.deletionPolicy });
+        }
+        if (path[0] === 'webhooks') {
+            requireScope(actor, 'webhooks:manage');
+            if (path.length === 1 && method === 'GET') return respond(await listRecordingWebhooks(actor));
+            if (path.length === 1 && method === 'POST') return respond(await createRecordingWebhook(actor, await jsonBody(request, webhookEndpointSchema)), 201);
+            if (path.length === 2 && method === 'DELETE') return respond(await deleteRecordingWebhook(actor, path[1]));
+            if (path.length === 3 && path[2] === 'deliveries' && method === 'GET') return respond(await listRecordingWebhookDeliveries(actor, path[1]));
+            if (path.length === 5 && path[2] === 'deliveries' && path[4] === 'replay' && method === 'POST') {
+                return respond(await replayRecordingWebhookDelivery(actor, path[1], path[3]), 202);
+            }
         }
         if (path[0] === 'uploads') {
             requireScope(actor, 'recordings:upload');
@@ -60,6 +74,7 @@ async function dispatch(request: NextRequest, context: Context) {
         }
         if (path[0] === 'recordings') {
             if (path.length === 2 && path[1] === 'search' && method === 'POST') return respond(await searchAccessibleRecordings(actor, await jsonBody(request, RecordingSearchSchema)));
+            if (path.length === 2 && path[1] === 'status' && method === 'POST') return respond(await readRecordingStatusBatch(actor, await jsonBody(request, RecordingStatusBatchSchema)));
             if (path.length === 3 && path[1] === 'contacts' && path[2] === 'resolve' && method === 'GET') {
                 return respond(await resolveRecordingContact(actor, Object.fromEntries(request.nextUrl.searchParams)));
             }
@@ -82,11 +97,19 @@ async function dispatch(request: NextRequest, context: Context) {
             }
             if (path.length === 2 && method === 'GET') {
                 const recording = await apiRecording(actor, path[1], 'read');
-                return respond({ ...recordingResponse(recording, true), processing: await recordingJobStatus(recording.authSubject, path[1]) });
+                const processing = await recordingJobStatus(recording.authSubject, path[1]);
+                await recordCompanyArchiveAccess(actor.user, recording.authSubject, 'COMPANY_RECORDING_VIEW', path[1], { channel: 'integration' });
+                return respond({ ...recordingResponse(recording, true), processing });
+            }
+            if (path.length === 2 && method === 'DELETE') {
+                const deletion = await requestRecordingDeletion(actor, path[1]);
+                return respond(deletion, deletion.state === 'pending' ? 202 : 200);
             }
             if (path.length === 3 && path[2] === 'download' && method === 'GET') {
                 const recording = await apiRecording(actor, path[1], 'download');
-                return respond({ url: await getSignedR2Url(recording.r2Key, 300), expiresAt: new Date(Date.now() + 300_000).toISOString() });
+                const url = await getSignedR2Url(recording.r2Key, 300);
+                await recordCompanyArchiveAccess(actor.user, recording.authSubject, 'COMPANY_RECORDING_AUDIO_LINK', path[1], { channel: 'integration' });
+                return respond({ url, expiresAt: new Date(Date.now() + 300_000).toISOString() });
             }
             if (path.length === 3 && path[2] === 'transcribe' && method === 'POST') {
                 const recording = await apiRecording(actor, path[1], 'transcribe');
