@@ -15,7 +15,8 @@ test('published documentation links stay on the website and retain fragments', (
 });
 
 test('unpublished engineering documentation and source links retain GitHub destinations', () => {
-    assert.equal(rewriteDocumentationLink('billing.md#setup', source), `${repository}/blob/main/docs/billing.md#setup`);
+    assert.equal(rewriteDocumentationLink('cloudflare-workers.md#background-processing', source),
+        `${repository}/blob/main/docs/cloudflare-workers.md#background-processing`);
     assert.equal(rewriteDocumentationLink('../integrations/README.md', source), `${repository}/blob/main/integrations/README.md`);
     assert.equal(rewriteDocumentationLink('../src/lib/config.ts', source), `${repository}/blob/main/src/lib/config.ts`);
     assert.equal(rewriteDocumentationLink('https://example.org/help', source), 'https://example.org/help');

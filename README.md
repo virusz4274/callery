@@ -10,13 +10,13 @@ workflow is unsupported for this archive: Callery cannot retrieve private dialer
 files or restore caller/date information missing from a filename. See the
 [phone compatibility guide](https://getcallery.com/phone-compatibility).
 
-The public website at `https://getcallery.com` serves phone guides, documentation, and legal pages from the static Astro package in `website/`. The production origin for the managed app is `https://app.getcallery.com`. [Website deployment and domain setup](docs/website-deployment.md)
+The public website at `https://getcallery.com` serves phone guides, documentation, and legal pages from the static Astro package in `website/`. Its separate production app origin is `https://app.getcallery.com`. [Website deployment](docs/website-deployment.md)
 
 [![Watch the Callery product demo on YouTube](https://i.ytimg.com/vi/Z4hJoVGuXgw/maxresdefault.jpg)](https://www.youtube.com/watch?v=Z4hJoVGuXgw)
 
-**Self-host Callery for free under [AGPL-3.0](LICENSE), or use the paid managed service.** Self-hosters operate their own database, private S3-compatible storage, email and processing providers. Managed users get individual accounts with hosting and setup handled for them. Company archives and employee invitations are self-host features; the managed launch does not offer organizations or seat billing. Managed Lifetime is retained access with the documented processing/usage limits, not unlimited provider services; see [billing](docs/billing.md).
+**Self-host Callery under [AGPL-3.0](LICENSE)** for a personal or company archive. Run your own MongoDB database and private S3-compatible storage, and add email or processing providers as needed. Company archives support employee invitations and retained access for company administrators.
 
-This is beta software. The supported first release is built from source with native Node or Docker Compose. There is no universal prebuilt application image: public settings, including the deployment origin and billing mode, must be chosen before building. Read [release verification and limitations](docs/releases.md), [contributing](CONTRIBUTING.md), and [security reporting](SECURITY.md) before a public deployment.
+This is beta software. The supported first release is built from source with native Node or Docker Compose. There is no universal prebuilt application image: choose the deployment origin before building and keep billing disabled. Read [release verification and limitations](docs/releases.md), [contributing](CONTRIBUTING.md), and [security reporting](SECURITY.md) before a public deployment.
 
 ## Documentation
 
@@ -30,7 +30,7 @@ This is beta software. The supported first release is built from source with nat
 *   [**Data Model**](docs/data-model.md): MongoDB schema and types.
 *   [**Dependency Review**](docs/dependency-review.md): Current packages, security decisions and upgrade validation.
 *   [**API Reference**](docs/api-reference.md): API endpoints documentation.
-*   [**Cron Jobs**](docs/cron-jobs.md): Exports, retention, digests, and billing retries.
+*   [**Cron Jobs**](docs/cron-jobs.md): Exports, transcription recovery, retention, and digests.
 
 ## Self-hosting Quick Start
 

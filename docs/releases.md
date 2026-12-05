@@ -13,7 +13,7 @@ Repository rules must require the secret-scan, website and both acceptance matri
 1. Pinned Gitleaks scans tracked files, untracked nonignored files, and complete reachable history. Ignored deployment configuration is excluded from the current-tree scan. Only reviewed, operator-confirmed revoked historical fingerprints may be acknowledged; current source has no such exception. Unknown findings fail the gate. See [SECURITY.md](../SECURITY.md).
 2. The self-host and managed matrix jobs run `scripts/ci-acceptance.mjs`. Each job builds the production Dockerfile from a source snapshot, initializes fresh MongoDB and MinIO instances, and starts Mailpit on a disposable network. Each run uses its own Compose project, volumes, loopback ports and fixture credentials. The runner excludes deployment environment files when copying source and creates the fixture configuration inside its private temporary directory.
 3. The self-host job runs `pnpm check`, peer validation, the production dependency audit and release-tooling tests against the disposable services. It exercises SMTP verification, administrator bootstrap, password reset and session revocation, browser login and upload, idempotent API ingestion, and private playback. It runs the Playwright fixture suite against the self-host build and copies the server action manifest from that image.
-4. The managed job uses a synthetic Dodo Test Mode transport on the disposable network. Its browser and API checks cover verified signup, catalog publication, customer isolation, the upfront monthly payment, included storage, signed usage settlement, combined renewal, cancellation, replacement, and Lifetime ownership with separate usage authorization.
+4. The billing-enabled job runs browser and API regression tests using a synthetic payment transport on the disposable network.
 5. The self-host job rehearses restore by stopping its disposable app and scheduler, restoring a `mongodump` into a second database, and copying the private bucket. It compares durable collection counts, indexes and object bytes, then verifies login, account isolation, playback and export from the restored app. MongoDB TTL records can expire during a dump, so the count comparison skips transient collections with TTL indexes.
 6. Cleanup targets only the generated Compose project, including its disposable volumes. Do not run broad container or port cleanup against a shared development machine. If a run is forcibly killed, inspect its logged `callery-ci-*` project and remove only that project after confirming ownership.
 
@@ -39,9 +39,9 @@ Bundled MinIO is optional compatibility storage and an acceptance fixture, with 
 
 ## Versioned source release
 
-On a `v<package.json version>` tag, the workflow creates a **draft** GitHub release with a source archive and SHA-256 checksum only after secret review, website validation, the self-host and managed acceptance profiles and the Workers compatibility job succeed. That compatibility job runs the lifecycle tests and vinext build; it does not deploy or certify a Worker. An operator reviews and publishes the draft. The workflow does not deploy the managed service or change a self-host installation.
+On a `v<package.json version>` tag, the workflow creates a **draft** GitHub release with a source archive and SHA-256 checksum only after secret review, website validation, both acceptance profiles and the Workers compatibility job succeed. That compatibility job runs lifecycle tests and the vinext build. An operator reviews and publishes the source release separately from any deployment.
 
-Verify real email delivery and enabled provider integrations on the deployment. Managed payments require separate hosted Dodo Test Mode acceptance with the selected account and app origin.
+Verify real email delivery and enabled provider integrations on the deployment.
 
 Before upgrading a self-host deployment, record its version and back up MongoDB, every bucket object and encrypted deployment configuration as described in [backup and recovery](small-team-setup.md#back-up-the-complete-deployment). Preserve `.env`, public URLs, keys, named volumes and custom providers. Build the tagged source with the saved public settings, run additive `db:init`, test health/login/upload/playback/export, and resume scheduler work after checking retention. Keep the old source/image and matching backup. If data or schema changed incompatibly, rollback requires the matching database/object/config backup rather than merely running older code.
 
@@ -53,7 +53,7 @@ both Next.js profiles and vinext. Browser fixtures cover corrected transcripts,
 speaker names, organization, support recovery, playback renewal and mobile
 workspaces. Optional service-dependent checks remain skipped. These source and
 fixture results do not complete the infrastructure, restore or real-provider
-acceptance described below, and no production deployment was performed.
+acceptance.
 
 The 2026-11-03 review passed typechecking, lint, unit/tooling checks, eight export retry browser checks, peer validation and isolated builds for both Next.js profiles and vinext. At that time the full dependency audit reported 19 unresolved findings and production reported eleven. Those audit failures are superseded by the remediation above; the [historical verification results](dependency-review.md#verification--2026-11-03) retain their original counts and boundaries.
 

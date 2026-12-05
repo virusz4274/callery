@@ -1,6 +1,6 @@
 # Documentation Index
 
-The public website publishes selected guides from this folder under [Documentation](https://getcallery.com/docs). The operator runbooks are available here in the repository.
+Use these guides to install, maintain, and develop Callery. The public website publishes selected guides under [Documentation](https://getcallery.com/docs).
 
 ## Start Here
 
@@ -11,10 +11,8 @@ The public website publishes selected guides from this folder under [Documentati
 - [Admin Guide](admin-guide.md): admin routes, company access, health checks, incidents, plans, announcements, and operator runbook
 - [Releases](releases.md) covers source releases, upgrades, and recorded verification results.
 
-## Callery operator runbooks
+## Additional deployment references
 
-- [Managed hosting](managed-hosting.md) extends the base installation for the paid service, from fresh production infrastructure through billing acceptance and launch.
-- [Billing](billing.md) covers Dodo offer publication, postpaid overages, combined renewals, Test Mode, and live readiness.
 - [Cloudflare Workers](cloudflare-workers.md) covers the experimental app runtime and its compatibility checks.
 - [Website deployment](website-deployment.md) covers the separate Astro and Cloudflare Pages release.
 
@@ -38,6 +36,6 @@ The public website publishes selected guides from this folder under [Documentati
 - Google Contacts sync plus contact-linked recording history
 - Export jobs with downloadable archive parts and an offline viewer
 - Better Auth authentication backed by MongoDB in every deployment
-- Optional Dodo Payments billing, browser push, SMTP delivery, and transcription providers
+- Optional browser push, SMTP or Resend delivery, and transcription providers
 - Archived Android wrapper; reusable upload/sync APIs remain for a future client
 - Admin health pings MongoDB and checks the S3 bucket with `HeadBucket`; AI and transcription checks inspect configuration without paid provider calls

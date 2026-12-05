@@ -43,11 +43,9 @@ remaining AI work using the saved transcript. Pausing a batch holds new audio
 submissions while already accepted results can finish enrichment. Administrators
 can tune these settings in [Processing capacity](admin-guide.md#processing-capacity).
 
-The managed Soniox path uses callbacks at every recording length. ElevenLabs
-uses callbacks for recordings over five minutes. For self-hosted Soniox or
-ElevenLabs, that behavior requires a configured provider webhook secret.
-Self-hosters can leave the secret unset to use polling for Soniox or
-synchronous ElevenLabs requests.
+On self-hosted installations, Soniox and ElevenLabs use callbacks for recordings
+over five minutes when the provider webhook secret is configured. With the secret
+unset, Soniox uses polling and ElevenLabs uses synchronous requests.
 
 Errors stop the affected batch. Uncertain outcomes need
 explicit review before retrying because the provider may already have charged.
@@ -57,8 +55,8 @@ retry. Provider callbacks carry an attempt identity to reject stale completions.
 Use **Retry unfinished recordings** after resolving the displayed issue, or
 **Resume enrichment** when the transcript is already saved. The retry covers all
 failed or uncertain recordings in that batch and preserves completed work.
-Billing limits, operator pause, provider quota and provider
-configuration have different remedies. Results marked for administrator review
+Instance processing pauses, provider quotas, and provider configuration
+errors have different remedies. Results marked for administrator review
 cannot be retried from the batch card.
 
 Transcripts and successful AI steps are checkpointed. Retrying failed enrichment

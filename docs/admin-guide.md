@@ -2,7 +2,7 @@
 
 Admin features live under `/admin` and require a user whose role is `admin`.
 
-Both deployment types use Better Auth with MongoDB. Set `ADMIN_EMAILS` to bootstrap
+Callery uses Better Auth with MongoDB. Set `ADMIN_EMAILS` to bootstrap
 admins after verified authentication, including email-verification completion.
 Configure SMTP or Resend for deployed verification and recovery; `EMAIL_PROVIDER=none`
 automatically verifies addresses for testing. Disabled or deleted profiles cannot
@@ -12,30 +12,12 @@ access product APIs through existing cookies, bearer sessions or limited sync to
 
 - `/admin`: dashboard, health checks, incidents, and cleanup actions
 - `/admin/users`: user search and account mutations; **Employees** and invitations in company mode
-- `/admin/users/[id]`: detailed user view with recordings and billing context
-- `/admin/plans`: installation plans and verified Dodo offer publication
+- `/admin/users/[id]`: detailed user view with recordings, plan, and usage information
+- `/admin/plans`: installation plans
 - `/admin/announcements`: system announcement management
 - `/admin/settings`: shared platform settings
 - `/admin/audit`: admin action log
 - `/admin/recordings`: company-wide recording retrieval and employee exports when company mode is enabled
-- `/admin/support`: saved managed support requests, delivery status and explicit delivery retries
-
-## Support requests
-
-On the managed service, **Admin → Support** lists saved requests even when email
-is disabled or delivery fails. Open a request to read its message and review the
-recipient, attempts and delivery status. **Queue email delivery** creates a new
-delivery using the current support recipient, sender and provider. Active and
-already-sent deliveries cannot be queued again. Retries are recorded in the
-administration log without copying the support message into it.
-
-Older pending, sending, failed and skipped requests are never emailed
-automatically by an upgrade. Queue them explicitly after reviewing the request.
-For unconfirmed delivery, acknowledge that retrying can send a duplicate. SMTP
-cannot determine whether an email was accepted when the connection fails after
-submission; these cases remain **Needs review** instead of blindly resending.
-Newly queued delivery uses bounded automatic retries as described in
-[scheduled jobs](cron-jobs.md).
 
 ## Dashboard
 
@@ -88,11 +70,9 @@ The last active administrator cannot be removed or demoted.
 - profile details
 - plan and usage information
 - recording history
-- payment history when Dodo billing is available
 
-Use it when the table view is not enough to diagnose a customer issue.
-Company mode shows employee usage and retained-access controls, with billing panels
-hidden. Use **Company recordings** for playback, downloads, deletion, or exports.
+Company mode shows employee usage and retained-access controls. Use **Company
+recordings** for playback, downloads, deletion, or exports.
 
 ## Company Archive
 
@@ -106,11 +86,11 @@ adoption or retention changes.
 
 ## Plans
 
-**Admin → Plans** manages installation templates and the published Dodo offer catalog separately. Templates define names, plan keys, allowances, features, and active status. Choose the onboarding default under **Admin → Settings**. Initialization inserts missing templates and preserves configured settings.
-
-For managed sales, create the matching Dodo products. In the **Dodo catalog** panel, review the amounts, term lengths, allowances, usage rates, and product bindings before publishing. The app verifies the products against the configured business and mode. The current publication supplies public pricing and checkout. Paid accounts and accepted work keep their agreed terms.
-
-Archiving a template affects its availability for plan assignment. Configure Dodo offers through the catalog to change what new purchases can select. Live collection also requires a reviewed launch record for the active publication. [Managed billing setup](billing.md)
+**Admin → Plans** manages installation templates, including their names,
+allowances, features, and active status. Initialization inserts missing templates
+and preserves configured settings. Choose an active template for new users under
+**Admin → Settings**. To archive the current onboarding template, select a
+different active template first.
 
 ## Global Settings
 
@@ -127,23 +107,14 @@ to environment defaults when a value is absent. Fresh initialization omits
 optional overrides. Values must be finite and positive; fractions such as
 `0.25` are supported. Changes affect future jobs, preserving accepted receipts.
 
-Managed weights are read-only: Soniox 1×, Gemini 3× and ElevenLabs 5×, using
-approved models. The settings action rejects multiplier edits in managed mode;
-existing self-hosted overrides cannot change managed estimates or admission.
-Managed onboarding must reference an active Free Trial plan. Self-hosted
-onboarding may reference any existing active plan. Invalid defaults are rejected
-when saving settings and creating a profile; existing entitlements are preserved.
-Free Trial is granted once for 30 days with 10 weighted minutes and 100 MiB;
-it does not renew with a calendar month or another login. Internal has no minute
-quota and includes 1 TiB storage. Internal can be assigned to any user without
-granting administrator permissions. Provider request, retry, and concurrency limits still apply to Internal grants.
-Custom keeps assigned quotas, features and expiry. Trial, Internal and Custom
-have no hidden provider-dollar budgets. Administrative assignment does not
-resolve debt, disputes or uncertain financial settlement.
-
-Use `processingPaused` to pause provider calls manually without marking customers
-unpaid or starting media deletion. Check provider dashboards for cost/usage
-alerts. Managed usage-rate changes use a scheduled Dodo catalog rollout with customer notice. Paid plan changes follow the supported checkout and renewal flow.
+Self-hosted onboarding may reference any existing active plan. The app verifies
+the default when saving settings or creating a profile. Existing profiles keep
+their assigned plans.
+Plan assignments and usage counters remain available for administration with
+billing disabled. Upload and transcription admission bypass the plan's trial
+deadline and allowances in that configuration. Provider request, retry, and
+concurrency limits still apply. Set spend alerts in your provider's dashboard.
+Use `processingPaused` to pause new provider calls.
 
 These settings apply to every workspace on the instance.
 If `system_settings` is missing, the page fails with an initialization message
@@ -170,14 +141,13 @@ For example, with a per-provider limit of two, two
 outstanding Soniox requests can make the next Soniox request wait even when an
 active processing slot is free.
 
-| Deployment | Default active jobs | Default provider waits (total / provider / account) | Default Admin ceilings (active / each provider wait limit) |
-| --- | --- | --- | --- |
-| Self-hosted, billing disabled | 2 | 4 / 2 / 2 | 4 / 8 |
-| Managed, billing enabled | 2 | 4 / 2 / 2 | 16 / 64 |
+Self-hosted installations default to two active jobs and provider waits of four
+total, two per provider, and two per account. The default Admin ceilings are four
+active jobs and eight for each provider wait setting.
 
 Administrative changes are audited, apply to new admissions without a rebuild,
 and let existing work finish when capacity is reduced. Deployment operators can
-change the upper bounds using the [deployment settings](managed-hosting.md#processing-capacity).
+change the upper bounds using the [deployment settings](setup-guide.md#transcription-and-background-jobs).
 Lowering a deployment ceiling caps the effective value for new work while
 preserving the saved setting. A higher ceiling lets Admin accept a higher
 value. Use the provider dashboard to confirm the limits available to the
@@ -232,8 +202,8 @@ pnpm db:init --dry-run
 pnpm audit:prod
 ```
 
-The dry-run reports missing installation templates and indexes, structural
-conflicts, and local billing catalog configuration. Run `pnpm db:init` only when
+The dry-run reports missing installation templates and indexes, preserved
+settings, and structural conflicts. Run `pnpm db:init` only when
 you intend to add missing installation data. `pnpm audit:prod` checks production
 dependencies against the package registry; it does not inspect application data.
 
@@ -251,4 +221,4 @@ When something is wrong:
 2. Check `/admin/audit` for recent platform-side changes.
 3. Inspect the affected user in `/admin/users` or `/admin/users/[id]`.
 4. Clear incidents only after you understand the root cause.
-5. Verify Dodo, transcription provider, webhook, or email configuration if the issue crosses an external boundary.
+5. Verify the affected storage, transcription, webhook, or email configuration.

@@ -136,10 +136,10 @@ docker compose --profile scheduler ps -a
 ```
 
 The `scheduler` profile runs the app and cron sidecar. Create the external
-bucket before the first upload. For self-hosting, set
-`NEXT_PUBLIC_ENABLE_BILLING=false` and leave the Dodo settings blank. When changing
-public configuration, rebuild with `--build`. Compose reads runtime settings from
-the deployment's `.env` file, which is excluded from the Docker build context.
+bucket before the first upload. Keep `NEXT_PUBLIC_ENABLE_BILLING=false` for
+self-hosting. When changing public configuration, rebuild with `--build`.
+Compose reads runtime settings from the deployment's `.env` file, which is
+excluded from the Docker build context.
 
 If you initialized the external database with `pnpm run db:init` on the host,
 run only the last two Compose commands.

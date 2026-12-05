@@ -7,7 +7,7 @@ Callery has two independently built applications in this repository:
 | Static marketing site, guides, public documentation, and legal pages | `website/` | `https://getcallery.com` |
 | Accounts, recording archive, checkout, support forms, APIs, and PWA | Repository-root Next.js app | `https://app.getcallery.com` |
 
-The committed `deployment/production.json` records the public origins. The shared self-host test deployment uses its saved `NEXT_PUBLIC_APP_URL` and its own configuration and running service. Point payment sandbox diagnostics at an explicitly configured, isolated HTTPS app. `https://billing-test.getcallery.com` is a proposed sandbox origin and requires provisioning before use.
+The committed `deployment/production.json` records the public origins. Each self-hosted installation uses its configured `NEXT_PUBLIC_APP_URL`. [Self-hosting setup](setup-guide.md)
 
 ## Cloudflare Pages
 
@@ -44,10 +44,10 @@ The website build must watch `website/` (including its committed screenshot sour
 
 ## Pricing release workflow
 
-1. Deploy the managed app separately with a read-only `/api/public/pricing` export, then publish and review its real catalog. The export endpoint is outside this static-site release; the current `coming-soon` site uses a null snapshot and requires no app API.
+1. Confirm the existing app's read-only `/api/public/pricing` endpoint has an approved published catalog. A `coming-soon` build can use a null snapshot.
 2. Run `pnpm website:sync-pricing --from https://app.getcallery.com` from the repository root.
 3. Review the changes to `website/src/data/pricing.json`. Confirm amounts, currency, allowances, public usage rates, and availability.
-4. After the managed app's production services and signup pass acceptance checks, set `SITE_LAUNCH_STAGE=open`. Commit the reviewed snapshot, run the website checks/build, and publish the website version.
+4. For an open app, set `SITE_LAUNCH_STAGE=open`, commit the reviewed snapshot, and check and build the website before publishing.
 
 The sync endpoint reads the published Dodo offer catalog. It is unavailable for self-hosted billing-disabled deployments and fails on an unreadable managed catalog. Sync failures preserve the last good snapshot. Site builds use the saved snapshot without contacting the app. A real matching snapshot is required for indexable `open` builds; the `coming-soon` site can be indexed with a null snapshot. A present snapshot must match the app origin for an indexable build, and malformed snapshots fail in both stages.
 
@@ -59,39 +59,23 @@ The app's existing `NEXT_PUBLIC_APP_URL` continues to mean the app origin. Do no
 
 The optional `NEXT_PUBLIC_MARKETING_URL` points from the app to the main website. When configured with a distinct valid origin, legal, update, and documentation links lead to fixed website paths. The website serves `/privacy-policy`, `/terms-of-service`, `/changelog`, and `/developers`. Documentation links fall back to GitHub when no website origin is configured.
 
-The website publishes nine curated documents under `/docs`, including the integration API, MCP connection guide, and API reference. Public technical references and operator runbooks remain versioned in the repository. Business strategy and internal planning notes stay in Git-ignored local folders. Each app instance keeps its live `/api/v1/openapi.json` contract and credential settings, since those describe and control that deployment. Managed `/pricing` and `/support` remain in the app for checkout and support submission. The app root opens the recording workspace and all app pages remain non-indexable.
-
-The existing app site profile contains support/sales mailboxes under `callery.com`. Verify ownership and delivery of the final contact addresses before a commercial launch; buying a different domain does not make those mailboxes valid. The static website does not publish those unverified addresses and links to app support only in the `open` launch stage.
+The website publishes selected public documents under `/docs`, including the integration API, MCP connection guide, and API reference. Each app instance serves its own `/api/v1/openapi.json` contract and integration credentials page. In the `open` stage, the marketing site links to the app's checkout and support pages.
 
 Public `NEXT_PUBLIC_*` values are compiled into the app's browser bundle. Supply the intended values through the existing native or Docker build configuration and rebuild the relevant deployment. Do not edit an existing deployment's `.env` merely to test the website.
 
-## Production app
+## Website domain
 
-Provision the app and verify its launch readiness using the [managed hosting runbook](managed-hosting.md). Keep the Pages site in `coming-soon` until the app is ready for public signup and the production pricing snapshot is reviewed.
-
-## Configure production domains
-
-After preparing the managed app, configure the production domains in Cloudflare.
-
-1. Keep `getcallery.com` attached to the `callery-website` Pages project. The proxied apex CNAME targets `callery-website.pages.dev`. The apex is canonical.
-2. Route the app subdomain to the managed app. Configure its public app origin and the website's app link origin consistently before building.
-3. Register the production app's callback and webhook URLs with each configured provider. Check email links, Google Contacts, sign-in, API/MCP connections, playback storage access, sharing, and push.
-4. Users who switch app origins need to sign in again. Reconnect origin-bound integrations and re-enable PWA and push permissions where applicable.
-5. Verify canonical metadata, social previews, robots rules, JSON-LD, guide links, and visible pricing on the public website. Submit its sitemap in Search Console and review indexing there.
-
-The Worker production deploy attaches its custom domain, which Cloudflare provisions with DNS and TLS. The local build leaves public routing alone. [Cloudflare Worker custom domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
-
-When moving the shared test app, provision its HTTPS hostname separately. Set its `NEXT_PUBLIC_APP_URL` to that origin. If `NEXT_PUBLIC_GOOGLE_REDIRECT_URI` is configured, register and set the matching `/api/auth/google/callback` URL. Update any test webhook and scheduler destinations before restarting with the rebuilt app. [Cloudflare Tunnel routes](https://developers.cloudflare.com/tunnel/get-started/#publish-an-application)
+Keep `getcallery.com` attached to the `callery-website` Pages project. The proxied apex CNAME targets `callery-website.pages.dev`. Verify canonical metadata, social previews, robots rules, structured data, guide links, and visible pricing after publication. Submit the sitemap in Search Console.
 
 ## Content checks
 
-Run `pnpm website:check` and `pnpm website:build`, plus the website tests provided by the package. Review mobile and desktop layouts with the generated site. App changes should also pass the repository checks and the relevant managed/self-host acceptance scenarios.
+Run `pnpm website:check` and `pnpm website:build`, plus the website tests provided by the package. Review mobile and desktop layouts with the generated site. App changes should also pass the relevant repository checks. [Release verification](releases.md)
 
 When adding device instructions, use primary manufacturer/dialer documentation and real sample filenames where available. First-hand community ADB procedures must be labelled, scoped to the reported model/build, and distinguish dialer restoration from verified folder access and Callery import. Include prerequisites, missing-package stop conditions, prior-state capture, rollback, and normal-calling checks. Track applicability by model, region, OS, and dialer rather than assuming all phones from a brand behave alike. Update the source-review date only after reviewing the evidence. Published guides must explain recording availability, accessible original files, accepted audio formats, and automatic caller/date recognition separately.
 
 Review the selected screenshot assets on desktop and mobile, preserve their fictional-data captions, and do not publish private captures. Validate both launch stages: coming-soon has no active managed app links or saved price offers; open requires matching published pricing for indexing. Verify the live sitemap, robots headers/meta tags, canonical URLs, and structured data after Pages publication. No language, provider-training, storage-encryption, or mobile auto-sync promise should be added without evidence.
 
-The legal pages retain their existing wording and October 26, 2023 update date. Review that content deliberately before a managed commercial launch; a framework migration must not fabricate a new legal revision date or release history.
+The legal pages retain their existing October 26, 2023 update date. Change it when publishing a reviewed policy revision.
 
 ## Search Console and search monitoring
 
@@ -113,17 +97,8 @@ Add an equivalent account-level Bulk Redirect entry for `callery-website.pages.d
 
 Verify a nested URL with a query string, for example `/guides/find-and-export-samsung-call-recordings?source=redirect-check`, through both aliases. Expect a permanent redirect to the same path/query on the apex and a successful destination response. Check the apex homepage for loops and an unknown path for a real 404. DNS and redirect configuration requires permissions beyond the currently available Pages deployment access.
 
-## Editorial publication and managed-launch review
+## Editorial publication
 
 The website renders the curated root `docs/` files at build time. Before deploying from a shared working tree, review changes to those published sources as well as `website/`. In-progress application documentation is not automatically part of a website release. Use a clean source snapshot with reviewed website changes and the intended documentation revision for publication; do not reset or overwrite another chat's files to produce it.
 
 Keep device guidance grounded in the actual model, region, dialer, accessible files, and supported filename formats. Strengthen the existing organizer, Samsung import/backup, and recording-search pages before adding further landing pages. Add new device articles only when their evidence is ready. Do not publish inferred compatibility, fabricated testimonials, or unsupported feature promises.
-
-Before opening managed signup, obtain and review these facts with the owner:
-
-- Public operator identity and a working private contact route for support and privacy inquiries. Verify mailbox ownership/delivery before linking it.
-- The distinct scope of the marketing website, managed application, and independently operated self-hosted instances.
-- The actual data collected, configured processing providers, purposes, storage/retention periods, and deletion/export process.
-- The applicable user-request process and accurate commercial terms for the deployed service.
-
-Use those facts for a deliberate policy revision and visible attribution. Preserve the existing legal date until the wording is actually reviewed and changed. This checklist does not assert that the current policies have completed legal review, and the SEO changes do not open the managed launch stage.

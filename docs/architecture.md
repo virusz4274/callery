@@ -2,13 +2,13 @@
 
 Callery is a Next.js 16 App Router application for ingesting, organizing, transcribing, searching, exporting, and sharing recorded conversations.
 
-Its public website is an independent static Astro package in `website/`, served at `https://getcallery.com` by Cloudflare Pages. The Next.js app uses `https://app.getcallery.com` and keeps authentication, recordings, billing, support submissions, APIs, and PWA behavior on that origin; production app services can be provisioned separately. Website pricing uses a validated snapshot of the app's read-only published catalog; checkout resolves live terms in the app. See [website deployment](website-deployment.md) for configuration and publication.
+Each Next.js installation keeps authentication, recordings, APIs, and PWA behavior on its configured app origin. The public website is an independent static Astro package in `website/`, served at `https://getcallery.com` by Cloudflare Pages. [Self-hosting](setup-guide.md) · [Website deployment](website-deployment.md)
 
 ## Stack
 
 - Frontend: Next.js 16, React 19, Tailwind CSS v4, HeroUI v3
 - Marketing and phone guides: Astro 7 static HTML, Markdown content collections, structured data, and a separate build
-- Auth: Better Auth + MongoDB for managed and self-hosted deployments, with shared client/server hooks
+- Auth: Better Auth backed by MongoDB, with shared client/server hooks
 - Database: MongoDB
 - Storage: private S3-compatible storage, including Cloudflare R2, AWS S3, and MinIO
 - AI: Gemini or a compatible chat and embedding server
@@ -86,17 +86,14 @@ Self-hosted deployments support four provider choices:
 - Gemini
 - compatible Whisper API servers (`openai_compat`)
 
-Managed processing uses the approved Soniox, Gemini, and ElevenLabs models and
-weights described in [billing](billing.md).
-
 Important design points:
 
 - upload and transcription are separate steps
 - manual, automatic, and approved batch requests enter a persisted MongoDB queue
-- a MongoDB coordinator defaults to two active recording jobs on both managed and self-hosted installations. [Processing capacity](admin-guide.md#processing-capacity) controls live admission within deployment ceilings
+- a MongoDB coordinator defaults to two active recording jobs. [Processing capacity](admin-guide.md#processing-capacity) controls live admission within deployment ceilings
 - the dispatcher admits one operation per recording, rotates among eligible accounts, and queues large batches in bounded groups
 - asynchronous ASR releases its execution slot while awaiting a callback. The separate default limits are four outstanding requests globally, two per provider, and two per account
-- Managed Soniox uses callbacks for every supported recording length. ElevenLabs uses callbacks for recordings longer than `300 seconds` in managed mode. On self-hosted installs, both providers use callbacks for recordings longer than `300 seconds` when their webhook secret is configured. Other requests run within a claimed dispatcher attempt.
+- Self-hosted installs use Soniox or ElevenLabs callbacks for recordings over 300 seconds when the provider webhook secret is configured. Other requests run within a claimed dispatcher attempt.
 - webhook processing is idempotent through `transcription_webhook_events`, and attempt identities fence stale responses
 - weighted transcription usage is reported only once per processing run
 - ingestion cron recovers interrupted work; uncertain provider outcomes require explicit review before retry
@@ -151,9 +148,11 @@ individual recording can make a part larger. Node exports write ZIP files to
 the operating system's temporary directory before upload. The Workers launch
 profile streams ZIP64 to R2 in bounded multipart writes.
 
-### Managed Billing
+### Billing code
 
-Callery saves the posted plan terms, allowances and accepted usage in MongoDB. Dodo hosts checkout and authorizes a saved payment method. The postpaid worker collects USD 5 blocks of earned overage and combines the remaining collectible usage with the next base fee. Lifetime ownership is a one-time purchase with a separate usage authorization. Signed Dodo webhooks wake reconciliation, and the app verifies the payment against the saved operation before applying it. [Managed billing](billing.md)
+The application includes optional checkout, usage, and payment reconciliation
+code. Self-hosted installations use administrative plan assignments, with billing
+disabled. [API reference](api-reference.md#billing) · [Data model](data-model.md#financial-records)
 
 ### Post-Response Work
 

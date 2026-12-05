@@ -104,7 +104,7 @@ The examples use placeholder credentials. Store real tokens in your client's
 secure credential store. `BASE_URL` is the instance origin without a trailing slash.
 
 ```sh
-BASE_URL=https://app.getcallery.com
+BASE_URL=https://callery.example.com
 TOKEN=your-api-token
 curl "$BASE_URL/api/v1/capabilities"
 curl -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/v1/me"
@@ -135,10 +135,10 @@ limited to 50 entries of 64 characters each.
 ## Resumable direct uploads
 
 Check `GET /api/v1/capabilities` first. Use this flow only when `uploadModes`
-includes `direct-multipart`. With billing enabled, the bucket must have passed
-signed-length verification (`BILLING_STORAGE_LENGTH_VERIFIED=true`); until then,
-direct upload requests return `503 direct_upload_unverified` and capabilities
-advertise only bounded `multipart-form` uploads and their smaller size limit.
+includes `direct-multipart`. If the instance advertises only bounded
+`multipart-form` uploads, use the one-request upload and follow the size limit
+returned by capabilities. A direct upload request can also return
+`503 direct_upload_unverified` while signed-length verification is unavailable.
 
 1. `POST /api/v1/uploads` with JSON metadata and a stable `Idempotency-Key`.
 2. `POST /api/v1/uploads/{id}/parts` with `{"partNumbers":[1,2]}` to get signed URLs.
@@ -393,14 +393,12 @@ Responses use `{ "success": true, "data": ..., "requestId": ... }` or
 The request ID is also returned in `X-Request-Id`. Authenticated responses are not
 cached. Limits are 120 requests/minute per token, 600 per owner, 10 new uploads/minute
 per token, and 10 simultaneously reserved uploads per owner, with a combined
-reservation size capped at 5 GiB. Account storage and managed billing checks also
-apply.
+reservation size capped at 5 GiB. Instance account access checks also apply.
 
 ## Self-hosting and operations
 
-- Keep `NEXT_PUBLIC_APP_URL` set to the public instance origin. The future client
-  accepts that URL; no Callery cloud host is hard-coded. Preserve existing OAuth,
-  webhook, and deployment URLs when configuring clients.
+- Set the client base URL to the instance's configured `NEXT_PUBLIC_APP_URL`.
+  Preserve existing OAuth and webhook destinations when configuring a client.
 - Storage supports R2, MinIO, and S3-compatible backends with multipart create,
   list, complete, abort, head, get, and copy operations. `S3_PUBLIC_ENDPOINT` must
   be reachable by clients; internal and public endpoints can differ.

@@ -46,10 +46,10 @@ In `coming-soon`, the site displays a non-clickable **Launching soon** status in
 
 The launch homepage and reviewed guides can be indexed before managed app services and prices are ready. `open` builds restore app links and require a valid matching pricing snapshot before an indexable publication. Any present snapshot must match the app origin for an indexable build, and malformed snapshots fail in either stage.
 
-For an isolated local website preview, pass the configured test app origin. The example hostname below is proposed for the billing sandbox and requires provisioning before use.
+For a local website preview, pass the HTTPS origin of the app you intend to link to.
 
 ```bash
-PUBLIC_APP_URL=https://billing-test.getcallery.com pnpm website:dev
+PUBLIC_APP_URL=https://app.example.com pnpm website:dev
 ```
 
 Do not change the shared app's `NEXT_PUBLIC_APP_URL` to a local preview address.
@@ -118,7 +118,7 @@ These stills originated in the product-introduction demo. Its application screen
 
 ## Public documentation
 
-`/docs` publishes the user guide, setup guides, transcription batches, integration API, MCP setup, API reference, recording filename reference, and release instructions directly from the repository's `docs/` Markdown. The explicit registry in `src/lib/documentation.ts` controls publication and navigation. Public technical references and operator runbooks remain versioned in the repository. Business strategy and internal planning notes stay in Git-ignored local folders.
+`/docs` publishes the user guide, setup guides, transcription batches, integration API, MCP setup, API reference, recording filename reference, and release instructions directly from the repository's `docs/` Markdown. The explicit registry in `src/lib/documentation.ts` controls publication and navigation. Public technical references and self-host operator guides stay in this repository. First-party operations runbooks and business planning live in the private repository.
 
 Edit the original Markdown instead of copying it into the website. Published cross-links resolve to local documentation pages, while links to unpublished repository material resolve to GitHub. Code examples keep their literal contents. The website's build therefore needs the repository root as its source checkout, with `website/` as the package working directory.
 
@@ -130,4 +130,4 @@ For Cloudflare Pages, keep the full repository checkout available and use the re
 
 See [website deployment and production domains](../docs/website-deployment.md) for Cloudflare Pages settings, app link configuration, and pricing publication.
 
-That guide also covers Search Console verification, sitemap submission, canonical hostname redirects, and the owner-supplied privacy/contact facts required before managed launch. A Pages deployment does not configure those account-level services.
+That guide also covers Search Console verification, sitemap submission, and canonical hostname redirects. Configure those account-level services separately from Pages deployment.

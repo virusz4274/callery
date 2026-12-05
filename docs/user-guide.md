@@ -320,7 +320,8 @@ Administrator announcements appear separately as workspace notices.
 
 ## Billing
 
-When billing is enabled, users can:
+Self-hosted installations keep usage counters and have no plan-enforced upload
+or transcription quotas. When billing is available, users can:
 
 - review the active plan
 - see storage and transcription usage
@@ -328,7 +329,7 @@ When billing is enabled, users can:
 - open checkout or the available Dodo customer portal
 - enable postpaid overages and review payment and usage history
 
-These controls appear on instances with billing enabled. Free trials have fixed allowances. On a postpaid offer, extra transcription and storage accumulate after you enable overages. When unpaid usage reaches $5 before tax, Callery collects $5 and records the payment. The next recurring charge combines the next month's base price and the remaining usage. Lifetime customers set up a payment method separately for usage and pay a $0 recurring base. Review the breakdown in **Billing & Plans**.
+Free trials have fixed allowances. On a postpaid offer, extra transcription and storage accumulate after you enable overages. When unpaid usage reaches $5 before tax, Callery collects $5 and records the payment. The next recurring charge combines the next month's base price and the remaining usage. Lifetime customers set up a payment method separately for usage and pay a $0 recurring base. Review the breakdown in **Billing & Plans**.
 
 ## Company Archives
 

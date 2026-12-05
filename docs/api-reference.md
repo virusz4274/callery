@@ -261,7 +261,9 @@ token. They are limited to 30 credential operations per owner per minute.
 | `PATCH` | `/api/billing/settings` | updates overage consent, opens Lifetime usage setup, or confirms the exact amount of an eligible postpaid retry |
 | `POST` | `/api/billing/webhooks/dodo` | verifies and persists signed payment events for reconciliation |
 
-Managed billing requires `NEXT_PUBLIC_ENABLE_BILLING=true`. Checkout returns a Callery `paymentOperation` ID so the app can check fulfillment. Provider-backed capabilities depend on the configured mode and approval.
+These routes are used by the billing-enabled app. Self-hosted installations keep
+billing disabled. Checkout returns a Callery `paymentOperation` ID for checking
+fulfillment.
 
 ### Mobile Sync
 
@@ -294,7 +296,8 @@ Security:
 | `GET` | `/api/cron/process-exports` | claims pending or stale export workers and cleans up expired archives |
 | `GET` | `/api/cron/cleanup-recordings` | enforces cleanup and retention rules |
 | `GET` | `/api/cron/process-ingestion` | recovers uploads and persisted transcription work |
-| `GET` | `/api/cron/process-usage` | reconciles managed billing and retries persisted usage delivery |
+| `GET` | `/api/cron/process-usage` | reconciles payments and retries persisted usage delivery when billing is enabled |
+| `GET` | `/api/cron/process-postpaid-usage` | reconciles and processes eligible charges and closeout when billing is enabled |
 | `GET` | `/api/cron/process-support` | sends queued support email and retries eligible failed deliveries on the managed service |
 | `GET` | `/api/cron/digest` | sends eligible weekly/monthly activity digests |
 

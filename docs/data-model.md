@@ -480,9 +480,11 @@ transcription_batches
 search_embedding_cache
 ```
 
-## Managed financial records
+## Financial records
 
-Installation creates plan templates and indexes. Reviewed publication and authoritative payment flows create offers, paid entitlements, and funds. [Managed billing](billing.md)
+The initializer creates installation plan templates and indexes. The billing
+schema separately stores published offers, paid entitlements, and funds created
+by payment flows.
 
 | Collection or field | Purpose |
 | --- | --- |
@@ -496,7 +498,7 @@ Installation creates plan templates and indexes. Reviewed publication and author
 | `billing_retired_postpaid_contracts`, `billing_retired_postpaid_payments` | Prior contracts and any late payment evidence after a replacement checkout |
 | `billing_deleted_accounts`, `billing_settlements` | Minimal records for payment and contract closeout after account erasure |
 
-Verified audio usage uses integer weighted 15-second blocks. Storage measures the monthly chargeable peak above allowance in milliGiB. Accepted work pins its tariff and usage period. Payment and resource reservations are atomically fenced on the account. Deletion frees current capacity while the usage ledger preserves the period's peak. [Usage accounting](billing.md#customer-prices-and-usage)
+Verified audio usage uses integer weighted 15-second blocks. Storage measures the monthly chargeable peak above allowance in milliGiB. Accepted work pins its tariff and usage period. Payment and resource reservations are atomically fenced on the account. Deletion frees current capacity while the usage ledger preserves the period's peak.
 
 Processing policies and saved checkpoints preserve the limits and evidence of current jobs across retries. Notifications may include an `eventKey`. A partial unique index scopes those keys to `userId` for deduplicated delivery.
 
