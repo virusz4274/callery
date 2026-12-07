@@ -5,6 +5,7 @@ import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { MongoClient } from 'mongodb';
 import { utcMonthBoundary } from '../src/lib/billing/calendar.ts';
 
@@ -14,6 +15,7 @@ const thresholdMinor = 500;
 const id = value => typeof value === 'string' && /^[\w-]{1,200}$/.test(value);
 const timestamp = value => typeof value === 'string' ? Date.parse(value) : NaN;
 const minor = value => Number.isSafeInteger(value) && value >= 0;
+const paymentReference = value => ({ operationId: value?.operationId, paymentId: value?.paymentId });
 class ProofError extends Error {}
 
 function requireEvidence(condition, message) {
@@ -36,6 +38,17 @@ function matchesCycle(cycle, start, end) {
     return cycle?.start instanceof Date && cycle.end instanceof Date && +cycle.start === +start && +cycle.end === +end;
 }
 
+function readStoragePack(manifest) {
+    const pack = manifest.storagePack;
+    if (pack === undefined) return undefined;
+    const tier = pack?.tier;
+    requireEvidence(manifest.usageMinor === 800 && id(tier?.key) && id(tier?.version) && typeof tier?.name === 'string'
+        && tier.name.length > 0 && tier.name.length <= 120 && tier.amountMinor === 400 && tier.storageBytes === 1024 ** 3
+        && minor(pack.baseBytes) && pack.baseBytes < tier.storageBytes && id(pack.activationChangeId) && id(pack.removalChangeId)
+        && pack.activationChangeId !== pack.removalChangeId, 'Use the USD 4, 1 GiB storage pack for the isolated USD 8 usage example.');
+    return pack;
+}
+
 function readManifestFields(config, manifest) {
     requireEvidence(manifest?.schemaVersion === 1 && manifest.environment === 'test' && manifest.appOrigin === testOrigin(config.app)
         && ['subject', 'customerId', 'productId', 'authorizationId'].every(key => id(manifest[key])), 'Use the Test Mode manifest for the exact fixture.');
@@ -45,20 +58,30 @@ function readManifestFields(config, manifest) {
     requireEvidence(Array.isArray(interim) && interim.length === Math.floor(totalUsageMinor / thresholdMinor),
         'Supply the exact number of interim payment references for this usage example.');
     const remainingMinor = totalUsageMinor - interim.length * thresholdMinor;
+    const storagePack = readStoragePack(manifest);
+    const start = new Date(timestamp(manifest.cycleStart));
+    requireEvidence(Number.isFinite(+start) && start.toISOString() === manifest.cycleStart, 'Supply the first paid boundary as a UTC ISO timestamp.');
+    const boundary = utcMonthBoundary(start, 1), end = utcMonthBoundary(start, 2), removalEnd = utcMonthBoundary(start, 3);
+    const priorCycle = { start, end: boundary };
+    const packCycle = { start: boundary, end };
+    const removalCycle = { start: end, end: removalEnd };
     const expected = [
-        { ...manifest.initial, kind: 'initial', base: baseMinor, usage: 0 },
-        ...interim.map(payment => ({ ...payment, kind: 'threshold', base: 0, usage: thresholdMinor })),
-        { ...manifest.renewal, kind: 'renewal', base: baseMinor, usage: remainingMinor },
+        { ...paymentReference(manifest.initial), kind: 'initial', base: baseMinor, usage: 0 },
+        ...interim.map(payment => ({ ...paymentReference(payment), kind: 'threshold', base: 0, usage: thresholdMinor, cycle: priorCycle })),
+        { ...paymentReference(manifest.renewal), kind: 'renewal', base: baseMinor, usage: remainingMinor, cycle: priorCycle, nextCycle: packCycle,
+            storageAddon: storagePack?.tier, changeId: storagePack?.activationChangeId },
+        ...(storagePack ? [{ ...paymentReference(storagePack.removal), kind: 'renewal', base: baseMinor, usage: 0, cycle: packCycle, nextCycle: removalCycle,
+            changeId: storagePack.removalChangeId }] : []),
     ];
     for (const field of ['operationId', 'paymentId']) {
         const values = expected.map(payment => payment[field]);
         requireEvidence(values.every(id) && new Set(values).size === expected.length, 'Supply distinct payment IDs and operation IDs.');
     }
-    const start = new Date(timestamp(manifest.cycleStart));
-    requireEvidence(Number.isFinite(+start) && start.toISOString() === manifest.cycleStart, 'Supply the first paid boundary as a UTC ISO timestamp.');
-    return { cycle: { start, boundary: utcMonthBoundary(start, 1), end: utcMonthBoundary(start, 2) },
-        expected, interimCount: interim.length, remainingMinor, totalUsageMinor };
+    return { start, boundary, expected, currentCycle: storagePack ? removalCycle : packCycle,
+        packCycle, storagePack, interimCount: interim.length, remainingMinor, totalUsageMinor };
 }
+
+const principal = payment => payment.base + payment.usage + (payment.storageAddon?.amountMinor ?? 0);
 
 async function providerGet(config, resource, fetcher) {
     let response;
@@ -78,7 +101,7 @@ function verifyNativePayment(config, manifest, row, expected) {
         && row.metadata?.callery_postpaid_operation_id === expected.operationId
         && row.metadata.callery_postpaid_purpose === (initial ? 'setup' : 'charge'), 'A Dodo payment did not match the authorized fixture operation.');
     requireEvidence(row.status === 'succeeded' && row.currency === 'USD' && minor(row.tax) && minor(row.total_amount)
-        && row.total_amount - row.tax === expected.base + expected.usage && row.is_multi_subscription === false
+        && row.total_amount - row.tax === principal(expected) && row.is_multi_subscription === false
         && row.is_update_payment_method === false && row.includes_usage === false && !row.discount_id
         && (row.discounts == null || Array.isArray(row.discounts) && row.discounts.length === 0)
         && (row.refund_status == null || row.refund_status === 'none')
@@ -102,22 +125,23 @@ async function verifySignedPayment(db, config, paymentId) {
     requireEvidence(delivery, 'The processed signed Dodo payment delivery is missing.');
 }
 
-function verifyCollection(config, manifest, usage, receipts, expected, cycle, nativePayment) {
+function verifyCollection(config, manifest, usage, receipts, expected, nativePayment) {
     const receipt = receipts[createHash('sha256').update(expected.operationId).digest('hex')];
     requireEvidence(receipt?.operationId === expected.operationId && receipt.kind === expected.kind && receipt.contractId === usage.contractId && !receipt.reversal
         && receipt.purchaseOperationId === manifest.initial.operationId && matchesRef(config, receipt.customer, 'customer', manifest.customerId)
         && matchesRef(config, receipt.authorization, 'authorization', manifest.authorizationId)
         && matchesRef(config, receipt.offer, 'offer', manifest.productId) && matchesRef(config, receipt.payment, 'payment', expected.paymentId)
-        && matchesCycle(receipt.cycle, cycle.start, cycle.boundary) && receipt.baseMinor === expected.base && receipt.usageMinor === expected.usage
-        && receipt.amountMinor === expected.base + expected.usage && receipt.grossMinor === nativePayment.total_amount
-        && (expected.kind === 'renewal' ? matchesCycle(receipt.nextCycle, cycle.boundary, cycle.end) : receipt.nextCycle == null)
+        && matchesCycle(receipt.cycle, expected.cycle.start, expected.cycle.end) && receipt.baseMinor === expected.base && receipt.usageMinor === expected.usage
+        && receipt.amountMinor === principal(expected) && receipt.grossMinor === nativePayment.total_amount
+        && isDeepStrictEqual(receipt.storageAddon, expected.storageAddon) && receipt.storageAddonChangeId === expected.changeId
+        && (expected.nextCycle ? matchesCycle(receipt.nextCycle, expected.nextCycle.start, expected.nextCycle.end) : receipt.nextCycle == null)
         && usage.outstandingMicros === 0, 'The Callery collection journal did not allocate the exact base and prior usage.');
 }
 
 /** Check provider and Callery evidence without initiating checkout or running a billing worker. */
 export async function verifyPostpaidThreshold(config, db, manifest, fetcher = fetch) {
     requireEvidence(/^dodo_test_[\w.-]+$/.test(config.key ?? '') && id(config.business) && id(config.brand), 'Use the exact configured Dodo Test Mode key, business and brand.');
-    const { cycle, expected, interimCount, remainingMinor, totalUsageMinor } = readManifestFields(config, manifest);
+    const { start, boundary, expected, currentCycle, packCycle, storagePack, interimCount, remainingMinor, totalUsageMinor } = readManifestFields(config, manifest);
     const query = new URLSearchParams({ customer_id: manifest.customerId, brand_id: config.brand, page_number: '0', page_size: '20' });
     const [authorization, paymentHistory, ...payments] = await Promise.all([
         providerGet(config, `/subscriptions/${manifest.authorizationId}`, fetcher), providerGet(config, `/payments?${query}`, fetcher),
@@ -135,38 +159,51 @@ export async function verifyPostpaidThreshold(config, db, manifest, fetcher = fe
         && paymentHistory.items.every(row => row?.brand_id === config.brand && row.customer?.customer_id === manifest.customerId
             && expectedPayments.delete(row.payment_id)), 'The fixture payment history contains a missing, duplicate, or unexpected charge.');
     const paymentDates = payments.map((row, index) => verifyNativePayment(config, manifest, row, expected[index]));
-    const initialAt = paymentDates[0], renewalAt = paymentDates.at(-1);
-    const interimDates = paymentDates.slice(1, -1);
-    requireEvidence(initialAt === +cycle.start && +cycle.boundary <= renewalAt && renewalAt < +cycle.end
-        && interimDates.every((at, index) => initialAt < at && at < +cycle.boundary && (index === 0 || interimDates[index - 1] <= at)),
+    const initialAt = paymentDates[0];
+    const interimDates = paymentDates.slice(1, interimCount + 1);
+    requireEvidence(initialAt === +start
+        && interimDates.every((at, index) => initialAt < at && at < +boundary && (index === 0 || interimDates[index - 1] <= at))
+        && expected.slice(interimCount + 1).every(({ nextCycle }, index) => {
+            const at = paymentDates[interimCount + 1 + index];
+            return +nextCycle.start <= at && at < +nextCycle.end;
+        }),
     'The paid checkout, threshold and combined collection did not occur in the expected order and periods.');
 
     const user = await db.collection('users').findOne({ authSubject: manifest.subject }, {
-        projection: { email: 1, localBilling: 1, billingSettings: 1, localAutomaticTopup: 1, billingAccount: 1 },
+        projection: { email: 1, localBilling: 1, billingSettings: 1, localAutomaticTopup: 1, billingAccount: 1, storageUsed: 1, storageAllocation: 1 },
     });
     const contract = user?.localBilling, usage = user?.billingAccount?.postpaidUsage;
     requireEvidence(user?.email?.endsWith('@example.invalid') && contract?.source === 'subscription' && contract.terms?.postpaid === true
         && contract.terms.interval === 'month' && contract.terms.price?.currency === 'USD' && contract.terms.price.amountMinor === baseMinor
         && matchesRef(config, contract.customer, 'customer', manifest.customerId) && matchesRef(config, contract.offer, 'offer', manifest.productId)
         && matchesRef(config, contract.initialPayment, 'payment', manifest.initial.paymentId)
-        && matchesRef(config, contract.paidThrough?.payment, 'payment', manifest.renewal.paymentId)
-        && matchesCycle(contract.paidThrough, cycle.boundary, cycle.end)
-        && matchesCycle(usage?.cycle, cycle.boundary, cycle.end) && +usage.anchorAt === +cycle.start && usage.contractId === contract.contractId
+        && matchesRef(config, contract.paidThrough?.payment, 'payment', expected.at(-1).paymentId)
+        && matchesCycle(contract.paidThrough, currentCycle.start, currentCycle.end)
+        && matchesCycle(usage?.cycle, currentCycle.start, currentCycle.end) && +usage.anchorAt === +start && usage.contractId === contract.contractId
         && usage.purchaseOperationId === manifest.initial.operationId && matchesRef(config, usage.customer, 'customer', manifest.customerId)
         && matchesRef(config, usage.authorization, 'authorization', manifest.authorizationId) && matchesRef(config, usage.offer, 'offer', manifest.productId)
-        && user.billingSettings?.allowOverage === true && !user.localAutomaticTopup?.enabled
+        && user.billingSettings?.allowOverage === !storagePack && !user.localAutomaticTopup?.enabled
         && (user.billingAccount.prepaidFundedMicros ?? 0) === 0 && (user.billingAccount.prepaidSpentMicros ?? 0) === 0
         && (user.billingAccount.prepaidReservedMicros ?? 0) === 0 && usage.reservedMicros === 0 && !usage.pending,
     'Callery did not verify the same fixture, unchanged paid cadence, and drained postpaid balance without wallet funding.');
+    if (storagePack) {
+        const activePeriod = Object.values(user.billingAccount.localUsage?.periods ?? {}).find(period =>
+            period.contractId === contract.contractId && matchesCycle(period, packCycle.start, packCycle.end));
+        requireEvidence(contract.allowance?.storageBytes === storagePack.baseBytes && user.storageAllocation === storagePack.baseBytes
+            && minor(user.storageUsed) && user.storageUsed > storagePack.baseBytes && !contract.paidThrough.storageAddon && !contract.scheduledStorageAddon
+            && activePeriod?.allowance?.storageBytes === storagePack.baseBytes + storagePack.tier.storageBytes,
+        'Callery did not verify the paid storage pack allowance, retained archive, and restored base capacity.');
+    }
     const receipts = usage.receipts ?? {};
     requireEvidence(Object.keys(receipts).length === expected.length - 1, 'The fixture does not have the expected postpaid settlement receipts.');
     for (const [index, collection] of expected.slice(1).entries()) {
-        verifyCollection(config, manifest, usage, receipts, collection, cycle, payments[index + 1]);
+        verifyCollection(config, manifest, usage, receipts, collection, payments[index + 1]);
     }
     await Promise.all(expected.map(payment => verifySignedPayment(db, config, payment.paymentId)));
-    return { stage: 'dodo-postpaid-threshold', environment: 'test', verified: true, automaticDeliveries: expected.length,
+    return { stage: storagePack ? 'dodo-postpaid-storage-pack' : 'dodo-postpaid-threshold', environment: 'test', verified: true, automaticDeliveries: expected.length,
         currency: 'USD', basePrincipalMinor: baseMinor, thresholdPayments: interimCount, thresholdPrincipalMinor: interimCount * thresholdMinor,
-        renewalPrincipalMinor: baseMinor + remainingMinor, renewalOveragePrincipalMinor: remainingMinor,
+        renewalPrincipalMinor: principal(expected[interimCount + 1]), renewalOveragePrincipalMinor: remainingMinor,
+        ...(storagePack ? { renewalStoragePackPrincipalMinor: storagePack.tier.amountMinor, removalRenewalPrincipalMinor: principal(expected.at(-1)) } : {}),
         totalOveragePrincipalMinor: totalUsageMinor, outstandingMicros: 0 };
 }
 

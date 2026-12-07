@@ -259,11 +259,14 @@ token. They are limited to 30 credential operations per owner per minute.
 | `GET` | `/api/billing/usage-statement` | reads the customer's itemized usage statement |
 | `GET` | `/api/billing/status` | returns billing and processing status, including postpaid balances, pending payments and itemized receipts where applicable |
 | `PATCH` | `/api/billing/settings` | updates overage consent, opens Lifetime usage setup, or confirms the exact amount of an eligible postpaid retry |
+| `PATCH` | `/api/billing/storage-addon` | schedules a storage pack change for the next paid Standard or Pro renewal |
 | `POST` | `/api/billing/webhooks/dodo` | verifies and persists signed payment events for reconciliation |
 
 These routes are used by the billing-enabled app. Self-hosted installations keep
 billing disabled. Checkout returns a Callery `paymentOperation` ID for checking
 fulfillment.
+
+Eligible accounts receive a `storageAddons` object from billing status. It includes tier versions, capacity in bytes, monthly USD cents, the current selection, any scheduled change, and the renewal time. To schedule a change, send the chosen `version` or `null` for removal, `expectedRenewalAt` from `renewalAt`, and `expectedChangeId` from `scheduled.id` or `null`. After a successful response or conflict, reload billing status. The storage capacity changes when the renewal payment is confirmed.
 
 ### Mobile Sync
 

@@ -489,7 +489,7 @@ by payment flows.
 | Collection or field | Purpose |
 | --- | --- |
 | `billing_offer_publications`, `billing_offer_pointers` | Versioned offer snapshots and the active publication scoped to the Dodo business and mode |
-| `users.localBilling` | Verified provider references, paid-through dates, allowances, tariffs, and Lifetime usage setup |
+| `users.localBilling` | Verified provider references, paid-through dates and storage pack, scheduled storage pack change, allowances, tariffs, and Lifetime usage setup |
 | `users.billingAccount` | Revision-fenced usage reservations, periods, receipts, and postpaid collection state |
 | `users.billingAccount.postpaidUsage` | Scoped Dodo authorization, monthly billing boundary, reserved exposure, earned unpaid usage, pending collection and payment allocations |
 | `billing_provider_purchases`, `billing_provider_payment_claims` | Recoverable purchase requests and unique verified payment claims |

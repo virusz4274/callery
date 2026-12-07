@@ -1,7 +1,5 @@
 ---
 import '../styles/global.css';
-import { Image } from 'astro:assets';
-import brandLogo from '../assets/brand/callery-logo.png';
 import { appUrl, siteConfig, siteUrl, serializeJsonLd } from '../lib/site';
 import LaunchStatus from '../components/LaunchStatus.astro';
 
@@ -39,10 +37,13 @@ const navigation = [
     <title>{pageTitle}</title>
     <meta name="description" content={description} />
     <meta name="robots" content={siteConfig.indexable && !noIndex ? 'index, follow, max-image-preview:large' : 'noindex, nofollow'} />
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#0058f4" />
     <link rel="canonical" href={canonical} />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16x16.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png" />
-    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
     <meta property="og:type" content={type} />
     <meta property="og:title" content={pageTitle} />
     <meta property="og:description" content={description} />
@@ -61,7 +62,7 @@ const navigation = [
     <a href="#main-content" class="skip-link">Skip to content</a>
     <header class="site-header">
       <div class="container header-inner">
-        <a class="brand" href="/" aria-label="Callery home"><Image src={brandLogo} width={36} height={36} widths={[36, 72, 108]} sizes="36px" format="webp" alt="" loading="eager" decoding="async" />Callery</a>
+        <a class="brand" href="/" aria-label="Callery home"><img src="/brand/callery-wordmark.png" width="408" height="111" alt="" decoding="async" /></a>
         <nav class="desktop-navigation" aria-label="Main navigation">
           {navigation.map(link => <a href={link.href} aria-current={activeNavigation === link.href ? 'page' : undefined}>{link.label}</a>)}
         </nav>
@@ -82,7 +83,7 @@ const navigation = [
     <footer class="site-footer">
       <div class="container">
         <div class="footer-top">
-          <div class="footer-about"><a class="brand" href="/"><Image src={brandLogo} width={36} height={36} widths={[36, 72, 108]} sizes="36px" format="webp" alt="" loading="lazy" decoding="async" />Callery</a><p>Your calls hold a lot.<br />Keep the parts that matter close.</p></div>
+          <div class="footer-about"><a class="brand" href="/"><img src="/brand/callery-wordmark.png" width="408" height="111" alt="Callery" loading="lazy" decoding="async" /></a><p>Your calls hold a lot.<br />Keep the parts that matter close.</p></div>
           <nav aria-label="Product"><h2>Callery</h2><a href="/pricing">Plans and pricing</a><a href="/search-call-recordings">Search call recordings</a><a href="/phone-compatibility">Phone compatibility</a><a href="/self-host">Self-hosting</a><a href="/changelog">Updates</a></nav>
           <nav aria-label="Resources"><h2>Resources</h2><a href="/call-recording">Call recording setup</a><a href="/guides">Import guides</a><a href="/docs">Documentation</a><a href="/developers">Developers</a><a href="/support">Help and support</a><a href={siteConfig.repositoryUrl}>Source on GitHub</a></nav>
           <nav aria-label="Legal"><h2>Information</h2><a href="/privacy-policy">Privacy policy</a><a href="/terms-of-service">Terms of service</a><a href={`${siteConfig.repositoryUrl}/blob/main/LICENSE`}>AGPL-3.0 license</a></nav>
@@ -233,14 +234,8 @@ const navigation = [
 }
 
 @media (max-width: 360px) {
-  .header-inner .brand {
-    gap: .25rem;
-    font-size: 1.3125rem;
-  }
-
   .header-inner .brand img {
-    width: 1.75rem;
-    height: 1.75rem;
+    width: 6.75rem;
   }
 
   .header-actions :global(.launch-status) {

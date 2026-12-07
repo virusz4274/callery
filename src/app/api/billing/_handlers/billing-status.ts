@@ -13,11 +13,16 @@ import type { PaymentProviderAdapter } from '@/lib/billing/providers/contract';
 import { assertConfiguredDodoScope, loadConfiguredDodoRuntime } from '@/lib/billing-runtime/dodo-config';
 import { readReplacementSubscription, readRetiredPostpaidReceipts } from '@/lib/billing-runtime/replacement-subscription';
 import type { PostpaidOverageStatus } from '@/lib/billing/public-types';
+import { storageAddonsStatus } from '@/lib/billing-runtime/storage-addon';
+import { storageAddonForRenewal } from '@/lib/billing/storage-addon';
 
 async function postpaidOverageStatus(user: User, local: NonNullable<User['localBilling']>, retired: PostpaidReceipt[], adapter?: PaymentProviderAdapter): Promise<PostpaidOverageStatus> {
     const state = user.billingAccount?.postpaidUsage, pending = state?.pending;
     const requiresSetup = local.source === 'lifetime' && !state && !local.lifetimeUsageCheckout?.reviewRequired;
     const baseMinor = local.source === 'subscription' && !local.cancelAtPeriodEnd ? local.terms.price.amountMinor : 0;
+    const renewalPack = pending?.kind === 'renewal' ? pending.storageAddon
+        : state && !state.closedAt && baseMinor ? storageAddonForRenewal(local, state.cycle)?.storageAddon : undefined;
+    const nextStorageAddonMinor = renewalPack?.amountMinor ?? 0;
     const unpaidMinor = Math.floor((state?.outstandingMicros ?? 0) / MICROS_PER_CENT);
     const receipts = [...new Map([...retired, ...Object.values(state?.receipts ?? {})]
         .map(receipt => [receipt.operationId, receipt])).values()].sort((a, b) => +b.paidAt - +a.paidAt);
@@ -39,7 +44,8 @@ async function postpaidOverageStatus(user: User, local: NonNullable<User['localB
             ? { usageNeedsAttention: true } : {}),
         ...(state?.issue ? { issue: state.issue } : local.lifetimeUsageCheckout?.reviewRequired ? { issue: 'payment_unverified' } : {}),
         unpaidMinor, thresholdMinor: POSTPAID_THRESHOLD_MINOR, baseMinor,
-        nextChargeMinor: pending?.kind === 'renewal' ? pending.amountMinor : baseMinor + unpaidMinor,
+        nextChargeMinor: pending?.kind === 'renewal' ? pending.amountMinor : baseMinor + nextStorageAddonMinor + unpaidMinor,
+        ...(nextStorageAddonMinor ? { nextStorageAddonMinor } : {}),
         ...(state && !state.closedAt ? { nextChargeAt: state.cycle.end.toISOString() } : {}),
         ...(pending ? { pendingMinor: pending.amountMinor } : {}),
         ...(state?.finalWriteOff ? { waivedMinor: Math.floor(state.finalWriteOff.micros / MICROS_PER_CENT) } : {}),
@@ -47,6 +53,7 @@ async function postpaidOverageStatus(user: User, local: NonNullable<User['localB
         ...(actionUrl ? { actionUrl } : {}),
         receipts: receipts.slice(0, 16).map(receipt => ({ operationId: receipt.operationId, kind: receipt.kind,
             baseMinor: receipt.baseMinor, usageMinor: receipt.usageMinor, grossMinor: receipt.grossMinor, paidAt: receipt.paidAt.toISOString(),
+            ...(receipt.storageAddon ? { storageAddonMinor: receipt.storageAddon.amountMinor, storageAddonName: receipt.storageAddon.name } : {}),
             ...(receipt.kind === 'renewal' ? { previouslyPaidMinor: receipts.reduce((total, other) => total + (other.kind === 'threshold'
                 && other.contractId === receipt.contractId && !other.reversal && samePostpaidCycle(receipt.cycle, other.cycle) ? other.usageMinor : 0), 0) } : {}),
             ...(receipt.reversal ? { reversal: receipt.reversal } : {}),
@@ -85,6 +92,7 @@ export async function GET(req: NextRequest) {
             billingSyncPending: !local && Boolean(operation),
             usageReady,
             postpaidOverage,
+            storageAddons: storageAddonsStatus(user, runtime),
             usagePricing: local ? localUsagePricing(tier, local.tariffs) : undefined,
             capabilities: { portal: Boolean(local && runtime?.adapter.customerPortal) },
             subscription: local?.source === 'subscription'

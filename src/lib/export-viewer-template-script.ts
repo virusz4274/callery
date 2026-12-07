@@ -97,7 +97,7 @@ export const VIEWER_HTML_SCRIPT = `
 
                 const info = document.createElement('div');
                 const name = document.createElement('div');
-                name.className = 'font-medium text-blue-400';
+                name.className = 'font-medium text-accent';
                 name.textContent = rec.contactName || rec.phoneNumber || 'Unknown';
                 const recorded = document.createElement('div');
                 recorded.className = 'text-xs text-gray-500';
@@ -137,7 +137,7 @@ export const VIEWER_HTML_SCRIPT = `
                     const div = document.createElement('div');
                     div.className = 'mb-2 hover:bg-white/5 p-1 rounded cursor-pointer';
                     const label = document.createElement('span');
-                    label.className = 'text-blue-500 font-bold text-xs select-none';
+                    label.className = 'text-accent font-bold text-xs select-none';
                     const assigned = rec.speakerNames && Object.prototype.hasOwnProperty.call(rec.speakerNames, seg.speakerId) ? rec.speakerNames[seg.speakerId] : null;
                     label.textContent = '[' + (typeof assigned === 'string' && assigned ? assigned : seg.speakerId ? 'Speaker ' + (speakers.indexOf(seg.speakerId) + 1) : 'Unknown speaker') + '] ';
                     const text = document.createElement('span');

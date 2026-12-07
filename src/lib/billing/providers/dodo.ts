@@ -1,6 +1,7 @@
 import 'server-only';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
+import { MAX_PAYMENT_PRINCIPAL_MINOR } from '../amounts';
 import {
     assertProviderReference, externalReference, PaymentProviderError, type CheckoutRequest, type ExternalReference,
     type OperationCorrelation, type PaymentProviderAdapter, type PaymentReversal, type PaymentSnapshot, type PaymentStatus,
@@ -9,7 +10,7 @@ import {
 
 const ID = z.string().min(1).max(200).regex(/^[\w-]+$/);
 const Timestamp = z.iso.datetime({ offset: true });
-const Minor = z.number().int().nonnegative().max(2_147_483_647);
+const Minor = z.number().int().nonnegative().max(MAX_PAYMENT_PRINCIPAL_MINOR);
 const Currency = z.string().regex(/^[A-Z]{3}$/);
 const Metadata = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]));
 const CreatedCheckout = z.object({ session_id: ID, checkout_url: z.unknown() });

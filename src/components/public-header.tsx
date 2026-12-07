@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Logo } from '@/components/icons';
+import { Wordmark } from '@/components/icons';
 import { ThemeSwitcher } from '@/components/theme-switcher';
 import { cn } from '@/lib/utils';
 import { documentationHref, publicSitePolicy } from '@/lib/public-site-policy';
@@ -27,9 +27,8 @@ export function PublicHeader() {
   return (
     <header className="sticky top-0 z-40 w-full border-b border-border bg-surface/95 pt-[env(safe-area-inset-top)] backdrop-blur-md">
       <div className="mx-auto flex min-h-16 w-full max-w-7xl items-center justify-between gap-3 px-4 md:px-6">
-        <Link href="/" className="flex shrink-0 items-center gap-2.5">
-          <Logo className="size-7" />
-          <span className="text-lg font-semibold tracking-tight">Callery</span>
+        <Link href="/" className="flex shrink-0 items-center">
+          <Wordmark />
           <span className="sr-only">Call Archive & AI Search</span>
         </Link>
         <nav aria-label="Main navigation" className="hidden items-center gap-1 md:flex">{links}</nav>

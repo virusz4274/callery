@@ -175,7 +175,7 @@ async function main() {
       await command(process.execPath, ['--import', 'tsx', 'scripts/ci-smoke.mjs', 'dodo-postpaid'], {
         env: { ...hostEnv, CALLERY_DODO_PAID_SMOKE_STATE_DIR: dodoStateDir },
       });
-      console.log('Managed Dodo acceptance passed with catalog publication, upfront checkout, included upload, signed overage settlement, combined renewal, cancellation, replacement, and Lifetime authorization.');
+      console.log('Managed Dodo acceptance passed with catalog publication, upfront checkout, included upload, signed overage settlement, combined renewal, storage pack activation and removal, cancellation, replacement, and Lifetime authorization.');
       return;
     }
     await command(process.execPath, ['--import', 'tsx', 'scripts/ci-smoke.mjs', 'seed'], { env: hostEnv });

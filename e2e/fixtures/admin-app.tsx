@@ -24,12 +24,26 @@ import { BillingSettings } from '../../src/components/settings/billing-settings'
 import { ExportDataCard } from '../../src/components/settings/data-settings/ExportDataCard';
 import { useExportJob } from '../../src/hooks/settings/use-export-job';
 import { useToast } from '../../src/components/toast-provider';
+import type { BillingAccountStatus } from '../../src/lib/billing/public-types';
+import { storagePackBilling } from './storage-packs';
 
 function PersonalExportFixture() {
     const { toast } = useToast();
     const state = useExportJob(toast);
     return <ExportDataCard exportJob={state.exportJob} isExportStarting={state.isExportStarting}
         onStartExport={state.handleStartExport} onRetryExport={state.handleRetryExport} />;
+}
+
+function StoragePacksFixture() {
+    const [status, setStatus] = React.useState<BillingAccountStatus>(storagePackBilling);
+    const refresh = async () => {
+        const response = await fetch('/api/billing/status');
+        if (response.ok) setStatus(await response.json());
+    };
+    return <BillingSettings userProfile={{
+        ...adminProfile, planKey: 'standard', planName: 'Standard', storageAllocation: storagePackBilling.storageAddons.baseBytes,
+        billingStatus: { entitlement: 'subscription', lifetimePurchased: false, hasPaidAccount: true, needsAttention: false, paymentPastDue: false },
+    }} billingAccountStatus={status} refreshBillingStatus={refresh} />;
 }
 
 function AdminFixture() {
@@ -47,6 +61,7 @@ function AdminFixture() {
     else if (pathname === '/admin/users') content = <AdminPageShell eyebrow="" title={team ? 'Employees' : 'User management'}>{team && <TeamInvitationsPanel data={teamAdministration} />}<UserManagementTable teamMode={team} initialUsers={empty ? [] : users.slice((page - 1) * 10, page * 10)} totalUsers={empty ? 0 : users.length} currentPage={page} totalPages={Math.ceil(users.length / 10)} initialSearch={search} plans={adminPlans} /></AdminPageShell>;
     else if (pathname === '/admin/recordings') content = <AdminPageShell eyebrow="" title="Company recordings"><CompanyRecordings key={JSON.stringify([params.get('employeeId'), search, params.get('startDate'), params.get('endDate'), page])} administration={teamAdministration} data={{ recordings: [companyRecording], total: 26, page, totalPages: 2 }} /></AdminPageShell>;
     else if (pathname === '/admin/team-settings') content = <AdminPageShell eyebrow="" title="Company setup"><TeamSettingsForm initial={params.has('setup') ? undefined : teamSettings} providers={[]} /></AdminPageShell>;
+    else if (pathname === '/admin/storage-packs-fixture') content = <AdminPageShell eyebrow="" title="Storage billing"><StoragePacksFixture /></AdminPageShell>;
     else if (pathname === '/admin/billing-fixture') {
         const ready = params.get('usage') === 'ready';
         content = <AdminPageShell eyebrow="" title="Billing recovery"><BillingSettings userProfile={{

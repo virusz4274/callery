@@ -16,8 +16,30 @@ export function Logo({ className, alt = '', ...props }: LogoProps) {
         fill
         sizes="72px"
         loading="eager"
-        // Fill the icon slot using the mark inside the asset's transparent padding.
-        className="scale-150 object-contain"
+        className="object-contain"
+      />
+    </span>
+  );
+}
+
+export function Wordmark({ className, alt = 'Callery', ...props }: LogoProps) {
+  return (
+    <span {...props} className={cn('inline-block w-28 shrink-0 align-middle', className)}>
+      <Image
+        src="/brand/callery-wordmark.png"
+        alt={alt}
+        width={600}
+        height={163}
+        sizes="112px"
+        className="brand-wordmark-light block h-auto w-full"
+      />
+      <Image
+        src="/brand/callery-wordmark-dark.png"
+        alt={alt}
+        width={600}
+        height={163}
+        sizes="112px"
+        className="brand-wordmark-dark hidden h-auto w-full"
       />
     </span>
   );

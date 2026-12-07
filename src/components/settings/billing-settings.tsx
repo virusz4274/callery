@@ -11,6 +11,7 @@ import { Button } from '@heroui/react';
 import { PostpaidUsageCard } from './billing/postpaid-usage-card';
 import { UsageStatementCard } from './billing/usage-statement-card';
 import { ReplacementSubscriptionCard } from './billing/replacement-subscription-card';
+import { StorageAddonCard } from './billing/storage-addon-card';
 
 const purchaseStatusText = {
     awaiting_provider: 'Preparing checkout…',
@@ -29,6 +30,7 @@ export function BillingSettings({
     const { toast } = useToast();
     const planName = userProfile?.planName || 'Free Trial';
     const postpaidOverage = billingAccountStatus?.postpaidOverage;
+    const storageAddons = billingAccountStatus?.storageAddons;
     const allowOverage = postpaidOverage?.enabled ?? userProfile?.billingSettings.allowOverage ?? false;
     const historyOwner = userProfile?.id;
     const [billingHistory, setBillingHistory] = useState<{ owner: string; response?: BillingHistoryResponse; error?: string }>();
@@ -47,7 +49,7 @@ export function BillingSettings({
     const [isCancelingSubscription, setIsCancelingSubscription] = useState(false);
 
     const storageUsed = userProfile?.storageUsed || 0;
-    const storageAlloc = userProfile?.storageAllocation ?? 0;
+    const storageAlloc = storageAddons?.effectiveBytes ?? userProfile?.storageAllocation ?? 0;
     const storagePercent = storageAlloc > 0 ? Math.min(100, (storageUsed / storageAlloc) * 100) : 0;
 
     const transcribeUsed = userProfile?.billingStatus?.entitlement === 'subscription'
@@ -194,6 +196,9 @@ export function BillingSettings({
                         : billingStatus.canCancelSubscription && !replacingSubscription && <Button variant="secondary" onPress={cancelSubscription}
                             isPending={isCancelingSubscription}>Cancel at renewal</Button>}
                 </div>}
+                {storageAddons && (storageAddons.active || storageAddons.scheduled || (storageAddons.canSelect && storageAddons.tiers.length > 0)) &&
+                    <StorageAddonCard key={`${historyOwner}:${storageAddons.renewalAt}:${storageAddons.scheduled?.id ?? ''}`}
+                        addons={storageAddons} storageUsed={storageUsed} onRefresh={refreshBillingStatus} />}
                 {billingAccountStatus && hasPaidAccount && !operatorFunded && postpaidOverage &&
                     <PostpaidUsageCard status={billingAccountStatus} overage={postpaidOverage} lifetime={billingStatus?.entitlement === 'lifetime'}
                         onRefresh={refreshBillingStatus} onPortal={billingAccountStatus.capabilities?.portal ? handlePortal : undefined} isOpeningPortal={isLoadingPortal}

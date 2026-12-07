@@ -6,7 +6,7 @@ export const VIEWER_HTML = `
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Call Organizer Export Viewer</title>
+    <title>Callery Export Viewer</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
         tailwind.config = {
@@ -14,7 +14,8 @@ export const VIEWER_HTML = `
             theme: {
                 extend: {
                     colors: {
-                        primary: '#3b82f6',
+                        primary: '#0058f4',
+                        accent: '#73a2ff',
                         background: '#09090b',
                         surface: '#18181b',
                         border: '#27272a',
@@ -31,12 +32,9 @@ export const VIEWER_HTML = `
 <body class="h-screen flex flex-col overflow-hidden">
     <!-- Header -->
     <header class="border-b border-border bg-surface/50 backdrop-blur p-4 flex items-center justify-between">
-        <div class="flex items-center gap-3">
-            <div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center font-bold text-white">V</div>
-            <h1 class="font-bold text-lg">Call Organizer Export</h1>
-        </div>
+        <h1 class="font-bold text-lg">Callery Export</h1>
         <div class="flex items-center gap-4">
-            <input type="text" id="searchInput" placeholder="Search recordings..." class="bg-background border border-border rounded-lg px-3 py-1.5 text-sm w-64 focus:outline-none focus:border-primary">
+            <input type="text" id="searchInput" placeholder="Search recordings..." class="bg-background border border-border rounded-lg px-3 py-1.5 text-sm w-64 focus:outline-none focus:border-accent">
             <button onclick="document.getElementById('folderInput').click()" class="bg-primary hover:bg-primary/90 text-white px-4 py-2 rounded-lg text-sm font-medium transition">
                 Load 'Contacts' Folder
             </button>

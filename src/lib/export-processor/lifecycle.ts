@@ -106,7 +106,7 @@ export async function finalizeJob(
 
             await sendNotificationEmail({
                 to: email,
-                subject: 'Your Call Organizer Export is Ready',
+                subject: 'Your Callery export is ready',
                 html: `
                 <h2>Export Completed</h2>
                 <p>Your data has been successfully exported into ${signedParts.length} archive(s).</p>

@@ -14,12 +14,13 @@ export const dodoFixture = Object.freeze({
   appOrigin: 'https://billing.acceptance.invalid',
   apiKey: ['dodo', 'test', 'acceptance-fixture'].join('_'),
   businessId: 'business_acceptance', brandId: 'brand_acceptance',
-  baseProductId: 'product_acceptance_monthly', lifetimeProductId: 'product_acceptance_lifetime',
+  baseProductId: 'product_acceptance_monthly', proProductId: 'product_acceptance_pro', lifetimeProductId: 'product_acceptance_lifetime',
   lifetimeUsageProductId: 'product_acceptance_lifetime_usage',
 });
 
 const prices = new Map([
   [dodoFixture.baseProductId, { recurring: true, amountMinor: 1000 }],
+  [dodoFixture.proProductId, { recurring: true, amountMinor: 1000 }],
   [dodoFixture.lifetimeProductId, { recurring: false, amountMinor: 4000 }],
   [dodoFixture.lifetimeUsageProductId, { recurring: true, amountMinor: 0 }],
 ]);
@@ -99,6 +100,8 @@ export async function settleDodoFixtureCheckout(stateDir, operationId) {
 }
 
 export const readDodoFixtureCharge = (stateDir, id) => readRecord(stateDir, 'charge', id);
+export const listDodoFixtureCharges = async (stateDir, authorizationId) =>
+  (await records(stateDir, 'charge')).filter(charge => charge.authorizationId === authorizationId);
 
 export async function settleDodoFixtureCharge(stateDir, operationId) {
   const row = await readDodoFixtureCharge(stateDir, operationId);

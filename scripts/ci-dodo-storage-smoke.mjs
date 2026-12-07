@@ -4,9 +4,24 @@ import { ObjectId } from 'mongodb';
 import { idempotencyKey } from '../src/lib/integrations/contracts.ts';
 import { dodoFixture } from './dodo-acceptance-transport.mjs';
 
-const idempotencyHeaders = { 'Idempotency-Key': 'acceptance-dodo-included-recording' };
-const requestKey = idempotencyKey(new Headers(idempotencyHeaders));
 const fileName = 'dodo-included-recording.wav';
+
+export async function createDodoRecordingUploader({ request, token, audio, key, name, scopes = ['recordings:upload'] }) {
+  const settings = await request('/api/user/profile', { transcriptionSettings: { autoTranscribe: false } }, token, { method: 'PATCH' });
+  assert.equal(settings.status, 200, 'Fixture upload must use the saved manual processing preference.');
+  const credentials = await request('/api/user/api-tokens', { name: 'Acceptance Dodo storage', scopes }, token);
+  assert.equal(credentials.status, 201);
+  const { data: { secret } } = await credentials.json();
+  assert.ok(secret, 'The fixture must authenticate through its own integration token.');
+  const submit = (idempotency = key) => {
+    const form = new FormData();
+    form.append('metadata', JSON.stringify({ fileName: name, fileSize: audio.length, mimeType: 'audio/wav', recordedAt: '2026-11-01T12:00:00.000Z' }));
+    form.append('file', new Blob([audio], { type: 'audio/wav' }), name);
+    return request('/api/v1/recordings', undefined, secret, { method: 'POST', body: form, headers: { 'Idempotency-Key': idempotency } });
+  };
+  return { submit, secret };
+}
+
 /** Upload a real WAV against the included storage allowance. */
 export async function assertDodoIncludedStorage({ db, request, subject, token, storage, audio }) {
   const endpoint = URL.parse(process.env.VOSIFT_TEST_STORAGE_ENDPOINT ?? '');
@@ -39,19 +54,13 @@ export async function assertDodoIncludedStorage({ db, request, subject, token, s
   assert.equal(initialStatus.postpaidOverage.unpaidMinor, 0);
   assert.deepEqual(await listObjects(), [], 'The disposable bucket must be empty before the managed upload.');
 
-  const settings = await request('/api/user/profile', { transcriptionSettings: { autoTranscribe: false } }, token, { method: 'PATCH' });
-  assert.equal(settings.status, 200, 'Fixture upload must use the saved manual processing preference.');
+  const key = 'acceptance-dodo-included-recording';
+  const requestKey = idempotencyKey(new Headers({ 'Idempotency-Key': key }));
+  const uploader = await createDodoRecordingUploader({ request, token, audio, key, name: fileName });
   assert.equal((await owner()).transcriptionSettings.autoTranscribe, false);
-  const credentials = await request('/api/user/api-tokens', { name: 'Acceptance Dodo storage', scopes: ['recordings:upload'] }, token);
-  assert.equal(credentials.status, 201);
-  const { data: { secret } } = await credentials.json();
-  assert.ok(secret, 'The fixture must authenticate through its own integration token.');
 
   const submit = async () => {
-    const form = new FormData();
-    form.append('metadata', JSON.stringify({ fileName, fileSize: audio.length, mimeType: 'audio/wav', recordedAt: '2026-11-01T12:00:00.000Z' }));
-    form.append('file', new Blob([audio], { type: 'audio/wav' }), fileName);
-    const response = await request('/api/v1/recordings', undefined, secret, { method: 'POST', body: form, headers: idempotencyHeaders });
+    const response = await uploader.submit();
     const result = await response.json();
     assert.equal(response.status, 201, `The included upload must finish${result.error?.code ? ` (${result.error.code})` : ''}.`);
     assert.equal(result.data.state, 'completed');
@@ -73,11 +82,11 @@ export async function assertDodoIncludedStorage({ db, request, subject, token, s
     assert.ok(current.uploadReceipts?.[upload.id] instanceof Date);
     assert.deepEqual(current.uploadReservations ?? {}, {});
     const usage = current.billingAccount.localUsage;
-    assert.equal(usage.storageHeldMicros, 0);
     assert.deepEqual(usage.uploads, {});
     const periods = Object.values(usage.periods);
     assert.equal(periods.length, 1);
     assert.equal(periods[0].contractId, initial.localBilling.contractId);
+    assert.equal(periods[0].storageHeldMicros, 0);
     assert.equal(periods[0].storagePeakBytes, usedBytes);
     assert.equal(periods[0].storage.grossEarnedMicros, 0, 'Storage inside the included allowance has no retail charge.');
     assert.equal(billing.usageReady, true);

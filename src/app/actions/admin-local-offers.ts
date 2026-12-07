@@ -25,6 +25,7 @@ export async function getLocalOfferReview() {
         reviewScope: reviewScope(scope),
         activeId: publication?._id ?? null,
         source: publication ? JSON.stringify(offerPublicationInput(publication), null, 2) : undefined,
+        storageAddons: publication?.storageAddons ?? [],
         offers: publication?.offers.map(offer => ({
             key: offer.planKey,
             name: offer.name,

@@ -3,6 +3,7 @@ import { MICROS_PER_CENT } from './catalog';
 import { sameExternalReference } from './local-account';
 import { assertProviderReference, type ExternalReference, type PaymentSnapshot } from './providers/contract';
 import { assertBillingQuantity } from './amounts';
+import type { StorageAddonTier } from './storage-addon';
 
 export const POSTPAID_THRESHOLD_MINOR = 500;
 export const POSTPAID_MINIMUM_MINOR = 100;
@@ -24,6 +25,8 @@ export interface PostpaidChargeQuote {
     amountMinor: number;
     baseMinor: number;
     usageMinor: number;
+    storageAddon?: StorageAddonTier;
+    storageAddonChangeId?: string;
 }
 
 export interface PostpaidCharge extends PostpaidOwner, PostpaidChargeQuote {

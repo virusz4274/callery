@@ -10,12 +10,14 @@ import { matchesPostpaidOwner, samePostpaidCycle, type PostpaidCharge, type Post
 import { assertProviderReference, PaymentProviderError, type ExternalReference, type PaymentProviderAdapter,
     type PaymentSnapshot, type ProviderScope } from '@/lib/billing/providers/contract';
 import { assertBillingQuantity } from '@/lib/billing/amounts';
+import { storageAddonForRenewal, storageAllowance } from '@/lib/billing/storage-addon';
 import type { Recording, User } from '@/lib/db/types';
 import { Collections } from '@/lib/mongodb';
 import { ledgerKey, mutateBillingAccount } from './account-ledger';
 import { billingFence, BillingBusyError, withBillingLease } from './account-lock';
 import { reopenLocalAccountCloseout } from './local-account-closeout';
 import { recordReplacedSubscriptionPayment } from './replacement-subscription';
+import { erasedUsageDeliveries } from './transcription-receipt';
 
 const RECHECK_MS = 60_000;
 const CLOCK_TOLERANCE_MS = 5 * RECHECK_MS;
@@ -104,12 +106,16 @@ function applyReversal(state: PostpaidUsage, user: User, receipt: PostpaidReceip
     }
 }
 
-function applyCycle(user: User, state: PostpaidUsage, cycle: PostpaidCycle, payment?: ExternalReference<'payment'>) {
+function applyCycle(user: User, state: PostpaidUsage, cycle: PostpaidCycle, settlement?: PostpaidReceipt) {
     const account = user.localBilling;
     if (!account || !accountOwns(user, state) || +state.cycle.end !== +cycle.start) throw new Error('The postpaid billing window changed.');
     if (account.source === 'subscription') {
-        if (!payment) throw new Error('A recurring renewal requires a verified payment.');
-        account.paidThrough = { ...cycle, payment };
+        if (!settlement) throw new Error('A recurring renewal requires a verified payment.');
+        const { payment, storageAddon, storageAddonChangeId } = settlement;
+        const previousPack = account.paidThrough?.storageAddon;
+        account.paidThrough = { ...cycle, payment, ...(storageAddon ? { storageAddon } : {}) };
+        if (storageAddonChangeId && account.scheduledStorageAddon?.id === storageAddonChangeId) delete account.scheduledStorageAddon;
+        if (storageAddon || previousPack) user.storageAllocation = storageAllowance(account);
     }
     state.cycle = cycle;
     state.nextCheckAt = cycle.end;
@@ -216,7 +222,7 @@ export async function reconcilePostpaidPayment(db: Db, adapter: PaymentProviderA
             else delete state.issue;
             if (charge.nextCycle) {
                 if (!await stillLive()) state.issue = 'payment_unverified';
-                else applyCycle(user, state, charge.nextCycle, payment.payment);
+                else applyCycle(user, state, charge.nextCycle, receipt);
             }
         } else applyReversal(state, user, receipt, payment, false);
         (state.receipts ??= {})[key] = receipt;
@@ -287,9 +293,14 @@ async function awaitingDeliveredTranscription(db: Db, user: User, state: Postpai
     const receiptIds = Object.values(usage?.audio ?? {}).filter(reservation => reservation.state === 'reserved'
         && usage?.periods[reservation.periodId]?.contractId === state.contractId).map(reservation => reservation.id);
     if (!receiptIds.length) return false;
-    return Boolean(await db.collection<Recording>(Collections.RECORDINGS).findOne({ authSubject: user.authSubject,
+    if (await db.collection<Recording>(Collections.RECORDINGS).findOne({ authSubject: user.authSubject,
         'transcriptionReceipt.id': { $in: receiptIds }, 'transcriptionReceipt.localUsage.contractId': state.contractId,
         'transcriptionReceipt.readyAt': { $lt: state.cycle.end }, 'transcriptionReceipt.queuedAt': { $exists: false },
+    }, { projection: { _id: 1 } })) return true;
+    // Deletion saves the outbox proof before removing the recording.
+    return Boolean(await erasedUsageDeliveries(db).findOne({
+        _id: { $in: receiptIds.map(ledgerKey) }, subject: user.authSubject,
+        'localUsage.contractId': state.contractId, readyAt: { $lt: state.cycle.end }, settledAt: { $exists: false },
     }, { projection: { _id: 1 } }));
 }
 
@@ -361,7 +372,7 @@ export async function schedulePostpaidCancellation(db: Db, user: User, owner: st
     }, {
         $set: { 'localBilling.cancelAtPeriodEnd': true, [`${ledgerPath}.nextCheckAt`]: now, updatedAt: now,
             ...(retired ? { [`${ledgerPath}.failedAttempts.${ledgerKey(retired.operationId)}`]: retired } : {}) },
-        ...(retired ? { $unset: { [`${ledgerPath}.pending`]: '', [`${ledgerPath}.issue`]: '' } } : {}),
+        $unset: { 'localBilling.scheduledStorageAddon': '', ...(retired ? { [`${ledgerPath}.pending`]: '', [`${ledgerPath}.issue`]: '' } : {}) },
         $inc: { 'billingAccount.revision': 1 },
     });
     if (!saved.matchedCount) throw new BillingBusyError();
@@ -453,7 +464,8 @@ async function sweepAccount(db: Db, adapter: PaymentProviderAdapter, subject: st
             const current = ledger.postpaidUsage;
             if (!current || !matchesPostpaidOwner(current, state) || !samePostpaidCycle(current.cycle, state.cycle) || !canWork(latest, current, erased)) return;
             const exiting = closingAccount(latest, current, now, erased);
-            const next = (!exiting || !awaitingAcceptedWork(latest, current)) && nextPostpaidCollection(current, now, exiting);
+            const next = (!exiting || !awaitingAcceptedWork(latest, current)) && nextPostpaidCollection(current, now, exiting,
+                latest.localBilling && storageAddonForRenewal(latest.localBilling, current.cycle));
             if (!next && !exiting && current.cycle.end > now) {
                 current.nextCheckAt = current.cycle.end;
                 return;

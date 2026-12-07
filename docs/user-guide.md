@@ -325,11 +325,14 @@ or transcription quotas. When billing is available, users can:
 
 - review the active plan
 - see storage and transcription usage
+- schedule an available storage pack on Standard or Pro
 - enable or disable overage on an eligible recurring plan
 - open checkout or the available Dodo customer portal
-- enable postpaid overages and review payment and usage history
+- review payment and usage history
 
 Free trials have fixed allowances. On a postpaid offer, extra transcription and storage accumulate after you enable overages. When unpaid usage reaches $5 before tax, Callery collects $5 and records the payment. The next recurring charge combines the next month's base price and the remaining usage. Lifetime customers set up a payment method separately for usage and pay a $0 recurring base. Review the breakdown in **Billing & Plans**.
+
+In **Billing & Plans → Storage packs**, choose one pack for extra recording capacity. The monthly fee is included in your renewal, and the capacity becomes available after payment succeeds. You can use the pack with pay-per-use disabled, and you can schedule, change, or undo a pack change before renewal. If you remove a pack and keep your plan, existing recordings stay available. If you are above the new quota with pay-per-use disabled, free up space before uploading again.
 
 ## Company Archives
 

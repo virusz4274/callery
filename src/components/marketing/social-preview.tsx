@@ -1,14 +1,13 @@
-import { brandLogoSrc } from '@/lib/brand-image';
+import { brandWordmarkSrc } from '@/lib/brand-image';
 
 /** Kept in HTML styles supported by the metadata image renderer. */
 export function MarketingSocialPreview() {
   return (
     <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', padding: '52px 60px', background: '#f6f8fc', color: '#152541' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 30, fontWeight: 700 }}>
+      <div style={{ display: 'flex', alignItems: 'center' }}>
         {/* The metadata renderer uses HTML images directly. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={brandLogoSrc} alt="" width={60} height={60} />
-        <span>Callery</span>
+        <img src={brandWordmarkSrc} alt="Callery" width={213} height={58} />
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 64, paddingBottom: 32 }}>
         <div style={{ display: 'flex', flexDirection: 'column', width: 600, gap: 26 }}>
@@ -19,7 +18,7 @@ export function MarketingSocialPreview() {
           <div style={{ display: 'flex', fontSize: 18, color: '#52637a', paddingBottom: 24 }}>Example call</div>
           <div style={{ display: 'flex', fontSize: 25, fontWeight: 700 }}>Delivery confirmation</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 24, padding: 22, borderRadius: 10, background: '#eaf0ff' }}>
-            <div style={{ display: 'flex', fontSize: 16, color: '#245be8' }}>Summary</div>
+            <div style={{ display: 'flex', fontSize: 16, color: '#0058f4' }}>Summary</div>
             <div style={{ display: 'flex', fontSize: 26, lineHeight: 1.4 }}>Order 248 arrives Friday before noon.</div>
           </div>
           <div style={{ display: 'flex', marginTop: 24, color: '#52637a', fontSize: 17 }}>Original audio included</div>

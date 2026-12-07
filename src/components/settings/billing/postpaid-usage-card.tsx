@@ -62,6 +62,7 @@ export function PostpaidUsageCard({ status, overage, lifetime, onRefresh, onPort
                 <dt className="text-muted">Estimated payment on <time dateTime={overage.nextChargeAt}>{date(overage.nextChargeAt)}</time></dt>
                 <dd className="font-medium tabular-nums">{money(overage.nextChargeMinor)} before tax</dd>
                 {overage.baseMinor > 0 && <dd className="text-muted">Includes {money(overage.baseMinor)} base price</dd>}
+                {Boolean(overage.nextStorageAddonMinor) && <dd className="text-muted">Includes {money(overage.nextStorageAddonMinor ?? 0)} storage pack</dd>}
             </div>}
         </dl>}
         <p className="text-sm text-muted">
@@ -80,7 +81,11 @@ export function PostpaidUsageCard({ status, overage, lifetime, onRefresh, onPort
                     </div>
                     <p className="text-right font-medium tabular-nums">{money(receipt.grossMinor)}</p>
                     {(receipt.baseMinor > 0 || Boolean(receipt.previouslyPaidMinor)) && <div className="col-span-2 mt-1 tabular-nums sm:text-right">
-                        {receipt.baseMinor > 0 && <p className="text-muted">{money(receipt.baseMinor)} base + {money(receipt.usageMinor)} usage before tax</p>}
+                        {receipt.baseMinor > 0 && <p className="text-muted">
+                            {money(receipt.baseMinor)} base
+                            {Boolean(receipt.storageAddonMinor) && ` + ${money(receipt.storageAddonMinor ?? 0)} ${receipt.storageAddonName || 'storage pack'}`}
+                            {' + '}{money(receipt.usageMinor)} usage before tax
+                        </p>}
                         {Boolean(receipt.previouslyPaidMinor) && <p className="text-muted">
                             {money(receipt.usageMinor + (receipt.previouslyPaidMinor ?? 0))} total usage · {money(receipt.previouslyPaidMinor ?? 0)} paid earlier
                         </p>}

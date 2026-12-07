@@ -7,6 +7,7 @@ import { billingFence, withBillingLease } from '@/lib/billing-runtime/account-lo
 import { billingErrorResponse, requireBillingUser } from '@/lib/billing-runtime/http';
 import { startPostpaidLifetimeSetup } from '@/lib/billing-runtime/postpaid-lifetime';
 import { retryPostpaidCollection } from '@/lib/billing-runtime/postpaid-collections';
+import { enableLocalOverage } from '@/lib/billing-runtime/local-usage-ledger';
 import { resolveLocalPaymentConnection } from '@/lib/billing-runtime/local-payment-connection';
 import { getConfiguredPublicAppOrigin } from '@/lib/public-url';
 
@@ -47,10 +48,13 @@ export async function PATCH(req: NextRequest) {
             if (!allowOverage && current.localBilling.lifetimeUsageCheckout) {
                 return NextResponse.json({ error: 'Finish or close the pending Dodo setup first.', code: 'usage_billing_not_ready' }, { status: 409 });
             }
+            if (allowOverage) {
+                await enableLocalOverage(db, uid, current.localBilling.contractId, owner);
+                return NextResponse.json({ success: true, allowOverage });
+            }
             const saved = await db.collection<User>(Collections.USERS).updateOne({
                 ...billingFence(current, owner), localBilling: current.localBilling,
                 disabled: { $ne: true }, teamInvitationPending: { $ne: true }, 'softDelete.isDeleted': { $ne: true },
-                ...(allowOverage ? { billingReview: current.billingReview ?? { $exists: false }, billingRecovery: recovery ?? { $exists: false } } : {}),
             }, {
                 $set: { 'billingSettings.allowOverage': allowOverage, updatedAt: new Date() },
             });

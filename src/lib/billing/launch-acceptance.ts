@@ -3,7 +3,11 @@ import { PaymentProviderError, type ProviderScope } from './providers/contract';
 
 const Scope = z.object({ provider: z.string(), merchantAccount: z.string(), environment: z.enum(['test', 'live']) }).strict();
 const Binding = z.object({ offerVersion: z.string().min(1), productId: z.string().min(1) }).strict();
-const Features = z.strictObject({ customerPortal: z.boolean(), lifetimeUsageProductId: z.string().min(1).optional() });
+const Features = z.strictObject({
+    customerPortal: z.boolean(),
+    lifetimeUsageProductId: z.string().min(1).optional(),
+    storageAddonRenewals: z.literal(true).optional(),
+});
 export type LocalLaunchFeatures = z.infer<typeof Features>;
 
 export const POSTPAID_LAUNCH_CHECKS = [
@@ -46,7 +50,8 @@ export function assertLocalLaunchAccepted(input: unknown, target: LocalLaunchTar
         || new Set(target.bindings.map(binding => binding.offerVersion)).size !== target.bindings.length
         || target.bindings.some(binding => matches.get(binding.offerVersion) !== binding.productId)) throw rejected();
     if (accepted.features.lifetimeUsageProductId !== target.features.lifetimeUsageProductId
-        || accepted.features.customerPortal !== target.features.customerPortal) throw rejected();
+        || accepted.features.customerPortal !== target.features.customerPortal
+        || accepted.features.storageAddonRenewals !== target.features.storageAddonRenewals) throw rejected();
     return { reviewedAt: accepted.reviewedAt, validUntil: accepted.validUntil, evidenceReference: accepted.evidenceReference };
 }
 

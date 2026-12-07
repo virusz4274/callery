@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { navigationConfig } from '@/config/navigation';
 import { cn } from '@/lib/utils';
 import { publicSitePolicy } from '@/lib/public-site-policy';
-import { Logo } from '@/components/icons';
+import { Wordmark } from '@/components/icons';
 import { ArrowRight, CircleHelp, Settings } from 'lucide-react';
 import type { User as UserProfile } from '@/lib/types';
 
@@ -24,9 +24,8 @@ export function ProductSidebar({ userProfile }: ProductSidebarProps) {
 
   return (
     <aside className="sticky top-0 hidden h-dvh w-56 shrink-0 flex-col border-r border-border bg-surface md:flex">
-      <Link href="/recordings" aria-label="Callery home" className="flex h-16 shrink-0 items-center gap-2.5 px-6">
-        <Logo className="size-7" />
-        <span className="text-xl font-semibold tracking-tight">Callery</span>
+      <Link href="/recordings" aria-label="Callery home" className="flex h-16 shrink-0 items-center px-6">
+        <Wordmark alt="" />
       </Link>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-5">

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Card } from '@heroui/react';
 import { ArrowLeft } from 'lucide-react';
-import { Logo } from '@/components/icons';
+import { Wordmark } from '@/components/icons';
 import { publicSitePolicy } from '@/lib/public-site-policy';
 
 type AuthShellProps = {
@@ -22,8 +22,8 @@ export function AuthShell({ title, description, children, footer }: AuthShellPro
         <div className="min-h-dvh bg-background text-foreground">
             <div className="mx-auto flex min-h-dvh max-w-6xl flex-col px-4 sm:px-6 lg:px-8">
                 <div className="flex min-h-20 flex-wrap items-center justify-between gap-2 py-3">
-                    <Link href="/" className="inline-flex min-h-11 items-center gap-2.5 text-lg font-semibold tracking-tight">
-                        <Logo className="size-7" />Callery
+                    <Link href="/" className="inline-flex min-h-11 items-center">
+                        <Wordmark />
                     </Link>
                     {marketingHref && <a href={marketingHref} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm text-muted transition-colors hover:text-foreground">
                         <ArrowLeft className="size-4" aria-hidden="true" />Back to site

@@ -6,6 +6,7 @@ import { localServiceCovers, type LocalBillingAccount } from './local-account';
 import { BillingSyncPendingError } from './local-usage-errors';
 import { assertPostpaidAdmission, PostpaidUsageBlockedError, updatePostpaidUsage, type PostpaidUsage } from './postpaid-usage';
 import { assertBillingQuantity } from './amounts';
+import { storageAllowance } from './storage-addon';
 import {
     accumulateUsageCharge, createUsageAmountAccumulator, minimumBillableQuantity, quoteUsageQuantity,
     type UsageAmountAccumulator,
@@ -93,10 +94,10 @@ export function ensureLocalPeriod(ledger: LocalUsageLedger, contract: LocalBilli
     if (storage.kind !== 'storage' || transcription.kind !== 'transcription' || storage.usageTier !== tier || transcription.usageTier !== tier) {
         throw new Error('The local contract usage rates do not match its entitlement.');
     }
-    assertBillingQuantity(contract.allowance.storageBytes);
+    const storageBytes = storageAllowance(contract);
     assertBillingQuantity(contract.allowance.transcriptionSeconds);
     return usage.periods[window.id] = {
-        ...window, contractId: contract.contractId, allowance: { ...contract.allowance },
+        ...window, contractId: contract.contractId, allowance: { ...contract.allowance, storageBytes },
         includedSeconds: 0, consumedSeconds: 0, storagePeakBytes: 0,
         storage: createUsageAmountAccumulator(storage), transcription: createUsageAmountAccumulator(transcription),
     };

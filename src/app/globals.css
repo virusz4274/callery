@@ -2,6 +2,9 @@
 @import "@heroui/styles";
 @import "../themes/customtheme.css";
 
+:is(.dark, [data-theme="dark"]) .brand-wordmark-light { display: none; }
+:is(.dark, [data-theme="dark"]) .brand-wordmark-dark { display: block; }
+
 /* Explicit clamping also covers summaries rendered by dynamically loaded routes. */
 .recording-preview {
   display: -webkit-box;

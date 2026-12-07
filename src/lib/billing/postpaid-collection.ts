@@ -1,11 +1,13 @@
 import { MICROS_PER_CENT } from './catalog';
+import { MAX_PAYMENT_PRINCIPAL_MINOR } from './amounts';
 import { nextPostpaidCycle, POSTPAID_MINIMUM_MINOR, POSTPAID_THRESHOLD_MINOR, type PostpaidChargeQuote, type PostpaidUsage } from './postpaid-usage';
 
 export type PostpaidCollectionAction = PostpaidChargeQuote | { kind: 'advance'; nextCycle: NonNullable<PostpaidChargeQuote['nextCycle']> }
     | { kind: 'close' } | { kind: 'review' };
 
 /** Use fixed $5 collections before the boundary and include every unpaid cent on the due-cycle bill. */
-export function nextPostpaidCollection(state: PostpaidUsage, now: Date, closing: boolean): PostpaidCollectionAction | undefined {
+export function nextPostpaidCollection(state: PostpaidUsage, now: Date, closing: boolean,
+    pack?: Pick<PostpaidChargeQuote, 'storageAddon' | 'storageAddonChangeId'>): PostpaidCollectionAction | undefined {
     if (state.closedAt || state.pending || state.issue || state.paymentConflict) return;
     const usageMinor = Math.floor(state.outstandingMicros / MICROS_PER_CENT);
     const { cycle } = state;
@@ -20,7 +22,8 @@ export function nextPostpaidCollection(state: PostpaidUsage, now: Date, closing:
     const nextCycle = nextPostpaidCycle(state);
     // An interrupted worker never submits multiple renewals for elapsed, uncovered billing cycles.
     if (!nextCycle || nextCycle.end <= now) return { kind: 'review' };
-    const amountMinor = state.baseMinor + usageMinor;
+    const amountMinor = state.baseMinor + (pack?.storageAddon?.amountMinor ?? 0) + usageMinor;
+    if (amountMinor > MAX_PAYMENT_PRINCIPAL_MINOR) return { kind: 'review' };
     if (amountMinor < POSTPAID_MINIMUM_MINOR) return { kind: 'advance', nextCycle };
-    return { kind: 'renewal', cycle, nextCycle, baseMinor: state.baseMinor, usageMinor, amountMinor };
+    return { kind: 'renewal', cycle, nextCycle, baseMinor: state.baseMinor, usageMinor, amountMinor, ...pack };
 }

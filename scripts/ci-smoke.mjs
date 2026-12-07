@@ -99,8 +99,10 @@ async function dodoPostpaid() {
   const observer = await signUpVerifiedFixture('Second Acceptance Customer', otherEmail, observerRequest);
   assert.notEqual(observer.identity.user.id, identity.user.id);
   assert.equal((await db.collection('users').findOne({ authSubject: observer.identity.user.id }))?.role, 'user');
+  const pack = await signUpVerifiedFixture('Storage Pack Customer', 'storage-pack@acceptance.invalid', (pathname, body) =>
+    call(pathname, body, undefined, { headers: { 'x-forwarded-for': '192.0.2.3' } }));
   await assertPaidDodoBilling({ db, request: call, token: session, subject: identity.user.id, observerToken: observer.session,
-    observerSubject: observer.identity.user.id,
+    observerSubject: observer.identity.user.id, packToken: pack.session, packSubject: pack.identity.user.id,
     browser: { base, email, password }, audio: wav(), storage: { client: s3, bucket: process.env.VOSIFT_TEST_STORAGE_BUCKET } });
 }
 

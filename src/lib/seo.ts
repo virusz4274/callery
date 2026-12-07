@@ -87,7 +87,7 @@ export const siteViewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
-  themeColor: '#ffffff',
+  themeColor: '#0058f4',
 };
 
 export function absoluteUrl(

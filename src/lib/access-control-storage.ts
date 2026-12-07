@@ -3,6 +3,7 @@ import type { AccessResult } from './access-control-types';
 import { formatBytes } from './access-control-format';
 import { hasBillingIssue, isTrialExpired, isBillingEnabled, checkUserAccess, canUsePaidOverage } from './access-control-common';
 import { isFreeTrialPlanKey } from './plans';
+import { storageAllowance } from './billing/storage-addon';
 
 export function checkStorageAccess(user: User, bytesToAdd: number): AccessResult {
     const account = checkUserAccess(user);
@@ -27,7 +28,7 @@ export function checkStorageAccess(user: User, bytesToAdd: number): AccessResult
     }
 
     const currentUsage = user.storageUsed;
-    const allocation = user.localBilling?.allowance.storageBytes ?? user.storageAllocation;
+    const allocation = user.localBilling ? storageAllowance(user.localBilling) : user.storageAllocation;
     const newUsage = currentUsage + bytesToAdd;
 
     if (!user.localBilling && isFreeTrialPlanKey(user.planKey)) {

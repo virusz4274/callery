@@ -86,3 +86,27 @@ test('Dodo pricing pins independent usage tariffs and a separate Lifetime author
     assert.deepEqual(prepareOfferPublication(offerPublicationInput(publication), scope), draft);
     assert.throws(() => prepareOfferPublication({ ...source, offers: [monthly, { ...lifetime, lifetimeUsageProductId: 'license-product' }] }, scope), /own plan key/);
 });
+
+test('storage packs version their terms independently and preserve existing catalog identity', async () => {
+    const small = { key: 'archive-100', name: '100 GiB', storageBytes: 100 * 1024 ** 3, amountMinor: 400 };
+    const large = { key: 'archive-500', name: '500 GiB', storageBytes: 500 * 1024 ** 3, amountMinor: 1200 };
+    const legacy = prepareOfferPublication(input, scope);
+    assert.deepEqual(prepareOfferPublication({ ...input, storageAddons: [] }, scope), legacy);
+    const draft = prepareOfferPublication({ ...input, storageAddons: [large, small] }, scope);
+    assert.notEqual(draft._id, legacy._id);
+    assert.deepEqual(draft.bindings, legacy.bindings);
+    assert.deepEqual(draft, prepareOfferPublication({ ...input, storageAddons: [small, large] }, scope));
+    assert.deepEqual(offerPublicationInput(draft).storageAddons, [small, large]);
+    const reviewed = prepareOfferPublication({ ...input, storageAddons: [small, { ...large, amountMinor: 1600 }] }, scope);
+    assert.equal(reviewed.storageAddons?.[0].version, draft.storageAddons?.[0].version);
+    assert.notEqual(reviewed.storageAddons?.[1].version, draft.storageAddons?.[1].version);
+    assert.throws(() => prepareOfferPublication({ ...input, storageAddons: [small, small] }, scope), /own key/);
+    assert.throws(() => prepareOfferPublication({ ...input, storageAddons: [{ ...small, storageBytes: 0 }] }, scope), /valid offers/);
+
+    const db = new MemoryBillingDatabase().asDb();
+    await publishOfferCatalog(db, draft, null, 'reviewer', async () => {});
+    await db.collection<{ _id: string }>('billing_offer_publications').updateOne({ _id: draft._id }, {
+        $set: { storageAddons: reviewed.storageAddons },
+    });
+    await assert.rejects(readOfferPublication(db, scope), /differs from its published terms/);
+});

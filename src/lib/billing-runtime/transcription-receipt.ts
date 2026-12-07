@@ -161,15 +161,43 @@ export async function rememberProviderUsage(receipt: TranscriptionReceipt, usage
         $set: { providerUsage: usage, providerUsageCapturedAt: new Date(), costVerificationStatus: 'operational_usage' },
     });
 }
+
+export interface ErasedUsageDelivery extends TranscriptionUsageDelivery {
+    _id: string;
+    subject: string;
+    readyAt: Date;
+    nextCheckAt: Date;
+    settledAt?: Date;
+}
+
+export const erasedUsageDeliveries = (db: Db) => db.collection<ErasedUsageDelivery>('billing_local_erased_audio');
+
+/** Reuse the first durable delivery proof for a deleted recording. */
+export async function retainErasedUsageDelivery(db: Db, subject: string, receipt: TranscriptionUsageDelivery & { readyAt: Date }) {
+    if (receipt.authSubject !== subject || receipt.reservationId !== receipt.id) throw new Error('Transcription billing owner mismatch.');
+    const { authSubject, id, reservationId, localUsage, consumedSeconds, includedSeconds, acceptedAt, readyAt } = receipt;
+    const _id = ledgerKey(id), rows = erasedUsageDeliveries(db);
+    const proof = { subject, authSubject, id, reservationId, consumedSeconds, includedSeconds, acceptedAt };
+    await rows.updateOne({ _id }, { $setOnInsert: { ...proof, readyAt, ...(localUsage ? { localUsage } : {}), nextCheckAt: new Date() } }, { upsert: true });
+    const retained = await rows.findOne({ _id, ...proof, localUsage: localUsage ?? { $exists: false } });
+    if (!retained) throw new Error('The saved transcription delivery does not match this receipt.');
+    return retained;
+}
+
 /** Signed callbacks can settle accepted work after the owner erased the recording or account. No transcript is fetched or retained. */
 export async function settleRemovedRecording(subject: string, recordingId: string, provider: string, attemptId: string, success: boolean, db?: Db): Promise<boolean> {
+    const observedAt = new Date();
     const database = db || await getMongoDb();
     const attempt = await database.collection<ProviderAttempt>('billing_provider_attempts').findOne({ authSubject: subject, recordingId, provider, 'receipt.sourceAttemptId': attemptId });
     if (!attempt) return false;
     if (success) {
-        await settleCanonicalTranscription(subject, attempt.receipt, database);
+        const delivery = await retainErasedUsageDelivery(database, subject, { ...attempt.receipt, readyAt: attempt.receipt.readyAt ?? observedAt });
+        if (!delivery.settledAt) {
+            await settleCanonicalTranscription(subject, delivery, database);
+            await erasedUsageDeliveries(database).updateOne({ _id: delivery._id, settledAt: { $exists: false } }, { $set: { settledAt: new Date() } });
+        }
         await closeExecutionPolicy(subject, attempt.receipt.id, database);
-    } else {
+    } else if (!await erasedUsageDeliveries(database).findOne({ _id: ledgerKey(attempt.receipt.id), subject })) {
         await settleFailedTranscription(subject, attempt.receipt, database, 'failed');
     }
     return true;

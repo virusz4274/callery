@@ -4,21 +4,18 @@
   --mk-soft: #eaf0ff;
   --mk-ink: #152541;
   --mk-muted: #52637a;
-  --mk-blue: #245be8;
+  --mk-blue: var(--accent);
   --mk-line: #dce3ee;
-  --mk-action-ink: #ffffff;
+  --mk-action-ink: var(--accent-foreground);
   --background: var(--mk-bg);
   --surface: var(--mk-surface);
   --surface-secondary: var(--mk-bg);
   --foreground: var(--mk-ink);
   --surface-foreground: var(--mk-ink);
   --muted: var(--mk-muted);
-  --accent: var(--mk-blue);
-  --accent-foreground: var(--mk-action-ink);
   --border: var(--mk-line);
   --field-background: var(--mk-surface);
   --field-border: var(--mk-line);
-  --focus: var(--mk-blue);
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -34,9 +31,7 @@
   --mk-soft: #243454;
   --mk-ink: #edf2fa;
   --mk-muted: #aab7cd;
-  --mk-blue: #8fb2ff;
   --mk-line: #354155;
-  --mk-action-ink: #142441;
 }
 
 .main { flex: 1; min-width: 0; }

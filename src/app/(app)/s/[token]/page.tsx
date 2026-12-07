@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { recordingShares } from '@/lib/recording-shares';
 import { RecordingContent } from '@/components/recording-view/recording-content';
-import { Logo } from '@/components/icons';
+import { Logo, Wordmark } from '@/components/icons';
 import { ClientFormattedDate } from '@/components/client-formatted-date';
 import Link from 'next/link';
 import { toPublicRecordingContent } from '@/lib/public-recording-content';
@@ -41,9 +41,8 @@ export default async function SharedRecordingPage({ params }: SharedPageProps) {
         <div className="min-h-screen bg-default-50 flex flex-col">
             {/* Header */}
             <header className="sticky top-0 z-40 w-full border-b border-default-200/50 bg-background/70 backdrop-blur-xl px-4 md:px-6 h-16 flex items-center justify-between">
-                <Link href="/" className="flex items-center gap-2">
-                    <Logo className="h-8 w-8" />
-                    <span className="font-bold text-xl tracking-tight">Callery</span>
+                <Link href="/" className="flex items-center">
+                    <Wordmark />
                 </Link>
                 <div className="text-xs font-mono bg-default-100 px-2 py-1 rounded text-default-500">
                     Shared recording

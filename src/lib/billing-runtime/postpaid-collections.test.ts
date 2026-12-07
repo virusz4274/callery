@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { MAX_PAYMENT_PRINCIPAL_MINOR } from '@/lib/billing/amounts';
 import { MICROS_PER_CENT } from '@/lib/billing/catalog';
 import { ensureLocalPeriod, reserveLocalAudio } from '@/lib/billing/local-usage';
+import { prepareOfferPublication, publishOfferCatalog } from '@/lib/billing/offer-catalog';
 import { assertPostpaidAdmission, createPostpaidUsage, updatePostpaidUsage } from '@/lib/billing/postpaid-usage';
 import { externalReference, PaymentProviderError, type PaymentProviderAdapter, type PaymentSnapshot } from '@/lib/billing/providers/contract';
 import { buildPreflightExecutionLimits } from '@/lib/transcription/ai-work-plan';
 import { CURRENT_AI_PLANNER_VERSION } from '@/lib/transcription/processing-policy';
 import { AI_PROMPT_VERSION } from '@/services/ai/prompts';
 import { contractFixture, fixtureUsageTariffs, MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
-import { getBillingAccount, mutateBillingAccount } from './account-ledger';
+import { getBillingAccount, ledgerKey, mutateBillingAccount } from './account-ledger';
 import { withBillingLease } from './account-lock';
 import { retainFinancialSettlement } from './local-account-closeout';
 import { settleCanonicalLocalTranscription } from './local-audio-settlement';
 import { reconcilePostpaidPayment, retryPostpaidCollection, schedulePostpaidCancellation, sweepPostpaidCollections } from './postpaid-collections';
+import { scheduleStorageAddon, storageAddonsStatus } from './storage-addon';
+import type { ConfiguredDodoRuntime } from './dodo-config';
 
 const scope = { provider: 'dodo', merchantAccount: 'fixture', environment: 'test' } as const;
 const customer = externalReference(scope, 'customer', 'customer');
@@ -106,6 +110,114 @@ test('a $5 threshold collection leaves $3 on the next $13 bill and one contiguou
         [['threshold', 0, 500], ['renewal', 1_000, 300]]);
     await reconcilePostpaidPayment(f.db.asDb(), f.adapter, f.payments.get('charge-2')!, later(February));
     assert.equal(Object.keys((await f.read()).billingAccount!.postpaidUsage!.receipts!).length, 2);
+});
+
+async function storageFixture(usageMinor = 0, smallAmountMinor = 400) {
+    const f = await fixture({ usageMinor });
+    const db = f.db.asDb();
+    const draft = prepareOfferPublication({
+        offers: [{ key: 'pro', name: 'Pro', description: '', features: [], interval: 'month', amountMinor: 1000, storageBytes: 100,
+            weightedSeconds: 100, storageCentsPerMilliGiB: '1', transcriptionCentsPerWeightedBlock: '1', postpaid: true }],
+        bindings: [{ key: 'pro', productId: offer.id }],
+        storageAddons: [{ key: 'archive-1', name: '1 GiB', storageBytes: 1024 ** 3, amountMinor: smallAmountMinor },
+            { key: 'archive-5', name: '5 GiB', storageBytes: 5 * 1024 ** 3, amountMinor: 1400 }],
+    }, scope);
+    const publication = await publishOfferCatalog(db, draft, null, 'fixture-admin', async () => {});
+    const runtime: ConfiguredDodoRuntime = { adapter: f.adapter, scope, publication, collectionEnabled: true, collectionStatus: 'ready', portalEnabled: false };
+    const [small, large] = publication.storageAddons!;
+    const select = (version: string | null, expectedChangeId: string | null = null, now = inside, renewal = February,
+        configured: ConfiguredDodoRuntime | null = runtime) => scheduleStorageAddon(db, 'owner',
+        { version, expectedChangeId, expectedRenewalAt: renewal.toISOString() }, () => now, async () => configured);
+    return { ...f, database: db, runtime, small, large, select };
+}
+
+test('a pack freezes only on the combined renewal and removal lowers the next period quota', async () => {
+    const f = await storageFixture(800);
+    await mutateBillingAccount('owner', (ledger, user) => ensureLocalPeriod(ledger, user.localBilling!, inside), f.database);
+    await f.select(f.small.version);
+    const requested = await f.read();
+    assert.equal(storageAddonsStatus(requested, f.runtime, inside)?.effectiveBytes, 100);
+    assert.equal(requested.billingSettings.allowOverage, false);
+    assert.deepEqual(requested.localBilling?.scheduledStorageAddon?.tier, f.small);
+
+    await f.run(inside);
+    await f.run(February);
+    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [500, 1700]);
+    const paid = await f.read();
+    assert.equal(paid.storageAllocation, 100 + f.small.storageBytes);
+    assert.equal(paid.billingSettings.allowOverage, false);
+    assert.deepEqual(paid.localBilling?.paidThrough?.storageAddon, f.small);
+    assert.equal(paid.localBilling?.scheduledStorageAddon, undefined);
+    const [threshold, renewal] = Object.values(paid.billingAccount!.postpaidUsage!.receipts!);
+    assert.equal(threshold.storageAddon, undefined);
+    assert.deepEqual(renewal.storageAddon, f.small);
+    assert.deepEqual([renewal.baseMinor, renewal.usageMinor, renewal.amountMinor], [1000, 300, 1700]);
+    await mutateBillingAccount('owner', (ledger, user) => {
+        assert.equal(ensureLocalPeriod(ledger, user.localBilling!, later(February)).allowance.storageBytes, paid.storageAllocation);
+        user.storageUsed = 1024;
+    }, f.database);
+
+    await f.select(null, null, later(February), March, null);
+    await reconcilePostpaidPayment(f.database, f.adapter, f.payments.get('charge-2')!, later(February));
+    assert.equal((await f.read()).localBilling?.scheduledStorageAddon?.tier, null);
+    await f.run(March);
+    const removed = await f.read();
+    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [500, 1700, 1000]);
+    assert.equal(removed.localBilling?.paidThrough?.storageAddon, undefined);
+    assert.equal(removed.storageAllocation, 100);
+    assert.equal(removed.storageUsed, 1024);
+    assert.equal(ensureLocalPeriod(removed.billingAccount!, removed.localBilling!, later(March)).allowance.storageBytes, 100);
+    assert.deepEqual(Object.values(removed.billingAccount!.localUsage!.periods).map(period => period.allowance.storageBytes), [100, paid.storageAllocation, 100]);
+});
+
+test('stale choices, booking during renewal, and unscoped tiers cannot replace a frozen pack', async () => {
+    const f = await storageFixture();
+    const owner = await f.read();
+    const other = { ...f.runtime, scope: { ...scope, merchantAccount: 'other' } };
+    assert.equal(storageAddonsStatus(owner, other, inside), undefined);
+    await assert.rejects(f.select(f.small.version, null, inside, February, other), /does not match/);
+    await f.select(f.small.version);
+    const first = (await f.read()).localBilling!.scheduledStorageAddon!;
+    await f.select(f.small.version);
+    assert.equal((await f.read()).localBilling!.scheduledStorageAddon!.id, first.id);
+    await assert.rejects(f.select(f.large.version), /Refresh/);
+    await f.select(f.large.version, first.id);
+    const latest = (await f.read()).localBilling!.scheduledStorageAddon!;
+    await f.select(null, latest.id, inside, February, null);
+    assert.equal((await f.read()).localBilling!.scheduledStorageAddon, undefined);
+    await f.select(f.small.version);
+    f.mode('failed');
+    await f.run(February);
+    const pending = (await f.read()).billingAccount!.postpaidUsage!.pending!;
+    assert.deepEqual(pending.storageAddon, f.small);
+    await assert.rejects(f.select(null, null, February), /active Standard or Pro billing period/);
+    assert.equal((await f.read()).localBilling!.paidThrough!.storageAddon, undefined);
+    f.mode('succeeded');
+    await retryPostpaidCollection(f.database, f.adapter, 'owner', pending.operationId, pending.amountMinor, later(February));
+    assert.deepEqual((await f.read()).localBilling!.paidThrough!.storageAddon, f.small);
+    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [1400, 1400]);
+});
+
+test('concurrent storage pack selections cannot overwrite the winning choice', async () => {
+    const f = await storageFixture();
+    const tiers = [f.small, f.large];
+    const results = await Promise.allSettled(tiers.map(tier => f.select(tier.version)));
+    assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+    const rejected = results.find(result => result.status === 'rejected');
+    assert.match(String(rejected?.reason), /Billing is updating|Refresh/);
+    const winner = tiers[results.findIndex(result => result.status === 'fulfilled')];
+    assert.deepEqual((await f.read()).localBilling?.scheduledStorageAddon?.tier, winner);
+    assert.deepEqual(f.submissions, []);
+});
+
+test('a combined renewal above the provider principal limit enters review without issuing a charge', async () => {
+    const f = await storageFixture(101, MAX_PAYMENT_PRINCIPAL_MINOR - 1000);
+    await f.select(f.small.version);
+    await f.run(February);
+    assert.deepEqual(f.submissions, []);
+    const user = await f.read();
+    assert.equal(user.billingAccount?.postpaidUsage?.issue, 'billing_cycle_unverified');
+    assert.equal(user.localBilling?.paidThrough?.storageAddon, undefined);
 });
 
 test('$12 of delivered usage permits two $5 charges and one $12 base-and-remainder renewal', async () => {
@@ -355,6 +467,23 @@ test('renewal waits for delivered accepted transcription to post into its closin
     await accounts.updateOne(user, { $set: { 'billingAccount.localUsage': localUsage } });
     await f.db.collection('recordings').insertOne({ ...user, transcriptionReceipt: { id: 'receipt', readyAt: new Date(+February - 10_000),
         localUsage: { contractId: 'contract' } } });
+    await f.run(February);
+    assert.equal(f.submissions.length, 0);
+    await accounts.updateOne(user, { $set: { 'billingAccount.localUsage.audio': {}, 'billingAccount.postpaidUsage.outstandingMicros': micros(300) } });
+    await f.run(later(February));
+    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [1_300]);
+});
+
+test('renewal waits for known pre-cutoff delivery in the erased recording outbox', async () => {
+    const f = await fixture({ usageMinor: 200 });
+    const user = { authSubject: 'owner' };
+    const accounts = f.db.collection('users');
+    await accounts.updateOne(user, { $set: { 'billingAccount.localUsage': {
+        uploads: {}, periods: { window: { contractId: 'contract' } },
+        audio: { receipt: { id: 'receipt', periodId: 'window', state: 'reserved' } },
+    } } });
+    await f.db.collection('billing_local_erased_audio').insertOne({ _id: ledgerKey('receipt'), subject: user.authSubject,
+        localUsage: { contractId: 'contract' }, readyAt: new Date(+February - 1) });
     await f.run(February);
     assert.equal(f.submissions.length, 0);
     await accounts.updateOne(user, { $set: { 'billingAccount.localUsage.audio': {}, 'billingAccount.postpaidUsage.outstandingMicros': micros(300) } });

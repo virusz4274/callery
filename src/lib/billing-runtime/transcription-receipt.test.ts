@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { contractFixture, MemoryBillingDatabase, postpaidLedgerFixture, userFixture } from '@/test/billing-fixtures';
 import type { User } from '@/lib/db/types';
-import { cancelUnsubmittedAudio, createTranscriptionReceipt, releaseTranscriptionReservation, settleCanonicalTranscription } from './transcription-receipt';
+import { cancelUnsubmittedAudio, createTranscriptionReceipt, erasedUsageDeliveries, releaseTranscriptionReservation,
+    settleCanonicalTranscription, settleRemovedRecording } from './transcription-receipt';
 import { completeLocalUploadUsage, reserveLocalUploadUsage } from './local-usage-ledger';
+import { repairErasedUsageDelivery } from './erased-usage-delivery';
+import { ledgerKey } from './account-ledger';
 
 function fixture(overrides: Partial<User> = {}) {
     const memory = new MemoryBillingDatabase();
@@ -78,4 +81,54 @@ test('postpaid transcription and storage each accrue on successful delivery', as
     assert.equal(account.postpaidUsage?.outstandingMicros, 5200);
     memory.user().billingSettings.allowOverage = false;
     await assert.rejects(createTranscriptionReceipt(memory.user(), 'other-recording', 'unapproved', 'soniox', undefined, 15, 500, db), /allowance is exhausted/);
+});
+
+test('a removed recording keeps one verified delivery through a settlement failure and an erased account', async t => {
+    const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 0 } });
+    const { db, memory, create } = fixture({ localBilling: contract, billingSettings: { allowOverage: true },
+        billingAccount: postpaidLedgerFixture(contract) });
+    const receipt = await create('removed'), deliveryId = ledgerKey(receipt.id);
+    assert.equal(receipt.readyAt, undefined);
+    assert.equal(await settleRemovedRecording('owner', 'recording', 'soniox', 'unknown', true, db), false);
+    assert.equal(await erasedUsageDeliveries(db).countDocuments(), 0);
+    const archive = memory.collection('billing_deleted_accounts');
+    await archive.insertOne({ ...memory.user(), disabled: true });
+    memory.collection('users').values.length = 0;
+    const read = async () => (await db.collection<User>('billing_deleted_accounts').findOne({ authSubject: 'owner' }))!;
+
+    const interrupted = t.mock.method(archive, 'updateOne', async () => { throw new Error('Interrupted ledger write'); });
+    await assert.rejects(settleRemovedRecording('owner', 'recording', 'soniox', 'removed', true, db), /Interrupted ledger write/);
+    interrupted.mock.restore();
+    const recorded = await erasedUsageDeliveries(db).findOne({ _id: deliveryId });
+    assert.ok(recorded?.readyAt instanceof Date);
+    assert.equal(recorded.settledAt, undefined);
+    assert.equal((await read()).billingAccount?.postpaidUsage?.reservedMicros, receipt.retailMicros);
+
+    const [repair] = await Promise.all([
+        repairErasedUsageDelivery(db),
+        settleRemovedRecording('owner', 'recording', 'soniox', 'removed', true, db),
+    ]);
+    assert.equal(repair.failed, 0);
+    assert.equal(await settleRemovedRecording('owner', 'recording', 'soniox', 'removed', true, db), true);
+    const settled = await erasedUsageDeliveries(db).findOne({ _id: deliveryId });
+    assert.deepEqual(settled?.readyAt, recorded.readyAt);
+    assert.ok(settled?.settledAt instanceof Date);
+    assert.equal(await erasedUsageDeliveries(db).countDocuments(), 1);
+    const ledger = (await read()).billingAccount!;
+    assert.equal(ledger.postpaidUsage?.reservedMicros, 0);
+    assert.equal(ledger.postpaidUsage?.outstandingMicros, receipt.retailMicros);
+    assert.deepEqual(Object.keys(ledger.receipts), [deliveryId]);
+});
+
+test('a failed callback for a removed recording releases its reservation without earning usage', async () => {
+    const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 0 } });
+    const { db, memory, create } = fixture({ localBilling: contract, billingSettings: { allowOverage: true },
+        billingAccount: postpaidLedgerFixture(contract) });
+    await create('failed-removed');
+    assert.equal(await settleRemovedRecording('owner', 'recording', 'soniox', 'failed-removed', false, db), true);
+    assert.equal(await settleRemovedRecording('owner', 'recording', 'soniox', 'failed-removed', false, db), true);
+    assert.equal(await erasedUsageDeliveries(db).countDocuments(), 0);
+    const ledger = memory.user().billingAccount!;
+    assert.equal(ledger.postpaidUsage?.reservedMicros, 0);
+    assert.equal(ledger.postpaidUsage?.outstandingMicros, 0);
 });

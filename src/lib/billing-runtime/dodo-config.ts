@@ -42,8 +42,11 @@ export async function loadConfiguredDodoRuntime(db: Db, settings: DodoSettings =
     if (settings.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED !== 'true') return { ...runtime, collectionStatus: 'paused' };
     const publication = runtime.publication;
     if (!publication) return runtime;
-    const features: LocalLaunchFeatures = { customerPortal: dodoCustomerPortalEnabled(settings),
-        lifetimeUsageProductId: publication.offers.find(offer => offer.interval === 'lifetime')?.lifetimeUsageProductId };
+    const features: LocalLaunchFeatures = {
+        customerPortal: dodoCustomerPortalEnabled(settings),
+        lifetimeUsageProductId: publication.offers.find(offer => offer.interval === 'lifetime')?.lifetimeUsageProductId,
+        ...(publication.storageAddons?.length ? { storageAddonRenewals: true } : {}),
+    };
     try {
         const productIds = [...publication.bindings.map(binding => binding.productId),
             ...publication.offers.map(offer => offer.lifetimeUsageProductId)].filter(Boolean);
@@ -70,9 +73,13 @@ export async function loadConfiguredDodoRuntime(db: Db, settings: DodoSettings =
     }
 }
 
+export function matchesConfiguredDodoScope(runtime: ConfiguredDodoRuntime | null, expectedScope?: ProviderScope): runtime is ConfiguredDodoRuntime {
+    return Boolean(runtime && (!expectedScope || (runtime.scope.provider === expectedScope.provider
+        && runtime.scope.merchantAccount === expectedScope.merchantAccount && runtime.scope.environment === expectedScope.environment)));
+}
+
 export function assertConfiguredDodoScope(runtime: ConfiguredDodoRuntime | null, expectedScope?: ProviderScope): asserts runtime is ConfiguredDodoRuntime {
-    if (!runtime || (expectedScope && (expectedScope.provider !== runtime.scope.provider
-        || expectedScope.merchantAccount !== runtime.scope.merchantAccount || expectedScope.environment !== runtime.scope.environment))) {
+    if (!matchesConfiguredDodoScope(runtime, expectedScope)) {
         throw new PaymentProviderError('unsupported', 'The payment connection does not match the saved Dodo Payments account.');
     }
 }

@@ -2,7 +2,7 @@
 
 import { ActionLink } from '@/components/action-link';
 import Link from 'next/link';
-import { Logo } from './icons';
+import { Logo, Wordmark } from './icons';
 import { ThemeSwitcher } from './theme-switcher';
 import { NotificationCenter } from './notifications/notification-center';
 import { UserDropdown } from './navigation/user-dropdown';
@@ -47,11 +47,10 @@ export function AppHeader({
           />
         )}
 
-        {/* Logo */}
         <div className={`flex shrink-0 md:mr-4 ${compact ? 'md:hidden' : ''}`}>
-          <Link href="/" className="flex items-center gap-2">
-            <Logo className="h-8 w-8 shrink-0" />
-            <span className={`${showHamburger ? 'hidden md:inline' : 'hidden min-[360px]:inline'} text-lg font-semibold tracking-tight`}>Callery</span>
+          <Link href="/" aria-label="Callery" className="flex items-center">
+            <Logo className={showHamburger ? 'md:hidden' : 'min-[360px]:hidden'} />
+            <Wordmark alt="" className={showHamburger ? 'hidden md:inline-block' : 'hidden min-[360px]:inline-block'} />
           </Link>
         </div>
 

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Button, Modal } from '@heroui/react';
 import { CircleHelp, Menu, Settings } from 'lucide-react';
-import { Logo } from '@/components/icons';
+import { Wordmark } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { navigationConfig } from '@/config/navigation';
 import { publicSitePolicy } from '@/lib/public-site-policy';
@@ -32,7 +32,7 @@ export function MobileMenu({ user, userProfile }: MobileMenuProps) {
           <Modal.Dialog aria-label="Navigation" className="m-0 h-dvh max-h-dvh w-80 max-w-[90vw] rounded-none bg-surface">
             <Modal.CloseTrigger aria-label="Close navigation" />
             <Modal.Header className="border-b border-border px-5 py-5">
-              <div className="flex items-center gap-2.5 text-lg font-semibold"><Logo className="size-7" />Callery</div>
+              <Wordmark />
             </Modal.Header>
             <Modal.Body className="gap-6 p-3">
               <nav aria-label="Mobile workspace" className="space-y-1">

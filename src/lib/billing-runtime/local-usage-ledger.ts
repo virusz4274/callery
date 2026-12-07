@@ -6,8 +6,10 @@ import { lifetimeUsageCovers, localServiceCovers } from '@/lib/billing/local-acc
 import { ensureLocalPeriod, localUsageWindow, reduceLocalStorageHold, syncLocalStorage } from '@/lib/billing/local-usage';
 import { BillingSyncPendingError } from '@/lib/billing/local-usage-errors';
 import { assertBillingQuantity } from '@/lib/billing/amounts';
+import { postpaidUsageCovers } from '@/lib/billing/postpaid-usage';
 import type { ProviderScope } from '@/lib/billing/providers/contract';
 import { mutateBillingAccount, type BillingAccount } from './account-ledger';
+import { BillingBusyError } from './account-lock';
 
 export function assertLocalBillingAdmission(user: User, at: Date) {
     const contract = user.localBilling;
@@ -35,12 +37,25 @@ export function openLocalBillingPeriod(account: BillingAccount, user: User, at: 
     return period;
 }
 
+export async function enableLocalOverage(db: Db, subject: string, contractId: string, leaseOwner: string, at = new Date()) {
+    await mutateBillingAccount(subject, (account, user) => {
+        if (user.localBilling?.contractId !== contractId || account.postpaidUsage?.contractId !== contractId) {
+            throw new BillingBusyError();
+        }
+        if (!postpaidUsageCovers(account.postpaidUsage, at)) {
+            throw new BillingSyncPendingError('Paid service for this usage window is being confirmed.');
+        }
+        user.billingSettings.allowOverage = true;
+        openLocalBillingPeriod(account, user, at);
+    }, db, leaseOwner);
+}
+
 /** Save the opening stock before the first deletion can make it invisible to the worker. */
 export function capturePostpaidStorageOpening(account: BillingAccount, user: User, at: Date) {
     const contract = user.localBilling;
     if (!contract?.terms.postpaid || !user.billingSettings.allowOverage || user.billingRecovery?.purgingAt) return;
     const window = localUsageWindow(contract, at);
-    if (!window || account.localUsage?.periods[window.id]) return;
+    if (!window || (account.localUsage?.periods[window.id]?.storagePeakBytes ?? 0) >= user.storageUsed) return;
     const billing = account.postpaidUsage;
     if (!billing || billing.closedAt || (contract.cancelAtPeriodEnd && billing.cycle.end <= at)) return;
     const start = billing.cycle.end <= window.start ? billing.cycle.end : window.start;
@@ -158,7 +173,11 @@ export async function startPostpaidStorageWindows(db: Db, scope: ProviderScope, 
                 { 'localBilling.source': 'lifetime', 'billingAccount.postpaidUsage.cycle.start': { $lte: now },
                     'billingAccount.postpaidUsage.cycle.end': { $gt: now }, 'billingAccount.postpaidUsage.closedAt': { $exists: false } },
             ] },
-            { $or: [{ storagePeakPeriodEnd: null }, { storagePeakPeriodEnd: { $lte: now } }] },
+            { $or: [
+                { storagePeakPeriodEnd: null }, { storagePeakPeriodEnd: { $lte: now } },
+                { $expr: { $gt: ['$storageUsed', { $ifNull: ['$storagePeakUsed', 0] }] } },
+                { 'billingAccount.postpaidStorageOpening.start': { $lte: now } },
+            ] },
             { $or: [{ postpaidStorageCheckAt: { $exists: false } }, { postpaidStorageCheckAt: { $lte: now } }] },
         ],
     }, { projection: { authSubject: 1 } }).sort({ storagePeakPeriodEnd: 1, _id: 1 }).limit(limit + 1).toArray();

@@ -1,6 +1,7 @@
 import type { ExternalReference, Money } from './providers/contract';
 import type { UsageTariffPair } from './usage-tariff';
 import { postpaidUsageCovers, type PostpaidUsage } from './postpaid-usage';
+import type { ScheduledStorageAddon, StorageAddonTier } from './storage-addon';
 
 export interface ReplacementSubscriptionCheckout {
     sourceContractId: string;
@@ -41,7 +42,8 @@ export interface LocalBillingAccount {
     reversalPausedAccess?: true;
     offer: ExternalReference<'offer'>;
     terms: Pick<LocalBillingOffer, 'planKey' | 'displayName' | 'catalogVersion' | 'price' | 'interval' | 'postpaid'>;
-    paidThrough?: { start: Date; end: Date; payment: ExternalReference<'payment'> };
+    paidThrough?: { start: Date; end: Date; payment: ExternalReference<'payment'>; storageAddon?: StorageAddonTier };
+    scheduledStorageAddon?: ScheduledStorageAddon;
     initialPayment: ExternalReference<'payment'>;
     activatedAt: Date;
     /** One-time Lifetime ownership begins before the separate usage authorization. */

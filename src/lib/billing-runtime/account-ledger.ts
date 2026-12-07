@@ -6,6 +6,7 @@ import type { User } from '@/lib/db/types';
 import { assertBillingQuantity } from '@/lib/billing/amounts';
 import type { LocalUsage } from '@/lib/billing/local-usage';
 import type { ExecutionPolicySnapshot } from '@/lib/transcription/execution-policy';
+import { billingFence, BillingBusyError } from './account-lock';
 
 export interface IncludedAudioReservation {
     id: string;
@@ -49,14 +50,20 @@ export function getBillingAccount(user: Pick<User, 'billingAccount'>): BillingAc
 }
 
 /** One document CAS is compatible with standalone MongoDB; the callback must have no external side effects. */
-export async function mutateBillingAccount<T>(subject: string, change: (account: BillingAccount, user: User, db: Db) => T | Promise<T>, database?: Db): Promise<T> {
+export async function mutateBillingAccount<T>(subject: string, change: (account: BillingAccount, user: User, db: Db) => T | Promise<T>,
+    database?: Db, leaseOwner?: string): Promise<T> {
     const db = database || await getMongoDb();
     for (let attempt = 0; attempt < 24; attempt++) {
         const active = await db.collection<User>(Collections.USERS).findOne({ authSubject: subject });
         const collection = active ? Collections.USERS : Collections.BILLING_DELETED_ACCOUNTS;
         const user = active || await db.collection<User>(collection).findOne({ authSubject: subject });
         if (!user) throw new Error('Billing account unavailable.');
+        if (leaseOwner && (!active || user.billingLease?.owner !== leaseOwner || user.billingLease.until <= new Date())) {
+            throw new BillingBusyError();
+        }
         const originalTranscriptionUsed = user.transcriptionUsed;
+        const originalStorageAllocation = user.storageAllocation;
+        const originalOverageConsent = user.billingSettings?.allowOverage;
         const account = getBillingAccount(user);
         const uploadFields = ['uploadReservations', 'uploadReceipts', 'storageUsed', 'storagePeakUsed', 'storagePeakPeriodEnd', 'totalRecordings', 'totalDuration'] as const;
         const previousUploadFields = uploadFields.map(field => structuredClone(user[field]));
@@ -69,22 +76,28 @@ export async function mutateBillingAccount<T>(subject: string, change: (account:
             'teamInvitationPending', 'billingRecovery',
             ...(user.localBilling || account.localUsage ? uploadFields : [])].map(field => [field, authority[field] === undefined ? { $exists: false } : structuredClone(authority[field])]));
         await compactAccount(account, subject, db);
+        const leaseFence = leaseOwner ? billingFence(user, leaseOwner) : {};
         const result = await change(account, user, db);
         const uploadUpdates = Object.fromEntries(uploadFields.flatMap((field, index) => isDeepStrictEqual(user[field], previousUploadFields[index]) ? [] : [[field, user[field]]]));
         const uploadFence = Object.fromEntries(uploadFields.flatMap((field, index) => Object.hasOwn(uploadUpdates, field)
             ? [[field, previousUploadFields[index] === undefined ? { $exists: false } : previousUploadFields[index]]] : []));
+        const overageConsent = user.billingSettings?.allowOverage;
         const revision = account.revision;
         account.revision++;
         const updated = await db.collection<User>(collection).updateOne({ _id: user._id,
+            ...leaseFence,
             ...(user.billingAccount ? { 'billingAccount.revision': revision } : { billingAccount: { $exists: false } }),
             ...admissionFence,
             ...uploadFence,
         }, { $set: { billingAccount: account, updatedAt: new Date(), ...uploadUpdates,
             ...(user.localBilling && !isDeepStrictEqual(user.localBilling, admissionFence.localBilling) ? { localBilling: user.localBilling } : {}),
             ...(user.transcriptionUsed !== originalTranscriptionUsed ? { transcriptionUsed: user.transcriptionUsed } : {}),
+            ...(user.storageAllocation !== originalStorageAllocation ? { storageAllocation: user.storageAllocation } : {}),
+            ...(overageConsent !== originalOverageConsent ? { 'billingSettings.allowOverage': overageConsent } : {}),
         } });
         if (updated.matchedCount) return result;
     }
+    if (leaseOwner) throw new BillingBusyError();
     throw new Error('Billing account is busy. Retry this operation.');
 }
 

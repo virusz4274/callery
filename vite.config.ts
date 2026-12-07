@@ -19,7 +19,7 @@ const { output: _output, ...vinextNextConfig } = nextConfig as Record<string, un
 void _output;
 
 const brandImageModule = normalizePath(fileURLToPath(new URL("./src/lib/brand-image.ts", import.meta.url)));
-const brandLogoPath = fileURLToPath(new URL("./public/brand/callery-logo.png", import.meta.url));
+const brandWordmarkPath = fileURLToPath(new URL("./public/brand/callery-wordmark.png", import.meta.url));
 const serviceWorkerSource = fileURLToPath(new URL("./src/app/sw.ts", import.meta.url));
 
 function workerPwa(): Plugin {
@@ -49,15 +49,15 @@ export default defineConfig({
   },
   plugins: [
     {
-      name: "vosift:brand-image",
+      name: "callery:brand-image",
       // Workers' filesystem contains bundled modules, not the public assets
       // directory. Embed the same logo at build time so importing social-image
       // routes never tries to read a missing file during Worker startup.
       load(id) {
         if (normalizePath(id) !== brandImageModule) return;
-        this.addWatchFile(brandLogoPath);
-        const logo = `data:image/png;base64,${readFileSync(brandLogoPath, "base64")}`;
-        return `export const brandLogoSrc = ${JSON.stringify(logo)};`;
+        this.addWatchFile(brandWordmarkPath);
+        const wordmark = `data:image/png;base64,${readFileSync(brandWordmarkPath, "base64")}`;
+        return `export const brandWordmarkSrc = ${JSON.stringify(wordmark)};`;
       },
     },
     vinext({

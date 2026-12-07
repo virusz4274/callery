@@ -26,8 +26,8 @@ function sanitizeForPath(value: string): string {
 
 export function getReadmeTxt() {
     return `
-Call Organizer Export
-=====================
+Callery Export
+==============
 
 Instructions:
 1. Download all parts (Part 1, Part 2, etc.).

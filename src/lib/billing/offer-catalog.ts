@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Db } from 'mongodb';
 import { z } from 'zod';
+import { MAX_PAYMENT_PRINCIPAL_MINOR } from './amounts';
 import type { LocalBillingOffer } from './local-account';
 import { externalReference, PaymentProviderError, type ProviderScope } from './providers/contract';
+import type { StorageAddonTier } from './storage-addon';
 import { canonicalUnitAmountDecimal, createUsageTariffSnapshot } from './usage-tariff';
 
 const PlanKey = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
-const Minor = z.number().int().positive().max(2_147_483_647);
+const Minor = z.number().int().positive().max(MAX_PAYMENT_PRINCIPAL_MINOR);
 const Decimal = z.string().trim().regex(/^\d{1,9}(?:\.\d{1,12})?$/).refine(value => /[1-9]/.test(value)).transform(canonicalUnitAmountDecimal);
 const ProviderOfferId = z.string().min(1).max(200).refine(value => value.trim() === value && !/\p{C}/u.test(value));
 const Terms = z.object({
@@ -25,14 +27,25 @@ const Terms = z.object({
     lifetimeUsageProductId: ProviderOfferId.optional(),
 }).strict();
 
+const StorageAddon = z.strictObject({
+    key: PlanKey,
+    name: z.string().trim().min(1).max(120),
+    storageBytes: z.int().positive(),
+    amountMinor: Minor,
+});
+
 const Input = z.object({
     offers: z.array(Terms).min(1).max(40),
     bindings: z.array(z.object({ key: PlanKey, productId: ProviderOfferId }).strict()).min(1).max(40),
+    storageAddons: z.array(StorageAddon).max(40).optional(),
 }).strict();
 
 export type CommercialOffer = Omit<LocalBillingOffer, 'offer' | 'lifetimeUsageOffer'> & Pick<z.infer<typeof Terms>, 'name' | 'description' | 'features' | 'lifetimeUsageProductId'>;
 type Binding = { offerVersion: string; productId: string };
-type Publication = { _id: string; schemaVersion: 1; scope: ProviderScope; offers: CommercialOffer[]; bindings: Binding[]; publishedAt: Date; publishedBy: string };
+type Publication = {
+    _id: string; schemaVersion: 1; scope: ProviderScope; offers: CommercialOffer[]; bindings: Binding[];
+    storageAddons?: StorageAddonTier[]; publishedAt: Date; publishedBy: string;
+};
 type Pointer = { _id: string; publicationId: string };
 
 const publications = (db: Db) => db.collection<Publication>('billing_offer_publications');
@@ -86,10 +99,18 @@ export function prepareOfferPublication(input: unknown, scope: ProviderScope, op
         };
     });
     const bindings = offers.map(offer => ({ offerVersion: offer.catalogVersion, productId: products.get(offer.planKey)! }));
-    return { _id: hash([scopeKey(scope), bindings]), schemaVersion: 1 as const, scope, offers, bindings };
+    const storageAddons = parsed.data.storageAddons?.sort((left, right) => left.key.localeCompare(right.key))
+        .map(tier => ({ ...tier, version: hash({ version: 1, currency: 'USD', ...tier }) })) ?? [];
+    if (new Set(storageAddons.map(tier => tier.key)).size !== storageAddons.length) {
+        throw new PaymentProviderError('invalid_request', 'Each storage pack needs its own key.');
+    }
+    return {
+        _id: hash(storageAddons.length ? [scopeKey(scope), bindings, storageAddons] : [scopeKey(scope), bindings]),
+        schemaVersion: 1 as const, scope, offers, bindings, ...(storageAddons.length ? { storageAddons } : {}),
+    };
 }
 
-export function offerPublicationInput(publication: Pick<Publication, 'offers' | 'bindings'>) {
+export function offerPublicationInput(publication: Pick<Publication, 'offers' | 'bindings' | 'storageAddons'>) {
     return {
         offers: publication.offers.map(offer => ({
             key: offer.planKey, name: offer.name, description: offer.description, features: offer.features,
@@ -104,6 +125,8 @@ export function offerPublicationInput(publication: Pick<Publication, 'offers' | 
             key: publication.offers.find(offer => offer.catalogVersion === binding.offerVersion)?.planKey,
             productId: binding.productId,
         })),
+        ...(publication.storageAddons?.length ? { storageAddons: publication.storageAddons.map(({ key, name, storageBytes, amountMinor }) =>
+            ({ key, name, storageBytes, amountMinor })) } : {}),
     };
 }
 
@@ -111,7 +134,8 @@ function assertOfferPublicationIntegrity(publication: Omit<Publication, 'publish
     try {
         const rebuilt = prepareOfferPublication(offerPublicationInput(publication), publication.scope, { allowLive: true });
         if (rebuilt._id !== publication._id || !isDeepStrictEqual(rebuilt.offers, publication.offers)
-            || !isDeepStrictEqual(rebuilt.bindings, publication.bindings)) throw new Error('Catalog content hash differs');
+            || !isDeepStrictEqual(rebuilt.bindings, publication.bindings)
+            || !isDeepStrictEqual(rebuilt.storageAddons, publication.storageAddons)) throw new Error('Catalog content hash differs');
     } catch {
         throw new PaymentProviderError('unavailable', 'The saved offer catalog differs from its published terms.');
     }

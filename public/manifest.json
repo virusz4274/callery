@@ -7,7 +7,7 @@
     "scope": "/",
     "display": "standalone",
     "background_color": "#ffffff",
-    "theme_color": "#ffffff",
+    "theme_color": "#0058f4",
     "orientation": "portrait-primary",
     "categories": [
         "productivity",
@@ -52,20 +52,6 @@
                     "sizes": "192x192"
                 }
             ]
-        }
-    ],
-    "screenshots": [
-        {
-            "src": "/screenshots/mobile.png",
-            "sizes": "360x640",
-            "type": "image/png",
-            "form_factor": "narrow"
-        },
-        {
-            "src": "/screenshots/desktop.png",
-            "sizes": "1280x720",
-            "type": "image/png",
-            "form_factor": "wide"
         }
     ]
 }

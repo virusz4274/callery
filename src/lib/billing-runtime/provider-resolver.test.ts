@@ -126,6 +126,20 @@ test('production readiness separates scoped Dodo settlement from accepted collec
     }), /outside the accepted launch publication/);
 
     const replacement = { ...input, offers: [{ ...input.offers[0], amountMinor: 1500 }] };
-    await publishOfferCatalog(db, prepareOfferPublication(replacement, scope, { allowLive: true }), published._id, 'fixture-admin', async () => {});
+    const replacementPublication = await publishOfferCatalog(db, prepareOfferPublication(replacement, scope, { allowLive: true }), published._id, 'fixture-admin', async () => {});
     assert.equal((await loadConfiguredDodoRuntime(db, readySettings))?.collectionStatus, 'acceptance_required');
+
+    const packDraft = prepareOfferPublication({
+        ...replacement, storageAddons: [{ key: 'archive', name: 'Archive', storageBytes: 1024 ** 3, amountMinor: 400 }],
+    }, scope, { allowLive: true });
+    await publishOfferCatalog(db, packDraft, replacementPublication._id, 'fixture-admin', async () => {});
+    const packReview = { ...evidence, publicationId: packDraft._id, bindings: packDraft.bindings };
+    assert.equal((await loadConfiguredDodoRuntime(db, {
+        ...confirmed, DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON: JSON.stringify(packReview),
+    }))?.collectionStatus, 'acceptance_required');
+    assert.equal((await loadConfiguredDodoRuntime(db, {
+        ...confirmed, DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON: JSON.stringify({
+            ...packReview, features: { ...packReview.features, storageAddonRenewals: true },
+        }),
+    }))?.collectionStatus, 'ready');
 });

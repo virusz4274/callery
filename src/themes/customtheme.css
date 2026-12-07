@@ -41,7 +41,7 @@
     --overlay: var(--surface);
     --surface-secondary: oklch(0.97 0.003 255);
     --muted: oklch(0.49 0.018 255);
-    --accent: oklch(0.53 0.2 260);
+    --accent: #0058f4;
     --accent-foreground: oklch(1 0 0);
     --secondary: oklch(0.52 0.16 300);
     --border: oklch(0.91 0.006 255);
@@ -72,7 +72,7 @@
     --overlay: oklch(0.25 0.012 255);
     --surface-secondary: oklch(0.25 0.012 255);
     --muted: oklch(0.71 0.015 255);
-    --accent: oklch(0.73 0.14 255);
+    --accent: #73a2ff;
     --accent-foreground: oklch(0.18 0.04 255);
     --secondary: oklch(0.73 0.14 300);
     --border: oklch(0.31 0.012 255);

@@ -1,5 +1,7 @@
 import type { UsagePricePresentation } from './usage-presentation';
 import type { ProviderPurchaseStatus } from './purchases';
+import type { StorageAddonTier } from './storage-addon';
+export type { StorageAddonTier } from './storage-addon';
 
 export type PublicPlan = {
     id: string;
@@ -57,6 +59,7 @@ export type PostpaidOverageStatus = {
     thresholdMinor: number;
     nextChargeMinor: number;
     nextChargeAt?: string;
+    nextStorageAddonMinor?: number;
     baseMinor: number;
     pendingMinor?: number;
     waivedMinor?: number;
@@ -68,11 +71,24 @@ export type PostpaidOverageStatus = {
         kind: 'threshold' | 'renewal' | 'final';
         baseMinor: number;
         usageMinor: number;
+        storageAddonMinor?: number;
+        storageAddonName?: string;
         previouslyPaidMinor?: number;
         grossMinor: number;
         paidAt: string;
         reversal?: string;
     }[];
+};
+
+export type StorageAddonsStatus = {
+    canManage: boolean;
+    canSelect: boolean;
+    baseBytes: number;
+    effectiveBytes: number;
+    tiers: StorageAddonTier[];
+    active?: StorageAddonTier;
+    scheduled?: { id: string; effectiveAt: string; tier: StorageAddonTier | null };
+    renewalAt: string;
 };
 
 export type BillingAccountStatus = {
@@ -85,6 +101,7 @@ export type BillingAccountStatus = {
         purchase?: Pick<ProviderPurchaseStatus, 'operationId' | 'status'> & { canResume: boolean };
     };
     postpaidOverage?: PostpaidOverageStatus;
+    storageAddons?: StorageAddonsStatus;
     processing?: { ready: boolean; code?: string };
     billingSyncPending?: boolean;
     usageReady?: boolean;

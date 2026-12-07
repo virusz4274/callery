@@ -3,17 +3,23 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { verifyPostpaidThreshold } from './dodo-postpaid-proof.mjs';
 
-function fixture(usageMinor = 800) {
+function fixture(usageMinor = 800, withStoragePack = false) {
     const config = { app: 'https://billing.example.invalid', key: 'dodo_test_fixture', business: 'test-business', brand: 'test-brand' };
     const interimNames = ['threshold', 'second-threshold'].slice(0, Math.floor(usageMinor / 500));
     const interimRefs = interimNames.map(stage => ({ paymentId: `payment-${stage}`, operationId: `operation-${stage}` }));
     const remainingMinor = usageMinor % 500;
+    const pack = withStoragePack ? {
+        tier: { key: 'archive', version: 'a'.repeat(64), name: 'Archive pack', storageBytes: 1024 ** 3, amountMinor: 400 },
+        baseBytes: 1, activationChangeId: 'scheduled-pack', removalChangeId: 'scheduled-removal',
+        removal: { paymentId: 'payment-removal', operationId: 'operation-removal' },
+    } : undefined;
     const manifest = {
         schemaVersion: 1, environment: 'test', appOrigin: config.app, subject: 'fixture-subject', customerId: 'fixture-customer',
         productId: 'fixture-standard', authorizationId: 'fixture-authorization', cycleStart: '2026-01-31T10:00:00.000Z',
         initial: { paymentId: 'payment-initial', operationId: 'operation-initial' },
         usageMinor, thresholds: interimRefs,
         renewal: { paymentId: 'payment-renewal', operationId: 'operation-renewal' },
+        ...(pack ? { storagePack: pack } : {}),
     };
     const kind = (type, id) => ({ provider: 'dodo', kind: type, id, merchantAccount: config.business, environment: 'test' });
     const local = {
@@ -22,11 +28,15 @@ function fixture(usageMinor = 800) {
     };
     const start = new Date(manifest.cycleStart), boundary = new Date('2026-02-28T10:00:00.000Z'), end = new Date('2026-03-31T10:00:00.000Z');
     const prior = { start, end: boundary }, next = { start: boundary, end };
+    const removalCycle = { start: end, end: new Date('2026-04-30T10:00:00.000Z') };
+    const currentCycle = pack ? removalCycle : next;
     const stages = [
         { stage: 'initial', reference: manifest.initial, principal: 1000, date: manifest.cycleStart },
         ...interimNames.map((stage, index) => ({ stage, reference: interimRefs[index], principal: 500,
             date: `2026-02-1${index}T10:00:00.000Z` })),
-        { stage: 'renewal', reference: manifest.renewal, principal: 1000 + remainingMinor, date: '2026-02-28T10:00:10.000Z' },
+        { stage: 'renewal', reference: manifest.renewal, principal: 1000 + remainingMinor + (pack?.tier.amountMinor ?? 0),
+            date: '2026-02-28T10:00:10.000Z' },
+        ...(pack ? [{ stage: 'removal', reference: pack.removal, principal: 1000, date: '2026-03-31T10:00:10.000Z' }] : []),
     ];
     const payments = Object.fromEntries(stages.map(({ stage, reference, principal, date }) => [stage, {
         payment_id: reference.paymentId, created_at: date, brand_id: config.brand, business_id: config.business,
@@ -37,19 +47,26 @@ function fixture(usageMinor = 800) {
         metadata: { callery_postpaid_operation_id: reference.operationId, callery_postpaid_purpose: stage === 'initial' ? 'setup' : 'charge' },
     }]));
     const receipts = Object.fromEntries(stages.slice(1).map(({ stage, reference, principal, date }) => {
-        const renewal = stage === 'renewal';
+        const removal = stage === 'removal', renewal = stage === 'renewal' || removal;
         return [createHash('sha256').update(reference.operationId).digest('hex'), {
             ...local, operationId: reference.operationId, payment: kind('payment', reference.paymentId), kind: renewal ? 'renewal' : 'threshold',
-            cycle: prior, ...(renewal ? { nextCycle: next } : {}), paidAt: new Date(date),
-            baseMinor: renewal ? 1000 : 0, usageMinor: renewal ? remainingMinor : 500, amountMinor: principal, grossMinor: payments[stage].total_amount,
+            cycle: removal ? next : prior, ...(renewal ? { nextCycle: removal ? removalCycle : next } : {}), paidAt: new Date(date),
+            baseMinor: renewal ? 1000 : 0, usageMinor: removal ? 0 : renewal ? remainingMinor : 500, amountMinor: principal, grossMinor: payments[stage].total_amount,
+            ...(pack && renewal ? { storageAddonChangeId: removal ? pack.removalChangeId : pack.activationChangeId } : {}),
+            ...(pack && stage === 'renewal' ? { storageAddon: { ...pack.tier } } : {}),
         }];
     }));
     const user = {
-        authSubject: manifest.subject, email: 'fixture@example.invalid', billingSettings: { allowOverage: true },
+        authSubject: manifest.subject, email: 'fixture@example.invalid', billingSettings: { allowOverage: !pack },
+        ...(pack ? { storageAllocation: pack.baseBytes, storageUsed: 16_044 } : {}),
         localBilling: { contractId: local.contractId, source: 'subscription', customer: local.customer, offer: local.offer,
             terms: { price: { currency: 'USD', amountMinor: 1000 }, interval: 'month', postpaid: true },
-            initialPayment: kind('payment', manifest.initial.paymentId), paidThrough: { ...next, payment: kind('payment', manifest.renewal.paymentId) } },
-        billingAccount: { postpaidUsage: { ...local, anchorAt: start, cycle: next, outstandingMicros: 0, reservedMicros: 0, receipts } },
+            initialPayment: kind('payment', manifest.initial.paymentId),
+            paidThrough: { ...currentCycle, payment: kind('payment', (pack?.removal ?? manifest.renewal).paymentId) },
+            ...(pack ? { allowance: { storageBytes: pack.baseBytes } } : {}) },
+        billingAccount: { postpaidUsage: { ...local, anchorAt: start, cycle: currentCycle, outstandingMicros: 0, reservedMicros: 0, receipts },
+            ...(pack ? { localUsage: { periods: { pack: { ...next, contractId: local.contractId,
+                allowance: { storageBytes: pack.baseBytes + pack.tier.storageBytes } } } } } : {}) },
     };
     const mandate = {
         subscription_id: manifest.authorizationId, product_id: manifest.productId, customer: { customer_id: manifest.customerId },
@@ -99,6 +116,33 @@ test('verifies each recurring usage example and its exact signed payments and se
                 renewalPrincipalMinor: renewal, renewalOveragePrincipalMinor: renewal - 1000,
                 totalOveragePrincipalMinor: usage, outstandingMicros: 0 });
             assert.equal(calls.length, interim + 4);
+        });
+    }
+});
+
+test('verifies one packed renewal and one base-only renewal after pack removal on the same mandate', async () => {
+    const { run, calls } = fixture(800, true);
+    assert.deepEqual(await run(), { stage: 'dodo-postpaid-storage-pack', environment: 'test', verified: true, automaticDeliveries: 4,
+        currency: 'USD', basePrincipalMinor: 1000, thresholdPayments: 1, thresholdPrincipalMinor: 500,
+        renewalPrincipalMinor: 1700, renewalOveragePrincipalMinor: 300, renewalStoragePackPrincipalMinor: 400,
+        removalRenewalPrincipalMinor: 1000, totalOveragePrincipalMinor: 800, outstandingMicros: 0 });
+    assert.equal(calls.length, 6);
+});
+
+test('rejects incorrect storage pack and removal evidence', async (t) => {
+    for (const [label, mutate, expected] of [
+        ['wrong combined amount', f => { f.payments.renewal.total_amount -= 400; }, /USD principal/],
+        ['renewal retains the pack charge after removal', f => { f.payments.removal.total_amount += 400; }, /USD principal/],
+        ['renewal omits the frozen tier', f => { delete Object.values(f.user.billingAccount.postpaidUsage.receipts)[1].storageAddon; }, /collection journal/],
+        ['wrong scheduled removal', f => { Object.values(f.user.billingAccount.postpaidUsage.receipts)[2].storageAddonChangeId = 'other-removal'; }, /collection journal/],
+        ['retained archive removed', f => { f.user.storageUsed = 0; }, /retained archive/],
+        ['missing paid pack capacity', f => { f.user.billingAccount.localUsage.periods.pack.allowance.storageBytes = 1; }, /paid storage pack allowance/],
+        ['missing signed removal delivery', f => { f.delivered.delete(f.manifest.storagePack.removal.paymentId); }, /signed Dodo payment/],
+    ]) {
+        await t.test(label, async () => {
+            const f = fixture(800, true);
+            mutate(f);
+            await assert.rejects(f.run(), expected);
         });
     }
 });

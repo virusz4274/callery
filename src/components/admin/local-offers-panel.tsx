@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react';
 import { Button, Card } from '@heroui/react';
 import { useRouter } from 'next/navigation';
 import { publishLocalOffers, type getLocalOfferReview } from '@/app/actions/admin-local-offers';
+import { formatBytes } from '@/components/settings/billing/format';
 
 type Review = NonNullable<Awaited<ReturnType<typeof getLocalOfferReview>>>;
 const template = JSON.stringify({
@@ -14,6 +15,7 @@ const template = JSON.stringify({
         postpaid: true,
     }],
     bindings: [{ key: 'standard', productId: 'replace-with-dodo-product' }],
+    storageAddons: [],
 }, null, 2);
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
@@ -38,6 +40,15 @@ export function LocalOffersPanel({ review }: { review: Review }) {
                 <span className="text-muted">USD cents per unit · {offer.transcriptionRate} per weighted 15 seconds · {offer.storageRate} per milliGiB</span>
             </li>)}
         </ul>}
+        {review.storageAddons.length > 0 && <div className="space-y-2">
+            <h3 className="text-sm font-semibold">Published storage packs</h3>
+            <ul className="divide-y divide-border border-y border-border text-sm">
+                {review.storageAddons.map(pack => <li key={pack.version} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2">
+                    <span><span className="font-medium">{pack.name}</span> · {formatBytes(pack.storageBytes)} extra</span>
+                    <span className="tabular-nums">{usd.format(pack.amountMinor / 100)} per month</span>
+                </li>)}
+            </ul>
+        </div>}
         <form className="space-y-3" onSubmit={event => {
             event.preventDefault();
             setError(''); setMessage('');
@@ -52,14 +63,17 @@ export function LocalOffersPanel({ review }: { review: Review }) {
                 }
             });
         }}>
-            <label htmlFor="local-offers" className="block text-sm font-medium">Offer terms and product bindings</label>
+            <label htmlFor="local-offers" className="block text-sm font-medium">Offer terms, product bindings, and storage packs</label>
             <textarea id="local-offers" aria-describedby="local-offers-help" rows={12} value={input}
                 onChange={event => { setInput(event.target.value); setReviewed(false); }}
                 className="w-full rounded-xl border border-border bg-default p-3 font-mono text-xs" spellCheck={false} disabled={pending} />
-            <p id="local-offers-help" className="text-sm text-muted">{review.source ? 'Review each product binding and rate before publishing.' : 'Replace the example product ID and review the rates before publishing.'}</p>
+            <div id="local-offers-help" className="space-y-1 text-sm text-muted">
+                <p>{review.source ? 'Review each product binding and rate before publishing.' : 'Replace the example product ID and review the rates before publishing.'}</p>
+                <p>For Standard and Pro packs, add a <code>storageAddons</code> array with a <code>key</code>, <code>name</code>, <code>storageBytes</code>, and monthly <code>amountMinor</code> in USD cents for each pack.</p>
+            </div>
             <label className="flex items-start gap-3 text-sm">
                 <input type="checkbox" className="mt-1" checked={reviewed} onChange={event => setReviewed(event.target.checked)} disabled={pending} />
-                I reviewed the offer amounts, allowances, usage rates and product bindings.
+                I reviewed the offer amounts, allowances, usage rates, product bindings, and storage pack terms.
             </label>
             <Button type="submit" variant="primary" isDisabled={!reviewed || pending}>Verify and publish {review.environment} catalog</Button>
         </form>
