@@ -12,7 +12,7 @@ files or restore caller/date information missing from a filename. See the
 
 The public website at `https://getcallery.com` serves phone guides, documentation, and legal pages from the static Astro package in `website/`. Its separate production app origin is `https://app.getcallery.com`. [Website deployment](docs/website-deployment.md)
 
-[![Watch the Callery product demo on YouTube](https://i.ytimg.com/vi/Z4hJoVGuXgw/maxresdefault.jpg)](https://www.youtube.com/watch?v=Z4hJoVGuXgw)
+[![Watch the Callery product demo on YouTube](website/public/social-preview.png)](https://www.youtube.com/watch?v=Z4hJoVGuXgw)
 
 **Self-host Callery under [AGPL-3.0](LICENSE)** for a personal or company archive. Run your own MongoDB database and private S3-compatible storage, and add email or processing providers as needed. Company archives support employee invitations and retained access for company administrators.
 
