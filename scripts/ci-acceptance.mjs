@@ -121,7 +121,7 @@ async function main() {
     for (const service of Object.values(config.services)) { delete service.profiles; delete service.container_name; service.restart = 'no'; }
     config.services.mongo.ports = [{ target: 27017, published: '0', host_ip: '127.0.0.1' }];
     config.services.mailpit = {
-      image: 'axllent/mailpit:v1.31.6@sha256:23fe39e81bde596a918000b3135c0f85dc8bb4c9ea6be274b051143f3e300387',
+      image: 'axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d',
       ports: [{ target: 8025, published: '0', host_ip: '127.0.0.1' }, { target: 1025, published: '0', host_ip: '127.0.0.1' }],
     };
     config.services.app.depends_on.mailpit = { condition: 'service_started', required: true };

@@ -20,10 +20,10 @@ The Astro website is served by the `callery-website` Cloudflare Pages project. I
 | Root directory | Repository root |
 | Build command | `pnpm website:build:production` |
 | Build output directory | `website/dist` |
-| Node version | `24.22.0` or a compatible newer host runtime |
-| Package manager | `pnpm@12.14.0`, pinned by the repository |
+| Node version | `24.23.0` or a compatible newer host runtime |
+| Package manager | `pnpm@12.28.0`, pinned by the repository |
 
-Pin `NODE_VERSION=24.22.0` and `PNPM_VERSION=12.14.0` in Pages build settings. The manual upload command uses the installed Wrangler CLI. [Cloudflare Pages build image](https://developers.cloudflare.com/pages/configuration/build-image/)
+Pin `NODE_VERSION=24.23.0` and `PNPM_VERSION=12.28.0` in Pages build settings. The manual upload command uses the installed Wrangler CLI. [Cloudflare Pages build image](https://developers.cloudflare.com/pages/configuration/build-image/)
 
 Install from the committed lockfile with `pnpm install --frozen-lockfile`. Configure the build environment's Node/pnpm versions using the hosting provider's normal settings. Do not substitute a bundled agent runtime. The Astro output is static: it needs no Next.js adapter, database connection, object storage, or app secrets. For a manual release with an already authenticated host Wrangler, run `pnpm website:deploy:production`; it uploads to the existing Git-integrated Pages project. Choose the account that owns `getcallery.com` through the CLI environment or provider settings.
 

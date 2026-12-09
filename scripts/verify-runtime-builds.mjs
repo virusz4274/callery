@@ -72,7 +72,7 @@ try {
       child.once('exit', code => code === 0 ? resolve() : reject(new Error(`${target.name} exited with ${code}.`)));
     });
     if (target.workerBackground) {
-      const output = path.join(temporary, target.name, '.cloudflare/output/v0/workers/default');
+      const output = path.join(temporary, target.name, '.cloudflare/output/v1/workers/default');
       const config = JSON.parse(await readFile(path.join(output, 'worker.config.json'), 'utf8'));
       for (const key of ['RECORDING_QUEUE', 'MAINTENANCE_QUEUE', 'MEDIA_BUCKET', 'EXPORT_WORKFLOW', 'SONIOX_WEBHOOK_SECRET']) {
         assert.ok(config.env[key], `Worker launch binding missing: ${key}`);

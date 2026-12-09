@@ -34,14 +34,14 @@ This is beta software. The supported first release is built from source with nat
 
 ## Self-hosting Quick Start
 
-For a fresh install, start with the [bundled Docker Compose walkthrough](docs/setup-guide.md#bundled-mongodb-and-minio). It creates the MongoDB database and MinIO bucket automatically.
+For isolated local testing, the [bundled Docker Compose walkthrough](docs/setup-guide.md#bundled-mongodb-and-minio) creates a MongoDB database and a MinIO bucket. For production, configure maintained S3-compatible storage using the [storage setup guide](docs/setup-guide.md#storage-recipes).
 
 ### Native development
 
 Start from a [tagged source release](https://github.com/virusz4274/callery/releases), or clone `https://github.com/virusz4274/callery.git` and enter its directory. Choose a reviewed release tag for a production deployment.
 
 1.  **Install dependencies**:
-    Use Node 24.22.0 (selected by `.nvmrc`) and pnpm 12.14.0 (pinned in `package.json`):
+    Use Node 24.23.0 (selected by `.nvmrc`) and pnpm 12.28.0 (pinned in `package.json`):
     ```bash
     pnpm install --frozen-lockfile
     ```
@@ -72,7 +72,7 @@ Set the public origin and keep `NEXT_PUBLIC_ENABLE_BILLING=false` before buildin
 Next.js compiles public settings into the browser bundle, so rebuild after
 changing them.
 
-The optional bundled MinIO backend is built from pinned upstream source because the community project is archived and official community images are no longer available from the checked registries. It is provided for compatibility and isolated acceptance tests. Prefer maintained, supported external S3-compatible storage for a production service. No existing external storage configuration needs to change.
+The optional bundled MinIO backend uses archived community source with known vulnerabilities. Use it for isolated local testing. Use maintained S3-compatible storage for production. [Release notes and advisories](docs/releases.md#storage-and-image-provenance)
 
 Docker self-host quickstart:
 
