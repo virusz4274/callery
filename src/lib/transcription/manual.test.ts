@@ -29,6 +29,8 @@ type Fixture = {
     providerFenceLost?: boolean;
     phases?: string[];
     selfhost?: boolean;
+    managedMultiplier?: number;
+    checkedSeconds?: number;
     installationProvider?: TranscriptionProvider;
     preferences?: User['transcriptionSettings'];
 };
@@ -73,9 +75,11 @@ const sources: Record<string, string> = {
         }; },
     };`,
     '@/lib/access-control': `export function checkUserAccess() { return { allowed: true }; }
-        export function checkTranscriptionAccess() { return { allowed: true }; }`,
+        export function checkTranscriptionAccess(user, seconds) { state().checkedSeconds = seconds; return { allowed: true }; }`,
     '@/services/transcription': `export function resolveTranscriptionProvider(user) { return user?.transcriptionSettings?.defaultProvider || state().installationProvider || 'gemini'; }`,
-    '@/lib/config': `export function billingEnabled() { return !state().selfhost; } export const serverEnv = {};`,
+    '@/lib/config': `export function billingEnabled() { return !state().selfhost; }
+        export function transcriptionPricing() { return { gemini: state().managedMultiplier ?? 3 }; }
+        export const serverEnv = {};`,
     '@/lib/db/users': `export async function findUserByAuthSubject(authSubject) {
         return { _id: 'user', authSubject, planId: 'internal', transcriptionAllocation: 3600, localBilling: state().localBilling ? {} : undefined, transcriptionSettings: state().preferences };
     }
@@ -98,7 +102,8 @@ const sources: Record<string, string> = {
             if (model && model !== 'approved-model') throw new Error('This model is not in the priced managed catalog.');
             return { model: 'approved-model', multiplier: 3 };
         }
-        export function assertManagedTranscriptionLimits() {}`,
+        export function assertManagedTranscriptionLimits() {}
+        export function weightedBlocks(duration, multiplier) { return Math.ceil(duration / 15) * multiplier; }`,
     './notifications': `export async function notifyProcessingOutcome() {}`,
     '@/lib/notification-links': `export function buildRecordingNotificationLink() { return '/recordings'; }`,
     '@/app/actions/transcription-providers': `export async function getProviderMultiplier() { return 3; }`,
@@ -286,11 +291,32 @@ test('a matching modern audio-delivery identity is reused without another settle
 
 test('request validation reads eligibility without claims, reservations, provider calls or recording writes', async () => {
     const state = setup();
+    state.managedMultiplier = 2;
     const validated = await validateTranscriptionRequest('owner', state.recording._id!.toHexString(), { provider: 'gemini' });
     assert.equal(validated.providerId, 'gemini');
-    assert.equal(validated.multiplier, 3);
+    assert.equal(validated.multiplier, 2);
+    assert.equal(state.checkedSeconds, 120);
     assert.equal(state.claims, 0); assert.equal(state.receiptCalls, 0); assert.equal(state.providerCalls, 0);
     assert.deepEqual(state.writes, []);
+});
+
+test('accepted enrichment reuses the receipt weight without checking new audio quota', async () => {
+    const state = setup();
+    state.managedMultiplier = 2;
+    const receipt = { ...state.receipt, multiplier: 5, consumedSeconds: 300, readyAt: new Date() };
+    Object.assign(state.recording, {
+        transcriptionProvider: 'gemini', transcriptionModel: 'approved-model', transcriptionCostMultiplier: 5,
+        transcriptionEnrichmentPending: true, transcriptionResultAttemptId: 'attempt', transcriptionReceipt: receipt,
+        fullTranscript: [{ speakerId: 'A', text: 'Saved fictional transcript', words: [] }],
+    });
+    const result = await executeTranscription('owner', state.recording._id!.toHexString(), undefined,
+        { jobId: 'owned-job', attemptId: 'enrichment-retry' });
+    assert.equal(result.success, true);
+    assert.equal(state.recording.transcriptionCostMultiplier, 5);
+    assert.deepEqual(state.recording.transcriptionReceipt, receipt);
+    assert.equal(state.checkedSeconds, undefined);
+    assert.equal(state.receiptCalls, 0);
+    assert.equal(state.providerCalls, 0);
 });
 
 test('manual self-host requests use the installation default and the matching account model', async () => {

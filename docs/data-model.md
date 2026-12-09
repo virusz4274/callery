@@ -220,9 +220,10 @@ Important fields:
 `pnpm db:init` inserts missing settings with a required `defaultPlanId` after
 seeding plans. Fresh settings omit optional `transcriptionMultipliers`, allowing
 self-host environment defaults to apply until explicitly overridden. Managed
-processing always uses the approved 1×/3×/5× provider policy; these self-host
-overrides cannot alter managed billing. Repeat initialization preserves existing
-settings. Admin edits require exactly one settings document to exist.
+processing reads weights for approved providers from `TRANSCRIPTION_PRICING_JSON`
+and falls back to the catalog defaults. The stored overrides apply only to
+self-hosted instances. Repeat initialization preserves existing settings. Admin
+edits require exactly one settings document to exist.
 
 ## Operational Collections
 

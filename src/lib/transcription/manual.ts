@@ -14,11 +14,11 @@ import { TranscriptionFactory, type TranscriptionProviderId } from '@/services/t
 import { checkUserAccess, checkTranscriptionAccess } from '@/lib/access-control';
 import { resolveTranscriptionProvider } from '@/services/transcription';
 import { calculateBilledDuration, isKnownAudioDuration } from '@/lib/utils/billing';
-import { billingEnabled, serverEnv } from '@/lib/config';
+import { billingEnabled, serverEnv, transcriptionPricing } from '@/lib/config';
 import { findUserByAuthSubject } from '@/lib/db/users';
 import { logger } from '@/lib/logger';
 import { createTranscriptionReceipt, rememberProviderReference, rememberProviderUsage, releaseTranscriptionReservation, type TranscriptionReceipt } from '@/lib/billing-runtime/transcription-receipt';
-import { managedProvider, assertManagedTranscriptionLimits } from '@/lib/billing/catalog';
+import { managedProvider, assertManagedTranscriptionLimits, weightedBlocks } from '@/lib/billing/catalog';
 import { notifyProcessingOutcome } from './notifications';
 import { buildTranscriptionFileSizeError, isTranscriptionFileSizeAllowed } from '@/lib/transcription-limits';
 import { RecordingIdSchema } from '@/lib/schemas';
@@ -221,14 +221,16 @@ export async function validateTranscriptionRequest(uid: string, recordingId: str
     }
 
     if (managed && !recording.transcriptionEnrichmentPending) assertManagedTranscriptionLimits(providerId, model, recording.duration, recording.fileSize);
-    const multiplier = recording.transcriptionEnrichmentPending ? recording.transcriptionCostMultiplier || 1
-        : managed ? managedProvider(providerId, model).multiplier : await getProviderMultiplier(providerId);
-    const costDuration = Math.ceil(calculateBilledDuration(recording.duration) * multiplier);
+    const multiplier = recording.transcriptionEnrichmentPending
+        ? recording.transcriptionReceipt?.multiplier ?? recording.transcriptionCostMultiplier ?? 1
+        : managed ? transcriptionPricing(true)[providerId] : await getProviderMultiplier(providerId);
     const acceptedEnrichment = recording.transcriptionEnrichmentPending && !recording.transcriptRefresh
         && recording.transcriptionReceipt?.readyAt && recording.transcriptionResultAttemptId
         && recording.transcriptionReceipt.sourceAttemptId === recording.transcriptionResultAttemptId;
     if (!acceptedEnrichment) {
-        const transcriptionAccess = checkTranscriptionAccess(user, recording.transcriptionEnrichmentPending ? 0 : costDuration);
+        const billableSeconds = recording.transcriptionEnrichmentPending ? 0 : managed
+            ? weightedBlocks(recording.duration, multiplier) * 15 : Math.ceil(calculateBilledDuration(recording.duration) * multiplier);
+        const transcriptionAccess = checkTranscriptionAccess(user, billableSeconds);
         if (!transcriptionAccess.allowed) throw new Error(transcriptionAccess.reason || 'Transcription limit exceeded');
     }
 
@@ -281,10 +283,11 @@ export async function executeTranscription(uid: string, recordingId: string, opt
         const receipt = billingEnabled() && !recording.transcriptionEnrichmentPending
             ? await createTranscriptionReceipt(user, validatedRecordingId, execution.attemptId, providerId, model, recording.duration, recording.fileSize, db)
             : undefined;
+        const acceptedMultiplier = receipt?.multiplier ?? multiplier;
         const claimed = await claimRecordingForTranscription(validatedRecordingId, uid, {
             transcriptionProvider: providerId,
             transcriptionModel: model,
-            transcriptionCostMultiplier: recording.transcriptionEnrichmentPending ? recording.transcriptionCostMultiplier : multiplier,
+            transcriptionCostMultiplier: acceptedMultiplier,
             transcriptionJobId: execution.jobId,
             transcriptionAttemptId: execution.attemptId,
             transcriptionError: '',
@@ -307,7 +310,7 @@ export async function executeTranscription(uid: string, recordingId: string, opt
                     duration: recording.duration,
                     providerId,
                     model,
-                    multiplier,
+                    multiplier: acceptedMultiplier,
                     execution,
                     admissionDb: receipt && execution.slotId !== undefined ? db : undefined,
                 });

@@ -1,5 +1,6 @@
 import 'server-only';
-import { MANAGED_TRANSCRIPTION_PROVIDERS, type UsagePricingTier } from './catalog';
+import { transcriptionPricing } from '@/lib/config';
+import { MANAGED_TRANSCRIPTION_PROVIDERS, weightedBlocks, type UsagePricingTier } from './catalog';
 import { formatUsdAtoms, quoteUsageQuantity, validateUsageTariff, type UsageTariffPair } from './usage-tariff';
 
 export interface UsagePricePresentation {
@@ -19,13 +20,14 @@ export function usagePricePresentation(tier: UsagePricingTier, tariffs?: UsageTa
     const result: UsagePricePresentation = { tier, ready: false, currency: 'usd',
         minimumRecordingUsd: '0', providers: [] };
     if (!tariffs) return result;
+    const weights = transcriptionPricing(true);
     try {
         const audio = validateUsageTariff(tariffs.transcription), storage = validateUsageTariff(tariffs.storage);
         if (audio.kind !== 'transcription' || storage.kind !== 'storage' || audio.usageTier !== tier || storage.usageTier !== tier
             || audio.catalogVersion !== storage.catalogVersion) return result;
-        result.providers = Object.entries(MANAGED_TRANSCRIPTION_PROVIDERS).map(([id, provider]) => ({ id,
-            name: id === 'soniox' ? 'Soniox' : id === 'gemini' ? 'Gemini' : 'ElevenLabs', multiplier: provider.multiplier,
-            usdPerMinute: formatUsdAtoms(quoteUsageQuantity(audio, 4 * provider.multiplier).exactAtoms) }));
+        result.providers = Object.keys(MANAGED_TRANSCRIPTION_PROVIDERS).map(id => ({ id,
+            name: id === 'soniox' ? 'Soniox' : id === 'gemini' ? 'Gemini' : 'ElevenLabs', multiplier: weights[id],
+            usdPerMinute: formatUsdAtoms(quoteUsageQuantity(audio, weightedBlocks(60, weights[id])).exactAtoms) }));
         result.storageUsdPerGiB = formatUsdAtoms(quoteUsageQuantity(storage, 1000).exactAtoms);
         result.minimumRecordingUsd = formatUsdAtoms(quoteUsageQuantity(audio, audio.minimumQuantity).exactAtoms);
         result.transcription = { quantityUnit: 'weighted_15s_block', unitAmountDecimal: audio.unitAmountDecimal, usdPerUnit: formatUsdAtoms(audio.unitPriceAtoms) };

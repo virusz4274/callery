@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { contractFixture, MemoryBillingDatabase, postpaidLedgerFixture, userFixture } from '@/test/billing-fixtures';
 import type { User } from '@/lib/db/types';
 import { cancelUnsubmittedAudio, createTranscriptionReceipt, erasedUsageDeliveries, releaseTranscriptionReservation,
@@ -15,6 +15,62 @@ function fixture(overrides: Partial<User> = {}) {
     const create = (attemptId: string) => createTranscriptionReceipt(memory.user(), 'recording', attemptId, 'soniox', undefined, 15, 500, db);
     return { db, memory, create };
 }
+
+function useManagedPricing(t: TestContext) {
+    const previous = {
+        NEXT_PUBLIC_ENABLE_BILLING: process.env.NEXT_PUBLIC_ENABLE_BILLING,
+        TRANSCRIPTION_PRICING_JSON: process.env.TRANSCRIPTION_PRICING_JSON,
+    };
+    t.after(() => {
+        for (const [name, value] of Object.entries(previous)) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+    });
+    process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
+    delete process.env.TRANSCRIPTION_PRICING_JSON;
+    return () => { process.env.TRANSCRIPTION_PRICING_JSON = '{"soniox":1,"elevenlabs":2,"gemini":3,"openai_compat":0.1}'; };
+}
+
+test('a managed ElevenLabs receipt keeps its original weight when new receipts switch to 2×', async t => {
+    const switchToTwo = useManagedPricing(t);
+    const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 0 } });
+    const { db, memory } = fixture({ localBilling: contract, billingSettings: { allowOverage: true },
+        billingAccount: postpaidLedgerFixture(contract) });
+    const create = (attempt: string, duration = 15) => createTranscriptionReceipt(memory.user(), 'recording', attempt, 'elevenlabs', undefined, duration, 500, db);
+
+    const original = await create('original');
+    assert.equal(original.multiplier, 5);
+    assert.equal(original.consumedSeconds, 75);
+    assert.equal(original.retailMicros, 12500);
+
+    switchToTwo();
+    assert.deepEqual(await create('original'), original);
+    await assert.rejects(create('original', 16), /Accepted transcription identity changed/);
+    const next = await create('next');
+    assert.equal(next.multiplier, 2);
+    assert.equal(next.consumedSeconds, 30);
+    assert.equal(next.retailMicros, 5000);
+    assert.equal(next.retailMicros / 2, original.retailMicros / 5);
+});
+
+for (const funding of ['included', 'postpaid']) test(`interrupted ${funding} acceptance preserves its original weight`, async t => {
+    const switchToTwo = useManagedPricing(t);
+    const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 0 } });
+    const { db, memory } = fixture(funding === 'postpaid'
+        ? { localBilling: contract, billingSettings: { allowOverage: true }, billingAccount: postpaidLedgerFixture(contract) }
+        : { transcriptionAllocation: 75 });
+    const create = () => createTranscriptionReceipt(memory.user(), 'recording', 'interrupted', 'elevenlabs', undefined, 15, 500, db);
+    const publish = t.mock.method(memory.collection('billing_provider_attempts'), 'updateOne', async () => { throw new Error('Interrupted receipt write'); });
+    await assert.rejects(create(), /Interrupted receipt write/);
+    publish.mock.restore();
+
+    switchToTwo();
+    const receipt = await create();
+    assert.equal(receipt.multiplier, 5);
+    assert.equal(receipt.consumedSeconds, 75);
+    assert.equal(receipt.retailMicros, funding === 'postpaid' ? 12500 : 0);
+});
 
 test('trial reservations atomically enforce included quota and settle a delivery only once', async () => {
     const { db, memory, create } = fixture();

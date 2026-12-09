@@ -1,6 +1,7 @@
 import type { Db } from 'mongodb';
 import type { User } from '@/lib/db/types';
 import { getMongoDb } from '@/lib/mongodb';
+import { transcriptionPricing } from '@/lib/config';
 import type { TranscriptionResult } from '@/services/transcription/types';
 import { MANAGED_USAGE_POLICY_VERSION, assertManagedTranscriptionLimits, weightedBlocks, usagePricingTier, type UsagePricingTier } from '@/lib/billing/catalog';
 import { releaseLocalAudio, reserveLocalAudio } from '@/lib/billing/local-usage';
@@ -58,15 +59,19 @@ export async function createTranscriptionReceipt(user: User, recordingId: string
 ): Promise<TranscriptionReceipt> {
     const definition = assertManagedTranscriptionLimits(provider, model, duration, fileSize);
     const acceptedAt = new Date(), id = transcriptionReceiptId(user.authSubject, recordingId, attemptId);
+    const roundedDuration = weightedBlocks(duration, 1) * 15;
     const database = db || await getMongoDb();
-    const previous = await database.collection<ProviderAttempt>('billing_provider_attempts').findOne({ _id: ledgerKey(id) });
+    const attempts = database.collection<ProviderAttempt>('billing_provider_attempts');
+    const previous = await attempts.findOne({ _id: ledgerKey(id) });
     if (previous) {
         if (previous.authSubject !== user.authSubject || previous.recordingId !== recordingId || previous.provider !== provider
             || previous.receipt.model !== definition.model || previous.receipt.fileSize !== fileSize
-            || previous.receipt.consumedSeconds !== weightedBlocks(duration, definition.multiplier) * 15) throw new Error('Accepted transcription identity changed.');
+            || previous.receipt.consumedSeconds !== weightedBlocks(duration, previous.receipt.multiplier) * 15) {
+            throw new Error('Accepted transcription identity changed.');
+        }
         return previous.receipt;
     }
-    const seconds = weightedBlocks(duration, definition.multiplier) * 15, roundedDuration = Math.ceil(duration / 15) * 15;
+    const configuredSeconds = () => weightedBlocks(duration, transcriptionPricing(true)[provider]) * 15;
     const local = Boolean(user.billingAccount?.localUsage?.audio[ledgerKey(id)]
         || user.localBilling && !user.billingAccount?.includedAudio?.[ledgerKey(id)]);
     const fundingSource = local ? 'customer' : resolveFundingSource(user, true);
@@ -79,74 +84,76 @@ export async function createTranscriptionReceipt(user: User, recordingId: string
     const executionPolicy = recoveredPolicy || { version: 1 as const, id, parentReceiptId: id, fundingSource, provider, model: definition.model,
         aiModels: workflow.aiModels, transcriptEnvelope: workflow.transcriptEnvelope, promptVersion: AI_PROMPT_VERSION, maximumAttempts: 2 as const,
         acceptedAt: acceptedAt.toISOString(), audioDurationSeconds: roundedDuration, fileSize, recordingId, plannerVersion: CURRENT_AI_PLANNER_VERSION };
-    const receipt: TranscriptionReceipt = { version: 2, id, authSubject: user.authSubject, sourceAttemptId: attemptId,
-        provider, model: definition.model, multiplier: definition.multiplier, consumedSeconds: seconds,
-        allowanceSeconds: user.transcriptionAllocation, includedSeconds: seconds, acceptedAt, reservationId: id,
-        tariffVersion: MANAGED_USAGE_POLICY_VERSION, currency: 'usd', fileSize, usageTier: usagePricingTier(user),
-        retailMicros: 0, executionPolicy };
-    if (!local) {
-        const reservation = await mutateBillingAccount(user.authSubject, async (account, latest, db) => {
-            const key = ledgerKey(id), previous = account.includedAudio?.[key];
+    const matchesAudio = (frozen: ExecutionPolicySnapshot) => frozen.provider === provider && frozen.model === definition.model
+        && frozen.audioDurationSeconds === roundedDuration && frozen.fileSize === fileSize;
+    const reservation = local
+        ? await mutateBillingAccount(user.authSubject, async (account, latest, db) => {
+            const key = ledgerKey(id);
+            let previous = account.localUsage?.audio[key];
             if (previous) {
-                const frozen = previous.executionPolicy;
-                if (previous.releasedAt || previous.consumedSeconds !== seconds || frozen.provider !== provider
-                    || frozen.model !== definition.model || frozen.fileSize !== fileSize) {
+                if (previous.state !== 'reserved' || !matchesAudio(previous.executionPolicy)) {
                     throw new Error('The interrupted acceptance requires its original receipt.');
                 }
-                return previous;
+            } else {
+                if (account.cancelledAudioAdmissions?.[key] || account.receipts[key] || await db.collection<{ _id: string }>('billing_usage_receipts').findOne({ _id: key })
+                    || await db.collection<{ _id: string }>('billing_financial_archive').findOne({ _id: { $in: [ledgerKey(`${latest.authSubject}:local-audio:${id}`), archivedCancelledAudioId(latest.authSubject, key)] } })) {
+                    throw new Error('The original transcription attempt has already settled or been released.');
+                }
+                if (!latest.localBilling || latest.localBilling.contractId !== user.localBilling?.contractId) throw new Error('Billing changed before provider submission. Retry with the current plan.');
+                const period = openLocalBillingPeriod(account, latest, acceptedAt);
+                previous = reserveLocalAudio(account, period, { id, consumedSeconds: configuredSeconds(), acceptedAt,
+                    executionPolicy, allowOverage: latest.billingSettings.allowOverage });
             }
-            if (account.cancelledAudioAdmissions?.[key] || account.receipts[key] || await db.collection<{ _id: string }>('billing_usage_receipts').findOne({ _id: key })
-                || await db.collection<{ _id: string }>('billing_financial_archive').findOne({ _id: { $in: [archivedIncludedAudioId(latest.authSubject, id), archivedCancelledAudioId(latest.authSubject, key)] } })) {
-                throw new Error('The original transcription attempt has already settled or been released.');
+            const period = account.localUsage?.periods[previous.periodId];
+            if (!period) throw new Error('The accepted local usage period is unavailable.');
+            return {
+                consumedSeconds: previous.consumedSeconds, allowanceSeconds: period.allowance.transcriptionSeconds,
+                includedSeconds: previous.includedSeconds, executionPolicy: previous.executionPolicy,
+                retailMicros: previous.heldMicros, tariffVersion: period.transcription.tariff.catalogVersion,
+                usageTier: period.transcription.tariff.usageTier,
+                localUsage: { authSubject: latest.authSubject, contractId: period.contractId, periodId: period.id },
+            };
+        }, database)
+        : await mutateBillingAccount(user.authSubject, async (account, latest, db) => {
+            const key = ledgerKey(id);
+            let included = account.includedAudio?.[key];
+            if (included) {
+                if (included.releasedAt || !matchesAudio(included.executionPolicy)) {
+                    throw new Error('The interrupted acceptance requires its original receipt.');
+                }
+            } else {
+                if (account.cancelledAudioAdmissions?.[key] || account.receipts[key] || await db.collection<{ _id: string }>('billing_usage_receipts').findOne({ _id: key })
+                    || await db.collection<{ _id: string }>('billing_financial_archive').findOne({ _id: { $in: [archivedIncludedAudioId(latest.authSubject, id), archivedCancelledAudioId(latest.authSubject, key)] } })) {
+                    throw new Error('The original transcription attempt has already settled or been released.');
+                }
+                if (latest.localBilling || latest.disabled || latest.softDelete?.isDeleted || latest.teamInvitationPending
+                    || latest.billingRecovery?.purgingAt || resolveFundingSource(latest, true) !== fundingSource
+                    || fundingSource === 'trial' && (!latest.trialEndsAt || latest.trialEndsAt <= acceptedAt)) {
+                    throw new Error('The entitlement changed before processing. Retry with the current plan.');
+                }
+                const seconds = configuredSeconds();
+                const pending = Object.values(account.includedAudio ?? {}).reduce((total, row) => total + (row.releasedAt ? 0 : row.consumedSeconds), 0);
+                if (fundingSource !== 'internal' && latest.transcriptionUsed + pending + seconds > latest.transcriptionAllocation) {
+                    throw new Error('Included transcription quota is exhausted.');
+                }
+                included = (account.includedAudio ??= {})[key] = {
+                    id, consumedSeconds: seconds, allowanceSeconds: latest.transcriptionAllocation, executionPolicy, acceptedAt,
+                };
             }
-            if (latest.localBilling || latest.disabled || latest.softDelete?.isDeleted || latest.teamInvitationPending
-                || latest.billingRecovery?.purgingAt || resolveFundingSource(latest, true) !== fundingSource
-                || fundingSource === 'trial' && (!latest.trialEndsAt || latest.trialEndsAt <= acceptedAt)) {
-                throw new Error('The entitlement changed before processing. Retry with the current plan.');
-            }
-            const pending = Object.values(account.includedAudio ?? {}).reduce((total, row) => total + (row.releasedAt ? 0 : row.consumedSeconds), 0);
-            if (fundingSource !== 'internal' && latest.transcriptionUsed + pending + seconds > latest.transcriptionAllocation) {
-                throw new Error('Included transcription quota is exhausted.');
-            }
-            return (account.includedAudio ??= {})[key] = {
-                id, consumedSeconds: seconds, allowanceSeconds: latest.transcriptionAllocation, executionPolicy, acceptedAt,
+            return {
+                consumedSeconds: included.consumedSeconds, allowanceSeconds: included.allowanceSeconds, includedSeconds: included.consumedSeconds,
+                executionPolicy: included.executionPolicy, retailMicros: 0,
+                tariffVersion: MANAGED_USAGE_POLICY_VERSION, usageTier: usagePricingTier(user),
             };
         }, database);
-        receipt.allowanceSeconds = reservation.allowanceSeconds;
-        receipt.executionPolicy = reservation.executionPolicy;
-        receipt.acceptedAt = reservation.acceptedAt;
-    } else await mutateBillingAccount(user.authSubject, async (account, latest, db) => {
-        let reservation = account.localUsage?.audio[ledgerKey(id)];
-        if (reservation) {
-            const frozen = reservation.executionPolicy;
-            if (reservation.state !== 'reserved' || reservation.consumedSeconds !== seconds || frozen.provider !== provider
-                || frozen.model !== definition.model || frozen.audioDurationSeconds !== roundedDuration || frozen.fileSize !== fileSize) {
-                throw new Error('The interrupted acceptance requires its original receipt.');
-            }
-        } else {
-            if (account.cancelledAudioAdmissions?.[ledgerKey(id)] || account.receipts[ledgerKey(id)] || await db.collection<{ _id: string }>('billing_usage_receipts').findOne({ _id: ledgerKey(id) })
-                || await db.collection<{ _id: string }>('billing_financial_archive').findOne({ _id: { $in: [ledgerKey(`${latest.authSubject}:local-audio:${id}`), archivedCancelledAudioId(latest.authSubject, ledgerKey(id))] } })) {
-                throw new Error('The original transcription attempt has already settled or been released.');
-            }
-            if (!latest.localBilling || latest.localBilling.contractId !== user.localBilling?.contractId) throw new Error('Billing changed before provider submission. Retry with the current plan.');
-            const period = openLocalBillingPeriod(account, latest, acceptedAt);
-            reservation = reserveLocalAudio(account, period, { id, consumedSeconds: seconds, acceptedAt,
-                executionPolicy: receipt.executionPolicy, allowOverage: latest.billingSettings.allowOverage });
-        }
-        const period = account.localUsage?.periods[reservation.periodId];
-        if (!period) throw new Error('The accepted local usage period is unavailable.');
-        receipt.executionPolicy = reservation.executionPolicy;
-        receipt.acceptedAt = reservation.acceptedAt;
-        receipt.allowanceSeconds = period.allowance.transcriptionSeconds;
-        receipt.includedSeconds = reservation.includedSeconds;
-        receipt.retailMicros = reservation.heldMicros;
-        receipt.tariffVersion = period.transcription.tariff.catalogVersion;
-        receipt.usageTier = period.transcription.tariff.usageTier;
-        receipt.localUsage = { authSubject: latest.authSubject, contractId: period.contractId, periodId: period.id };
-    }, database);
-    receipt.executionPolicy = await prepareExecutionPolicy(user.authSubject, receipt.executionPolicy, database);
-    receipt.acceptedAt = new Date(receipt.executionPolicy.acceptedAt);
-    await database.collection<ProviderAttempt>('billing_provider_attempts').updateOne({ _id: ledgerKey(id) }, {
+    // A hold records the weighted seconds and rounded audio duration before publishing the receipt.
+    const multiplier = reservation.consumedSeconds / roundedDuration;
+    weightedBlocks(duration, multiplier);
+    const frozen = await prepareExecutionPolicy(user.authSubject, reservation.executionPolicy, database);
+    const receipt: TranscriptionReceipt = { ...reservation, version: 2, id, authSubject: user.authSubject, sourceAttemptId: attemptId,
+        provider, model: definition.model, multiplier, acceptedAt: new Date(frozen.acceptedAt), reservationId: id,
+        currency: 'usd', fileSize, executionPolicy: frozen };
+    await attempts.updateOne({ _id: ledgerKey(id) }, {
         $setOnInsert: { authSubject: user.authSubject, recordingId, provider, receipt, createdAt: new Date() },
     }, { upsert: true });
     return receipt;

@@ -67,6 +67,7 @@ export default defineConfig({
       CALLERY_MAX_PROVIDER_JOBS: bindings.text(String(capacity.async)),
       // --- Non-secret configuration (safe to commit) ---
       EMAIL_PROVIDER: bindings.text("resend"),
+      ...optionalTextBindings(["TRANSCRIPTION_PRICING_JSON"]),
       ...(production || background ? {
         NEXT_PUBLIC_APP_URL: bindings.text(runtimeOrigin!),
         NEXT_PUBLIC_MARKETING_URL: bindings.text(marketingOrigin),

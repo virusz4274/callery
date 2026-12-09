@@ -37,7 +37,7 @@ export function resolveEffectiveTranscriptionPolicy(
 ): EffectiveTranscriptionPolicy {
     if (managed) return {
         mode: 'managed',
-        multipliers: Object.fromEntries(Object.entries(MANAGED_TRANSCRIPTION_PROVIDERS).map(([id, provider]) => [id, provider.multiplier])),
+        multipliers: Object.fromEntries(Object.entries(MANAGED_TRANSCRIPTION_PROVIDERS).map(([id, provider]) => [id, defaults[id] ?? provider.multiplier])),
     };
     return { mode: 'self-hosted', multipliers: resolveTranscriptionMultipliers(defaults, overrides) };
 }
@@ -48,16 +48,15 @@ export function effectiveTranscriptionProvider(
     provider: string,
     model?: string,
 ): { multiplier: number; model?: string } {
-    if (policy.mode === 'managed') {
-        if (!Object.hasOwn(MANAGED_TRANSCRIPTION_PROVIDERS, provider)) throw new Error('This transcription provider is not available in the managed catalog.');
-        const entry = managedProvider(provider, model);
-        return { multiplier: entry.multiplier, model: entry.model };
-    }
     const multiplier = policy.multipliers[provider as keyof TranscriptionMultipliers];
-    if (multiplier === undefined) throw new Error('This transcription provider is not available.');
+    if (policy.mode === 'managed') {
+        const entry = managedProvider(provider, model);
+        return { multiplier: multiplier ?? entry.multiplier, model: entry.model };
+    }
+    if (!Object.hasOwn(policy.multipliers, provider) || multiplier === undefined) throw new Error('This transcription provider is not available.');
     return { multiplier, ...(model ? { model } : {}) };
 }
 
 export function assertEditableTranscriptionMultipliers(managed: boolean, overrides: unknown): void {
-    if (managed && overrides !== undefined) throw new Error('Managed transcription weights are fixed by the approved billing policy.');
+    if (managed && overrides !== undefined) throw new Error('Managed transcription weights are configured by the server environment.');
 }

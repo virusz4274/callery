@@ -17,19 +17,16 @@ export interface AvailableProvider {
  * Get available transcription providers (only those with API keys configured)
  */
 export async function getAvailableProviders(): Promise<AvailableProvider[]> {
-    const availableConfigs = TranscriptionFactory.getAvailableProviders();
-
-    // Get admin-configured multipliers
     const settings = await getSystemSettings();
     const managed = billingEnabled();
-    const policy = resolveEffectiveTranscriptionPolicy(managed, managed ? {} : transcriptionPricing(), settings?.transcriptionMultipliers);
+    const policy = resolveEffectiveTranscriptionPolicy(managed, transcriptionPricing(managed), settings?.transcriptionMultipliers);
 
     const team = settings?.team;
-    return availableConfigs.filter(config => policy.multipliers[config.id] !== undefined && (!team?.enabled || (team.transcriptionMode !== 'off' && config.id === team.transcriptionProvider))).map((config) => ({
+    return TranscriptionFactory.getAvailableProviders(policy).filter(config => !team?.enabled || (team.transcriptionMode !== 'off' && config.id === team.transcriptionProvider)).map((config) => ({
         id: config.id,
         name: config.name,
         description: config.description,
-        multiplier: effectiveTranscriptionProvider(policy, config.id).multiplier,
+        multiplier: config.defaultMultiplier,
     }));
 }
 
@@ -39,6 +36,6 @@ export async function getAvailableProviders(): Promise<AvailableProvider[]> {
 export async function getProviderMultiplier(provider: TranscriptionProviderId): Promise<number> {
     const settings = await getSystemSettings();
     const managed = billingEnabled();
-    const policy = resolveEffectiveTranscriptionPolicy(managed, managed ? {} : transcriptionPricing(), settings?.transcriptionMultipliers);
+    const policy = resolveEffectiveTranscriptionPolicy(managed, transcriptionPricing(managed), settings?.transcriptionMultipliers);
     return effectiveTranscriptionProvider(policy, provider).multiplier;
 }

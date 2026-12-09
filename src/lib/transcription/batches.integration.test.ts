@@ -172,14 +172,16 @@ test('persistent transcription batches reserve, recover and pause safely on stan
             assert.equal((await readTranscriptionBatchProgress('progress', [batch.id], db))[0].failedCount, 1);
         });
 
-        await t.test('managed batches use approved weights and models for display and quota admission despite self-host overrides', async () => {
+        await t.test('managed batches use configured weights for display and quota and retain the approved models', async () => {
             const priorBilling = process.env.NEXT_PUBLIC_ENABLE_BILLING;
             const priorPricing = process.env.TRANSCRIPTION_PRICING_JSON;
             process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
-            process.env.TRANSCRIPTION_PRICING_JSON = JSON.stringify({ soniox: 0.01, gemini: 0.02, elevenlabs: 0.03, openai_compat: 0.04 });
+            const pricing = { soniox: 1, gemini: 3, elevenlabs: 2 };
+            process.env.TRANSCRIPTION_PRICING_JSON = JSON.stringify({ ...pricing, openai_compat: 0.1 });
             await db.collection('system_settings').insertOne({ transcriptionMultipliers: { soniox: 0.1, gemini: 0.2, elevenlabs: 0.3, openai_compat: 0.4 } });
             try {
-                for (const [provider, approved] of Object.entries(MANAGED_TRANSCRIPTION_PROVIDERS)) {
+                for (const provider of ['soniox', 'gemini', 'elevenlabs'] as const) {
+                    const approved = MANAGED_TRANSCRIPTION_PROVIDERS[provider];
                     const owner = `managed-${provider}`;
                     const [recording] = await fixture(db, owner, 1);
                     await db.collection('users').updateOne({ authSubject: owner }, { $set: {
@@ -187,13 +189,13 @@ test('persistent transcription batches reserve, recover and pause safely on stan
                     } });
                     await db.collection('recordings').updateOne({ _id: recording._id }, { $set: { duration: 61 } });
                     const workspace = await listTranscriptionWorkspace(owner, {}, db);
-                    assert.deepEqual(Object.fromEntries(workspace.providers.map(entry => [entry.id, entry.multiplier])), { soniox: 1, elevenlabs: 5, gemini: 3 });
+                    assert.deepEqual(Object.fromEntries(workspace.providers.map(entry => [entry.id, entry.multiplier])), pricing);
                     await assert.rejects(createTranscriptionBatch(owner, { recordingIds: [recording._id.toHexString()], provider, model: 'unpriced-model' }, db), /not in the priced managed catalog/);
                     await assert.rejects(createTranscriptionBatch(owner, { recordingIds: [recording._id.toHexString()], provider: 'openai_compat', model: 'whisper' }, db), /not available in the managed catalog/);
                     const batch = await createTranscriptionBatch(owner, { recordingIds: [recording._id.toHexString()] }, db);
                     assert.equal(batch.provider, provider);
                     assert.equal(batch.model, approved.model);
-                    const weightedSeconds = 75 * approved.multiplier;
+                    const weightedSeconds = 75 * pricing[provider];
                     await db.collection('users').updateOne({ authSubject: owner }, { $set: { transcriptionAllocation: weightedSeconds - 1 } });
                     await assert.rejects(updateTranscriptionBatch(owner, batch.id, { action: 'start' }, db), /transcription quota is exhausted|limit exceeded/i);
                     await db.collection<TranscriptionBatch>('transcription_batches').updateOne({ _id: batch.id }, { $set: { model: 'old-unpriced-model' } });

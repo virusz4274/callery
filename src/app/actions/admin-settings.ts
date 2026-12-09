@@ -14,7 +14,7 @@ import { z } from 'zod';
 
 function mapSettings(settings: SystemSettings): Omit<SystemSettingsResponse, 'transcriptionMultipliers'> & { transcriptionPolicyMode: EffectiveTranscriptionPolicy['mode']; transcriptionMultipliers: EffectiveTranscriptionPolicy['multipliers'] } {
     const managed = billingEnabled();
-    const policy = resolveEffectiveTranscriptionPolicy(managed, managed ? {} : transcriptionPricing(), settings.transcriptionMultipliers);
+    const policy = resolveEffectiveTranscriptionPolicy(managed, transcriptionPricing(managed), settings.transcriptionMultipliers);
     return {
         id: settings._id.toString(),
         allowSignups: settings.allowSignups,

@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { usagePricePresentation } from '@/lib/billing/usage-presentation';
+import { createUsageTariffSnapshot } from '@/lib/billing/usage-tariff';
+import { billingEnabled } from '@/lib/config';
+import { projectMarketingPricing } from '@/lib/marketing-pricing';
 import { createPublicPricingHandler } from './handler';
 import type { MarketingPricing } from '@/lib/marketing-pricing';
 
@@ -20,6 +24,34 @@ test('pricing export contains only safe display fields and the configured app or
     assert.equal(body.pricing.plans[0].available, true);
     assert.equal(body.pricing.plans[0].overageBilling, 'postpaid');
     assert.equal(body.sourceAppOrigin, 'https://app.example.com');
+});
+
+test('managed pricing exports configured provider weights at the published price per weighted block', async (t) => {
+    for (const [name, value] of Object.entries({ NEXT_PUBLIC_ENABLE_BILLING: 'true',
+        TRANSCRIPTION_PRICING_JSON: '{"soniox":1,"elevenlabs":2,"gemini":3,"openai_compat":0.1}' })) {
+        const previous = process.env[name];
+        process.env[name] = value;
+        t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
+    }
+    const common = { catalogVersion: 'test-catalog', usageTier: 'recurring', currency: 'usd' } as const;
+    const transcription = createUsageTariffSnapshot({ ...common, kind: 'transcription', quantityUnit: 'weighted_15s_block',
+        unitAmountDecimal: '0.25', minimumChargeMicros: 0 });
+    const storage = createUsageTariffSnapshot({ ...common, kind: 'storage', quantityUnit: 'milliGiB',
+        unitAmountDecimal: '0.02', minimumChargeMicros: 0 });
+    const usagePricing = usagePricePresentation('recurring', { transcription, storage });
+    assert.equal(usagePricing.transcription?.unitAmountDecimal, '0.25');
+    assert.equal(usagePricing.transcription?.usdPerUnit, '0.0025');
+
+    const response = await createPublicPricingHandler({ enabled: billingEnabled, origin: () => 'https://app.example.com',
+        load: async () => projectMarketingPricing([{ id: 'test-offer', key: 'standard', name: 'Standard', description: '', features: [],
+            price: 12, currency: 'USD', interval: 'monthly', usagePricing }], null) })();
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.deepEqual(body.pricing.plans[0].usage.providers, [
+        { id: 'soniox', name: 'Soniox', multiplier: 1, usdPerMinute: '0.01' },
+        { id: 'gemini', name: 'Gemini', multiplier: 3, usdPerMinute: '0.03' },
+        { id: 'elevenlabs', name: 'ElevenLabs', multiplier: 2, usdPerMinute: '0.02' },
+    ]);
 });
 
 test('self-host pricing export is disabled before any database read', async () => {

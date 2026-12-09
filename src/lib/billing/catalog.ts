@@ -1,4 +1,4 @@
-/** Public managed transcription policy. */
+/** Managed provider and model allowlist, including the default weights. */
 export const MANAGED_USAGE_POLICY_VERSION = '2026-12-02-v5';
 export const MANAGED_TRANSCRIPTION_PROVIDERS = {
     soniox: { multiplier: 1, model: 'stt-async-v6', maximumAudioSeconds: 18_000, maximumFileBytes: 2_147_483_648 },
@@ -23,9 +23,9 @@ export function managedProvider(provider: string, model?: string) {
     return entry;
 }
 export function weightedBlocks(durationSeconds: number, multiplier: number): number {
-    if (!Number.isFinite(durationSeconds) || durationSeconds <= 0 || ![1, 3, 5].includes(multiplier)) throw new Error('Invalid managed transcription quantity.');
+    if (!Number.isFinite(durationSeconds) || durationSeconds <= 0 || !Number.isSafeInteger(multiplier) || multiplier <= 0) throw new Error('Invalid managed transcription quantity.');
     const value = Math.ceil(durationSeconds / 15) * multiplier;
-    if (!Number.isSafeInteger(value)) throw new Error('Transcription quantity exceeds the supported limit.');
+    if (!Number.isSafeInteger(value * 15)) throw new Error('Transcription quantity exceeds the supported limit.');
     return value;
 }
 export function storageMilliGiB(bytes: number): number {

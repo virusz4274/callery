@@ -12,13 +12,14 @@ test('admin multiplier defaults respect configuration and preserve stored overri
     assert.deepEqual(resolveTranscriptionMultipliers(configured, { gemini: undefined }), configured);
 });
 
-test('managed policy uses approved 1×/3×/5× weights regardless of saved installation overrides', () => {
+test('managed policy applies configured weights and keeps the provider and model allowlist', () => {
     const overrides = { soniox: 0.01, gemini: 0.02, elevenlabs: 0.03, openai_compat: 9 };
     const before = structuredClone(overrides);
-    const policy = resolveEffectiveTranscriptionPolicy(true, { gemini: 0.25 }, overrides);
-    assert.deepEqual(policy, { mode: 'managed', multipliers: { soniox: 1, gemini: 3, elevenlabs: 5 } });
+    const policy = resolveEffectiveTranscriptionPolicy(true, { elevenlabs: 2, openai_compat: 0.1 }, overrides);
+    assert.deepEqual(policy, { mode: 'managed', multipliers: { soniox: 1, gemini: 3, elevenlabs: 2 } });
     assert.deepEqual(overrides, before, 'effective settings must never rewrite saved self-host values');
     assert.deepEqual(effectiveTranscriptionProvider(policy, 'gemini', 'models/gemini-3.5-transcribe'), { multiplier: 3, model: 'gemini-3.5-transcribe' });
+    assert.deepEqual(effectiveTranscriptionProvider(policy, 'elevenlabs'), { multiplier: 2, model: 'scribe_v3' });
     for (const provider of ['openai_compat', 'unsupported', 'constructor', '__proto__']) {
         assert.throws(() => effectiveTranscriptionProvider(policy, provider), /not available/);
     }
@@ -35,7 +36,7 @@ test('self-host policy preserves environment defaults, partial stored overrides 
 test('managed settings reject all multiplier patches while unrelated settings and self-host edits remain allowed', () => {
     assert.doesNotThrow(() => assertEditableTranscriptionMultipliers(true, undefined));
     for (const patch of [{}, { soniox: 1 }, { gemini: 0.1 }, null]) {
-        assert.throws(() => assertEditableTranscriptionMultipliers(true, patch), /fixed by the approved billing policy/);
+        assert.throws(() => assertEditableTranscriptionMultipliers(true, patch), /configured by the server environment/);
     }
     assert.doesNotThrow(() => assertEditableTranscriptionMultipliers(false, { gemini: 0.1 }));
 });

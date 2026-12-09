@@ -34,6 +34,18 @@ function readWorkerBindings(environment) {
   `], { env: environment, encoding: 'utf8' }));
 }
 
+test('Workers pass through deployment transcription weights with or without billing', () => {
+  const weights = JSON.stringify({ soniox: 1, elevenlabs: 2, gemini: 3, openai_compat: 0.1 });
+  const production = productionAppEnvironment({ TRANSCRIPTION_PRICING_JSON: weights });
+  const managed = readWorkerBindings(production);
+  assert.equal(managed.NEXT_PUBLIC_ENABLE_BILLING.value, 'true');
+  assert.deepEqual(managed.TRANSCRIPTION_PRICING_JSON, { type: 'text', value: weights });
+  assert.equal(readWorkerBindings(productionAppEnvironment({})).TRANSCRIPTION_PRICING_JSON, undefined);
+
+  const selfhost = readWorkerBindings({ NEXT_PUBLIC_ENABLE_BILLING: 'false', TRANSCRIPTION_PRICING_JSON: weights });
+  assert.deepEqual(selfhost.TRANSCRIPTION_PRICING_JSON, { type: 'text', value: weights });
+});
+
 test('production Worker keeps Dodo credentials server-only and collection opt-in', () => {
   const paused = readWorkerBindings(productionAppEnvironment({ DODO_PAYMENTS_LIVE_ENABLED: 'true' }));
   assert.deepEqual(paused.DODO_PAYMENTS_API_KEY, { type: 'secret' });

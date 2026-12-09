@@ -45,6 +45,10 @@ Cloudflare dashboard or `cf workers secrets`. The generic build keeps commented
 binding examples. Declare any required bindings for the features you enable.
 The checked-in Worker config uses Resend for email.
 
+Supply `TRANSCRIPTION_PRICING_JSON` in the build and deployment command's
+environment to pass transcription weights to the Worker as a text binding.
+Omit the variable to use the app's default weights.
+
 For private self-host testing, use an isolated database and bucket, and verify
 login, upload, playback and provider callbacks before relying on the runtime.
 If using direct browser uploads, verify the selected bucket's CORS and signed

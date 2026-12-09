@@ -1,4 +1,5 @@
 import { publicEnv } from './public-env';
+import { MANAGED_TRANSCRIPTION_PROVIDERS, type ManagedProvider } from './billing/catalog';
 
 // Canonical lazy server configuration; public-env contains only browser-safe values.
 // Server-side only. All accessors are lazy (plain functions) so importing
@@ -211,16 +212,19 @@ export function searchEmbeddingDimensions(provider: AiProvider = aiProvider(), m
     return value;
 }
 
-/** Configurable self-hosted quota multiplier. Managed policy uses its canonical weights. */
+/** Environment defaults before any self-hosted administrator overrides. */
 export function transcriptionMultiplier(provider: string): number {
-    return transcriptionPricing()[provider] ?? 1;
+    const pricing = transcriptionPricing();
+    return Object.hasOwn(pricing, provider) ? pricing[provider] : 1;
 }
 
-/** Self-hosted multiplier defaults; managed provider policy does not use these overrides. */
-export function transcriptionPricing(): Record<string, number> {
-    const defaults: Record<string, number> = { soniox: 1, elevenlabs: 5, gemini: 0.5, openai_compat: 0.1 };
+/** Resolve configured weights for the providers supported by this deployment mode. */
+export function transcriptionPricing(managed = billingEnabled()): Record<string, number> {
+    const pricing: Record<string, number> = managed
+        ? Object.fromEntries(Object.entries(MANAGED_TRANSCRIPTION_PROVIDERS).map(([provider, entry]) => [provider, entry.multiplier]))
+        : { soniox: 1, elevenlabs: 5, gemini: 0.5, openai_compat: 0.1 };
     const raw = process.env.TRANSCRIPTION_PRICING_JSON;
-    if (!raw) return defaults;
+    if (!raw) return pricing;
     try {
         let parsed: unknown;
         try {
@@ -234,14 +238,20 @@ export function transcriptionPricing(): Record<string, number> {
         if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
             throw new Error('expected an object mapping providers to positive numbers');
         }
-        const merged = { ...defaults };
         for (const [provider, multiplier] of Object.entries(parsed)) {
             if (typeof multiplier !== 'number' || !Number.isFinite(multiplier) || multiplier <= 0) {
                 throw new Error(`multiplier for ${JSON.stringify(provider)} must be a positive number`);
             }
-            merged[provider] = multiplier;
+            if (managed) {
+                if (!Object.hasOwn(MANAGED_TRANSCRIPTION_PROVIDERS, provider)) continue;
+                const { maximumAudioSeconds } = MANAGED_TRANSCRIPTION_PROVIDERS[provider as ManagedProvider];
+                if (!Number.isSafeInteger(multiplier) || !Number.isSafeInteger(maximumAudioSeconds * multiplier)) {
+                    throw new Error(`multiplier for ${JSON.stringify(provider)} must be a positive whole number within the supported billing range`);
+                }
+            }
+            pricing[provider] = multiplier;
         }
-        return merged;
+        return pricing;
     } catch (error) {
         throw new Error(
             `Invalid TRANSCRIPTION_PRICING_JSON: ${error instanceof Error ? error.message : error}`,

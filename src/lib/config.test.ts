@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emailFrom, geminiApiKey, storageConfig, transcriptionMultiplier, transcriptionPricing } from './config';
 import { isBootstrapAdminEmail } from './admin-bootstrap';
+import { weightedBlocks } from './billing/catalog';
 
 test('only canonical configuration names activate the corresponding options', () => {
     const values: Record<string, string | undefined> = {
@@ -41,7 +42,9 @@ test('only canonical configuration names activate the corresponding options', ()
 
 test('transcription pricing accepts JSON with env-escaped quotes without changing multipliers', () => {
     const previous = process.env.TRANSCRIPTION_PRICING_JSON;
+    const previousBilling = process.env.NEXT_PUBLIC_ENABLE_BILLING;
     try {
+        process.env.NEXT_PUBLIC_ENABLE_BILLING = 'false';
         delete process.env.TRANSCRIPTION_PRICING_JSON;
         assert.deepEqual(transcriptionPricing(), { soniox: 1, elevenlabs: 5, gemini: 0.5, openai_compat: 0.1 });
 
@@ -60,6 +63,8 @@ test('transcription pricing accepts JSON with env-escaped quotes without changin
     } finally {
         if (previous === undefined) delete process.env.TRANSCRIPTION_PRICING_JSON;
         else process.env.TRANSCRIPTION_PRICING_JSON = previous;
+        if (previousBilling === undefined) delete process.env.NEXT_PUBLIC_ENABLE_BILLING;
+        else process.env.NEXT_PUBLIC_ENABLE_BILLING = previousBilling;
     }
 });
 
@@ -95,6 +100,19 @@ async function withConfiguration(values: Record<string, string | undefined>, wor
         }
     }
 }
+
+test('managed transcription weights use whole weighted blocks and fall back to the managed defaults', async () => {
+    await withConfiguration({ NEXT_PUBLIC_ENABLE_BILLING: 'true', TRANSCRIPTION_PRICING_JSON: undefined }, () => {
+        assert.deepEqual(transcriptionPricing(), { soniox: 1, gemini: 3, elevenlabs: 5 });
+        process.env.TRANSCRIPTION_PRICING_JSON = '{"elevenlabs":2,"openai_compat":0.1}';
+        assert.deepEqual(transcriptionPricing(), { soniox: 1, gemini: 3, elevenlabs: 2 });
+        assert.equal(weightedBlocks(61, transcriptionMultiplier('elevenlabs')), 10);
+        for (const invalid of [0.5, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER + 1]) {
+            process.env.TRANSCRIPTION_PRICING_JSON = JSON.stringify({ elevenlabs: invalid });
+            assert.throws(transcriptionPricing, /^Error: Invalid TRANSCRIPTION_PRICING_JSON: multiplier for "elevenlabs" must be a positive whole number/);
+        }
+    });
+});
 
 test('public settings do not require unrelated services for lazy server configuration', async () => {
     await withConfiguration({

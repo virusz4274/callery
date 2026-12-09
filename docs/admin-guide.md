@@ -107,6 +107,10 @@ to environment defaults when a value is absent. Fresh initialization omits
 optional overrides. Values must be finite and positive; fractions such as
 `0.25` are supported. Changes affect future jobs, preserving accepted receipts.
 
+Managed installations display the effective weights for Soniox, ElevenLabs, and
+Gemini as read-only values. Set them in `TRANSCRIPTION_PRICING_JSON` using
+positive whole numbers for weighted 15-second billing blocks.
+
 Self-hosted onboarding may reference any existing active plan. The app verifies
 the default when saving settings or creating a profile. Existing profiles keep
 their assigned plans.
