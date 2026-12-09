@@ -7,7 +7,7 @@ transcription, AI search, email delivery and Google integrations as needed.
 
 ## Choose how to run it
 
-- **Start here for a new self-host install.** [Docker Compose with bundled
+- **For an isolated local trial.** [Docker Compose with bundled
   services](#bundled-mongodb-and-minio) runs the app, MongoDB, MinIO and a
   scheduler. Compose creates the database and private bucket on first startup.
   You can do the whole setup on one machine with Docker Engine or Docker
@@ -19,11 +19,11 @@ transcription, AI search, email delivery and Google integrations as needed.
   and [an R2 bucket](#create-a-cloudflare-r2-bucket).
 - **[Native Node.js](#quickstart-self-host-without-docker)** uses a separately
   provisioned MongoDB server and bucket. Use Node.js
-  `24.22.0` from `.nvmrc` and pnpm `12.14.0` from `package.json`. Check with
+  `24.23.0` from `.nvmrc` and pnpm `12.28.0` from `package.json`. Check with
   `node --version` and `pnpm --version`. If you use Corepack, run
   `corepack enable pnpm` or use `corepack pnpm` in place of `pnpm`.
 
-The bundled MongoDB version is 8.0.34. It supports ordinary recording and
+The bundled MongoDB version is 8.0.38. It supports ordinary recording and
 contact search. Semantic search requires a MongoDB deployment with Vector
 Search and the [passage index](#search-setup).
 
@@ -69,6 +69,12 @@ after changing a public setting.
 
 ### Bundled MongoDB and MinIO
 
+Use this recipe for isolated local testing. The bundled MinIO server has known
+vulnerabilities and its community repository is archived. For production, use
+[external MongoDB and storage](#external-mongodb-and-storage) with an actively
+maintained S3-compatible service such as Cloudflare R2 or AWS S3.
+[Storage image provenance and limitations](releases.md#storage-and-image-provenance)
+
 1. [Prepare the checkout and `.env`](#prepare-the-checkout-and-environment).
    Set `ADMIN_EMAILS` to your address. Generate a separate random value for
    each of `BETTER_AUTH_SECRET` and `CRON_SECRET`. Choose a MinIO access key and
@@ -104,19 +110,10 @@ after changing a public setting.
    `ADMIN_EMAILS`, and run the [first sign-in and upload checks](#first-sign-in-and-deployment-check).
 
 The bundled MongoDB lives on the Compose network. Keep that database private.
-Compose binds the app and MinIO ports to loopback by default. If a port is
-already in use, choose an available `APP_PORT` (default 3000),
-`MINIO_API_PORT` (9000) or `MINIO_CONSOLE_PORT` (9001). Update the corresponding
-browser-facing URL when it uses that port. Use a distinct Compose project name
-for a separate deployment. For remote use, place the app and MinIO S3 API behind
-HTTPS and set `NEXT_PUBLIC_APP_URL` and `S3_PUBLIC_ENDPOINT` to their respective
-browser-facing URLs. A reverse proxy on the Docker host can use the published
-loopback ports. A reverse proxy in another container can reach the services on
-a shared Docker network. Keep the MinIO console private.
-
-The bundled MinIO image uses pinned source from the archived community project.
-For a supported storage backend, use an external provider. See
-[storage image provenance and limitations](releases.md#storage-and-image-provenance).
+Keep the default loopback bindings for the app and MinIO. If a port is in use,
+choose an available `APP_PORT` (default 3000), `MINIO_API_PORT` (9000), or
+`MINIO_CONSOLE_PORT` (9001). Update the corresponding browser-facing URL when
+it uses that port. Give each local installation a distinct Compose project name.
 
 ### External MongoDB and storage
 
@@ -305,7 +302,7 @@ The app speaks plain S3 (`R2_ENDPOINT`, `R2_ACCESS_KEY_ID`,
     server (e.g. server: `http://minio:9000`, browser: `http://localhost:9000`).
     URLs are *signed* with this host; omit it when both use the same address.
 
-**Bundled MinIO** (compose `selfhost` profile): included automatically —
+**Bundled MinIO for isolated testing** (Compose `selfhost` profile) uses
 `R2_ENDPOINT=http://minio:9000`, `S3_REGION=us-east-1`,
 `S3_FORCE_PATH_STYLE=true`, `S3_PUBLIC_ENDPOINT=http://localhost:9000`
 (see the Docker Compose recipe in `.env.example`); the bucket is created on first start.

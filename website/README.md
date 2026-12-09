@@ -2,7 +2,7 @@
 
 This Astro package builds the public marketing site, recording guides, documentation, and legal pages as static HTML. The Next.js app stays at the repository root and owns accounts, audio, checkout, support submissions, APIs, and PWA behavior.
 
-Use the repository's host toolchain: Node.js 24.22.0 or later and pnpm 12.14.0. Run commands from the repository root.
+Use the repository's host toolchain: Node.js 24.23.0 or later and pnpm 12.28.0. Run commands from the repository root.
 
 ```bash
 pnpm install --frozen-lockfile
@@ -126,7 +126,7 @@ The documentation layout emits Cloudflare `email_off` markers around the article
 
 ## Deploy
 
-For Cloudflare Pages, keep the full repository checkout available and use the repository root as the build root. Set the build command to `pnpm website:build:production` and the output directory to `website/dist`. Use Node.js 24.22.0 or later and pnpm 12.14.0. The committed profile supplies both public origins, so Pages does not need duplicate `SITE_URL` or `PUBLIC_APP_URL` settings. Use `SITE_LAUNCH_STAGE=coming-soon` and `SITE_INDEXABLE=true` for the current public launch. Attach `getcallery.com` as the Pages custom domain. The app's `app.getcallery.com` deployment is separate.
+For Cloudflare Pages, keep the full repository checkout available and use the repository root as the build root. Set the build command to `pnpm website:build:production` and the output directory to `website/dist`. Use Node.js 24.23.0 or later and pnpm 12.28.0. The committed profile supplies both public origins, so Pages does not need duplicate `SITE_URL` or `PUBLIC_APP_URL` settings. Use `SITE_LAUNCH_STAGE=coming-soon` and `SITE_INDEXABLE=true` for the current public launch. Attach `getcallery.com` as the Pages custom domain. The app's `app.getcallery.com` deployment is separate.
 
 See [website deployment and production domains](../docs/website-deployment.md) for Cloudflare Pages settings, app link configuration, and pricing publication.
 

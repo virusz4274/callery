@@ -21,21 +21,21 @@ The script requires Docker Engine, installed project dependencies, host Node/pnp
 
 ## Storage and image provenance
 
-Image references were checked against the publisher registry metadata on 2026-10-20. The complete content digests are recorded directly in Dockerfiles, Compose and the acceptance script:
+Image references were checked against the publisher registry metadata on 2026-12-09. The complete content digests are recorded directly in Dockerfiles, Compose and the acceptance script.
 
 | Component | Pinned reference | Publisher source |
 | --- | --- | --- |
-| App Node runtime | `node:24.22.0-alpine` + manifest digest | [Official Node image metadata](https://hub.docker.com/v2/repositories/library/node/tags/24.22.0-alpine) |
-| MongoDB | `mongo:8.0.34` + manifest digest | [Official Mongo image metadata](https://hub.docker.com/v2/repositories/library/mongo/tags/8.0.34) |
-| Scheduler/storage runtime | `alpine:3.23.6` + manifest digest | [Official Alpine metadata](https://hub.docker.com/v2/repositories/library/alpine/tags/3.23.6) |
-| Optional storage builder | `golang:1.26.10-alpine3.23` + manifest digest | [Official Go metadata](https://hub.docker.com/v2/repositories/library/golang/tags/1.26.10-alpine3.23) |
-| CI SMTP capture | `axllent/mailpit:v1.31.6` + manifest digest | [Publisher Mailpit metadata](https://hub.docker.com/v2/repositories/axllent/mailpit/tags/v1.31.6) |
-| Optional MinIO | commit `9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a` | [Security release](https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z) |
+| App Node runtime | `node:24.23.0-alpine` + manifest digest | [Official Node image metadata](https://hub.docker.com/v2/repositories/library/node/tags/24.23.0-alpine) |
+| MongoDB | `mongo:8.0.38` + manifest digest | [Official Mongo image metadata](https://hub.docker.com/v2/repositories/library/mongo/tags/8.0.38) |
+| Scheduler/storage runtime | `alpine:3.23.8` + manifest digest | [Official Alpine metadata](https://hub.docker.com/v2/repositories/library/alpine/tags/3.23.8) |
+| Optional storage builder | `golang:1.26.11-alpine3.23` + manifest digest | [Official Go metadata](https://hub.docker.com/v2/repositories/library/golang/tags/1.26.11-alpine3.23) |
+| CI SMTP capture | `axllent/mailpit:v1.34.1` + manifest digest | [Publisher Mailpit metadata](https://hub.docker.com/v2/repositories/axllent/mailpit/tags/v1.34.1) |
+| Optional MinIO | commit `9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a` | [Last community release](https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z) |
 | Optional MinIO client | commit `7394ce0dd2a80935aded936b09fa12cbb3cb8096` | [Client release](https://github.com/minio/mc/releases/tag/RELEASE.2025-08-13T08-35-41Z) |
 
-MinIO's [community repository](https://github.com/minio/minio) is archived and describes source-only distribution. The latest community security release instructs container users to build from source. Official Docker Hub and Quay references could not be authenticated for the checked releases. `docker/minio.Dockerfile` therefore builds exact upstream source commits inside Docker, preserving license notices/source references, rather than using an unverified mirror or inventing a digest.
+The archived MinIO community release is distributed as source. `docker/minio.Dockerfile` builds exact upstream server and client commits and preserves their license notices and source references. [MinIO community repository](https://github.com/minio/minio)
 
-Bundled MinIO is optional compatibility storage and an acceptance fixture, with an upstream maintenance limitation. Prefer supported external S3-compatible storage for production. Pinning and building an archived version does not provide future security fixes. Existing external storage endpoints, bucket contents and credentials remain operator-owned. Review these pins during security maintenance; registry existence and a successful build do not establish ongoing support.
+The bundled MinIO server has known vulnerabilities, including high-severity CVE-2026-41145 and CVE-2026-97731. The archived community repository has no patched release for them. Use bundled MinIO for isolated testing and acceptance fixtures only. For production deployments, use a maintained backend such as Cloudflare R2 or AWS S3. Back up existing objects before changing storage providers. [MinIO advisory](https://github.com/minio/minio/security/advisories/GHSA-hv4r-mvr4-25vw) · [CVE-2026-97731](https://github.com/advisories/GHSA-r7wh-x6rf-8g63) · [Storage recipes](setup-guide.md#storage-recipes)
 
 ## Versioned source release
 

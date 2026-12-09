@@ -2,15 +2,40 @@
 
 The dependency baseline was updated on 2026-10-18. The 2026-11-17 security update resolves the current application and development-tool advisories without changing the host toolchain.
 
-Node 24.22.0 LTS is the Docker/development baseline and pnpm 12.14.0 is pinned. Direct dependencies were checked against the registry's stable releases during the October 18 update. The host already had both tools installed; project commands used the user's fnm Node 24 executable. The global fnm default was not changed. Run `fnm use` in this checkout to select `.nvmrc` in an existing terminal.
+The October baseline used Node 24.22.0 LTS for Docker and development with pnpm 12.14.0. Direct dependencies were checked against the registry's stable releases during the October 18 update. The host already had both tools installed; project commands used the user's fnm Node 24 executable. The global fnm default was not changed. Run `fnm use` in this checkout to select `.nvmrc` in an existing terminal.
 
 The October 18 update refreshed 33 direct packages and the Cloudflare Vite beta pin. Key versions are Next.js/eslint-config-next 16.4.2, React/React DOM/React Server DOM Webpack 19.3.1, Better Auth and its Mongo adapter 1.7.10, Sentry 11.8.0, vinext 1.2.1, its Cloudflare adapter 1.1.1, Vite 8.3.4 and the RSC plugin 0.5.38. Other baseline packages, including Serwist 9.5.13 and the intentional TypeScript aliases, are retained.
+
+## Dependency and security refresh — 2026-12-09
+
+The refresh updates compatible dependencies across the app and website. MongoDB
+driver 7.10.0 contains both fixes first released in 7.8.0. The workspace
+overrides resolve cross-spawn 7.1.2 and minimatch 11.0.11. The registry audit
+continues to fail on every reported advisory. [MongoDB SRV advisory](https://github.com/advisories/GHSA-qmhq-mh7j-xr7c),
+[MongoDB timeout advisory](https://github.com/advisories/GHSA-77w5-j825-v4qm),
+[cross-spawn advisory](https://github.com/advisories/GHSA-w3gc-668g-rf8f),
+[minimatch advisory](https://github.com/advisories/GHSA-3924-r96c-gp9w).
+
+CI, Docker, and local development use Node 24.23.0, which includes the published
+November fixes. The Node project announced a further security release for
+December 9. pnpm 12.28.0 includes the fix for RUSTSEC-2026-0650 and the earlier
+audit fix for advisory IDs supplied as strings. [Node release](https://nodejs.org/en/blog/release/v24.23.0),
+[December security announcement](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases),
+[pnpm release](https://pnpm.io/blog/releases/12.28.0),
+[pnpm audit fix](https://pnpm.io/blog/releases/12.22.0).
+
+TypeScript-ESLint stays on 8.72.x to work with the pinned TypeScript 7.0 CLI
+and TypeScript 6 JavaScript API. Keep the ESLint config's TypeScript-ESLint
+bundle on the same line as the direct parser. The Cloudflare release candidate
+pair uses the v1 build output layout. The Worker build checks verify the
+generated bindings and PWA assets there. The optional archived MinIO build has
+separate security findings and supported alternatives in the [release guide](releases.md).
 
 ## Dependency automation — 2026-12-02
 
 The [Dependabot configuration](../.github/dependabot.yml) checks the shared pnpm workspace weekly using the `npm` ecosystem at the repository root. It groups routine minor/patch updates by compatibility boundary, limits open version-update PRs, and leaves major upgrades separate for review. A second entry updates the full-SHA-pinned GitHub Actions references. These rules do not enable automatic merging or exclude security updates.
 
-The pinned pnpm 12 lockfile contains separate bootstrap and application YAML documents. GitHub currently documents that its static dependency graph cannot detect dependencies in this format, even though Dependabot version updates support it. The [dependency submission workflow](../.github/workflows/dependency-graph.yml) addresses that detection gap by using the existing pnpm 12.14.0 CLI to generate a lockfile-only SPDX graph with both the root app and `website/` explicitly selected. It submits the graph against `pnpm-lock.yaml` on default-branch dependency changes and supports a manual refresh. See [GitHub's pnpm limitation](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#pnpm) and [dependency submission](https://docs.github.com/en/rest/dependency-graph/dependency-submission).
+The pnpm 12 lockfile contains separate bootstrap and application YAML documents. GitHub currently documents that its static dependency graph cannot detect dependencies in this format, even though Dependabot version updates support it. The [dependency submission workflow](../.github/workflows/dependency-graph.yml) addresses that detection gap by using the pinned pnpm CLI to generate a lockfile-only SPDX graph with both the root app and `website/` explicitly selected. It submits the graph against `pnpm-lock.yaml` on default-branch dependency changes and supports a manual refresh. See [GitHub's pnpm limitation](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#pnpm) and [dependency submission](https://docs.github.com/en/rest/dependency-graph/dependency-submission).
 
 Only the trusted default-branch submission job receives `contents: write`, using its short-lived GitHub token. It does not run on pull requests, install application packages, use deployment secrets, or commit a generated dependency copy. The uploader is pinned to a reviewed full commit SHA. Existing package-manager pinning, aliases, security overrides, and registry audit gates remain in effect.
 
@@ -26,11 +51,11 @@ The December 2 launch cleanup pins patched resolutions for glob, cross-spawn, mi
 
 - Node's type declarations stay on the Node **24** release line (24.19.2) to match the selected runtime, rather than following a registry tag targeting a different Node major.
 - The `typescript` alias supplies the JavaScript compiler API (`@typescript/typescript6`) required by Next.js and the lint parser. The `@typescript/native` alias supplies the TypeScript **7** command-line compiler. Both are intentional; replacing the API package with TypeScript 7 breaks tools that require `typescript/lib/typescript.js`.
-- ESLint 10 uses the current TypeScript parser across JavaScript/TypeScript files because Next's bundled Babel parser lacks ESLint 10's `ScopeManager.addGlobals` method. `@eslint/compat` adapts React/import/accessibility rules that still use removed context methods. The three peer-version rules in `pnpm-workspace.yaml` apply specifically to those adapted plugins.
+- ESLint 10 uses the current TypeScript parser across JavaScript/TypeScript files because Next's bundled Babel parser lacks ESLint 10's `ScopeManager.addGlobals` method. `@eslint/compat` adapts React/import/accessibility rules that still use removed context methods. The three peer overrides in `pnpm-workspace.yaml` apply to those adapted plugins.
 - Archiver 8 is ESM and exports `ZipArchive`; exports now use that class instead of the removed default factory. ZIP regression checks cover binary audio, Unicode paths and transcript data.
 - On Windows, Next's standalone tracer copies pnpm 12 relative directory links as file links, which fail at runtime with `EPERM`. The postbuild preparation recreates those with the correct directory type, preserving relative targets after verifying both link and target stay inside `.next/standalone`. It modifies generated links only and is skipped on Linux/macOS.
 - Next bundles the S3 client and request presigner through `transpilePackages`. Without this setting, standalone tracing omits a dependency link for the current SDK's checksum subpath and direct uploads fail with `MODULE_NOT_FOUND`, despite a successful build.
-- `cf` 1.0.0-beta.18 and the Cloudflare Vite plugin 2.0.0-beta.v.1 are pinned together for `cloudflare.config.ts`. Both resolve the same Miniflare/runtime configuration packages. Installing the older stable Vite plugin in place of this beta would change the configuration contract. Docker/Node remains the launch target.
+- `cf` 1.0.0-rc.9 and the Cloudflare Vite plugin 2.0.0-rc.10 are pinned together for `cloudflare.config.ts`. Both resolve Miniflare 5.20261203.0-beta.
 - The Google SDK's transitive `googleapis-common` was refreshed to 9.3.1 so it shares google-auth-library 11.3.1 with the app. Leaving its old lockfile entry produced incompatible OAuth client types from duplicate library versions; no type casts or application API changes were needed.
 - The Vite build embeds the existing brand PNG as the social-image module's data URL. Workers do not have a `public/` filesystem directory; the previous eager read prevented every dynamic route from starting. The Node implementation and source PNG are unchanged.
 - The test command quotes its file glob so Node discovers nested suites. Its setup selects the server condition only for the `server-only` marker, while preserving normal React exports elsewhere.
@@ -74,7 +99,7 @@ The `tr46` patch, punycode aliases and direct development-only punycode dependen
 
 ## Verification commands
 
-Use the host-installed pnpm with the version pinned here. pnpm 12 selects the project's pinned version automatically; `pnpm --version` in this checkout should print 12.14.0.
+Use the host-installed pnpm with the version pinned here. pnpm 12 selects the project's pinned version automatically; `pnpm --version` in this checkout should print 12.28.0.
 
 ```sh
 pnpm install --frozen-lockfile
