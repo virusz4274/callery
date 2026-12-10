@@ -1,11 +1,11 @@
 ---
-title: Back up and organize call recordings after changing phones
-seoTitle: Back Up and Organize Android Call Recordings
-description: Keep call recordings organized after changing phones or copying them to a computer. Preserve original filenames, check caller and dates, and import a small sample into Callery.
+title: Back up and search years of Android call recordings
+seoTitle: Back Up Years of Android Call Recordings
+description: Free up phone storage while keeping original call recordings. Back up years of Android calls, then search what was said by keyword or topic in Callery.
 manufacturer: Android
 task: Bulk backup and organization
 publishedAt: 2026-11-12
-updatedAt: 2026-11-12
+updatedAt: 2026-12-10
 draft: false
 verification: limited
 devices: Phones whose supported dialer saves original call recordings in file-manager-accessible shared internal storage
@@ -28,19 +28,15 @@ sources:
     url: https://github.com/virusz4274/callery/blob/main/docs/recording-filenames.md
 ---
 
-Callery's archive workflow starts with **original call recordings in a folder you can open in your phone's file manager**. Copy those files in bulk, preserve their filenames, then check that Callery recognizes the caller and call date before importing the full collection.
+If years of call recordings are filling up your Android phone, copy the original files to a computer and verify the backup before clearing space. Follow the same steps when changing phones or start with the files you already saved on a computer or in cloud storage.
 
-Callery organizes recordings you already have. It does not enable phone recording, read a dialer's restricted app storage, or retrieve contact/date information from its call-history database.
+Callery keeps the original audio and uses recognized filenames to organize recordings by caller and call date. Transcribe the calls you want to search, then look up a word or [search by meaning](/search-call-recordings#ai-search) across indexed transcripts.
 
 For an AI-assisted walkthrough, use the [AI-assisted setup instructions](/guides/set-up-call-recording-with-ai) with this backup guide and the matching device guide. Keep the assistant within ordinary file copying and explicitly documented OEM setup. Do not use external APKs, root or Magisk, bootloader unlocking, replacement ROMs or firmware flashing, hidden-API changes, or permission bypasses to obtain recordings.
 
 ## Check your phone before building an archive
 
-You need all three of these:
-
-1. A dialer supported on your exact device and software that records the calls you need.
-2. Original audio files visible in shared internal storage, so you can select and copy many files without exporting each call from the dialer.
-3. A supported audio format and a [recognized filename layout](/docs/recording-filenames) containing the caller and call date you want Callery to organize.
+For a bulk copy from your phone, look for original audio files in a shared folder you can open in the file manager. Callery accepts MP3, WAV, M4A, MP4, and WebM. A [recognized original filename](/docs/recording-filenames) lets Callery identify the caller and call date automatically.
 
 For Samsung Phone, start in **My Files → Internal storage → Recordings → Call** and follow the [Samsung folder-copy guide](/guides/find-and-export-samsung-call-recordings). Samsung documents [copying call recordings to a PC](https://www.samsungsvc.co.kr/solution/38168), with some older devices using a different folder.
 
@@ -72,11 +68,11 @@ The recording dialer must write the originals into an accessible shared folder. 
 
 Keep the full original filename, including the caller, date, time, and extension. Do not rename every file to a generic label, send recordings through a service that changes names, or use an audio/transcript export instead of copying the source audio.
 
-Compare file counts and filenames after the transfer. Open several copied files, including an older and a longer call. Check that both sides of each conversation are audible. Keep your phone copies until you have verified the backup. A synchronized folder is not an independent backup if one deletion removes every copy.
+Compare file counts and filenames after the transfer. Open several copied files, including an older and a longer call, and check that both sides of each conversation are audible. Before freeing up space on the phone, verify that the backup contains the files you plan to remove and that you can open it independently of the phone. If you use a synchronized folder, keep a separate backup that survives deletions on the phone.
 
 ## Verify a small import before proceeding
 
-Callery accepts MP3, WAV, M4A, MP4, and WebM. AMR, standalone AAC, and OGG/Opus are not currently supported uploads. Changing an extension does not convert audio.
+Use the original audio in a supported format. AMR, standalone AAC, and OGG/Opus require conversion to a supported format before upload. Keep the original file if you make a converted copy.
 
 Sign in to your Callery instance, open Upload, and choose a few copied originals. Verify each of these before selecting the rest:
 
@@ -84,12 +80,16 @@ Sign in to your Callery instance, open Upload, and choose a few copied originals
 - The caller or phone number matches the original call.
 - The historical call date and time are correct; names without a timezone need an additional time check.
 
-An unfamiliar filename can upload with an unknown caller and the upload time. Treat that result as a compatibility problem for an organized historical archive. Callery does not infer missing call-history metadata merely because the audio uploaded or a transcript exists.
+Supported audio can still upload with an unrecognized filename. Expect an unknown caller and the upload time where the original metadata is missing. Check a sample first if you plan to browse your archive by caller and date.
 
 ## Import the rest and keep a recoverable backup
 
 Select multiple recordings for upload in batches you can review. The queue supports pausing and resuming. If you close the browser, transfers stop; choose the original file when asked to resume a saved session.
 
-Organizing and playing audio do not require transcription. Review your instance's processing settings and charges before transcribing a large collection.
-
 Keep an independent copy of the original folder. Callery's full archive export includes original audio, available transcripts, metadata, and a browser viewer. Download all archive parts, extract them into the same folder, and test the viewer and sample audio. Self-hosters should also back up the database and object storage according to their recovery plan.
+
+## Search what was said in old calls
+
+You can browse and play recordings as soon as they are uploaded. Transcribe the calls you want to search for what was said, and review your instance's processing settings and charges before starting a large batch.
+
+Use [keyword search](/search-call-recordings#text-search) for a word or phrase you remember, such as **delivery**. With AI search configured, describe the topic to [search across indexed transcripts by meaning](/search-call-recordings#ai-search), such as **we agreed to move the delivery to next week**. Open a matching call and check the important details against the original audio. A timed transcript can take you straight to the relevant passage.

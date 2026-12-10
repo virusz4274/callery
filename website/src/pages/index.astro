@@ -3,10 +3,11 @@ import SiteLayout from '../layouts/SiteLayout.astro';
 import ArchiveDemo from '../components/ArchiveDemo.astro';
 import ProductScreenshot from '../components/ProductScreenshot.astro';
 import { appUrl, siteConfig, siteUrl } from '../lib/site';
-const description = 'Organize original call recordings by contact and date. Search transcribed conversations and return to the audio. Check compatible recording setups for Samsung and other phones.';
+const description = 'Archive years of phone call recordings. Keep the original audio, browse by caller and date, and search transcripts by keyword or meaning. Self-host today.';
 const faqs = [
-  { question: 'Does Callery record my phone calls?', answer: 'Callery organizes existing recordings. Use a compatible dialer that saves original files in accessible storage, then copy those files into Callery without changing their names. Uploads are manual today.' },
-  { question: 'Which phones and files work?', answer: 'You need original recordings visible in your phone’s file manager, so you can copy them in bulk with filenames intact. Samsung Phone commonly saves them in Internal storage → Recordings → Call. Other phones may work with their OEM dialer, sometimes after device-specific setup. Callery accepts MP3, WAV, M4A, MP4, and WebM; automatic caller and date recognition also requires a recognized filename.' },
+  { question: 'Can I free up phone storage and keep my call recordings?', answer: 'Copy the original recordings from an accessible phone folder and import them into Callery. Check that the imported calls play and that you have a separate, readable backup before deleting the phone copies.' },
+  { question: 'Does Callery record my phone calls?', answer: 'Your phone’s dialer records the calls. In the Callery web app, you manually upload existing recordings. Apps and services can also upload recordings through the API.' },
+  { question: 'Which phones and files work?', answer: 'For a bulk phone import, start with files visible in your file manager. Samsung Phone commonly saves them in Internal storage → Recordings → Call. Other dialers may need device-specific setup. Callery accepts MP3, WAV, M4A, MP4, and WebM. Supported files can still upload with unfamiliar filenames. Recognized filenames let Callery fill in the caller and original date automatically.' },
   { question: 'What if my phone currently uses Google Phone?', answer: 'Google Phone’s individual Share workflow is unsupported for the bulk archive. Your phone may have an OEM dialer setup option; check the guide for your exact model and firmware. A dialer change does not migrate existing Google Phone recordings. Callery cannot retrieve private dialer files or reconstruct caller details missing from filenames.' },
   { question: 'Do I need to transcribe every call?', answer: 'No. You can organize and listen without transcription. Add transcripts when you want to search what was said. Search by discussion needs a configured AI search service and indexed transcripts; timestamped playback depends on the transcript’s timing.' },
   { question: 'Can I use Callery on my computer?', answer: 'Yes. Callery runs in a browser on Windows, Mac, Linux, or your phone. There is no native desktop installer to download.' },
@@ -14,16 +15,26 @@ const faqs = [
   { question: 'Can I sign up for managed Callery?', answer: siteConfig.comingSoon ? 'Managed Callery is launching soon. You can watch the demo, check your phone’s compatibility, or self-host the open-source app today. We are not collecting waitlist emails yet.' : 'Managed Callery is open for signup. Review the current plans and processing options before choosing your account.' },
 ];
 const schema = [
-  { '@type': 'SoftwareApplication', name: 'Callery', url: siteUrl('/'), applicationCategory: 'UtilitiesApplication', operatingSystem: 'Web', description, featureList: ['Bulk uploads of original recordings', 'Caller and date organization from recognized filenames', 'Original audio playback', 'Optional transcripts and summaries', 'Search transcribed conversations', 'Recording archive export'] },
+  {
+    '@type': 'SoftwareApplication', name: 'Callery', url: siteUrl('/'), applicationCategory: 'UtilitiesApplication', operatingSystem: 'Web', description,
+    featureList: [
+      'Bulk import of existing phone call recordings',
+      'Caller and date organization from recognized filenames',
+      'Original audio playback',
+      'Optional transcripts and summaries',
+      'Keyword search and configured search by meaning across indexed transcripts',
+      'Archive export with original audio, available transcripts, metadata, and an offline viewer',
+    ],
+  },
   { '@type': 'FAQPage', mainEntity: faqs.map(faq => ({ '@type': 'Question', name: faq.question, acceptedAnswer: { '@type': 'Answer', text: faq.answer } })) },
 ];
 ---
-<SiteLayout title="Call Recording Organizer & Search" description={description} schema={schema}>
+<SiteLayout title="Call Recording Archive & Transcript Search" description={description} schema={schema}>
   <section class="hero">
     <div class="container hero-grid">
       <div class="hero-copy">
-        <h1><span>Organize your call recordings.</span> <span>Find what was said.</span></h1>
-        <p class="hero-description">Keep your original recordings organized by contact and date. Search transcribed conversations for details you need, even years later.</p>
+        <h1><span>Archive years of call recordings.</span> <span>Find what was said.</span></h1>
+        <p class="hero-description">Copy saved recordings off your phone and keep the original audio. Search transcripts by keyword or, with AI search set up, by what you discussed.</p>
         <div class="actions">
           {!siteConfig.comingSoon && <a class="button" href={appUrl('/signup')}>Organize my recordings</a>}
           <a class:list={['button', 'demo-link', { 'button-secondary': !siteConfig.comingSoon }]} href={siteConfig.demoUrl}>
@@ -46,13 +57,20 @@ const schema = [
     </div>
   </section>
   <section class="section container">
-    <div class="section-intro"><h2>Years of calls,<br />easier to find.</h2><p>A delivery detail. A commitment you want to remember. A conversation from months ago. Keep the recordings useful after they leave your phone.</p></div>
-    <div class="benefits"><article><h3>Browse familiar names and dates</h3><p>Move beyond lists of audio filenames. Recognized original names help place your calls under the right caller and call date.</p><a class="text-link" href="/phone-compatibility#filename-patterns">Check filename recognition</a></article><article><h3>Find the discussion you remember</h3><p>Turn recorded conversations into searchable text. Search for words or, with AI search configured, describe what you talked about.</p><a class="text-link" href="/search-call-recordings">See how recording search works</a></article><article><h3>Keep the original conversation close</h3><p>Read a transcript or summary, then listen to the original when the details matter. Timed transcripts can take you back to a passage.</p><a class="text-link" href="/docs/user-guide">Explore the recording workspace</a></article></div>
+    <div class="section-intro"><h2>A call archive<br />you can search.</h2><p>Find the price you agreed on, a delivery you rescheduled, or a commitment from a conversation months ago.</p></div>
+    <div class="benefits"><article><h3>Browse familiar names and dates</h3><p>Recognized filenames let Callery organize your archive by caller and original call date. Files with unfamiliar names can still be uploaded if the audio format is supported.</p><a class="text-link" href="/phone-compatibility#filename-patterns">Check filename recognition</a></article><article><h3>Search by keyword or meaning</h3><p>Transcribe the calls you want to search. With AI search configured, describe a topic in your own words to find matching passages across indexed transcripts.</p><a class="text-link" href="/search-call-recordings">See how call recording search works</a></article><article><h3>Listen to the original audio</h3><p>Read a transcript or summary, then listen to the original when the details matter. Timed transcripts can take you back to a passage.</p><a class="text-link" href="/docs/user-guide">Explore the recording workspace</a></article></div>
+    <section class="callout split integration-callout" aria-labelledby="integration-title">
+      <h2 id="integration-title">Connect Callery to your CRM or app.</h2>
+      <div>
+        <p>Use the recording API to upload existing calls, retrieve transcripts and summaries, and search conversations from your own tools.</p>
+        <a class="text-link" href="/developers">Explore the recording API</a>
+      </div>
+    </section>
   </section>
   <section class="product-proof section-tight"><div class="container"><div class="section-intro"><h2>See your calls<br />in Callery.</h2><p>Actual app screens show the upload, browsing, and playback journey. The recordings and people in these examples are fictional.</p></div><div class="screenshot-grid"><ProductScreenshot kind="upload" /><ProductScreenshot kind="library" /><ProductScreenshot kind="transcript" /></div></div></section>
   <section id="how-it-works" class="section container">
     <div class="section-intro"><h2>From the recording folder<br />to the conversation.</h2><p>Start with originals you can access. Keep their names intact so Callery can recognize the caller and date.</p></div>
-    <ol class="workflow" role="list"><li><span class="step-number" aria-hidden="true">1</span><h3>Copy the original files</h3><p>Find the recording folder in your phone’s file manager. Copy files together without renaming them, and keep a separate backup.</p><a class="text-link" href="/phone-compatibility">Find your phone’s guide</a></li><li><span class="step-number" aria-hidden="true">2</span><h3>Upload and check names and dates</h3><p>Open your Callery instance in a browser and select or drop a few copied files. Check playback, caller matching, and the original call date before adding the rest.</p><span class="step-detail">Automatic metadata needs recognized filenames.</span></li><li><span class="step-number" aria-hidden="true">3</span><h3>Search what was said</h3><p>Add transcripts to the calls you want to search. Open a matching conversation, read the transcript, and return to the audio.</p><a class="text-link" href="/search-call-recordings">Explore text and discussion search</a></li></ol>
+    <ol class="workflow" role="list"><li><span class="step-number" aria-hidden="true">1</span><h3>Copy the original files</h3><p>Find the recording folder in your phone’s file manager. Copy files together without renaming them, and keep a separate backup.</p><a class="text-link" href="/guides/backup-and-organize-android-call-recordings">Back up your Android call recordings</a></li><li><span class="step-number" aria-hidden="true">2</span><h3>Upload and check names and dates</h3><p>Open your Callery instance in a browser and select or drop a few copied files. Check playback, caller matching, and the original call date before adding the rest.</p><span class="step-detail">Automatic metadata needs recognized filenames.</span></li><li><span class="step-number" aria-hidden="true">3</span><h3>Search what was said</h3><p>Add transcripts to the calls you want to search. Open a matching conversation, read the transcript, and return to the audio.</p><a class="text-link" href="/search-call-recordings">Explore text and discussion search</a></li></ol>
     <p class="workflow-note">Callery organizes recordings you already have; it does not record calls or automatically sync a phone folder. Transcription is optional for browsing and listening. Google Phone’s individual Share action is not the supported bulk archive workflow; some phones can use an OEM dialer after setup.</p>
   </section>
   <section class="container section founder-story" aria-labelledby="founder-story-title"><h2 id="founder-story-title">Built from a real problem.</h2><div><p>I built Callery because important work details and commitments happened on calls and never made it into an email. I kept the recordings because I might need them later.</p><p>After changing phones and moving years of audio to my computer or Google Drive, finding one conversation meant digging through filenames. Callery began as a way to organize those recordings. Transcripts and search made it easier to return to what was said.</p><a class="text-link" href="/guides/backup-and-organize-android-call-recordings">Organize recordings after changing phones</a></div></section>
@@ -184,6 +202,23 @@ const schema = [
 .step-detail,
 .guide-teasers .text-link {
   font-size: .875rem;
+}
+
+.integration-callout {
+  gap: clamp(1rem, 3vw, 2.5rem);
+  margin-top: clamp(2.5rem, 5vw, 4rem);
+}
+
+.integration-callout h2 {
+  max-width: 24ch;
+  margin: 0;
+  font-size: clamp(1.375rem, 2.4vw, 1.875rem);
+  letter-spacing: -.03em;
+  text-wrap: balance;
+}
+
+.integration-callout p {
+  margin-bottom: .625rem;
 }
 
 .product-proof,

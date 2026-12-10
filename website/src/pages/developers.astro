@@ -6,7 +6,7 @@ import { appUrl, siteConfig } from '../lib/site';
   <article class="container reading-page prose developer-page">
     <header class="page-heading">
       <h1>Connect your tools to Callery.</h1>
-      <p>Use Callery's API to upload existing recordings, retrieve transcripts, and search conversations. Compatible AI assistants can connect through MCP with user-approved access.</p>
+      <p>Use Callery’s recording API to bring call history, transcripts, and conversation search into your CRM, app, or internal tool.</p>
     </header>
     <div class="actions">
       <a class="button" href="/docs/integration-api">Read the integration guide</a>
@@ -14,18 +14,23 @@ import { appUrl, siteConfig } from '../lib/site';
     </div>
     <div class="developer-topics">
       <section>
-        <h2>Upload clients and CRMs</h2>
-        <p>Scoped credentials let an integration upload audio and call metadata. Clients discover the deployment's capabilities before choosing an upload method, then finalize uploads and poll for processing results.</p>
-        <a class="text-link" href="/docs/integration-api#resumable-direct-uploads">Upload and recovery documentation</a>
+        <h2>Build call history into your CRM</h2>
+        <p>Upload an existing recording using a scoped API key or OAuth. Include your own call, customer, or deal IDs so your app can attach the results to the right record.</p>
+        <a class="text-link" href="/docs/integration-api#mobile-restart-and-crm-synchronization">See the CRM example</a>
       </section>
       <section>
         <h2>Transcripts and search</h2>
-        <p>Find recordings using text, contact, and date filters, retrieve transcript pages, and return links to the relevant conversation. Opening those links still requires the appropriate Callery access.</p>
+        <p>Retrieve available transcripts and summaries, find recordings using text, contact, and date filters, and link to the relevant conversation in Callery. Those links require Callery access.</p>
         <a class="text-link" href="/docs/integration-api#search-recordings-and-read-transcript-pages">Search and retrieval documentation</a>
       </section>
       <section>
+        <h2>Track recording processing</h2>
+        <p>Poll recording status individually or in batches. Node.js and Docker deployments also support signed webhooks for processing results and completed deletions.</p>
+        <a class="text-link" href="/docs/integration-api#receive-signed-recording-events">Read the webhook guide</a>
+      </section>
+      <section>
         <h2>AI assistants</h2>
-        <p>The remote MCP endpoint supports compatible clients. OAuth presents the user's Callery sign-in and consent flow. Read, upload, download, and transcription permissions are separate.</p>
+        <p>Connect a compatible AI assistant through MCP with user-approved access. Assistants can search conversations, read transcripts, and request transcription with a separate permission.</p>
         <a class="text-link" href="/docs/mcp-platforms">ChatGPT, Claude, Gemini, and compatible client setup</a>
       </section>
     </div>

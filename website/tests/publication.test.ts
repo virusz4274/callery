@@ -84,9 +84,9 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         assert.match(html, /name="robots" content="index, follow/);
         assert.ok(html.includes('https://app.fixture-callery.com/signup'));
         assert.ok(html.includes('https://www.fixture-callery.com/social-preview.png'));
-        assert.match(html, /<title>Call Recording Organizer &amp; Search \| Callery<\/title>/);
+        assert.match(html, /<title>Call Recording Archive &amp; Transcript Search \| Callery<\/title>/);
         const homepageHeading = /<h1\b[^>]*>([\s\S]*?)<\/h1>/.exec(html)![1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
-        assert.match(homepageHeading, /Organize your call recordings\.\s*Find what was said\./);
+        assert.match(homepageHeading, /Archive years of call recordings\.\s*Find what was said\./);
         for (const screenshot of ['upload', 'library', 'transcript']) {
             assert.ok(html.includes(`data-product-screenshot="${screenshot}"`), `Homepage must show the real ${screenshot} screenshot`);
         }

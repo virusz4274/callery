@@ -343,13 +343,14 @@ If R2 is new to your Cloudflare account, activate it from **R2 → Overview**.
 
 1. In the Cloudflare dashboard, open **Storage & databases → R2 → Overview**
    and select **Create bucket**. Name it something like `callery-recordings`.
-   Keep the bucket private.
+   Keep the bucket private and leave its custom domains and `r2.dev` access disabled.
 2. In **R2 → Overview**, open **API Tokens → Manage**. Create a token with
    **Object Read & Write** access limited to your new bucket. Copy the
    **Access Key ID**, **Secret Access Key**, and **S3 API endpoint** from the
    confirmation page into your deployment configuration. [R2 S3 setup](https://developers.cloudflare.com/r2/get-started/s3/)
-3. Set the values below in your private `.env`. Use the endpoint Cloudflare
-   shows for your bucket. Presigned URLs use the S3 API endpoint.
+3. Set the values below in your private `.env`. Use the account-level S3 API
+   endpoint for `R2_ENDPOINT` and put the bucket name in `R2_BUCKET_NAME`.
+   Callery signs upload and playback URLs using the S3 API endpoint.
    [R2 presigned URLs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)
 
    ```dotenv
@@ -409,20 +410,46 @@ configured providers in **Settings → Processing** when company policy permits.
 | `gemini` | Set `GOOGLE_GENERATIVE_AI_API_KEY`. `GEMINI_MODEL_TRANSCRIPTION` defaults to `gemini-3.8-flash`. |
 | `openai_compat` | Set `TRANSCRIPTION_COMPAT_BASE_URL` (including `/v1`) and `TRANSCRIPTION_COMPAT_MODEL`. Set `TRANSCRIPTION_COMPAT_API_KEY` if the server requires it. |
 
-Soniox and ElevenLabs fetch audio from signed storage URLs. For recordings
-over five minutes, they also need a public HTTPS app endpoint for their
-completion notifications.
+Soniox and ElevenLabs fetch audio from signed storage URLs. Self-hosted
+recordings over five minutes use callbacks when the corresponding webhook
+secret is set. The callback endpoint must be publicly reachable over HTTPS.
 
-- **Soniox**. Generate a random `SONIOX_WEBHOOK_SECRET`. Callery sends the
-  `/api/webhooks/soniox` callback URL and authentication header with each
-  asynchronous request. [Soniox webhooks](https://docs.soniox.com/stt/async/webhooks)
-- **ElevenLabs**. In **Developers → Webhooks**, register
-  `https://your-app.example.com/api/webhooks/elevenlabs` with HMAC
-  authentication and the **Transcription completed** event. Set
-  `ELEVENLABS_WEBHOOK_SECRET` to that webhook's signing secret. Set
-  `ELEVENLABS_WEBHOOK_ID` to direct results to this endpoint when the workspace
-  has multiple transcription webhooks. Enable webhook retries in ElevenLabs.
-  [ElevenLabs speech-to-text webhooks](https://elevenlabs.io/docs/eleven-api/guides/how-to/speech-to-text/batch/webhooks)
+For calls over 30 minutes that need speaker labels and word timestamps, use
+Soniox or ElevenLabs. Soniox Async supports up to 5 hours per file. ElevenLabs
+documents up to 15 hours in standard mode. Callery sends each recording as one
+file and caps transcription files at 2 GiB. Split files that exceed a limit
+before uploading them for transcription. [Soniox Async limits](https://docs.soniox.com/stt/async/limits-and-quotas) · [ElevenLabs transcription limits](https://elevenlabs.io/docs/overview/capabilities/speech-to-text)
+
+- **Soniox**. When creating `SONIOX_API_KEY`, leave **Full access** off and set
+  **Speech-to-text, async** to **Write**. Leave all other permissions at
+  **No Access**, including **Files**, **Usage and limits**, and **Model listing**.
+  Write covers creating jobs, fetching transcripts, and deleting completed jobs.
+  Callery supplies a signed audio URL and tracks its own usage in Admin.
+  [Soniox API key permissions](https://docs.soniox.com/authentication/api-key-permissions#permissions)
+
+  Generate a random `SONIOX_WEBHOOK_SECRET` and store it in the app's runtime
+  configuration. Callery sends the `/api/webhooks/soniox` callback URL and the
+  `X-Soniox-Secret` header settings with each asynchronous request. Soniox
+  associates the callback with that job automatically.
+  [Soniox webhooks](https://docs.soniox.com/stt/async/webhooks)
+- **ElevenLabs**. Turn on **Restrict Key** and set **Speech to Text** to
+  **Access**. Leave all other API permissions at **No Access**. Store the key
+  as `ELEVENLABS_API_KEY`.
+  [ElevenLabs API key restrictions](https://elevenlabs.io/docs/api-reference/authentication)
+
+  In the ElevenLabs **Webhooks** dashboard, register
+  `https://your-app.example.com/api/webhooks/elevenlabs` using your app's
+  public origin. Select only **Transcription completed**. The standard
+  **Add endpoint** dialog uses HMAC signing. If the dashboard offers a choice,
+  select **HMAC**. **Redact fields** is optional and affects only delivery logs.
+
+  Copy the signing secret ElevenLabs generates when you create the endpoint
+  into `ELEVENLABS_WEBHOOK_SECRET` in your private `.env` or runtime secret
+  store. Set `ELEVENLABS_WEBHOOK_ID` to the endpoint ID to direct Callery's
+  results to that registration. You can enable retries in the webhook settings.
+  Verify delivery with a synthetic recording longer than five minutes.
+  [ElevenLabs speech-to-text webhooks](https://elevenlabs.io/docs/eleven-api/guides/how-to/speech-to-text/batch/webhooks) ·
+  [Signing secret](https://elevenlabs.io/docs/eleven-api/resources/webhooks#authentication)
 
 `TRANSCRIPTION_PRICING_JSON` supplies their multiplier defaults
 (`{"soniox":1,"elevenlabs":5,"gemini":0.5,"openai_compat":0.1}`); an explicit
@@ -434,9 +461,9 @@ diarization. Set `GEMINI_MODEL_TRANSCRIPTION=gemini-3.5-transcribe` for Gemini's
 dedicated speech-to-text model with native speaker labels and word timestamps.
 The app uses verbatim mode with both features enabled, which limits recordings
 to 30 minutes; Google describes speaker attribution for 3+ speakers as experimental.
-For longer recordings, use `gemini-3.8-flash` (the blank-value default): its
-prompted timestamps are best-effort and diarization is approximate. See Google's
-[transcription guide](https://ai.google.dev/gemini-api/docs/transcribe).
+If you stay with Gemini for longer recordings, use `gemini-3.8-flash` (the
+blank-value default). Its prompted timestamps and speaker labels are best-effort.
+[Google transcription guide](https://ai.google.dev/gemini-api/docs/transcribe)
 `openai_compat` (Whisper-API servers) gives word
 timestamps with no diarization — the fully self-hostable tier.
 
@@ -457,13 +484,15 @@ All Gemini features have independent server-side model settings:
 | Transliteration | `GEMINI_MODEL_TRANSLITERATION` | `gemini-3.8-flash` |
 | Embeddings / semantic search | `GEMINI_MODEL_EMBEDDING` | `gemini-embedding-001` |
 
-For example, choose the dedicated transcription model and a separate text model:
+This example uses the dedicated transcription model, Flash-Lite for text, and
+Embedding 2 with the 3072-dimensional index shown below.
 
 ```dotenv
 GEMINI_MODEL_TRANSCRIPTION=gemini-3.5-transcribe
 GEMINI_MODEL_SUMMARY=gemini-3.5-flash-lite
 GEMINI_MODEL_TRANSLITERATION=gemini-3.5-flash-lite
-GEMINI_MODEL_EMBEDDING=gemini-embedding-001
+GEMINI_MODEL_EMBEDDING=gemini-embedding-2
+SEARCH_EMBEDDING_DIMENSIONS=3072
 ```
 
 Summary and transliteration settings do not change the audio model. Restart the
@@ -519,9 +548,13 @@ Ordinary MongoDB continues to support explicitly labelled keyword results.
 
 Set up the embedding provider/model before processing recordings. The default
 `gemini-embedding-001` profile uses 3072 dimensions. Set
-`SEARCH_EMBEDDING_DIMENSIONS` explicitly for a custom Gemini or compatible model.
-The document and query profiles must match: equal widths alone do not make
-models compatible. Existing deployment configuration remains operator-owned.
+`SEARCH_EMBEDDING_DIMENSIONS` explicitly for other embedding models.
+
+When switching to `gemini-embedding-2`, set `SEARCH_EMBEDDING_DIMENSIONS=3072`
+to reuse an existing index that matches the definition below. If you choose a
+different width, set the index's `numDimensions` to match. Then regenerate the
+saved passage vectors so both queries and passages use the new model.
+[Google embedding migration](https://aistudio.google.com/docs/embeddings#migration)
 
 In the application's MongoDB database, create a Vector Search index named
 `recording_passages_vector_search` on `recording_passages`. Use this definition
@@ -694,48 +727,88 @@ Deliverability (SPF/DKIM/domain warmup) is the operator's job.
 
 ## Google login and Contacts
 
-Create one OAuth **Web application** client and set `NEXT_PUBLIC_GOOGLE_CLIENT_ID`
-and server-only `GOOGLE_CLIENT_SECRET`. Register both exact callbacks on that client:
+### Create the OAuth client
 
-| Flow | Native development callback |
-|---|---|
-| Login/signup | `http://localhost:9000/api/auth/callback/google` |
-| Contacts connection | `http://localhost:9000/api/auth/google/callback` |
+1. In Google Cloud Console, select or create a project and open **Google Auth
+   Platform**. If prompted, select **Get started** and fill in the app name,
+   support and contact email addresses, and audience.
+   [Google Auth Platform setup](https://support.google.com/cloud/answer/15544987?hl=en)
+2. Open **Clients → Create client**. Select **Web application** and enter a name
+   for the client, such as `Callery`. Use this client for both sign-in and
+   Contacts. [Google OAuth client setup](https://developers.google.com/workspace/guides/create-credentials#oauth-client-id-credentials)
+3. Under **Authorized redirect URIs**, add both full callback URLs for the
+   deployment you're configuring. For a tunnel or reverse proxy, build both
+   URLs from the public HTTPS origin in `NEXT_PUBLIC_APP_URL`.
 
-Use your HTTPS app origin for deployments (the bundled Compose example uses
-`http://localhost:3000`).
-`NEXT_PUBLIC_GOOGLE_REDIRECT_URI` overrides only the Contacts callback. Enable
-the People API for Contacts. Configure your OAuth audience and consent screen,
-and add test users when using an external app in testing status.
-Login requests identity permissions only; users connect Contacts separately in
-Settings to authorize `https://www.googleapis.com/auth/contacts.readonly`.
-Partial credentials produce an error naming the missing variable without its value.
-Each request's redirect URI must exactly match its registered callback; see
-[Google OAuth guidance](https://developers.google.com/identity/protocols/oauth2/web-server)
-and the [People API scope reference](https://developers.google.com/people/api/rest/v1/people.connections/list).
+   | App origin (`NEXT_PUBLIC_APP_URL`) | Google sign-in callback | Google Contacts callback |
+   |---|---|---|
+   | `http://localhost:9000` (Node) | `http://localhost:9000/api/auth/callback/google` | `http://localhost:9000/api/auth/google/callback` |
+   | `http://localhost:3000` (Compose) | `http://localhost:3000/api/auth/callback/google` | `http://localhost:3000/api/auth/google/callback` |
+   | `https://app.example.com` (hosted example) | `https://app.example.com/api/auth/callback/google` | `https://app.example.com/api/auth/google/callback` |
+
+   Leave **Authorized JavaScript origins** blank for Callery's server-side OAuth
+   flows. An origin contains the scheme, host, and optional port. A redirect URI
+   also includes the callback path. If you set `NEXT_PUBLIC_GOOGLE_REDIRECT_URI`,
+   register that exact URL as the Contacts redirect URI.
+   [Google origin and redirect rules](https://support.google.com/cloud/answer/15549257?hl=en)
+4. Click **Create**. Copy the client ID to `NEXT_PUBLIC_GOOGLE_CLIENT_ID` and
+   store the client secret as the server-only `GOOGLE_CLIENT_SECRET`.
 
 Choose an OAuth audience that covers the intended users. Personal limits
-authorization to the Google account that created the OAuth client. Internal
-limits it to your Google Cloud organization. External apps in Testing expire
-Contacts authorizations after seven days. For ongoing access, follow Google's
-production publishing and verification requirements for the Contacts scope.
+authorization to the Google account that created the application. Internal
+limits it to your Google Cloud organization. External can include Google
+accounts outside your organization, subject to the project's publishing status.
 [Google OAuth audiences](https://support.google.com/cloud/answer/15549945?hl=en)
+
+### Configure Data Access
+
+1. For Contacts sync, enable the **People API** in the Google Cloud project that
+   contains the OAuth client. [Enable the People API](https://developers.google.com/people/v1/getting-started)
+2. In that project, open **Google Auth Platform → Data Access → Add or remove
+   scopes**. Select the scopes for the features you are enabling. If a scope
+   is missing from the picker, paste its exact value under **Manually add
+   scopes**. Click **Update** and save the changes.
+   [Google scope settings](https://support.google.com/cloud/answer/15549135?hl=en)
+
+   | Callery feature | Scope category | Scopes to select |
+   |---|---|---|
+   | Google sign-in | Non-sensitive | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/userinfo.profile` |
+   | Google Contacts sync | Sensitive | `https://www.googleapis.com/auth/contacts.readonly` |
+
+   Select only the sign-in row for a sign-in-only setup. Callery requests the
+   Contacts scope when a user selects **Connect Google**. That scope allows
+   Callery to read contacts for sync. [Google identity scopes](https://developers.google.com/identity/openid-connect/openid-connect) · [People API scope reference](https://developers.google.com/people/api/rest/v1/people.connections/list)
+
+For an External app in **Testing**, add the accounts that will sync Contacts
+under **Audience → Test users**. Their Contacts authorization expires after
+seven days. For public production access, complete **Branding** and use
+**Verification Center** to submit the Contacts scope for review where required.
+Prepare an explanation of why Callery needs read-only Contacts access and a
+demo of the consent and sync flow for Google's review.
+[Google test-user rules](https://support.google.com/cloud/answer/15549945?hl=en) · [Sensitive-scope verification](https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification)
+
+### Enable Google Contacts sync
+
+Generate a separate random secret with `openssl rand -hex 32` and save it as
+the server-only `GOOGLE_TOKEN_ENCRYPTION_KEY`. Callery uses it to encrypt stored
+refresh tokens. Keep the key stable. Users must reconnect their Google accounts
+if it changes.
+
+### Verify Google sign-in and Contacts
+
+Restart Callery after applying the settings. Try **Sign in with Google** from
+the login page. If you enabled Contacts, open **Settings → Sources → Connect
+Google**, authorize read-only access, and confirm that contacts appear after
+the initial sync.
 
 ## Optional integrations
 
-All of these can be absent — the app stays fully usable:
+You can upload and play recordings without these integrations.
 
-*   **Google Contacts sync** — configure `NEXT_PUBLIC_GOOGLE_CLIENT_ID`,
-    `GOOGLE_CLIENT_SECRET`, and `GOOGLE_TOKEN_ENCRYPTION_KEY` together in the
-    template's Google section. The callback is `${NEXT_PUBLIC_APP_URL}/api/auth/google/callback`
-    unless `NEXT_PUBLIC_GOOGLE_REDIRECT_URI` is set; register the exact callback
-    URL in your Google OAuth client. Keep the encryption key stable or reconnect
-    Google accounts after replacing it. Authorization requires both OAuth
-    credentials. Recordings can still be uploaded, searched, and played without
-    synced contacts. The Gemini API key is separate from this integration.
-*   **AI features** (summaries, transliteration, embeddings) — need
-    `GOOGLE_GENERATIVE_AI_API_KEY` or an `openai_compat` server (see Text AI
-    above). Without either, transcripts save without AI extras.
+*   **Google Contacts sync** imports names and numbers. [Google login and Contacts setup](#google-login-and-contacts)
+*   **Text AI** powers bundled summary, transliteration and search indexing.
+    Configure `GOOGLE_GENERATIVE_AI_API_KEY` or an `openai_compat` server before
+    enabling transcription. [Text AI setup](#text-ai-summaries-transliteration-embeddings)
 *   **Browser push** — from the installed Node.js checkout, generate a matching
     key pair with `node -e "console.log(require('web-push').generateVAPIDKeys())"`.
     Set `NEXT_PUBLIC_VAPID_PUBLIC_KEY` before building and provide
