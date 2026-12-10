@@ -56,6 +56,17 @@ in the build environment and supply the matching credentials and account IDs
 through the Worker secret store. The default mode is `off`. See the
 [environment reference](../.env.example) for the available settings.
 
+The build uses the mode to decide whether to declare the four Dodo secret
+bindings. Worker secrets are available at runtime. Callery uses the configured
+mode to select Dodo's API host and checks that the key prefix matches the mode.
+[Dodo API environments](https://docs.dodopayments.com/api-reference/introduction#environment-urls)
+
+When upgrading an existing deployment, replace the former Dodo Live, Test
+Worker, and portal review flags with these settings before rebuilding. Remove
+the former live acceptance JSON binding. Keep the API key, webhook signing
+secret, business ID, and brand ID for the selected mode in the Worker secret
+store.
+
 For private self-host testing, use an isolated database and bucket, and verify
 login, upload, playback and provider callbacks before relying on the runtime.
 If using direct browser uploads, verify the selected bucket's CORS and signed
