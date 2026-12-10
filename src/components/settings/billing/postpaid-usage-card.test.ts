@@ -19,7 +19,7 @@ function render(status: BillingAccountStatus, entitlement: 'subscription' | 'lif
 
 test('postpaid subscriptions show exact combined receipts, earlier usage payments, and payment recovery', () => {
     const html = render({ ...billing, postpaidOverage: {
-        enabled: true, unpaidMinor: 300, thresholdMinor: 500, nextChargeMinor: 1300, baseMinor: 1000,
+        enabled: true, unpaidMinor: 300, thresholdMinor: 800, nextChargeMinor: 1300, baseMinor: 1000,
         nextChargeAt: '2099-02-12T00:00:00.000Z', issue: 'payment_failed', retry: { operationId: 'retry', amountMinor: 1300 },
         receipts: [
             { operationId: 'renewal', kind: 'renewal', baseMinor: 1000, usageMinor: 300, previouslyPaidMinor: 500, grossMinor: 1300, paidAt: '2099-01-12T00:00:00.000Z' },
@@ -28,6 +28,8 @@ test('postpaid subscriptions show exact combined receipts, earlier usage payment
     } });
     assert.match(html, /Allow extra usage/);
     assert.match(html, /Unpaid usage before tax/);
+    assert.match(html, /unpaid usage reaches \$8 before tax/);
+    assert.match(html, /We charge \$8\.00 each time unpaid usage reaches that amount before tax/);
     assert.match(html, /Retry \$13\.00 payment/);
     assert.match(html, /\$10\.00 base \+ \$3\.00 usage before tax/);
     assert.match(html, /\$8\.00 total usage · \$5\.00 paid earlier/);
@@ -37,10 +39,37 @@ test('postpaid subscriptions show exact combined receipts, earlier usage payment
 
 test('postpaid Lifetime accounts can start card authorization without showing an estimated charge', () => {
     const html = render({ ...billing, postpaidOverage: { enabled: false, requiresSetup: true, setupPending: true,
-        unpaidMinor: 0, thresholdMinor: 500, nextChargeMinor: 0, baseMinor: 0, receipts: [] } }, 'lifetime');
+        unpaidMinor: 0, thresholdMinor: 5000, nextChargeMinor: 0, baseMinor: 0, receipts: [] } }, 'lifetime');
     assert.match(html, /Set up usage billing/);
     assert.match(html, /Usage billing setup is awaiting confirmation/);
+    assert.match(html, /We charge \$50 each time unpaid usage reaches that amount before tax/);
+    assert.match(html, /We charge \$50\.00 each time unpaid usage reaches that amount before tax/);
+    assert.match(html, /balances of \$8\.00 or more are due, and smaller balances carry forward/);
     assert.doesNotMatch(html, /Estimated payment|Unpaid usage before tax|Add usage credit/);
+});
+
+test('Lifetime billing distinguishes a balance carried forward from an estimated monthly payment', () => {
+    const status = { ...billing, postpaidOverage: { enabled: true, unpaidMinor: 799, thresholdMinor: 5000,
+        nextChargeMinor: 0, nextChargeAt: '2099-02-12T00:00:00.000Z', baseMinor: 0, receipts: [] } };
+    const carried = render(status, 'lifetime');
+    assert.match(carried, /\$7\.99/);
+    assert.match(carried, /Next monthly billing check/);
+    assert.doesNotMatch(carried, /Estimated payment|\$0\.00 before tax/);
+
+    const payable = render({ ...status, postpaidOverage: { ...status.postpaidOverage, unpaidMinor: 800, nextChargeMinor: 800 } }, 'lifetime');
+    assert.match(payable, /Estimated payment on/);
+    assert.match(payable, /\$8\.00 before tax/);
+});
+
+test('billing settings show exact account rates separately from provider-weighted audio prices', () => {
+    const html = render({ ...billing, usagePricing: {
+        tier: 'recurring', ready: true, currency: 'usd', minimumRecordingUsd: '0',
+        transcriptionUsdPerWeightedMinute: '0.04', storageUsdPerGiB: '0.075',
+        providers: [{ id: 'gemini', name: 'Gemini', multiplier: 3, usdPerMinute: '0.12' }],
+    }, postpaidOverage: { enabled: false, unpaidMinor: 0, thresholdMinor: 800, nextChargeMinor: 2000, baseMinor: 2000, receipts: [] } });
+    assert.match(html, /\$0\.04 per weighted minute/);
+    assert.match(html, /\$0\.075 per GiB per month/);
+    assert.match(html, /Gemini · \$0\.12 per audio minute \(3× weight\)/);
 });
 
 test('paid storage packs show total capacity, the scheduled removal, and the renewal allocation', () => {
@@ -54,7 +83,7 @@ test('paid storage packs show total capacity, the scheduled removal, and the ren
             scheduled: { id: 'remove-archive', effectiveAt: boundary, tier: null },
         },
         postpaidOverage: {
-            enabled: false, unpaidMinor: 0, thresholdMinor: 500, nextChargeMinor: 1000, baseMinor: 1000, nextChargeAt: boundary,
+            enabled: false, unpaidMinor: 0, thresholdMinor: 800, nextChargeMinor: 1000, baseMinor: 1000, nextChargeAt: boundary,
             receipts: [{ operationId: 'renewal', kind: 'renewal', baseMinor: 1000, storageAddonMinor: 400, storageAddonName: 'Archive',
                 usageMinor: 300, grossMinor: 1700, paidAt: '2099-01-12T00:00:00.000Z' }],
         },

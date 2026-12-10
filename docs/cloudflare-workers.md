@@ -49,6 +49,13 @@ Supply `TRANSCRIPTION_PRICING_JSON` in the build and deployment command's
 environment to pass transcription weights to the Worker as a text binding.
 Omit the variable to use the app's default weights.
 
+For a Worker that connects to Dodo, enable managed billing and native
+background processing. Pass `DODO_PAYMENTS_MODE`,
+`DODO_PAYMENTS_COLLECTION_ENABLED`, and `DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED`
+in the build environment and supply the matching credentials and account IDs
+through the Worker secret store. The default mode is `off`. See the
+[environment reference](../.env.example) for the available settings.
+
 For private self-host testing, use an isolated database and bucket, and verify
 login, upload, playback and provider callbacks before relying on the runtime.
 If using direct browser uploads, verify the selected bucket's CORS and signed

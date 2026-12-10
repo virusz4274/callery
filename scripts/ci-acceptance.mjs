@@ -28,8 +28,9 @@ export function dodoAcceptanceEnvironment() {
     DODO_PAYMENTS_WEBHOOK_KEY: `whsec_${randomBytes(24).toString('base64')}`,
     DODO_PAYMENTS_BUSINESS_ID: dodoFixture.businessId,
     DODO_PAYMENTS_BRAND_ID: dodoFixture.brandId,
-    DODO_PAYMENTS_LIVE_ENABLED: 'false',
-    DODO_PAYMENTS_LIVE_COLLECTION_ENABLED: 'false',
+    DODO_PAYMENTS_MODE: 'test',
+    DODO_PAYMENTS_COLLECTION_ENABLED: 'true',
+    DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED: 'false',
     GOOGLE_GENERATIVE_AI_API_KEY: 'synthetic-acceptance-preflight',
   };
 }

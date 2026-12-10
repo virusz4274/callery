@@ -10,6 +10,7 @@ export interface UsagePricePresentation {
     minimumRecordingUsd: string;
     catalogVersion?: string;
     transcription?: { quantityUnit: 'weighted_15s_block'; unitAmountDecimal: string; usdPerUnit: string };
+    transcriptionUsdPerWeightedMinute?: string;
     storage?: { quantityUnit: 'milliGiB'; unitAmountDecimal: string; usdPerUnit: string };
     storageUsdPerGiB?: string;
     providers: { id: string; name: string; multiplier: number; usdPerMinute: string }[];
@@ -28,6 +29,7 @@ export function usagePricePresentation(tier: UsagePricingTier, tariffs?: UsageTa
         result.providers = Object.keys(MANAGED_TRANSCRIPTION_PROVIDERS).map(id => ({ id,
             name: id === 'soniox' ? 'Soniox' : id === 'gemini' ? 'Gemini' : 'ElevenLabs', multiplier: weights[id],
             usdPerMinute: formatUsdAtoms(quoteUsageQuantity(audio, weightedBlocks(60, weights[id])).exactAtoms) }));
+        result.transcriptionUsdPerWeightedMinute = formatUsdAtoms(quoteUsageQuantity(audio, weightedBlocks(60, 1)).exactAtoms);
         result.storageUsdPerGiB = formatUsdAtoms(quoteUsageQuantity(storage, 1000).exactAtoms);
         result.minimumRecordingUsd = formatUsdAtoms(quoteUsageQuantity(audio, audio.minimumQuantity).exactAtoms);
         result.transcription = { quantityUnit: 'weighted_15s_block', unitAmountDecimal: audio.unitAmountDecimal, usdPerUnit: formatUsdAtoms(audio.unitPriceAtoms) };

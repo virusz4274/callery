@@ -81,33 +81,36 @@ async function fixture({ baseMinor = 1_000, usageMinor = 0, erased = false, canc
         assert.ok(row);
         return row as unknown as ReturnType<typeof userFixture>;
     };
-    const run = (at: Date, enabled = true) => sweepPostpaidCollections(db.asDb(), adapter, enabled, at, erased);
+    const run = (at: Date, allowNewCharges = true) =>
+        sweepPostpaidCollections(db.asDb(), adapter, allowNewCharges, at, erased);
     return { db, ledger, run, read, adapter, submissions, payments, revoked, mode: (value: string) => { submission = value; } };
 }
 
-test('a $3 usage balance waits and becomes part of one $13 renewal', async () => {
-    const f = await fixture({ usageMinor: 300 });
+test('a $7.99 usage balance waits and becomes part of one $17.99 renewal', async () => {
+    const f = await fixture({ usageMinor: 799 });
+    assert.doesNotThrow(() => assertPostpaidAdmission(f.ledger.postpaidUsage, 1, inside));
     await f.run(inside);
     assert.equal(f.submissions.length, 0);
     await f.run(February);
-    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [1_300]);
+    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [1_799]);
     const [receipt] = Object.values((await f.read()).billingAccount!.postpaidUsage!.receipts!);
-    assert.deepEqual([receipt.kind, receipt.baseMinor, receipt.usageMinor], ['renewal', 1_000, 300]);
+    assert.deepEqual([receipt.kind, receipt.baseMinor, receipt.usageMinor], ['renewal', 1_000, 799]);
 });
 
-test('a $5 threshold collection leaves $3 on the next $13 bill and one contiguous paid period', async () => {
+test('the threshold collects exactly $8 after admission pauses and renews the base at month-end', async () => {
     const f = await fixture({ usageMinor: 800 });
+    assert.throws(() => assertPostpaidAdmission(f.ledger.postpaidUsage, 1, inside), /paused/);
     await Promise.all([f.run(inside), f.run(inside)]);
-    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [500]);
-    assert.equal((await f.read()).billingAccount!.postpaidUsage!.outstandingMicros, micros(300));
+    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [800]);
+    assert.equal((await f.read()).billingAccount!.postpaidUsage!.outstandingMicros, 0);
     assert.equal(+(await f.read()).localBilling!.paidThrough!.end, +February);
     await f.run(February);
-    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [500, 1_300]);
+    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [800, 1_000]);
     const updated = await f.read();
     assert.deepEqual(updated.localBilling!.paidThrough, { start: February, end: March, payment: f.payments.get('charge-2')!.payment });
     assert.equal(updated.billingAccount!.postpaidUsage!.outstandingMicros, 0);
     assert.deepEqual(Object.values(updated.billingAccount!.postpaidUsage!.receipts!).map(row => [row.kind, row.baseMinor, row.usageMinor]),
-        [['threshold', 0, 500], ['renewal', 1_000, 300]]);
+        [['threshold', 0, 800], ['renewal', 1_000, 0]]);
     await reconcilePostpaidPayment(f.db.asDb(), f.adapter, f.payments.get('charge-2')!, later(February));
     assert.equal(Object.keys((await f.read()).billingAccount!.postpaidUsage!.receipts!).length, 2);
 });
@@ -132,7 +135,7 @@ async function storageFixture(usageMinor = 0, smallAmountMinor = 400) {
 }
 
 test('a pack freezes only on the combined renewal and removal lowers the next period quota', async () => {
-    const f = await storageFixture(800);
+    const f = await storageFixture(1_100);
     await mutateBillingAccount('owner', (ledger, user) => ensureLocalPeriod(ledger, user.localBilling!, inside), f.database);
     await f.select(f.small.version);
     const requested = await f.read();
@@ -142,7 +145,7 @@ test('a pack freezes only on the combined renewal and removal lowers the next pe
 
     await f.run(inside);
     await f.run(February);
-    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [500, 1700]);
+    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [800, 1700]);
     const paid = await f.read();
     assert.equal(paid.storageAllocation, 100 + f.small.storageBytes);
     assert.equal(paid.billingSettings.allowOverage, false);
@@ -162,7 +165,7 @@ test('a pack freezes only on the combined renewal and removal lowers the next pe
     assert.equal((await f.read()).localBilling?.scheduledStorageAddon?.tier, null);
     await f.run(March);
     const removed = await f.read();
-    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [500, 1700, 1000]);
+    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [800, 1700, 1000]);
     assert.equal(removed.localBilling?.paidThrough?.storageAddon, undefined);
     assert.equal(removed.storageAllocation, 100);
     assert.equal(removed.storageUsed, 1024);
@@ -220,15 +223,15 @@ test('a combined renewal above the provider principal limit enters review withou
     assert.equal(user.localBilling?.paidThrough?.storageAddon, undefined);
 });
 
-test('$12 of delivered usage permits two $5 charges and one $12 base-and-remainder renewal', async () => {
-    const f = await fixture({ usageMinor: 1_200 });
+test('$18 of delivered usage permits two $8 charges and one $12 base-and-remainder renewal', async () => {
+    const f = await fixture({ usageMinor: 1_800 });
     await f.run(inside);
     await f.run(later(inside));
     await f.run(later(later(inside)));
-    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [500, 500]);
+    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [800, 800]);
     assert.equal((await f.read()).billingAccount!.postpaidUsage!.outstandingMicros, micros(200));
     await f.run(February);
-    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [500, 500, 1_200]);
+    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [800, 800, 1_200]);
     assert.equal((await f.read()).billingAccount!.postpaidUsage!.outstandingMicros, 0);
 });
 
@@ -242,6 +245,41 @@ test('a due renewal includes all unclaimed usage and late or missed evidence nev
     assert.equal(f.submissions.length, 1);
     assert.equal(+(await f.read()).localBilling!.paidThrough!.end, +March);
     assert.equal((await f.read()).billingAccount!.postpaidUsage!.pending, undefined);
+});
+
+test('previously submitted charges settle at the saved amount while new collection is paused', async (t) => {
+    const quotes = [['monthly interim', 1_000, 500, 'threshold'], ['Lifetime interim', 0, 800, 'threshold'],
+        ['Lifetime month-end', 0, 100, 'renewal']] as const;
+    for (const [label, baseMinor, priorChargeMinor, kind] of quotes) {
+        await t.test(label, async () => {
+            const f = await fixture({ baseMinor, usageMinor: priorChargeMinor + 600 });
+            const { cycle, contractId, purchaseOperationId } = f.ledger.postpaidUsage!;
+            const operationId = 'previous-threshold';
+            const payment = externalReference(scope, 'payment', 'previous-charge');
+            const startedAt = kind === 'renewal' ? February : inside;
+            await f.db.collection('users').updateOne({ authSubject: 'owner' }, { $set: {
+                'billingAccount.postpaidUsage.pending': { customer, offer, authorization, cycle, contractId, purchaseOperationId,
+                    operationId, startedAt, kind, baseMinor: 0, usageMinor: priorChargeMinor, amountMinor: priorChargeMinor,
+                    ...(kind === 'renewal' ? { nextCycle: { start: February, end: March } } : {}) },
+                'billingAccount.postpaidUsage.nextCheckAt': later(startedAt),
+            } });
+            f.payments.set(payment.id, { payment, customer, authorization, kind: 'on_demand', status: 'succeeded',
+                postpaidCorrelation: { operationId, purpose: 'charge' }, taxMinor: 40, netMinor: priorChargeMinor,
+                total: { currency: 'USD', amountMinor: priorChargeMinor + 40 }, products: [], servicePeriods: [], reversals: 'none' });
+
+            await f.run(later(startedAt), false);
+            const settled = (await f.read()).billingAccount!.postpaidUsage!;
+            assert.equal(settled.pending, undefined);
+            assert.equal(settled.receipts?.[ledgerKey(operationId)]?.amountMinor, priorChargeMinor);
+            assert.equal(settled.outstandingMicros, micros(600));
+            assert.equal(f.submissions.length, 0);
+
+            if (kind === 'renewal') assert.equal(+settled.cycle.end, +March);
+            await f.run(later(February));
+            assert.deepEqual(f.submissions.map(charge => charge.amountMinor), baseMinor ? [baseMinor + 600] : []);
+            if (!baseMinor) assert.equal((await f.read()).billingAccount!.postpaidUsage!.outstandingMicros, micros(600));
+        });
+    }
 });
 
 test('a renewal payment racing with erasure is preserved without advancing archived coverage', async () => {
@@ -271,7 +309,7 @@ test('a renewal payment racing with erasure is preserved without advancing archi
 });
 
 test('one provider payment cannot settle two postpaid operations', async () => {
-    const f = await fixture({ usageMinor: 1_200 });
+    const f = await fixture({ usageMinor: 1_800 });
     await f.run(inside);
     const first = f.payments.get('charge-1')!;
     f.adapter.postpaid!.charge = async request => {
@@ -280,21 +318,21 @@ test('one provider payment cannot settle two postpaid operations', async () => {
     };
     await f.run(later(inside));
     const state = (await f.read()).billingAccount!.postpaidUsage!;
-    assert.equal(state.outstandingMicros, micros(700));
+    assert.equal(state.outstandingMicros, micros(1_000));
     assert.equal(Object.keys(state.receipts!).length, 1);
     assert.equal(state.issue, 'payment_unverified');
     assert.equal(state.pending?.payment?.id, first.payment.id);
 });
 
 test('a second provider payment for a settled operation holds later collection without mutating the original receipt', async () => {
-    const f = await fixture({ usageMinor: 800 });
+    const f = await fixture({ usageMinor: 1_100 });
     await f.run(inside);
     const first = f.payments.get('charge-1')!;
     const conflictingPayment = externalReference(scope, 'payment', 'unmatched-charge');
     await reconcilePostpaidPayment(f.db.asDb(), f.adapter, { ...first, payment: conflictingPayment }, later(inside));
     await f.run(February);
     const state = (await f.read()).billingAccount!.postpaidUsage!;
-    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [500]);
+    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [800]);
     assert.equal(state.outstandingMicros, micros(300));
     assert.equal(state.issue, 'payment_unverified');
     assert.deepEqual(Object.values(state.receipts!)[0].payment, first.payment);
@@ -362,27 +400,27 @@ test('a reserved recording delivered during a renewal is billed once after the f
 });
 
 test('only an explicit verified soft-decline retry submits a new operation for the same principal', async () => {
-    const f = await fixture({ usageMinor: 500 });
+    const f = await fixture({ usageMinor: 800 });
     f.mode('failed');
     await f.run(inside);
     await f.run(later(inside));
     assert.equal(f.submissions.length, 1);
     const failed = (await f.read()).billingAccount!.postpaidUsage!.pending!;
     assert.equal(failed.retryable, true);
-    await assert.rejects(retryPostpaidCollection(f.db.asDb(), f.adapter, 'owner', failed.operationId, 501, later(inside)), /cannot be retried/);
+    await assert.rejects(retryPostpaidCollection(f.db.asDb(), f.adapter, 'owner', failed.operationId, 801, later(inside)), /cannot be retried/);
     f.mode('succeeded');
-    const result = await retryPostpaidCollection(f.db.asDb(), f.adapter, 'owner', failed.operationId, 500, later(inside));
+    const result = await retryPostpaidCollection(f.db.asDb(), f.adapter, 'owner', failed.operationId, 800, later(inside));
     assert.notEqual(result.operationId, failed.operationId);
-    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [500, 500]);
+    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [800, 800]);
     const end = (await f.read()).billingAccount!.postpaidUsage!;
     assert.equal(end.outstandingMicros, 0);
     assert.equal(Object.values(end.failedAttempts!)[0].operationId, failed.operationId);
-    assert.deepEqual(await retryPostpaidCollection(f.db.asDb(), f.adapter, 'owner', failed.operationId, 500, later(inside)),
+    assert.deepEqual(await retryPostpaidCollection(f.db.asDb(), f.adapter, 'owner', failed.operationId, 800, later(inside)),
         { operationId: result.operationId, status: 'paid' });
 });
 
 test('an out-of-order failed read cannot erase a pending dispute or authorize a replacement charge', async () => {
-    const f = await fixture({ usageMinor: 500 });
+    const f = await fixture({ usageMinor: 800 });
     f.mode('lost');
     await f.run(inside);
     const payment = f.payments.get('charge-1')!;
@@ -396,7 +434,7 @@ test('an out-of-order failed read cannot erase a pending dispute or authorize a 
     assert.equal(state.issue, 'payment_reversed');
     assert.equal(state.pending?.retryable, undefined);
     assert.deepEqual(state.pending?.reversalEvidence, [dispute]);
-    await assert.rejects(retryPostpaidCollection(f.db.asDb(), f.adapter, 'owner', state.pending!.operationId, 500, later(inside)), /cannot be retried/);
+    await assert.rejects(retryPostpaidCollection(f.db.asDb(), f.adapter, 'owner', state.pending!.operationId, 800, later(inside)), /cannot be retried/);
     assert.equal(f.submissions.length, 1);
 
     await reconcilePostpaidPayment(f.db.asDb(), f.adapter, { ...stale, reversalDetails: [{ reference: dispute, status: 'cleared' }] }, later(inside));
@@ -411,17 +449,17 @@ test('an exact older refund restores only its usage once and blocks later admiss
     await f.run(February);
     const old = f.payments.get('charge-1')!;
     const refunded: PaymentSnapshot = { ...old, reversals: 'full', reversalDetails: [{ status: 'reversed', full: true,
-        reference: externalReference(scope, 'refund', 'refund-1'), amount: { currency: 'USD', amountMinor: 500 } }] };
+        reference: externalReference(scope, 'refund', 'refund-1'), amount: { currency: 'USD', amountMinor: 800 } }] };
     await reconcilePostpaidPayment(f.db.asDb(), f.adapter, refunded, later(February));
     await reconcilePostpaidPayment(f.db.asDb(), f.adapter, refunded, later(February));
     const saved = (await f.read()).billingAccount!.postpaidUsage!;
-    assert.equal(saved.outstandingMicros, micros(500));
+    assert.equal(saved.outstandingMicros, micros(800));
     assert.equal(saved.issue, 'payment_reversed');
     assert.throws(() => assertPostpaidAdmission(saved, 1, later(February)), /paused/);
 });
 
 test('a late historical reversal still finds its exact receipt after financial archive cutover', async () => {
-    const f = await fixture({ usageMinor: 800, canceled: true });
+    const f = await fixture({ usageMinor: 1_100, canceled: true });
     await f.run(inside);
     await f.run(February);
     const closedAt = later(February);
@@ -435,27 +473,73 @@ test('a late historical reversal still finds its exact receipt after financial a
 
     const old = f.payments.get('charge-1')!;
     await reconcilePostpaidPayment(f.db.asDb(), f.adapter, { ...old, reversals: 'full', reversalDetails: [{ status: 'reversed', full: true,
-        reference: externalReference(scope, 'refund', 'archive-refund'), amount: { currency: 'USD', amountMinor: 500 } }] }, later(closedAt));
+        reference: externalReference(scope, 'refund', 'archive-refund'), amount: { currency: 'USD', amountMinor: 800 } }] }, later(closedAt));
     const archive = await f.db.collection('billing_deleted_accounts').findOne({ authSubject: 'owner' }) as unknown as typeof closed;
     assert.equal(Object.keys(archive.billingAccount!.postpaidUsage!.receipts!).length, 2);
-    assert.equal(archive.billingAccount!.postpaidUsage!.outstandingMicros, micros(500));
+    assert.equal(archive.billingAccount!.postpaidUsage!.outstandingMicros, micros(800));
     assert.equal((await settlements.findOne({ _id: 'owner' }))?.state, 'pending');
 });
 
-test('Lifetime carries a subminimum balance and final settlement writes it off before revoking', async () => {
-    const f = await fixture({ baseMinor: 0, usageMinor: 70 });
-    await f.run(February);
+test('Lifetime admits new work until its $50 threshold, then settles one $50 charge', async () => {
+    const f = await fixture({ baseMinor: 0, usageMinor: 4_999 });
+    await f.run(inside);
     assert.equal(f.submissions.length, 0);
-    assert.equal((await f.read()).billingAccount!.postpaidUsage!.outstandingMicros, micros(70));
+    assert.doesNotThrow(() => assertPostpaidAdmission(f.ledger.postpaidUsage, 1, inside));
+    assert.equal(+f.ledger.postpaidUsage!.nextCheckAt, +February);
+
+    await mutateBillingAccount('owner', ledger => {
+        const state = ledger.postpaidUsage!;
+        updatePostpaidUsage(state, { accrue: micros(1), at: inside });
+        assert.equal(+state.nextCheckAt, +inside);
+        assert.throws(() => assertPostpaidAdmission(state, 1, inside), /paused/);
+    }, f.db.asDb());
+    await f.run(inside, false);
+    assert.equal(f.submissions.length, 0);
+    await f.run(later(inside));
+    const settled = (await f.read()).billingAccount!.postpaidUsage!;
+    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [5_000]);
+    assert.equal(settled.outstandingMicros, 0);
+    assert.doesNotThrow(() => assertPostpaidAdmission(settled, 1, inside));
+    await f.run(February);
+    assert.equal(f.submissions.length, 1);
+});
+
+test('Lifetime carries a $7.99 balance and collects once the monthly total reaches $8 and collection is enabled', async () => {
+    const f = await fixture({ baseMinor: 0, usageMinor: 799 });
+    await f.run(February, false);
+    assert.equal(f.submissions.length, 0);
+    assert.equal((await f.read()).billingAccount!.postpaidUsage!.outstandingMicros, micros(799));
     assert.equal(+(await f.read()).billingAccount!.postpaidUsage!.cycle.end, +March);
     assert.deepEqual((await f.read()).localBilling!.initialPayment, deposit);
+    await mutateBillingAccount('owner', ledger => updatePostpaidUsage(ledger.postpaidUsage!, {
+        accrue: micros(1), at: later(February),
+    }), f.db.asDb());
+    await f.run(March, false);
+    assert.equal(f.submissions.length, 0);
+    await f.run(later(March));
+    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [800]);
+    assert.equal((await f.read()).billingAccount!.postpaidUsage!.outstandingMicros, 0);
+});
 
-    const canceled = await fixture({ baseMinor: 0, usageMinor: 70, canceled: true });
-    await canceled.run(February);
-    assert.equal(canceled.submissions.length, 0);
-    assert.deepEqual(canceled.revoked, [authorization.id]);
-    assert.deepEqual((await canceled.read()).billingAccount!.postpaidUsage!.finalWriteOff, { micros: micros(70), at: February });
-    assert.deepEqual((await canceled.read()).localBilling!.initialPayment, deposit);
+test('final settlement keeps the $1 floor for Lifetime and recurring customers', async (t) => {
+    for (const [label, baseMinor] of [['monthly', 1_000], ['Lifetime', 0]] as const) {
+        await t.test(label, async () => {
+            const small = await fixture({ baseMinor, usageMinor: 99, canceled: true });
+            await small.run(February);
+            assert.equal(small.submissions.length, 0);
+            assert.deepEqual(small.revoked, [authorization.id]);
+            assert.deepEqual((await small.read()).billingAccount!.postpaidUsage!.finalWriteOff, { micros: micros(99), at: February });
+
+            const payable = await fixture({ baseMinor, usageMinor: 100, canceled: true });
+            await payable.run(February, false);
+            assert.equal(payable.submissions.length, 0);
+            assert.deepEqual(payable.revoked, []);
+            await payable.run(later(February));
+            assert.deepEqual(payable.submissions.map(charge => charge.amountMinor), [100]);
+            const [receipt] = Object.values((await payable.read()).billingAccount!.postpaidUsage!.receipts!);
+            assert.equal(receipt.kind, 'final');
+        });
+    }
 });
 
 test('renewal waits for delivered accepted transcription to post into its closing cycle', async () => {

@@ -9,6 +9,7 @@ import { ConfirmActionDialog } from './confirm-action-dialog';
 import { useToast } from '@/components/toast-provider';
 import { useRouter } from 'next/navigation';
 import { planIntervalLabel } from '@/lib/plans';
+import { formatBytes } from '@/components/settings/billing/format';
 export function PlansList({ initialPlans }: { initialPlans: PlanResponse[] }) {
     const [isFormOpen, setFormOpen] = useState(false);
     const [editingPlan, setEditingPlan] = useState<PlanResponse | null>(null);
@@ -37,7 +38,7 @@ export function PlansList({ initialPlans }: { initialPlans: PlanResponse[] }) {
                     <div className="break-words text-right"><p className="text-xl font-semibold">{plan.price === 0 ? 'Free' : new Intl.NumberFormat('en-US', { style: 'currency', currency: plan.currency }).format(plan.price)}</p><p className="text-xs text-muted">{planIntervalLabel(plan.interval, plan.key)}</p></div>
                 </div>
                 <p className="break-words text-sm text-muted">{plan.description || 'No description'}</p>
-                <dl className="space-y-2 text-sm"><div className="flex flex-wrap justify-between gap-2 border-b border-border pb-2"><dt>Storage</dt><dd>{Number((plan.limits.storage / 1024 ** 3).toFixed(2))} GB</dd></div><div className="flex flex-wrap justify-between gap-2 border-b border-border pb-2"><dt>Transcription</dt><dd>{plan.key === 'internal' ? 'Unlimited' : `${Number((plan.limits.transcription / 60).toFixed(2))} min`}</dd></div></dl>
+                <dl className="space-y-2 text-sm"><div className="flex flex-wrap justify-between gap-2 border-b border-border pb-2"><dt>Storage</dt><dd>{formatBytes(plan.limits.storage, 2)}</dd></div><div className="flex flex-wrap justify-between gap-2 border-b border-border pb-2"><dt>Transcription</dt><dd>{plan.key === 'internal' ? 'Unlimited' : `${Number((plan.limits.transcription / 60).toFixed(2))} min`}</dd></div></dl>
                 <div className="mt-auto space-y-2"><div className="flex gap-2"><Button aria-label={`Edit ${plan.name}`} variant="secondary" className="min-h-11 flex-1" onPress={() => { setEditingPlan(plan); setFormOpen(true); }}><Edit className="size-4" />Edit</Button><Button aria-label={`Delete ${plan.name}`} aria-describedby={plan.isDefault ? `default-${plan.id}` : undefined} variant="danger-soft" isIconOnly className="size-11" isDisabled={plan.isDefault || pending} onPress={() => { setError(null); setDeletingPlan(plan); }}><Trash2 className="size-4" /></Button></div>{plan.isDefault && <p id={`default-${plan.id}`} className="text-xs text-muted">The default plan cannot be deleted.</p>}</div>
             </Card>)}
         </div>

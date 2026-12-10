@@ -1,6 +1,7 @@
 import { UsagePriceExamples } from '@/components/usage-price-examples';
 import type { BillingAccountStatus, PostpaidOverageStatus } from '@/lib/billing/public-types';
 import { Button } from '@heroui/react';
+import { LIFETIME_POSTPAID_MONTHLY_MINIMUM_MINOR } from '../../../../shared/postpaid-terms';
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const money = (minor: number) => usd.format(minor / 100);
@@ -29,6 +30,7 @@ export function PostpaidUsageCard({ status, overage, lifetime, onRefresh, onPort
 }) {
     const { retry, actionUrl } = overage;
     const needsAttention = Boolean(overage.issue || overage.usageNeedsAttention || retry || actionUrl);
+    const showMonthlyEstimate = !lifetime || overage.nextChargeMinor > 0;
     return <section aria-label={lifetime ? 'Usage charges' : 'Extra usage charges'} className="space-y-4 rounded-xl border border-border p-5">
         <h4 className="font-semibold">{lifetime ? 'Usage charges' : 'Extra usage charges'}</h4>
         {overage.setupPending && <div className="flex flex-wrap items-center gap-2 text-sm" role="status">
@@ -59,18 +61,29 @@ export function PostpaidUsageCard({ status, overage, lifetime, onRefresh, onPort
                 <dt className="text-muted">{overage.issue === 'payment_failed' ? 'Payment to resolve before tax' : 'Payment awaiting confirmation before tax'}</dt>
                 <dd className="font-medium tabular-nums">{money(overage.pendingMinor)}</dd>
             </div> : overage.nextChargeAt && <div>
-                <dt className="text-muted">Estimated payment on <time dateTime={overage.nextChargeAt}>{date(overage.nextChargeAt)}</time></dt>
-                <dd className="font-medium tabular-nums">{money(overage.nextChargeMinor)} before tax</dd>
-                {overage.baseMinor > 0 && <dd className="text-muted">Includes {money(overage.baseMinor)} base price</dd>}
-                {Boolean(overage.nextStorageAddonMinor) && <dd className="text-muted">Includes {money(overage.nextStorageAddonMinor ?? 0)} storage pack</dd>}
+                {showMonthlyEstimate ? <>
+                    <dt className="text-muted">Estimated payment on <time dateTime={overage.nextChargeAt}>{date(overage.nextChargeAt)}</time></dt>
+                    <dd className="font-medium tabular-nums">{money(overage.nextChargeMinor)} before tax</dd>
+                    {overage.baseMinor > 0 && <dd className="text-muted">Includes {money(overage.baseMinor)} base price</dd>}
+                    {Boolean(overage.nextStorageAddonMinor) && <dd className="text-muted">Includes {money(overage.nextStorageAddonMinor ?? 0)} storage pack</dd>}
+                </> : <>
+                    <dt className="text-muted">Next monthly billing check</dt>
+                    <dd className="font-medium"><time dateTime={overage.nextChargeAt}>{date(overage.nextChargeAt)}</time></dd>
+                </>}
             </div>}
         </dl>}
         <p className="text-sm text-muted">
             {lifetime ? 'You pay for the storage and transcription you use.' : 'Callery uses your included allowances first.'}{' '}
-            We charge {money(overage.thresholdMinor)} each time unpaid usage reaches that amount.{' '}
-            {lifetime ? 'Any collectible balance is due at the monthly billing date.' : 'Remaining usage is added to your monthly plan payment.'}
+            We charge {money(overage.thresholdMinor)} each time unpaid usage reaches that amount before tax.{' '}
+            {lifetime ? `At monthly billing, balances of ${money(LIFETIME_POSTPAID_MONTHLY_MINIMUM_MINOR)} or more are due, and smaller balances carry forward.` : 'Remaining usage is added to your monthly plan payment.'}
         </p>
-        {status.usagePricing && <UsagePriceExamples pricing={status.usagePricing} />}
+        {status.usagePricing && <div className="space-y-2">
+            <h5 className="text-sm font-semibold">Your plan’s rates</h5>
+            <UsagePriceExamples pricing={status.usagePricing} />
+            {status.usagePricing.ready && <p className="text-sm text-muted">
+                {lifetime ? 'Storage charges use your highest retained storage during the billing period.' : 'Storage charges use your highest retained storage above your allowance during the billing period.'}
+            </p>}
+        </div>}
         {overage.receipts.length > 0 && <div className="space-y-1 border-t border-border pt-3">
             <h5 className="text-sm font-semibold">Recent usage payments</h5>
             <ul className="divide-y divide-border text-sm">

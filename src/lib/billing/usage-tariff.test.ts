@@ -15,7 +15,7 @@ test('published local usage prices display and debit without a payment-provider 
     const prices = usagePricePresentation('recurring', { transcription, storage });
     assert.equal(prices.ready, true);
     assert.equal(prices.minimumRecordingUsd, '0.01');
-    assert.deepEqual(prices.providers.map(provider => provider.usdPerMinute), ['0.01', '0.03', '0.05']);
+    assert.deepEqual(prices.providers.map(provider => provider.usdPerMinute), ['0.01', '0.03', '0.02']);
     assert.equal(prices.storageUsdPerGiB, '0.0006');
     assert.equal(minimumBillableQuantity(transcription, 0), 0);
     assert.equal(minimumBillableQuantity(transcription, 1), 4);

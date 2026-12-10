@@ -3,11 +3,11 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { verifyPostpaidThreshold } from './dodo-postpaid-proof.mjs';
 
-function fixture(usageMinor = 800, withStoragePack = false) {
+function fixture(usageMinor = 1100, withStoragePack = false) {
     const config = { app: 'https://billing.example.invalid', key: 'dodo_test_fixture', business: 'test-business', brand: 'test-brand' };
-    const interimNames = ['threshold', 'second-threshold'].slice(0, Math.floor(usageMinor / 500));
+    const interimNames = ['threshold', 'second-threshold'].slice(0, Math.floor(usageMinor / 800));
     const interimRefs = interimNames.map(stage => ({ paymentId: `payment-${stage}`, operationId: `operation-${stage}` }));
-    const remainingMinor = usageMinor % 500;
+    const remainingMinor = usageMinor % 800;
     const pack = withStoragePack ? {
         tier: { key: 'archive', version: 'a'.repeat(64), name: 'Archive pack', storageBytes: 1024 ** 3, amountMinor: 400 },
         baseBytes: 1, activationChangeId: 'scheduled-pack', removalChangeId: 'scheduled-removal',
@@ -32,7 +32,7 @@ function fixture(usageMinor = 800, withStoragePack = false) {
     const currentCycle = pack ? removalCycle : next;
     const stages = [
         { stage: 'initial', reference: manifest.initial, principal: 1000, date: manifest.cycleStart },
-        ...interimNames.map((stage, index) => ({ stage, reference: interimRefs[index], principal: 500,
+        ...interimNames.map((stage, index) => ({ stage, reference: interimRefs[index], principal: 800,
             date: `2026-02-1${index}T10:00:00.000Z` })),
         { stage: 'renewal', reference: manifest.renewal, principal: 1000 + remainingMinor + (pack?.tier.amountMinor ?? 0),
             date: '2026-02-28T10:00:10.000Z' },
@@ -51,7 +51,7 @@ function fixture(usageMinor = 800, withStoragePack = false) {
         return [createHash('sha256').update(reference.operationId).digest('hex'), {
             ...local, operationId: reference.operationId, payment: kind('payment', reference.paymentId), kind: renewal ? 'renewal' : 'threshold',
             cycle: removal ? next : prior, ...(renewal ? { nextCycle: removal ? removalCycle : next } : {}), paidAt: new Date(date),
-            baseMinor: renewal ? 1000 : 0, usageMinor: removal ? 0 : renewal ? remainingMinor : 500, amountMinor: principal, grossMinor: payments[stage].total_amount,
+            baseMinor: renewal ? 1000 : 0, usageMinor: removal ? 0 : renewal ? remainingMinor : 800, amountMinor: principal, grossMinor: payments[stage].total_amount,
             ...(pack && renewal ? { storageAddonChangeId: removal ? pack.removalChangeId : pack.activationChangeId } : {}),
             ...(pack && stage === 'renewal' ? { storageAddon: { ...pack.tier } } : {}),
         }];
@@ -107,12 +107,12 @@ function fixture(usageMinor = 800, withStoragePack = false) {
 }
 
 test('verifies each recurring usage example and its exact signed payments and settlement allocations', async (t) => {
-    for (const [usage, interim, renewal] of [[300, 0, 1300], [800, 1, 1300], [1200, 2, 1200]]) {
+    for (const [usage, interim, renewal] of [[300, 0, 1300], [1100, 1, 1300], [1800, 2, 1200]]) {
         await t.test(`USD ${usage / 100} usage`, async () => {
             const { run, calls } = fixture(usage);
             const proof = await run();
             assert.deepEqual(proof, { stage: 'dodo-postpaid-threshold', environment: 'test', verified: true, automaticDeliveries: interim + 2,
-                currency: 'USD', basePrincipalMinor: 1000, thresholdPayments: interim, thresholdPrincipalMinor: interim * 500,
+                currency: 'USD', basePrincipalMinor: 1000, postpaidThresholdMinor: 800, thresholdPayments: interim, thresholdPrincipalMinor: interim * 800,
                 renewalPrincipalMinor: renewal, renewalOveragePrincipalMinor: renewal - 1000,
                 totalOveragePrincipalMinor: usage, outstandingMicros: 0 });
             assert.equal(calls.length, interim + 4);
@@ -121,11 +121,11 @@ test('verifies each recurring usage example and its exact signed payments and se
 });
 
 test('verifies one packed renewal and one base-only renewal after pack removal on the same mandate', async () => {
-    const { run, calls } = fixture(800, true);
+    const { run, calls } = fixture(1100, true);
     assert.deepEqual(await run(), { stage: 'dodo-postpaid-storage-pack', environment: 'test', verified: true, automaticDeliveries: 4,
-        currency: 'USD', basePrincipalMinor: 1000, thresholdPayments: 1, thresholdPrincipalMinor: 500,
+        currency: 'USD', basePrincipalMinor: 1000, postpaidThresholdMinor: 800, thresholdPayments: 1, thresholdPrincipalMinor: 800,
         renewalPrincipalMinor: 1700, renewalOveragePrincipalMinor: 300, renewalStoragePackPrincipalMinor: 400,
-        removalRenewalPrincipalMinor: 1000, totalOveragePrincipalMinor: 800, outstandingMicros: 0 });
+        removalRenewalPrincipalMinor: 1000, totalOveragePrincipalMinor: 1100, outstandingMicros: 0 });
     assert.equal(calls.length, 6);
 });
 
@@ -140,14 +140,14 @@ test('rejects incorrect storage pack and removal evidence', async (t) => {
         ['missing signed removal delivery', f => { f.delivered.delete(f.manifest.storagePack.removal.paymentId); }, /signed Dodo payment/],
     ]) {
         await t.test(label, async () => {
-            const f = fixture(800, true);
+            const f = fixture(1100, true);
             mutate(f);
             await assert.rejects(f.run(), expected);
         });
     }
 });
 
-test('requires distinct ordered interim payments for the $12 example', async (t) => {
+test('requires distinct ordered interim payments for the $18 example', async (t) => {
     await t.test('wrong count before any provider reads', async () => {
         const f = fixture(300);
         f.manifest.thresholds.push(f.manifest.initial);
@@ -155,18 +155,18 @@ test('requires distinct ordered interim payments for the $12 example', async (t)
         assert.deepEqual(f.calls, []);
     });
     await t.test('duplicated interim reference before any provider reads', async () => {
-        const f = fixture(1200);
+        const f = fixture(1800);
         f.manifest.thresholds[1] = f.manifest.thresholds[0];
         await assert.rejects(f.run(), /distinct/);
         assert.deepEqual(f.calls, []);
     });
     await t.test('missing signed delivery for the second interim charge', async () => {
-        const f = fixture(1200);
+        const f = fixture(1800);
         f.delivered.delete(f.manifest.thresholds[1].paymentId);
         await assert.rejects(f.run(), /processed signed/);
     });
     await t.test('payment dates out of sequence', async () => {
-        const f = fixture(1200);
+        const f = fixture(1800);
         f.payments['second-threshold'].created_at = '2026-02-09T10:00:00.000Z';
         await assert.rejects(f.run(), /order and periods/);
     });
@@ -206,10 +206,11 @@ test('rejects split, duplicated, reversed, unprocessed, or incorrectly allocated
         ['malformed discount evidence', f => { f.payments.renewal.discounts = {}; }, /USD principal/],
         ['missing explicit subscription list', f => { delete f.payments.renewal.subscription_ids; }, /subscription/],
         ['wrong after-tax principal', f => { f.payments.renewal.tax = 0; }, /USD principal/],
+        ['outdated $5 interim principal', f => { f.payments.threshold.total_amount = 520; f.payments.threshold.tax = 20; }, /USD principal/],
         ['refunded payment', f => { f.payments.threshold.refunds.push({ status: 'succeeded' }); }, /unreversed/],
         ['early renewal', f => { f.payments.renewal.created_at = '2026-02-28T09:59:59.000Z'; }, /order and periods/],
         ['discovery without a processed signed event', f => { f.delivered.delete(f.manifest.renewal.paymentId); }, /signed Dodo payment/],
-        ['reallocated threshold debt', f => { Object.values(f.user.billingAccount.postpaidUsage.receipts)[1].usageMinor = 800; }, /collection journal/],
+        ['reallocated threshold debt', f => { Object.values(f.user.billingAccount.postpaidUsage.receipts)[1].usageMinor = 1100; }, /collection journal/],
         ['changed base renewal cadence', f => { f.user.localBilling.paidThrough.end = new Date('2026-03-28T10:00:00.000Z'); }, /paid cadence/],
         ['prepaid credit purchase', f => { f.user.billingAccount.prepaidFundedMicros = 5_000_000; }, /wallet funding/],
     ]) {

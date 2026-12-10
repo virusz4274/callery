@@ -12,6 +12,7 @@ import { finishAccountClosure } from '@/lib/account-closure-client';
 import { publicEnv } from '@/lib/public-env';
 import { useTeamPolicyState } from '@/hooks/use-team-policy';
 import { SettingsSection } from './settings-section';
+import { POSTPAID_MINIMUM_MINOR } from '../../../shared/postpaid-terms';
 
 /** Mount with an account-specific key so a confirmation never follows an account switch. */
 export function AccountClosureSettings({ user }: { user: AppUser }) {
@@ -113,7 +114,7 @@ export function AccountClosureSettings({ user }: { user: AppUser }) {
                 <Modal.Header className="px-5 py-4 pr-16"><Modal.Heading>Permanently delete account?</Modal.Heading></Modal.Header>
                 <Modal.Body className="space-y-4 px-5 py-4">
                     <p className="text-sm leading-6">Your account and library will be permanently deleted. Access stops immediately; storage cleanup may continue in the background. There is no recovery window.</p>
-                    {publicEnv.NEXT_PUBLIC_ENABLE_BILLING && <p className="text-sm leading-6 text-muted">Outstanding charges remain payable. Subscription cancellation follows the existing billing period; deleting your account does not issue a refund.</p>}
+                    {publicEnv.NEXT_PUBLIC_ENABLE_BILLING && <p className="text-sm leading-6 text-muted">Outstanding charges remain payable. We waive final usage balances below ${POSTPAID_MINIMUM_MINOR / 100}. Subscription cancellation follows the existing billing period. Deleting your account does not issue a refund.</p>}
                     <Link href="/settings?tab=export" className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">Export your recordings first</Link>
                     <TextField value={confirmationEmail} onChange={setConfirmationEmail} isDisabled={pending || reauthRequired}>
                         <Label>Type your email to confirm</Label>

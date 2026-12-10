@@ -28,29 +28,31 @@ test('pricing export contains only safe display fields and the configured app or
 
 test('managed pricing exports configured provider weights at the published price per weighted block', async (t) => {
     for (const [name, value] of Object.entries({ NEXT_PUBLIC_ENABLE_BILLING: 'true',
-        TRANSCRIPTION_PRICING_JSON: '{"soniox":1,"elevenlabs":2,"gemini":3,"openai_compat":0.1}' })) {
+        TRANSCRIPTION_PRICING_JSON: '{"soniox":2,"elevenlabs":4,"gemini":3,"openai_compat":0.1}' })) {
         const previous = process.env[name];
         process.env[name] = value;
         t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
     }
     const common = { catalogVersion: 'test-catalog', usageTier: 'recurring', currency: 'usd' } as const;
     const transcription = createUsageTariffSnapshot({ ...common, kind: 'transcription', quantityUnit: 'weighted_15s_block',
-        unitAmountDecimal: '0.25', minimumChargeMicros: 0 });
+        unitAmountDecimal: '0.875', minimumChargeMicros: 0 });
     const storage = createUsageTariffSnapshot({ ...common, kind: 'storage', quantityUnit: 'milliGiB',
-        unitAmountDecimal: '0.02', minimumChargeMicros: 0 });
+        unitAmountDecimal: '0.0075', minimumChargeMicros: 0 });
     const usagePricing = usagePricePresentation('recurring', { transcription, storage });
-    assert.equal(usagePricing.transcription?.unitAmountDecimal, '0.25');
-    assert.equal(usagePricing.transcription?.usdPerUnit, '0.0025');
+    assert.equal(usagePricing.transcription?.unitAmountDecimal, '0.875');
+    assert.equal(usagePricing.transcription?.usdPerUnit, '0.00875');
 
     const response = await createPublicPricingHandler({ enabled: billingEnabled, origin: () => 'https://app.example.com',
         load: async () => projectMarketingPricing([{ id: 'test-offer', key: 'standard', name: 'Standard', description: '', features: [],
             price: 12, currency: 'USD', interval: 'monthly', usagePricing }], null) })();
     assert.equal(response.status, 200);
     const body = await response.json();
+    assert.equal(body.pricing.plans[0].usage.transcriptionUsdPerWeightedMinute, '0.035');
+    assert.equal(body.pricing.plans[0].usage.storageUsdPerGiB, '0.075');
     assert.deepEqual(body.pricing.plans[0].usage.providers, [
-        { id: 'soniox', name: 'Soniox', multiplier: 1, usdPerMinute: '0.01' },
-        { id: 'gemini', name: 'Gemini', multiplier: 3, usdPerMinute: '0.03' },
-        { id: 'elevenlabs', name: 'ElevenLabs', multiplier: 2, usdPerMinute: '0.02' },
+        { id: 'soniox', name: 'Soniox', multiplier: 2, usdPerMinute: '0.07' },
+        { id: 'gemini', name: 'Gemini', multiplier: 3, usdPerMinute: '0.105' },
+        { id: 'elevenlabs', name: 'ElevenLabs', multiplier: 4, usdPerMinute: '0.14' },
     ]);
 });
 

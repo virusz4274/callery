@@ -268,6 +268,7 @@ make another user an administrator before closing their account.
 Accepted closure removes access immediately and signs you out. If storage or
 active processing delays deletion, the confirmation page explains that cleanup
 will continue automatically. Existing charges and billing settlement still apply.
+For managed billing, Callery collects final usage balances of $1 or more and waives smaller balances.
 Company accounts instead show guidance to contact an administrator, who can
 remove access while retaining the company archive.
 
@@ -330,7 +331,9 @@ or transcription quotas. When billing is available, users can:
 - open checkout or the available Dodo customer portal
 - review payment and usage history
 
-Free trials have fixed allowances. On a postpaid offer, extra transcription and storage accumulate after you enable overages. When unpaid usage reaches $5 before tax, Callery collects $5 and records the payment. The next recurring charge combines the next month's base price and the remaining usage. Lifetime customers set up a payment method separately for usage and pay a $0 recurring base. Review the breakdown in **Billing & Plans**.
+Free trials have fixed allowances. On a Standard or Pro plan, extra transcription and storage accumulate after you enable overages. Callery collects $8 each time unpaid usage reaches $8 before tax. The next monthly payment combines the base price and any remaining usage.
+
+Lifetime customers pay once for access, then set up a payment method for transcription and retained storage charges from the first use. Callery collects $50 each time unpaid usage reaches $50 before tax. At monthly billing, balances of $8 or more are due, and smaller balances carry forward. Review the breakdown in **Billing & Plans**.
 
 In **Billing & Plans → Storage packs**, choose one pack for extra recording capacity. The monthly fee is included in your renewal, and the capacity becomes available after payment succeeds. You can use the pack with pay-per-use disabled, and you can schedule, change, or undo a pack change before renewal. If you remove a pack and keep your plan, existing recordings stay available. If you are above the new quota with pay-per-use disabled, free up space before uploading again.
 

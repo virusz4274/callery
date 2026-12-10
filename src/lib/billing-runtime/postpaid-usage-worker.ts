@@ -17,11 +17,11 @@ export async function runPostpaidUsageWorker(db: Db, drain = false) {
         result.more = storage.more;
     } while (drain && result.more && result.failed === 0 && Date.now() < deadline);
 
-    const allowCharges = collectionStatus === 'ready';
+    const allowNewCharges = collectionStatus === 'ready';
     const now = new Date();
     const [live, archived] = await Promise.all([
-        sweepPostpaidCollections(db, adapter, allowCharges, now),
-        sweepPostpaidCollections(db, adapter, allowCharges, now, true),
+        sweepPostpaidCollections(db, adapter, allowNewCharges, now),
+        sweepPostpaidCollections(db, adapter, allowNewCharges, now, true),
     ]);
     result.postpaidChecked = live.checked + archived.checked;
     result.failed += live.failed + archived.failed;

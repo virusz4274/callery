@@ -72,7 +72,7 @@ export async function inspectInitialization(db: Db, collections: Parameters<type
             report.catalog = 'invalid';
             report.errors.push(error instanceof Error ? error.message : 'The published Dodo Payments catalog requires review.');
         }
-        report.warnings.push('This initialization report checks the saved Dodo Payments catalog. Payment, recovery and live-launch acceptance require separate verification.');
+        report.warnings.push('This initialization report checks the saved Dodo Payments catalog. Verify checkout, webhook delivery and recovery on the deployed app.');
     }
     return report;
 }

@@ -33,7 +33,7 @@ export const websitePricingSchema = z.strictObject({
                     id: z.enum(['soniox', 'gemini', 'elevenlabs']), name: text,
                     multiplier: z.number().positive(), usdPerMinute: decimal,
                 })).min(1),
-                storageUsdPerGiB: decimal, minimumRecordingUsd: decimal,
+                transcriptionUsdPerWeightedMinute: decimal.optional(), storageUsdPerGiB: decimal, minimumRecordingUsd: decimal,
             }).nullable(),
         }).refine(plan => (plan.key === 'lifetime') === (plan.interval === 'lifetime'),
             'Plan key and payment interval disagree')).min(1).max(3)

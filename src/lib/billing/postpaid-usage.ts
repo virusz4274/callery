@@ -1,3 +1,4 @@
+import { POSTPAID_MINIMUM_MINOR, postpaidThresholdMinor } from '../../../shared/postpaid-terms';
 import { utcMonthBoundary } from './calendar';
 import { MICROS_PER_CENT } from './catalog';
 import { sameExternalReference } from './local-account';
@@ -5,8 +6,7 @@ import { assertProviderReference, type ExternalReference, type PaymentSnapshot }
 import { assertBillingQuantity } from './amounts';
 import type { StorageAddonTier } from './storage-addon';
 
-export const POSTPAID_THRESHOLD_MINOR = 500;
-export const POSTPAID_MINIMUM_MINOR = 100;
+export { POSTPAID_MINIMUM_MINOR, postpaidThresholdMinor };
 
 export type PostpaidCycle = { start: Date; end: Date };
 
@@ -92,7 +92,7 @@ export function assertPostpaidAdmission(state: PostpaidUsage | undefined, deltaM
     if (!Number.isSafeInteger(deltaMicros)) throw new Error('Invalid postpaid admission amount.');
     if (deltaMicros <= 0) return;
     if (!state || state.pending || state.issue || state.paymentConflict || state.revokeRequested || !postpaidUsageCovers(state, at)
-        || state.outstandingMicros + state.reservedMicros >= POSTPAID_THRESHOLD_MINOR * MICROS_PER_CENT) {
+        || state.outstandingMicros + state.reservedMicros >= postpaidThresholdMinor(state.baseMinor === 0) * MICROS_PER_CENT) {
         throw new PostpaidUsageBlockedError('Extra usage is paused while billing is confirmed.');
     }
 }
@@ -107,7 +107,7 @@ export function updatePostpaidUsage(state: PostpaidUsage, { reserveDelta = 0, ac
     if (state.closedAt && (reserveDelta || accrue)) throw new Error('The postpaid account is already financially closed.');
     state.reservedMicros = reserved;
     state.outstandingMicros = outstanding;
-    if (outstanding >= POSTPAID_THRESHOLD_MINOR * MICROS_PER_CENT && at < state.nextCheckAt) state.nextCheckAt = at;
+    if (outstanding >= postpaidThresholdMinor(state.baseMinor === 0) * MICROS_PER_CENT && at < state.nextCheckAt) state.nextCheckAt = at;
 }
 
 export function samePostpaidCycle(left: PostpaidCycle, right: PostpaidCycle) {

@@ -140,7 +140,7 @@ test('settings retain inactive defaults and report field and save errors locally
 
 test('managed settings show immutable approved weights and save without rewriting self-host overrides', async ({ page }) => {
     const fixture = await mockAdmin(page, '/admin/settings?managed=1');
-    for (const [label, value] of [['Soniox Multiplier', '1'], ['Gemini Multiplier', '3'], ['ElevenLabs Multiplier', '5']]) {
+    for (const [label, value] of [['Soniox Multiplier', '1'], ['Gemini Multiplier', '3'], ['ElevenLabs Multiplier', '2']]) {
         const field = page.getByLabel(label, { exact: true });
         await expect(field).toHaveValue(value);
         await expect(field).toHaveAttribute('readonly', '');

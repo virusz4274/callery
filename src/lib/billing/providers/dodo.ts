@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { MAX_PAYMENT_PRINCIPAL_MINOR } from '../amounts';
 import {
     assertProviderReference, externalReference, PaymentProviderError, type CheckoutRequest, type ExternalReference,
-    type OperationCorrelation, type PaymentProviderAdapter, type PaymentReversal, type PaymentSnapshot, type PaymentStatus,
+    type OperationCorrelation, type PaymentProviderAdapter, type PaymentReversal, type PaymentSnapshot, type PaymentStatus, type PostpaidCheckoutRequest,
     type PostpaidOffer, type ProviderScope, type VerifyWebhookRequest,
 } from './contract';
 
@@ -88,15 +88,16 @@ interface DodoConfiguration {
     webhookSecret: string;
     /** The canonical app origin for purchase and portal return URLs. */
     appOrigin: string;
+    collectionPolicy?: DodoCollectionPolicy;
+}
+
+export interface DodoCollectionPolicy {
+    lifetimeOffers: Pick<CheckoutRequest, 'offer' | 'price'>[];
+    postpaidOffers: PostpaidOffer[];
     /** Portal actions also need to be restricted in the Dodo dashboard. */
     customerPortalEnabled?: boolean;
-    newCollectionEnabled?: boolean;
-    /** A live acceptance proof owns each allowed purchase and the exact principal. */
-    collectionPolicy?: {
-        offers: Array<Pick<CheckoutRequest, 'offer' | 'price'> & { purpose: 'lifetime' }>;
-        postpaidOffers?: PostpaidOffer[];
-        validUntil?: string;
-    };
+    hasSavedLifetimeOffer?: (customer: ExternalReference<'customer'>, offer: ExternalReference<'offer'>) => Promise<boolean>;
+    beforeSubmit?: (operation: 'collection' | 'portal') => Promise<void>;
 }
 
 interface Transport {
@@ -231,43 +232,32 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
     const policy = config.collectionPolicy;
 
     function assertNewCollection() {
-        const liveAccepted = config.newCollectionEnabled === true && policy
-            && Date.parse(policy.validUntil ?? '') > (transport.now ?? Date.now)();
-        if (config.newCollectionEnabled === false || (environment === 'live' && !liveAccepted)) {
-            throw new PaymentProviderError('unsupported', 'New Dodo Payments collection is paused.');
-        }
+        if (!policy) throw new PaymentProviderError('unsupported', 'New Dodo Payments collection is paused.');
+        return policy;
     }
 
     function assertLifetimeCheckoutPolicy(input: CheckoutRequest, productId: string) {
-        assertNewCollection();
+        const collection = assertNewCollection();
         if (input.purpose !== 'lifetime') {
             throw new PaymentProviderError('unsupported', 'Recurring Dodo checkout requires postpaid authorization.');
         }
-        if (environment === 'test') return;
-        if (!policy?.offers.some(approved => approved.offer.id === productId && approved.offer.kind === 'offer'
+        if (!collection.lifetimeOffers.some(approved => approved.offer.id === productId && approved.offer.kind === 'offer'
             && approved.offer.provider === scope.provider && approved.offer.merchantAccount === merchantAccount && approved.offer.environment === environment
             && approved.price.currency === input.price.currency && approved.price.amountMinor === input.price.amountMinor)) {
-            throw new PaymentProviderError('unsupported', 'The Dodo Payments offer is outside the accepted launch publication.');
+            throw new PaymentProviderError('unsupported', 'The Dodo Payments offer is outside the verified publication.');
         }
     }
 
-    function assertPostpaidCollection() {
-        assertNewCollection();
-        if (environment === 'live' && !policy?.postpaidOffers?.length) {
-            throw new PaymentProviderError('unsupported', 'Dodo postpaid collection has no accepted launch publication.');
-        }
-    }
-
-    function assertPostpaidCheckoutPolicy(input: PostpaidOffer) {
-        assertPostpaidCollection();
-        if (environment === 'test') return;
-        if (!policy?.postpaidOffers?.some(approved => approved.offer.id === input.offer.id && approved.offer.kind === 'offer'
+    async function assertPostpaidCheckoutPolicy(input: PostpaidCheckoutRequest) {
+        const collection = assertNewCollection();
+        if (collection.postpaidOffers.some(approved => approved.offer.id === input.offer.id && approved.offer.kind === 'offer'
             && approved.offer.provider === scope.provider && approved.offer.merchantAccount === merchantAccount && approved.offer.environment === environment
             && approved.interval === input.interval
             && approved.mandateOnly === input.mandateOnly && approved.price.currency === input.price.currency
-            && approved.price.amountMinor === input.price.amountMinor)) {
-            throw new PaymentProviderError('unsupported', 'The Dodo postpaid offer is outside the accepted launch publication.');
-        }
+            && approved.price.amountMinor === input.price.amountMinor)) return;
+        if (input.mandateOnly && input.interval === 'month' && input.price.currency === 'USD' && input.price.amountMinor === 0
+            && 'id' in input.customer && await collection.hasSavedLifetimeOffer?.(input.customer, input.offer)) return;
+        throw new PaymentProviderError('unsupported', 'The Dodo postpaid offer is outside the verified publication.');
     }
 
     function checkUrl(value: string, origin: string, code: 'invalid_request' | 'invalid_response') {
@@ -417,7 +407,7 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
     }
 
     async function chargeAuthorization(id: string, amountMinor: number, metadata: Record<string, string>) {
-        assertNewCollection();
+        await assertNewCollection().beforeSubmit?.('collection');
         const result = await request(z.object({ payment_id: ID }), `/subscriptions/${id}/charge`, 'POST', {
             product_price: amountMinor, product_currency: 'USD',
             customer_balance_config: { allow_customer_credits_purchase: false, allow_customer_credits_usage: false },
@@ -471,14 +461,14 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
             verifyOffer: verifyPostpaidOffer,
             async startCheckout(input) {
                 const product = resourceId('offer', input.offer);
-                assertPostpaidCheckoutPolicy(input);
                 const existing = 'id' in input.customer;
                 const customer = 'id' in input.customer ? { customer_id: resourceId('customer', input.customer) } : input.customer;
+                await assertPostpaidCheckoutPolicy(input);
                 const returnUrl = checkUrl(input.returnUrl, appOrigin, 'invalid_request');
                 const cancelUrl = checkUrl(input.cancelUrl, appOrigin, 'invalid_request');
                 const metadata = postpaidCorrelation(input.operationId, 'setup');
                 await beforeWrite(() => verifyPostpaidOffer(input));
-                assertPostpaidCheckoutPolicy(input);
+                await assertNewCollection().beforeSubmit?.('collection');
                 return startHostedCheckout({
                     product_cart: [{ product_id: product, quantity: 1 }], customer, billing_currency: 'USD', confirm: false,
                     feature_flags: { allow_currency_selection: false, allow_discount_code: false, always_create_new_customer: !existing },
@@ -499,7 +489,7 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
                 return listPayments({ ...input, authorization, operationId }, true);
             },
             async charge({ operationId, authorization, customer, offer, amount, purchaseOperationId }) {
-                assertPostpaidCollection();
+                assertNewCollection();
                 const id = resourceId('authorization', authorization);
                 const customerId = resourceId('customer', customer), offerId = resourceId('offer', offer);
                 const metadata = postpaidCorrelation(operationId, 'charge');
@@ -576,7 +566,7 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
             const cancelUrl = checkUrl(input.cancelUrl, appOrigin, 'invalid_request');
             const metadata = lifetimeCorrelation(input.operationId);
             await beforeWrite(() => verifyLifetimeOffer(input));
-            assertLifetimeCheckoutPolicy(input, product);
+            await assertNewCollection().beforeSubmit?.('collection');
             return startHostedCheckout({
                 product_cart: [{ product_id: product, quantity: 1 }],
                 customer, billing_currency: 'USD', confirm: false,
@@ -696,11 +686,11 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
             }
             return normalized;
         },
-        ...(config.customerPortalEnabled ? { customerPortal: {
+        ...(policy?.customerPortalEnabled ? { customerPortal: {
             async create(ref, returnUrl) {
-                if (environment === 'live') assertNewCollection();
                 const id = resourceId('customer', ref);
                 const query = new URLSearchParams({ return_url: checkUrl(returnUrl, appOrigin, 'invalid_request'), send_email: 'false' });
+                await policy.beforeSubmit?.('portal');
                 const row = await request(z.object({ link: z.string() }), `/customers/${id}/customer-portal/session?${query}`, 'POST');
                 return checkUrl(row.link, portalOrigin, 'invalid_response');
             },

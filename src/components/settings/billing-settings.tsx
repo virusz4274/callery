@@ -173,6 +173,7 @@ export function BillingSettings({
                         && (!postpaidOverage?.usageNeedsAttention || allowOverage || Boolean(postpaidOverage.requiresSetup))}
                     allowOverage={allowOverage}
                     requiresUsageBillingSetup={postpaidOverage?.requiresSetup}
+                    overageThresholdMinor={postpaidOverage?.thresholdMinor}
                     isLifetime={billingStatus?.entitlement === 'lifetime'}
                     needsBillingAttention={billingStatus?.needsAttention || postpaidOverage?.usageNeedsAttention}
                     storageUsed={storageUsed}

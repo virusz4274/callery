@@ -2,6 +2,8 @@
 import SiteLayout from '../layouts/SiteLayout.astro';
 import { appUrl, siteConfig, siteUrl } from '../lib/site';
 import { pricingSnapshot, formatPrice, formatStorage } from '../lib/pricing';
+import { LIFETIME_POSTPAID_MONTHLY_MINIMUM_MINOR, LIFETIME_POSTPAID_THRESHOLD_MINOR, POSTPAID_MINIMUM_MINOR, POSTPAID_THRESHOLD_MINOR } from '../../../shared/postpaid-terms';
+import { MANAGED_LAUNCH_OFFERS as plannedPlans, MANAGED_LAUNCH_WEIGHTS } from '../../../shared/managed-launch-pricing';
 
 const pricing = siteConfig.comingSoon ? undefined : pricingSnapshot?.pricing;
 const plans = pricing?.plans ?? [];
@@ -9,38 +11,24 @@ const trial = pricing?.trial;
 type Plan = typeof plans[number];
 type PlanDetails = Pick<Plan, 'key' | 'name' | 'description' | 'price' | 'currency' | 'interval' | 'storageBytes' | 'weightedMinutes'>;
 
-// Show the planned launch terms only in the public preview. Open pricing uses
-// the validated app export, including provider rates and purchase availability.
-const gibibyte = 1024 ** 3;
-const plannedPlans = [
-  {
-    key: 'standard', name: 'Standard', description: 'For a personal archive and occasional transcription.',
-    price: 10, currency: 'USD', interval: 'monthly', storageBytes: 10 * gibibyte, weightedMinutes: 300,
-    tariff: { weightedMinute: 0.05, storageGiB: 0.10 },
-  },
-  {
-    key: 'pro', name: 'Pro', description: 'For a growing archive and regular transcription.',
-    price: 20, currency: 'USD', interval: 'monthly', storageBytes: 30 * gibibyte, weightedMinutes: 600,
-    tariff: { weightedMinute: 0.04, storageGiB: 0.075 },
-  },
-  {
-    key: 'lifetime', name: 'Founder Lifetime Access', description: 'Support Callery’s early development with a one-time access purchase.',
-    price: 200, currency: 'USD', interval: 'lifetime', storageBytes: 0, weightedMinutes: 0,
-    tariff: { weightedMinute: 0.035, storageGiB: 0.05 },
-  },
-] satisfies (PlanDetails & { tariff: { weightedMinute: number; storageGiB: number } })[];
-
 const plannedProviders = [
-  { name: 'Soniox', weight: 1 },
-  { name: 'ElevenLabs', weight: 2 },
-  { name: 'Gemini', weight: 3 },
+  { name: 'Soniox', weight: MANAGED_LAUNCH_WEIGHTS.soniox },
+  { name: 'ElevenLabs', weight: MANAGED_LAUNCH_WEIGHTS.elevenlabs },
+  { name: 'Gemini', weight: MANAGED_LAUNCH_WEIGHTS.gemini },
 ];
 const formatPlannedRate = new Intl.NumberFormat('en-US', {
   style: 'currency', currency: 'USD', maximumFractionDigits: 3,
 }).format;
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const weight = new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 });
-const usd = (value: string) => `$${value.replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')}`;
+const usd = (value: string) => {
+  const [whole, fraction = ''] = value.split('.');
+  return `$${whole}.${fraction.replace(/0+$/, '').padEnd(2, '0')}`;
+};
+const subscriptionUsagePayment = formatPrice(POSTPAID_THRESHOLD_MINOR / 100, 'USD');
+const lifetimeUsagePayment = formatPrice(LIFETIME_POSTPAID_THRESHOLD_MINOR / 100, 'USD');
+const monthlyUsageMinimum = formatPrice(LIFETIME_POSTPAID_MONTHLY_MINIMUM_MINOR / 100, 'USD');
+const finalUsageMinimum = formatPrice(POSTPAID_MINIMUM_MINOR / 100, 'USD');
 const cadence = (interval: Plan['interval']) => interval === 'lifetime' ? 'once + usage' : 'per month';
 const storage = (plan: PlanDetails) => plan.storageBytes === null ? 'See plan details in Callery'
   : plan.interval === 'lifetime' && plan.storageBytes === 0 ? 'Pay for retained recordings'
@@ -51,7 +39,20 @@ const transcription = (plan: PlanDetails) => plan.weightedMinutes === null ? 'Se
 const usageBilling = (plan: Plan) => plan.interval === 'lifetime'
   ? 'Pay after you use transcription and storage.'
   : 'Pay after you use extra storage or transcription when enabled.';
-const cards = siteConfig.comingSoon ? plannedPlans : plans;
+// The preview uses launch defaults. Open pricing uses the validated app export.
+const cards = siteConfig.comingSoon ? plannedPlans.map(plan => ({
+  ...plan,
+  storageRate: formatPlannedRate(plan.tariff.storageGiB),
+  transcriptionRate: formatPlannedRate(plan.tariff.weightedMinute),
+})) : plans.map(plan => {
+  const weightedRate = plan.usage?.transcriptionUsdPerWeightedMinute
+    ?? plan.usage?.providers.find(provider => provider.multiplier === 1)?.usdPerMinute;
+  return {
+    ...plan,
+    storageRate: plan.usage ? usd(plan.usage.storageUsdPerGiB) : undefined,
+    transcriptionRate: weightedRate === undefined ? undefined : usd(weightedRate),
+  };
+});
 
 const plansWithRates = plans.flatMap(plan => plan.usage ? [{ plan, usage: plan.usage }] : []);
 const hasLifetime = siteConfig.comingSoon || plans.some(plan => plan.interval === 'lifetime');
@@ -80,7 +81,7 @@ const faqs = [
     },
     {
       question: 'Can I still have storage charges on Lifetime?',
-      answer: `Yes. Keeping recordings in your archive can incur storage charges each month, even when you haven’t transcribed a new recording.${siteConfig.comingSoon ? '' : ' We collect usage in $5 payments, with any remaining payable balance due monthly.'}`,
+      answer: `Yes. Keeping recordings in your archive can incur storage charges each month, even when you haven’t transcribed a new recording.${siteConfig.comingSoon ? '' : ` We charge ${lifetimeUsagePayment} each time unpaid usage reaches that amount before tax. At monthly billing, balances of ${monthlyUsageMinimum} or more are due, and smaller balances carry forward. If you close your account, we collect final usage balances of ${finalUsageMinimum} or more and waive smaller balances.`}`,
     },
     {
       question: 'Can Lifetime usage prices change?',
@@ -140,15 +141,15 @@ const schema = {
                 <div>
                   <dt>Storage</dt>
                   <dd>{storage(plan)}</dd>
-                  {'tariff' in plan && (
-                    <dd class="plan-rate">{formatPlannedRate(plan.tariff.storageGiB)} per {plan.interval === 'lifetime' ? 'GiB' : 'additional GiB'} per month</dd>
+                  {plan.storageRate && (
+                    <dd class="plan-rate">{plan.storageRate} per {plan.interval === 'lifetime' ? 'GiB' : 'additional GiB'} per month</dd>
                   )}
                 </div>
                 <div>
                   <dt>Transcription</dt>
                   <dd>{transcription(plan)}</dd>
-                  {'tariff' in plan && (
-                    <dd class="plan-rate">{formatPlannedRate(plan.tariff.weightedMinute)} per {plan.interval === 'lifetime' ? 'weighted minute' : 'extra weighted minute'}</dd>
+                  {plan.transcriptionRate && (
+                    <dd class="plan-rate">{plan.transcriptionRate} per {plan.interval === 'lifetime' ? 'weighted minute' : 'extra weighted minute'}</dd>
                   )}
                 </div>
               </dl>
@@ -225,11 +226,11 @@ const schema = {
         {hasSubscriptions && (
           <p>
             Pay the subscription base fee upfront. Included allowances apply first.
-            {' With extra usage enabled, we charge $5 each time unpaid usage reaches $5. The remaining balance is added to your monthly payment.'}
+            {` With extra usage enabled, we charge ${subscriptionUsagePayment} each time unpaid usage reaches ${subscriptionUsagePayment} before tax. The remaining balance is added to your monthly payment.`}
           </p>
         )}
         {hasLifetime && <p>Lifetime has a one-time access fee. Retained recordings can incur storage charges each month.</p>}
-        <p>Transcription time is rounded up to the next 15 seconds. The rate is set when Callery accepts a recording for transcription.</p>
+        <p>The transcription prices below are per minute of audio, with the provider’s weight already applied. Callery rounds each recording up to the next 15 seconds and sets its rate when it accepts the recording for transcription.</p>
       </div>
       <div class="disclosures">
         {plansWithRates.map(({ plan, usage }) => (

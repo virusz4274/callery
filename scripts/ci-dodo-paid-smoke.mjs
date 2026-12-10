@@ -125,22 +125,24 @@ async function exercisePaidDodoBilling({ db, request, subject, token, observerTo
     assert.equal((await request('/api/billing/settings', { allowOverage }, session, { method: 'PATCH' })).status, 200);
   };
 
-  async function earnTranscriptionOverage(owner) {
+  async function earnTranscriptionOverage(owner, amountMinor = 1100, recording = 'first') {
+    const user = await readUser(owner);
+    const priorOutstanding = user.billingAccount.postpaidUsage.outstandingMicros;
     const hook = registerHooks({ resolve(specifier, context, nextResolve) {
       return specifier === 'server-only' ? { url: 'data:text/javascript,export {}', shortCircuit: true } : nextResolve(specifier, context);
     } });
     try {
       const { createTranscriptionReceipt, settleCanonicalTranscription } = await import('../src/lib/billing-runtime/transcription-receipt.ts');
-      const weightedSeconds = allowance.transcriptionSeconds + 3200 * 15;
+      const weightedSeconds = user.localBilling.allowance.transcriptionSeconds + amountMinor * 4 * 15;
       const { model, multiplier } = MANAGED_TRANSCRIPTION_PROVIDERS.elevenlabs;
-      const receipt = await createTranscriptionReceipt(await readUser(owner), 'acceptance-transcription-' + owner, 'test-attempt',
+      const receipt = await createTranscriptionReceipt(user, `acceptance-transcription-${owner}-${recording}`, 'test-attempt',
         'elevenlabs', model, weightedSeconds / multiplier, 1024, db);
-      assert.equal(receipt.retailMicros, 8_000_000);
+      assert.equal(receipt.retailMicros, amountMinor * 10_000);
       const delivery = { ...receipt, readyAt: new Date() };
       await settleCanonicalTranscription(owner, delivery, db);
       await settleCanonicalTranscription(owner, delivery, db);
     } finally { hook.deregister(); }
-    assert.equal((await readState(owner)).outstandingMicros, 8_000_000);
+    assert.equal((await readState(owner)).outstandingMicros, priorOutstanding + amountMinor * 10_000);
   }
 
   async function submitCollection(kind, amountMinor, owner, authorizationId) {
@@ -172,19 +174,21 @@ async function exercisePaidDodoBilling({ db, request, subject, token, observerTo
     end.setUTCDate(Math.min(end.getUTCDate(), 28));
     const start = utcMonthBoundary(end, -1);
     assert.equal(+utcMonthBoundary(start, 1), +end, 'Fixture must use a contiguous UTC month.');
-    const scheduled = (await readUser(owner)).localBilling.scheduledStorageAddon;
+    const { source, scheduledStorageAddon } = (await readUser(owner)).localBilling;
     await users.updateOne({ authSubject: owner }, { $set: {
-      'localBilling.paidThrough.start': start, 'localBilling.paidThrough.end': end,
+      ...(source === 'subscription' ? { 'localBilling.paidThrough.start': start, 'localBilling.paidThrough.end': end } : {}),
       'billingAccount.postpaidUsage.anchorAt': start, 'billingAccount.postpaidUsage.cycle': { start, end },
       'billingAccount.postpaidUsage.nextCheckAt': end,
-      ...(scheduled ? { 'localBilling.scheduledStorageAddon.effectiveAt': end, 'localBilling.usageAnchorAt': start } : {}),
+      ...(scheduledStorageAddon ? { 'localBilling.scheduledStorageAddon.effectiveAt': end } : {}),
+      ...(source === 'lifetime' || scheduledStorageAddon ? { 'localBilling.usageAnchorAt': start } : {}),
     } });
     return end;
   }
 
   await setOverage(token, true);
+  assert.equal((await status()).postpaidOverage.thresholdMinor, 800);
   await earnTranscriptionOverage(subject);
-  await collect('threshold', 500);
+  await collect('threshold', 800);
   assert.equal((await readState()).outstandingMicros, 3_000_000);
   assert.deepEqual((await readUser()).localBilling.paidThrough, paid.localBilling.paidThrough);
   const end = await makeBoundaryDue();
@@ -210,6 +214,7 @@ async function exercisePaidDodoBilling({ db, request, subject, token, observerTo
   const ownership = await readUser(observerSubject);
   assert.equal(ownership.localBilling.source, 'lifetime');
   assert.equal((await status(observerToken)).usageReady, false);
+  assert.equal((await status(observerToken)).postpaidOverage.thresholdMinor, 5_000);
   const setup = await request('/api/billing/settings', { allowOverage: true }, observerToken, { method: 'PATCH' });
   assert.equal(setup.status, 200);
   const authorization = await settleDodoFixtureCheckout(stateDir, (await setup.json()).operationId);
@@ -218,6 +223,26 @@ async function exercisePaidDodoBilling({ db, request, subject, token, observerTo
   assert.equal((await status(observerToken)).usageReady, true);
   assert.equal((await readUser(observerSubject)).billingAccount.postpaidUsage.baseMinor, 0);
   assert.equal((await readUser()).localBilling.contractId, replacement);
+  for (let recording = 1; recording <= 4; recording++) await earnTranscriptionOverage(observerSubject, 1000, recording);
+  await runWorker(minuteWorker);
+  assert.deepEqual(await listDodoFixtureCharges(stateDir, authorization.subscription_id), [], 'Lifetime waits at USD 40 before a billing boundary.');
+  await earnTranscriptionOverage(observerSubject, 1000, 'fifth');
+  await collect('threshold', 5_000, observerSubject, authorization.subscription_id);
+  await earnTranscriptionOverage(observerSubject, 750, 'monthly-remainder');
+  const belowLifetimeMinimum = (await status(observerToken)).postpaidOverage;
+  assert.equal(belowLifetimeMinimum.unpaidMinor, 750);
+  assert.equal(belowLifetimeMinimum.nextChargeMinor, 0);
+  const carryEnd = await makeBoundaryDue(observerSubject);
+  await runWorker(minuteWorker);
+  const carried = await readState(observerSubject);
+  assert.equal(carried.outstandingMicros, 7_500_000);
+  assert.deepEqual(carried.cycle, { start: carryEnd, end: utcMonthBoundary(carryEnd, 1) });
+  assert.equal((await listDodoFixtureCharges(stateDir, authorization.subscription_id)).length, 1);
+  await earnTranscriptionOverage(observerSubject, 50, 'monthly-minimum');
+  assert.equal((await status(observerToken)).postpaidOverage.nextChargeMinor, 800);
+  await makeBoundaryDue(observerSubject);
+  await collect('renewal', 800, observerSubject, authorization.subscription_id);
+  assert.equal((await readState(observerSubject)).outstandingMicros, 0);
 
   const packInitial = await openCheckout('pro', packToken);
   const packPayment = await settleDodoFixtureCheckout(stateDir, packInitial);
@@ -256,7 +281,7 @@ async function exercisePaidDodoBilling({ db, request, subject, token, observerTo
 
   await setOverage(packToken, true);
   await earnTranscriptionOverage(packSubject);
-  const packThreshold = await submitCollection('threshold', 500, packSubject, packAuthorization);
+  const packThreshold = await submitCollection('threshold', 800, packSubject, packAuthorization);
   assert.equal(packThreshold.storageAddon, undefined);
   await settleCollection(packThreshold, packSubject);
   assert.equal((await readState(packSubject)).outstandingMicros, 3_000_000);

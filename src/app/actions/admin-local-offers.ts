@@ -3,7 +3,8 @@
 import { revalidatePath } from 'next/cache';
 import { createHash } from 'node:crypto';
 import { requireCurrentAdmin } from '@/lib/admin-auth';
-import { offerPublicationInput, prepareOfferPublication, publishOfferCatalog, readOfferPublication } from '@/lib/billing/offer-catalog';
+import { managedLaunchOfferDraft, offerPublicationInput, prepareOfferPublication, publishOfferCatalog, readOfferPublication } from '@/lib/billing/offer-catalog';
+import { formatUsdAtoms, quoteUsageQuantity } from '@/lib/billing/usage-tariff';
 import { createDodoSettlementAdapter, getDodoCatalogScope } from '@/lib/billing-runtime/dodo-config';
 import type { ProviderScope } from '@/lib/billing/providers/contract';
 import { billingEnabled } from '@/lib/config';
@@ -11,7 +12,8 @@ import { getMongoDb } from '@/lib/mongodb';
 import { logAdminAction } from './audit-log';
 
 function reviewScope(scope: ProviderScope) {
-    return createHash('sha256').update(JSON.stringify([scope.provider, scope.merchantAccount, scope.environment])).digest('hex');
+    const brand = process.env.DODO_PAYMENTS_BRAND_ID?.trim();
+    return createHash('sha256').update(JSON.stringify([scope.provider, scope.merchantAccount, scope.environment, brand])).digest('hex');
 }
 
 export async function getLocalOfferReview() {
@@ -24,7 +26,7 @@ export async function getLocalOfferReview() {
         environment: scope.environment,
         reviewScope: reviewScope(scope),
         activeId: publication?._id ?? null,
-        source: publication ? JSON.stringify(offerPublicationInput(publication), null, 2) : undefined,
+        source: JSON.stringify(publication ? offerPublicationInput(publication) : managedLaunchOfferDraft(), null, 2),
         storageAddons: publication?.storageAddons ?? [],
         offers: publication?.offers.map(offer => ({
             key: offer.planKey,
@@ -33,6 +35,8 @@ export async function getLocalOfferReview() {
             interval: offer.interval,
             storageBytes: offer.allowance.storageBytes,
             weightedSeconds: offer.allowance.transcriptionSeconds,
+            storageUsdPerGiB: formatUsdAtoms(quoteUsageQuantity(offer.tariffs.storage, 1000).exactAtoms),
+            transcriptionUsdPerWeightedMinute: formatUsdAtoms(quoteUsageQuantity(offer.tariffs.transcription, 4).exactAtoms),
             storageRate: offer.tariffs.storage.unitAmountDecimal,
             transcriptionRate: offer.tariffs.transcription.unitAmountDecimal,
         })) ?? [],
@@ -54,7 +58,7 @@ export async function publishLocalOffers(json: string, expectedActiveId: string 
     const catalog = adapter.catalog;
     if (!catalog) throw new Error('The payment connection does not support offer verification.');
     const db = await getMongoDb();
-    const draft = prepareOfferPublication(input, adapter.scope, { allowLive: scope.environment === 'live' });
+    const draft = prepareOfferPublication(input, adapter.scope);
     const postpaid = adapter.postpaid;
     if (!postpaid) throw new Error('Dodo postpaid offer verification is unavailable.');
     const publication = await publishOfferCatalog(db, draft, expectedActiveId, admin._id.toString(), async offer => {

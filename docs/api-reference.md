@@ -260,7 +260,7 @@ token. They are limited to 30 credential operations per owner per minute.
 | `GET` | `/api/billing/status` | returns billing and processing status, including postpaid balances, pending payments and itemized receipts where applicable |
 | `PATCH` | `/api/billing/settings` | updates overage consent, opens Lifetime usage setup, or confirms the exact amount of an eligible postpaid retry |
 | `PATCH` | `/api/billing/storage-addon` | schedules a storage pack change for the next paid Standard or Pro renewal |
-| `POST` | `/api/billing/webhooks/dodo` | verifies and persists signed payment events for reconciliation |
+| `POST` | `/api/billing/webhooks/dodo` | verifies and queues signed Dodo events |
 
 These routes are used by the billing-enabled app. Self-hosted installations keep
 billing disabled. Checkout returns a Callery `paymentOperation` ID for checking
@@ -344,7 +344,21 @@ On the managed site (`NEXT_PUBLIC_ENABLE_BILLING=true`), it:
 
 ## Dodo webhook delivery
 
-`POST /api/billing/webhooks/dodo` verifies the signature on the raw request body and writes the event to `billing_provider_event_inbox`. A `204` acknowledges durable receipt. The authenticated usage job reads payment evidence and reconciles purchases, renewals, refunds, and reversals. [Scheduled jobs](cron-jobs.md)
+`POST /api/billing/webhooks/dodo` authenticates Dodo deliveries with `webhook-id`, `webhook-timestamp`, and `webhook-signature`. Callery verifies the signature against the raw body using `DODO_PAYMENTS_WEBHOOK_KEY` for the configured mode, checks the business ID and any included brand ID, and stores the event in `billing_provider_event_inbox`.
+
+Register the endpoint in the Dodo dashboard for the matching `DODO_PAYMENTS_MODE` (`test` or `live`). Setting `DODO_PAYMENTS_COLLECTION_ENABLED=false` pauses new checkouts and charges while the configured receiver and reconciliation stay active.
+
+Subscribe to `payment.*`, `subscription.*`, `refund.*`, and `dispute.*` for payment, on-demand authorization, and reversal reconciliation. Callery records signed `invoice.*` events as metadata only. Dodo generates checkout invoices after successful payment. [Dodo webhook events](https://docs.dodopayments.com/developer-resources/webhooks/intents/webhook-events-guide) · [Dodo invoicing](https://docs.dodopayments.com/features/invoice-based-billing#overview)
+
+| Status | Meaning |
+| :--- | :--- |
+| `204` | The event is durably recorded. An identical redelivery also receives `204`. |
+| `401` | Webhook verification failed, the delivery had a business or brand mismatch, or its event ID conflicts with a stored delivery. |
+| `404` | Billing or the Dodo connection is disabled. |
+| `413` | The request body exceeds 256 KiB. |
+| `503` | The receiver encountered an error while handling the delivery. |
+
+Reconciliation runs asynchronously and checks the provider's current records before applying purchases, renewals, refunds, and disputes. Node and Docker process the inbox through the authenticated `GET /api/cron/process-usage` job. Workers with background processing use the maintenance queue and scheduled recovery. [Scheduled jobs](cron-jobs.md)
 
 ## Deployment authentication and retained APIs
 

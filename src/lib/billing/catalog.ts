@@ -1,9 +1,11 @@
+import { MANAGED_LAUNCH_WEIGHTS } from '../../../shared/managed-launch-pricing';
+
 /** Managed provider and model allowlist, including the default weights. */
-export const MANAGED_USAGE_POLICY_VERSION = '2026-12-02-v5';
+export const MANAGED_USAGE_POLICY_VERSION = '2026-12-10-v6';
 export const MANAGED_TRANSCRIPTION_PROVIDERS = {
-    soniox: { multiplier: 1, model: 'stt-async-v6', maximumAudioSeconds: 18_000, maximumFileBytes: 2_147_483_648 },
-    gemini: { multiplier: 3, model: 'gemini-3.5-transcribe', maximumAudioSeconds: 1800, maximumFileBytes: 2_147_483_648 },
-    elevenlabs: { multiplier: 5, model: 'scribe_v3', maximumAudioSeconds: 36_000, maximumFileBytes: 2_147_483_648 },
+    soniox: { multiplier: MANAGED_LAUNCH_WEIGHTS.soniox, model: 'stt-async-v6', maximumAudioSeconds: 18_000, maximumFileBytes: 2_147_483_648 },
+    gemini: { multiplier: MANAGED_LAUNCH_WEIGHTS.gemini, model: 'gemini-3.5-transcribe', maximumAudioSeconds: 1800, maximumFileBytes: 2_147_483_648 },
+    elevenlabs: { multiplier: MANAGED_LAUNCH_WEIGHTS.elevenlabs, model: 'scribe_v3', maximumAudioSeconds: 36_000, maximumFileBytes: 2_147_483_648 },
 } as const;
 
 export type ManagedProvider = keyof typeof MANAGED_TRANSCRIPTION_PROVIDERS;

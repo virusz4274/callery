@@ -20,11 +20,12 @@ const targets = [
   { name: 'next-selfhost', script: 'build', billing: 'false' },
   { name: 'next-managed', script: 'build', billing: 'true' },
   { name: 'vinext', script: 'build:vinext', billing: 'false' },
-  { name: 'vinext-managed', script: 'build:vinext:production', billing: 'true', liveDodoBindings: true },
-  { name: 'vinext-worker-launch', script: 'build:vinext:production', billing: 'true', liveDodoBindings: true, workerBackground: true },
-  { name: 'vinext-worker-dodo-test', script: 'build:vinext', billing: 'true', workerBackground: true, workerDodoTest: true },
+  { name: 'vinext-managed', script: 'build:vinext:production', billing: 'true' },
+  { name: 'vinext-worker-launch', script: 'build:vinext:production', billing: 'true', dodoMode: 'live', workerBackground: true },
+  { name: 'vinext-worker-rehearsal', script: 'build:vinext:production', billing: 'true', dodoMode: 'test', workerBackground: true },
+  { name: 'vinext-worker-dodo-test', script: 'build:vinext', billing: 'true', dodoMode: 'test', workerBackground: true },
 ].filter(target => selected === 'all' || selected === target.name);
-if (!targets.length) throw new Error('Use --target=all, next-selfhost, next-managed, vinext, vinext-managed, vinext-worker-launch or vinext-worker-dodo-test.');
+if (!targets.length) throw new Error('Use --target=all, next-selfhost, next-managed, vinext, vinext-managed, vinext-worker-launch, vinext-worker-rehearsal or vinext-worker-dodo-test.');
 const files = [...new Set(execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' })
   .split('\0').filter(file => file && sourceFileAllowed(file)))];
 const temporary = await mkdtemp(path.join(tmpdir(), 'callery-runtime-builds-'));
@@ -55,16 +56,17 @@ try {
   }
   for (const target of targets) {
     console.log(`Building ${target.name} in ${path.join(temporary, target.name)}`);
+    const productionWorker = target.script === 'build:vinext:production';
     const environment = { ...safe, NODE_ENV: 'production', NEXT_TELEMETRY_DISABLED: '1',
       NEXT_PUBLIC_APP_URL: 'http://127.0.0.1:19473', NEXT_PUBLIC_ENABLE_BILLING: target.billing,
       MONGODB_URI: 'mongodb://127.0.0.1:1/isolated_build', MONGODB_CONNECTION_MODE: 'default', EMAIL_PROVIDER: target.billing === 'true' ? 'smtp' : 'none',
       SMTP_HOST: '127.0.0.1', SMTP_PORT: '1', SMTP_SECURE: 'false', EMAIL_FROM: 'fixture@build.invalid',
       BETTER_AUTH_SECRET: randomBytes(32).toString('hex'), GOOGLE_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
       SHARE_LINK_SECRET: randomBytes(32).toString('hex'), SENTRY_SUPPRESS_INSTRUMENTATION_FILE_WARNING: '1',
-      ...(target.liveDodoBindings ? { DODO_PAYMENTS_LIVE_ENABLED: 'true', DODO_PAYMENTS_LIVE_COLLECTION_ENABLED: 'true' } : {}),
       ...(target.workerBackground ? { CALLERY_WORKER_BACKGROUND: 'true', CALLERY_WORKER_MEDIA_BUCKET: 'callery-fixture-media' } : {}),
-      ...(target.workerDodoTest ? { NEXT_PUBLIC_APP_URL: 'https://callery-preview.example.invalid', CALLERY_WORKER_DODO_TEST: 'true',
-        DODO_PAYMENTS_TEST_PORTAL_REVIEWED: 'true', DODO_PAYMENTS_LIVE_ENABLED: 'true', DODO_PAYMENTS_LIVE_COLLECTION_ENABLED: 'true' } : {}),
+      ...(target.dodoMode ? { DODO_PAYMENTS_MODE: target.dodoMode, DODO_PAYMENTS_COLLECTION_ENABLED: 'true',
+        DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED: 'true' } : {}),
+      ...(target.dodoMode === 'test' && !productionWorker ? { NEXT_PUBLIC_APP_URL: 'https://callery-preview.example.invalid' } : {}),
     };
     await new Promise((resolve, reject) => {
       const child = spawn('pnpm', ['run', target.script], { cwd: path.join(temporary, target.name), env: environment, stdio: 'inherit' });
@@ -78,7 +80,7 @@ try {
         assert.ok(config.env[key], `Worker launch binding missing: ${key}`);
       }
       const consumers = config.triggers.filter(trigger => trigger.type === 'queue' && trigger.deadLetterQueue);
-      const workerName = target.workerDodoTest ? 'callery-preview' : 'callery';
+      const workerName = productionWorker ? 'callery' : 'callery-preview';
       assert.equal(consumers.length, 2);
       assert.equal(config.env.CALLERY_MAX_ACTIVE_JOBS.value, '16');
       assert.equal(config.env.CALLERY_MAX_PROVIDER_JOBS.value, '64');
@@ -91,17 +93,15 @@ try {
       assert.match(worker, /\/push-sw\.js/);
       assert.doesNotMatch(worker, /self\.__SW_MANIFEST/);
       console.log('Worker launch queues, R2, Workflow and service worker verified.');
-      if (target.workerDodoTest) {
-        assert.equal(config.env.NEXT_PUBLIC_APP_URL.value, environment.NEXT_PUBLIC_APP_URL);
-        assert.equal(config.env.DODO_PAYMENTS_LIVE_ENABLED.value, 'false');
-        assert.equal(config.env.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED.value, 'false');
-        assert.equal(config.env.DODO_PAYMENTS_TEST_PORTAL_REVIEWED.value, 'true');
-        assert.equal(config.env.DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON, undefined);
-        for (const key of ['DODO_PAYMENTS_API_KEY', 'DODO_PAYMENTS_WEBHOOK_KEY', 'DODO_PAYMENTS_BUSINESS_ID', 'DODO_PAYMENTS_BRAND_ID']) {
-          assert.equal(config.env[key]?.type, 'secret', `Worker Test Mode secret slot missing: ${key}`);
-        }
-        console.log('Worker Dodo Test Mode origin, secret slots, portal review and live-mode isolation verified.');
+      assert.equal(config.env.NEXT_PUBLIC_APP_URL.value,
+        productionWorker ? 'https://app.getcallery.com' : environment.NEXT_PUBLIC_APP_URL);
+      assert.equal(config.env.DODO_PAYMENTS_MODE.value, target.dodoMode);
+      assert.equal(config.env.DODO_PAYMENTS_COLLECTION_ENABLED.value, 'true');
+      assert.equal(config.env.DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED.value, 'true');
+      for (const key of ['DODO_PAYMENTS_API_KEY', 'DODO_PAYMENTS_WEBHOOK_KEY', 'DODO_PAYMENTS_BUSINESS_ID', 'DODO_PAYMENTS_BRAND_ID']) {
+        assert.equal(config.env[key]?.type, 'secret', `Worker Dodo secret slot missing: ${key}`);
       }
+      console.log(`Worker Dodo ${target.dodoMode} mode, origin, secret slots and controls verified.`);
     }
   }
 } finally {

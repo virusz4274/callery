@@ -8,13 +8,14 @@ import { usagePricePresentation as localUsagePricing } from '@/lib/billing/usage
 import type { User } from '@/lib/db/types';
 import { lifetimeUsageCovers, localServiceCovers, sameExternalReference } from '@/lib/billing/local-account';
 import { MICROS_PER_CENT } from '@/lib/billing/catalog';
-import { POSTPAID_THRESHOLD_MINOR, postpaidUsageCovers, samePostpaidCycle, type PostpaidReceipt } from '@/lib/billing/postpaid-usage';
+import { postpaidThresholdMinor, postpaidUsageCovers, samePostpaidCycle, type PostpaidReceipt } from '@/lib/billing/postpaid-usage';
 import type { PaymentProviderAdapter } from '@/lib/billing/providers/contract';
 import { assertConfiguredDodoScope, loadConfiguredDodoRuntime } from '@/lib/billing-runtime/dodo-config';
 import { readReplacementSubscription, readRetiredPostpaidReceipts } from '@/lib/billing-runtime/replacement-subscription';
 import type { PostpaidOverageStatus } from '@/lib/billing/public-types';
 import { storageAddonsStatus } from '@/lib/billing-runtime/storage-addon';
 import { storageAddonForRenewal } from '@/lib/billing/storage-addon';
+import { LIFETIME_POSTPAID_MONTHLY_MINIMUM_MINOR } from '../../../../../shared/postpaid-terms';
 
 async function postpaidOverageStatus(user: User, local: NonNullable<User['localBilling']>, retired: PostpaidReceipt[], adapter?: PaymentProviderAdapter): Promise<PostpaidOverageStatus> {
     const state = user.billingAccount?.postpaidUsage, pending = state?.pending;
@@ -24,6 +25,8 @@ async function postpaidOverageStatus(user: User, local: NonNullable<User['localB
         : state && !state.closedAt && baseMinor ? storageAddonForRenewal(local, state.cycle)?.storageAddon : undefined;
     const nextStorageAddonMinor = renewalPack?.amountMinor ?? 0;
     const unpaidMinor = Math.floor((state?.outstandingMicros ?? 0) / MICROS_PER_CENT);
+    const nextChargeMinor = pending?.kind === 'renewal' || pending?.kind === 'final' ? pending.amountMinor
+        : local.source === 'lifetime' && unpaidMinor < LIFETIME_POSTPAID_MONTHLY_MINIMUM_MINOR ? 0 : baseMinor + nextStorageAddonMinor + unpaidMinor;
     const receipts = [...new Map([...retired, ...Object.values(state?.receipts ?? {})]
         .map(receipt => [receipt.operationId, receipt])).values()].sort((a, b) => +b.paidAt - +a.paidAt);
     let actionUrl: string | undefined;
@@ -43,8 +46,8 @@ async function postpaidOverageStatus(user: User, local: NonNullable<User['localB
         ...(state?.issue || local.lifetimeUsageCheckout?.reviewRequired || (state && !postpaidUsageCovers(state) && !state.closedAt)
             ? { usageNeedsAttention: true } : {}),
         ...(state?.issue ? { issue: state.issue } : local.lifetimeUsageCheckout?.reviewRequired ? { issue: 'payment_unverified' } : {}),
-        unpaidMinor, thresholdMinor: POSTPAID_THRESHOLD_MINOR, baseMinor,
-        nextChargeMinor: pending?.kind === 'renewal' ? pending.amountMinor : baseMinor + nextStorageAddonMinor + unpaidMinor,
+        unpaidMinor, thresholdMinor: postpaidThresholdMinor(local.source === 'lifetime'), baseMinor,
+        nextChargeMinor,
         ...(nextStorageAddonMinor ? { nextStorageAddonMinor } : {}),
         ...(state && !state.closedAt ? { nextChargeAt: state.cycle.end.toISOString() } : {}),
         ...(pending ? { pendingMinor: pending.amountMinor } : {}),

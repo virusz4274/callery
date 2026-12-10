@@ -5,6 +5,7 @@ export type MarketingPlanKey = 'standard' | 'pro' | 'lifetime';
 
 export type MarketingUsagePricing = {
     providers: { id: string; name: string; multiplier: number; usdPerMinute: string }[];
+    transcriptionUsdPerWeightedMinute?: string;
     storageUsdPerGiB: string;
     minimumRecordingUsd: string;
 };
@@ -72,7 +73,9 @@ function usagePricing(plan: PublicPlan): MarketingUsagePricing | null {
         && Number.isFinite(provider.multiplier) && provider.multiplier > 0 && decimalAmount(provider.usdPerMinute))
         .map(provider => ({ id: provider.id, name: providerNames[provider.id], multiplier: provider.multiplier, usdPerMinute: provider.usdPerMinute }));
     if (!providers.length) return null;
-    return { providers, storageUsdPerGiB: pricing.storageUsdPerGiB, minimumRecordingUsd: pricing.minimumRecordingUsd };
+    const weightedMinute = pricing.transcriptionUsdPerWeightedMinute;
+    return { providers, storageUsdPerGiB: pricing.storageUsdPerGiB, minimumRecordingUsd: pricing.minimumRecordingUsd,
+        ...(decimalAmount(weightedMinute) ? { transcriptionUsdPerWeightedMinute: weightedMinute } : {}) };
 }
 
 /** Customer copy is curated here; imported product names and feature strings stay out of marketing. */
@@ -104,6 +107,11 @@ export function projectMarketingPricing(paidPlans: PublicPlan[], trialPlan: Tria
 export function formatMarketingPrice(value: number, currency: string): string {
     return new Intl.NumberFormat('en-US', { style: 'currency', currency,
         maximumFractionDigits: Number.isInteger(value) ? 0 : 2 }).format(value);
+}
+
+export function formatUsageUsd(value: string): string {
+    const [whole, fraction = ''] = value.split('.');
+    return `$${whole}.${fraction.replace(/0+$/, '').padEnd(2, '0')}`;
 }
 
 export function formatMarketingStorage(bytes: number): string {

@@ -118,15 +118,17 @@ test('managed smoke fails on false readiness, missing Dodo configuration, or pay
   }
 });
 
-test('managed smoke uses synthetic Test Mode and excludes inherited credentials and live collection', () => {
+test('managed smoke opts into synthetic Test Mode collection and isolates inherited settings', () => {
   const parent = { PATH: '/usr/bin', DODO_PAYMENTS_WEBHOOK_KEY: 'parent-webhook', DODO_PAYMENTS_API_KEY: 'parent-dodo',
-    DODO_PAYMENTS_LIVE_ENABLED: 'true', NEXT_PUBLIC_APP_URL: 'https://existing.invalid', MONGODB_URI: 'parent-db' };
+    DODO_PAYMENTS_MODE: 'live', DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED: 'true',
+    NEXT_PUBLIC_APP_URL: 'https://existing.invalid', MONGODB_URI: 'parent-db' };
   const runtime = { ...isolatedEnvironment(parent), ...dodoAcceptanceEnvironment() };
   assert.equal(runtime.PATH, '/usr/bin');
   assert.equal(runtime.NEXT_PUBLIC_APP_URL, 'https://billing.acceptance.invalid');
   assert.equal(runtime.DODO_PAYMENTS_API_KEY, ['dodo', 'test', 'acceptance-fixture'].join('_'));
-  assert.equal(runtime.DODO_PAYMENTS_LIVE_ENABLED, 'false');
-  assert.equal(runtime.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED, 'false');
+  assert.equal(runtime.DODO_PAYMENTS_MODE, 'test');
+  assert.equal(runtime.DODO_PAYMENTS_COLLECTION_ENABLED, 'true');
+  assert.equal(runtime.DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED, 'false');
   assert.notEqual(runtime.DODO_PAYMENTS_WEBHOOK_KEY, parent.DODO_PAYMENTS_WEBHOOK_KEY);
   assert.equal('MONGODB_URI' in runtime, false);
   assert.equal(parent.DODO_PAYMENTS_WEBHOOK_KEY, 'parent-webhook');

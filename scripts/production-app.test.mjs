@@ -31,7 +31,7 @@ function readWorkerBindings(environment) {
   return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '--eval', `
     const { default: config } = await import(${JSON.stringify(configUrl)});
     console.log(JSON.stringify(config.worker.env));
-  `], { env: environment, encoding: 'utf8' }));
+  `], { env: environment, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
 }
 
 test('Workers pass through deployment transcription weights with or without billing', () => {
@@ -47,24 +47,36 @@ test('Workers pass through deployment transcription weights with or without bill
 });
 
 test('production Worker keeps Dodo credentials server-only and collection opt-in', () => {
-  const paused = readWorkerBindings(productionAppEnvironment({ DODO_PAYMENTS_LIVE_ENABLED: 'true' }));
-  assert.deepEqual(paused.DODO_PAYMENTS_API_KEY, { type: 'secret' });
-  assert.deepEqual(paused.DODO_PAYMENTS_WEBHOOK_KEY, { type: 'secret' });
-  assert.equal(paused.DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON, undefined);
+  const secretNames = ['DODO_PAYMENTS_API_KEY', 'DODO_PAYMENTS_BRAND_ID', 'DODO_PAYMENTS_BUSINESS_ID', 'DODO_PAYMENTS_WEBHOOK_KEY'];
+  const off = readWorkerBindings(productionAppEnvironment({ DODO_PAYMENTS_API_KEY: 'fixture-credential',
+    DODO_PAYMENTS_COLLECTION_ENABLED: 'true', DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED: 'true' }));
+  assert.equal(off.DODO_PAYMENTS_MODE.value, 'off');
+  assert.equal(off.DODO_PAYMENTS_COLLECTION_ENABLED.value, 'false');
+  assert.equal(off.DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED.value, 'false');
+  for (const key of secretNames) assert.equal(off[key], undefined);
 
-  const reviewed = readWorkerBindings(productionAppEnvironment({ DODO_PAYMENTS_LIVE_ENABLED: 'true',
-    DODO_PAYMENTS_LIVE_COLLECTION_ENABLED: 'true', DODO_PAYMENTS_API_KEY: 'fixture-credential' }));
-  assert.deepEqual(reviewed.DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON, { type: 'secret' });
-  assert.deepEqual(Object.keys(reviewed).filter(key => key.startsWith('DODO_PAYMENTS_')).sort(), [
-    'DODO_PAYMENTS_API_KEY', 'DODO_PAYMENTS_BRAND_ID', 'DODO_PAYMENTS_BUSINESS_ID',
-    'DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON', 'DODO_PAYMENTS_LIVE_COLLECTION_ENABLED',
-    'DODO_PAYMENTS_LIVE_ENABLED', 'DODO_PAYMENTS_LIVE_PORTAL_REVIEWED', 'DODO_PAYMENTS_WEBHOOK_KEY',
-  ]);
-  assert.equal(reviewed.NEXT_PUBLIC_APP_URL.value, 'https://app.getcallery.com');
-  assert.equal(reviewed.NEXT_PUBLIC_MARKETING_URL.value, 'https://getcallery.com');
-  assert.equal(JSON.stringify(reviewed).includes('fixture-credential'), false);
+  for (const mode of ['test', 'live']) {
+    const environment = { CALLERY_WORKER_BACKGROUND: 'true', CALLERY_WORKER_MEDIA_BUCKET: 'fixture-bucket', DODO_PAYMENTS_MODE: mode };
+    const paused = readWorkerBindings(productionAppEnvironment(environment));
+    assert.equal(paused.DODO_PAYMENTS_MODE.value, mode);
+    assert.equal(paused.DODO_PAYMENTS_COLLECTION_ENABLED.value, 'false');
+    assert.equal(paused.DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED.value, 'false');
 
-  const selfhost = readWorkerBindings(productionAppEnvironment({ NEXT_PUBLIC_ENABLE_BILLING: 'false', DODO_PAYMENTS_LIVE_ENABLED: 'true' }));
+    const collecting = readWorkerBindings(productionAppEnvironment({ ...environment, DODO_PAYMENTS_API_KEY: 'fixture-credential',
+      DODO_PAYMENTS_COLLECTION_ENABLED: 'true', DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED: 'true' }));
+    assert.equal(collecting.DODO_PAYMENTS_MODE.value, mode);
+    assert.equal(collecting.DODO_PAYMENTS_COLLECTION_ENABLED.value, 'true');
+    assert.equal(collecting.DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED.value, 'true');
+    for (const key of secretNames) assert.deepEqual(collecting[key], { type: 'secret' });
+    assert.deepEqual(Object.keys(collecting).filter(key => key.startsWith('DODO_PAYMENTS_')).sort(), [
+      ...secretNames, 'DODO_PAYMENTS_MODE', 'DODO_PAYMENTS_COLLECTION_ENABLED', 'DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED',
+    ].sort());
+    assert.equal(collecting.NEXT_PUBLIC_APP_URL.value, 'https://app.getcallery.com');
+    assert.equal(collecting.NEXT_PUBLIC_MARKETING_URL.value, 'https://getcallery.com');
+    assert.equal(JSON.stringify(collecting).includes('fixture-credential'), false);
+  }
+
+  const selfhost = readWorkerBindings(productionAppEnvironment({ NEXT_PUBLIC_ENABLE_BILLING: 'false' }));
   assert.equal(Object.keys(selfhost).some(key => key.startsWith('DODO_PAYMENTS_')), false);
 });
 
@@ -80,14 +92,29 @@ test('Worker preview defaults to self-host and binds its own public settings', (
   assert.equal(preview.CALLERY_MAX_ACTIVE_JOBS.value, '4');
   assert.equal(Object.keys(preview).some(key => key.startsWith('DODO_PAYMENTS_')), false);
 
-  const managed = readWorkerBindings({ ...environment, NEXT_PUBLIC_ENABLE_BILLING: 'true', CALLERY_WORKER_DODO_TEST: 'true',
-    DODO_PAYMENTS_LIVE_ENABLED: 'true', DODO_PAYMENTS_LIVE_COLLECTION_ENABLED: 'true' });
+  const managed = readWorkerBindings({ ...environment, NEXT_PUBLIC_ENABLE_BILLING: 'true', DODO_PAYMENTS_MODE: 'test',
+    DODO_PAYMENTS_COLLECTION_ENABLED: 'true' });
   assert.equal(managed.NEXT_PUBLIC_ENABLE_BILLING.value, 'true');
   assert.equal(managed.CALLERY_MAX_ACTIVE_JOBS.value, '16');
   assert.deepEqual(managed.DODO_PAYMENTS_API_KEY, { type: 'secret' });
-  assert.equal(managed.DODO_PAYMENTS_LIVE_ENABLED.value, 'false');
-  assert.equal(managed.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED.value, 'false');
-  assert.equal(managed.DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON, undefined);
+  assert.equal(managed.DODO_PAYMENTS_MODE.value, 'test');
+  assert.equal(managed.DODO_PAYMENTS_COLLECTION_ENABLED.value, 'true');
+  assert.equal(managed.DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED.value, 'false');
+});
+
+test('Worker rejects invalid payment modes and unsafe profiles before deployment', () => {
+  const environment = { NEXT_PUBLIC_APP_URL: 'https://preview.example.invalid', NEXT_PUBLIC_ENABLE_BILLING: 'true',
+    CALLERY_WORKER_BACKGROUND: 'true', CALLERY_WORKER_MEDIA_BUCKET: 'fixture-bucket' };
+  for (const mode of ['', 'other']) {
+    assert.throws(() => readWorkerBindings({ ...environment, DODO_PAYMENTS_MODE: mode }), /DODO_PAYMENTS_MODE must be off, test, or live/);
+  }
+  assert.throws(() => readWorkerBindings({ ...environment, DODO_PAYMENTS_MODE: 'live' }), /Live Mode requires the production Worker profile/);
+  for (const missing of [{ CALLERY_WORKER_BACKGROUND: 'false' }, { NEXT_PUBLIC_ENABLE_BILLING: 'false' }]) {
+    assert.throws(() => readWorkerBindings({ ...environment, ...missing, DODO_PAYMENTS_MODE: 'test' }), /requires CALLERY_WORKER_BACKGROUND=true and NEXT_PUBLIC_ENABLE_BILLING=true/);
+  }
+  for (const origin of ['https://getcallery.com', 'https://getcallery.com.', 'https://user@preview.example.invalid']) {
+    assert.throws(() => readWorkerBindings({ ...environment, DODO_PAYMENTS_MODE: 'test', NEXT_PUBLIC_APP_URL: origin }), /requires an eligible HTTPS NEXT_PUBLIC_APP_URL/);
+  }
 });
 
 test('Worker background uses deployment model settings and reserves managed speech models for the catalog', () => {

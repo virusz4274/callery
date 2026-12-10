@@ -5,23 +5,14 @@ import { Button, Card } from '@heroui/react';
 import { useRouter } from 'next/navigation';
 import { publishLocalOffers, type getLocalOfferReview } from '@/app/actions/admin-local-offers';
 import { formatBytes } from '@/components/settings/billing/format';
+import { formatUsageUsd } from '@/lib/marketing-pricing';
 
 type Review = NonNullable<Awaited<ReturnType<typeof getLocalOfferReview>>>;
-const template = JSON.stringify({
-    offers: [{
-        key: 'standard', name: 'Standard', description: 'For regular usage', features: ['Email support'],
-        interval: 'month', amountMinor: 1000, storageBytes: 2147483648, weightedSeconds: 3600,
-        storageCentsPerMilliGiB: '0.02', transcriptionCentsPerWeightedBlock: '0.125',
-        postpaid: true,
-    }],
-    bindings: [{ key: 'standard', productId: 'replace-with-dodo-product' }],
-    storageAddons: [],
-}, null, 2);
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
 export function LocalOffersPanel({ review }: { review: Review }) {
     const router = useRouter();
-    const [input, setInput] = useState(review.source ?? template);
+    const [input, setInput] = useState(review.source);
     const [reviewed, setReviewed] = useState(false);
     const [error, setError] = useState('');
     const [message, setMessage] = useState('');
@@ -30,16 +21,23 @@ export function LocalOffersPanel({ review }: { review: Review }) {
     return <Card className="space-y-5 p-5 sm:p-6">
         <div>
             <h2 className="text-lg font-semibold">Dodo {review.environment} catalog</h2>
-            <p className="mt-2 max-w-3xl text-sm text-muted">Bind each monthly postpaid offer to its Dodo recurring product. Lifetime pairs a one-time purchase with a separate zero-price monthly product for card authorization. Live orders require launch approval for the published catalog.</p>
+            <p className="mt-2 max-w-3xl text-sm text-muted">Link each Callery plan to its Dodo product, then verify and publish the terms to approve them for checkout. Lifetime uses a separate zero-price monthly product to save a payment method. Checkout opens when collection is enabled.</p>
         </div>
-        {review.offers.length > 0 && <ul className="divide-y divide-border border-y border-border text-sm">
-            {review.offers.map(offer => <li key={offer.key} className="grid gap-1 py-2 sm:grid-cols-[1fr_auto]">
-                <span className="font-medium">{offer.name}</span>
-                <span>{usd.format(offer.amountMinor / 100)} {offer.interval === 'lifetime' ? 'once' : `per ${offer.interval}`}</span>
-                <span className="text-muted">{offer.storageBytes / 1024 ** 3} GiB and {offer.weightedSeconds / 60} weighted minutes</span>
-                <span className="text-muted">USD cents per unit · {offer.transcriptionRate} per weighted 15 seconds · {offer.storageRate} per milliGiB</span>
-            </li>)}
-        </ul>}
+        {review.offers.length > 0 ? <div className="space-y-2">
+            <h3 className="text-sm font-semibold">Published offer terms</h3>
+            <ul className="divide-y divide-border border-y border-border text-sm">
+                {review.offers.map(offer => <li key={offer.key} className="grid gap-x-4 gap-y-1 py-3 sm:grid-cols-[1fr_auto]">
+                    <span className="font-medium">{offer.name}</span>
+                    <span>{usd.format(offer.amountMinor / 100)} {offer.interval === 'lifetime' ? 'once + usage' : `per ${offer.interval}`}</span>
+                    <span className="text-muted">{offer.interval === 'lifetime' ? 'No included storage or transcription'
+                        : `${formatBytes(offer.storageBytes, 2)} and ${offer.weightedSeconds / 60} weighted minutes included`}</span>
+                    <span className="text-muted">{offer.interval === 'lifetime' ? 'Rates apply to all usage' : 'Rates apply above allowances'}</span>
+                    <span>{formatUsageUsd(offer.transcriptionUsdPerWeightedMinute)} per weighted transcription minute</span>
+                    <span>{formatUsageUsd(offer.storageUsdPerGiB)} per GiB-month of storage</span>
+                    <span className="text-xs text-muted sm:col-span-2">Catalog units in USD cents · {offer.transcriptionRate} per weighted 15 seconds · {offer.storageRate} per milliGiB</span>
+                </li>)}
+            </ul>
+        </div> : <p className="text-sm text-muted">The editor contains a starter draft. Published terms appear here after verification and publication.</p>}
         {review.storageAddons.length > 0 && <div className="space-y-2">
             <h3 className="text-sm font-semibold">Published storage packs</h3>
             <ul className="divide-y divide-border border-y border-border text-sm">
@@ -68,7 +66,7 @@ export function LocalOffersPanel({ review }: { review: Review }) {
                 onChange={event => { setInput(event.target.value); setReviewed(false); }}
                 className="w-full rounded-xl border border-border bg-default p-3 font-mono text-xs" spellCheck={false} disabled={pending} />
             <div id="local-offers-help" className="space-y-1 text-sm text-muted">
-                <p>{review.source ? 'Review each product binding and rate before publishing.' : 'Replace the example product ID and review the rates before publishing.'}</p>
+                <p>{review.activeId ? 'Review each product binding and rate before publishing.' : 'Replace all four example product IDs and review the rates before publishing.'}</p>
                 <p>For Standard and Pro packs, add a <code>storageAddons</code> array with a <code>key</code>, <code>name</code>, <code>storageBytes</code>, and monthly <code>amountMinor</code> in USD cents for each pack.</p>
             </div>
             <label className="flex items-start gap-3 text-sm">

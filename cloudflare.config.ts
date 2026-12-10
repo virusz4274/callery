@@ -1,5 +1,6 @@
 import { bindings, defineConfig, defineWorker, exports as workerExports, triggers } from "cf/config";
 import productionProfile from "./deployment/production.json" with { type: "json" };
+import { getDodoAppOrigin, parseDodoMode } from "./src/lib/billing-runtime/dodo-deployment.mjs";
 import { processingCeilings } from "./src/lib/processing-capacity.mjs";
 
 // Opt in through the production scripts; shared local/self-host settings stay separate.
@@ -7,9 +8,7 @@ const production = process.env.CALLERY_DEPLOYMENT === "production";
 const billingEnabled = process.env.NEXT_PUBLIC_ENABLE_BILLING === "true";
 const capacity = processingCeilings(billingEnabled);
 const recordingConsumers = capacity.active + Math.min(capacity.active, 8);
-const liveBilling = production && process.env.DODO_PAYMENTS_LIVE_ENABLED === "true";
-const testBilling = !production && process.env.CALLERY_WORKER_DODO_TEST === "true";
-const liveCollection = liveBilling && process.env.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED === "true";
+const dodoMode = parseDodoMode(process.env.DODO_PAYMENTS_MODE);
 const background = process.env.CALLERY_WORKER_BACKGROUND === "true";
 const workerName = production ? "callery" : "callery-preview";
 const recordingQueue = `${workerName}-recordings`;
@@ -22,8 +21,19 @@ const marketingOrigin = production ? productionProfile.websiteOrigin : process.e
 if (background && (!mediaBucket || !runtimeOrigin || !runtimeOrigin.startsWith("https://"))) {
   throw new Error("Worker background processing requires CALLERY_WORKER_MEDIA_BUCKET and a public HTTPS app origin.");
 }
-if (testBilling && (!background || !billingEnabled)) {
-  throw new Error("Dodo Test Mode on Workers requires CALLERY_WORKER_BACKGROUND=true and NEXT_PUBLIC_ENABLE_BILLING=true.");
+if (dodoMode === null) {
+  throw new Error("DODO_PAYMENTS_MODE must be off, test, or live.");
+}
+if (!production && dodoMode === "live") {
+  throw new Error("Dodo Live Mode requires the production Worker profile.");
+}
+if (dodoMode !== "off") {
+  if (!background || !billingEnabled) {
+    throw new Error("Dodo Payments on Workers requires CALLERY_WORKER_BACKGROUND=true and NEXT_PUBLIC_ENABLE_BILLING=true.");
+  }
+  if (!getDodoAppOrigin(runtimeOrigin, dodoMode)) {
+    throw new Error("Dodo Payments on Workers requires an eligible HTTPS NEXT_PUBLIC_APP_URL.");
+  }
 }
 if (cpuMs !== undefined && (!Number.isInteger(cpuMs) || cpuMs < 10 || cpuMs > 300_000)) {
   throw new Error("CALLERY_WORKER_CPU_MS must be an integer from 10 to 300000.");
@@ -82,20 +92,14 @@ export default defineConfig({
         RESEND_API_KEY: bindings.secret(),
         EMAIL_FROM: bindings.secret(),
         ...(billingEnabled ? {
-          DODO_PAYMENTS_LIVE_ENABLED: bindings.text(String(liveBilling)),
-          DODO_PAYMENTS_LIVE_COLLECTION_ENABLED: bindings.text(String(liveCollection)),
-          ...(liveBilling || testBilling ? {
+          DODO_PAYMENTS_MODE: bindings.text(dodoMode),
+          DODO_PAYMENTS_COLLECTION_ENABLED: bindings.text(String(dodoMode !== "off" && process.env.DODO_PAYMENTS_COLLECTION_ENABLED === "true")),
+          DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED: bindings.text(String(dodoMode !== "off" && process.env.DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED === "true")),
+          ...(dodoMode !== "off" ? {
             DODO_PAYMENTS_API_KEY: bindings.secret(),
             DODO_PAYMENTS_WEBHOOK_KEY: bindings.secret(),
             DODO_PAYMENTS_BUSINESS_ID: bindings.secret(),
             DODO_PAYMENTS_BRAND_ID: bindings.secret(),
-          } : {}),
-          ...(testBilling ? {
-            DODO_PAYMENTS_TEST_PORTAL_REVIEWED: bindings.text(String(process.env.DODO_PAYMENTS_TEST_PORTAL_REVIEWED === "true")),
-          } : {}),
-          ...(liveCollection ? {
-            DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON: bindings.secret(),
-            DODO_PAYMENTS_LIVE_PORTAL_REVIEWED: bindings.text(String(process.env.DODO_PAYMENTS_LIVE_PORTAL_REVIEWED === "true")),
           } : {}),
         } : {}),
         CRON_SECRET: bindings.secret(),

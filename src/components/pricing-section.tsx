@@ -8,10 +8,12 @@ import { authFetch } from '@/lib/api-client';
 import {
   formatMarketingPrice,
   formatMarketingStorage,
+  formatUsageUsd,
   type MarketingPlan,
   type MarketingPricing,
 } from '@/lib/marketing-pricing';
 import styles from '@/components/marketing/pricing.module.css';
+import { LIFETIME_POSTPAID_MONTHLY_MINIMUM_MINOR, LIFETIME_POSTPAID_THRESHOLD_MINOR, POSTPAID_MINIMUM_MINOR, POSTPAID_THRESHOLD_MINOR } from '../../shared/postpaid-terms';
 
 type PricingSectionProps = {
   pricing: MarketingPricing;
@@ -19,8 +21,11 @@ type PricingSectionProps = {
 };
 
 const count = (value: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(value);
-const dollars = (value: string) => `$${value.includes('.') ? value.replace(/0+$/, '').replace(/\.$/, '') : value}`;
 const cadence = (interval: MarketingPlan['interval']) => interval === 'lifetime' ? 'once' : '/ month';
+const subscriptionUsagePayment = formatMarketingPrice(POSTPAID_THRESHOLD_MINOR / 100, 'USD');
+const lifetimeUsagePayment = formatMarketingPrice(LIFETIME_POSTPAID_THRESHOLD_MINOR / 100, 'USD');
+const monthlyUsageMinimum = formatMarketingPrice(LIFETIME_POSTPAID_MONTHLY_MINIMUM_MINOR / 100, 'USD');
+const finalUsageMinimum = formatMarketingPrice(POSTPAID_MINIMUM_MINOR / 100, 'USD');
 
 function storageAllowance(plan: MarketingPlan) {
   if (plan.storageBytes === null) return 'Contact us for details';
@@ -31,7 +36,7 @@ function storageAllowance(plan: MarketingPlan) {
 function transcriptionAllowance(plan: MarketingPlan) {
   if (plan.weightedMinutes === null) return 'Contact us for details';
   if (plan.interval === 'lifetime' && plan.weightedMinutes === 0) return 'Transcription paid as you use it';
-  return `${count(plan.weightedMinutes)} transcription minutes per month`;
+  return `${count(plan.weightedMinutes)} weighted transcription minutes per month`;
 }
 
 function extraUsage(plan: MarketingPlan) {
@@ -42,9 +47,9 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
   const router = useRouter();
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<{ key: string; message: string } | null>(null);
-  const usagePlans = pricing.plans.filter(plan => plan.usage);
+  const usagePlans = pricing.plans.flatMap(plan => plan.usage ? [{ plan, usage: plan.usage }] : []);
   const postpaidRecurring = pricing.plans.some(plan => plan.interval !== 'lifetime' && plan.overageBilling === 'postpaid');
-  const lifetime = pricing.plans.find(plan => plan.interval === 'lifetime');
+  const postpaidLifetime = pricing.plans.some(plan => plan.interval === 'lifetime' && plan.overageBilling === 'postpaid');
   const planCount = pricing.plans.length + (pricing.trial ? 1 : 0);
 
   const handleSubscribe = async (plan: MarketingPlan) => {
@@ -92,36 +97,44 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
               <Link className={styles.secondaryButton} href="/signup">Start free trial</Link>
               <ul className={styles.allowances}>
                 <li><Check aria-hidden="true" /><span>{formatMarketingStorage(pricing.trial.storageBytes)} storage included</span></li>
-                <li><Check aria-hidden="true" /><span>{count(pricing.trial.weightedMinutes)} transcription minutes included</span></li>
+                <li><Check aria-hidden="true" /><span>{count(pricing.trial.weightedMinutes)} weighted transcription minutes included</span></li>
                 <li><Check aria-hidden="true" /><span>No credit card needed</span></li>
               </ul>
             </article>
           )}
-          {pricing.plans.map(plan => (
-            <article key={plan.key} className={`${styles.plan} ${plan.key === 'pro' ? styles.proPlan : ''}`}
-              aria-labelledby={`plan-${plan.key}-name`} data-plan-key={plan.key}>
-              <div className={styles.planIntro}>
-                <h2 id={`plan-${plan.key}-name`}>{plan.name}</h2>
-                <p>{plan.description}</p>
-              </div>
-              <div className={styles.price}>{formatMarketingPrice(plan.price, plan.currency)}<span>{cadence(plan.interval)}</span></div>
-              {plan.checkout ? (
-                <button className={plan.key === 'pro' ? styles.primaryButton : styles.secondaryButton}
-                  type="button" onClick={() => void handleSubscribe(plan)} disabled={loadingPlan !== null}
-                  aria-busy={loadingPlan === plan.key}>
-                  {loadingPlan === plan.key ? <><LoaderCircle className={styles.loading} aria-hidden="true" />Opening checkout…</> : `Choose ${plan.name}`}
-                </button>
-              ) : (
-                <a className={styles.secondaryButton} href={`mailto:${salesEmail}?subject=${encodeURIComponent(`${plan.name} plan availability`)}`}>Ask about availability</a>
-              )}
-              <ul className={styles.allowances}>
-                <li><Check aria-hidden="true" /><span>{storageAllowance(plan)}</span></li>
-                <li><Check aria-hidden="true" /><span>{transcriptionAllowance(plan)}</span></li>
-                <li><Check aria-hidden="true" /><span>{extraUsage(plan)}</span></li>
-              </ul>
-              {checkoutError?.key === plan.key && <p className={styles.checkoutError} role="alert">{checkoutError.message}</p>}
-            </article>
-          ))}
+          {pricing.plans.map(plan => {
+            const weightedMinute = plan.usage?.transcriptionUsdPerWeightedMinute
+              ?? plan.usage?.providers.find(provider => provider.multiplier === 1)?.usdPerMinute;
+            return (
+              <article key={plan.key} className={`${styles.plan} ${plan.key === 'pro' ? styles.proPlan : ''}`}
+                aria-labelledby={`plan-${plan.key}-name`} data-plan-key={plan.key}>
+                <div className={styles.planIntro}>
+                  <h2 id={`plan-${plan.key}-name`}>{plan.name}</h2>
+                  <p>{plan.description}</p>
+                </div>
+                <div className={styles.price}>{formatMarketingPrice(plan.price, plan.currency)}<span>{cadence(plan.interval)}</span></div>
+                {plan.checkout ? (
+                  <button className={plan.key === 'pro' ? styles.primaryButton : styles.secondaryButton}
+                    type="button" onClick={() => void handleSubscribe(plan)} disabled={loadingPlan !== null}
+                    aria-busy={loadingPlan === plan.key}>
+                    {loadingPlan === plan.key ? <><LoaderCircle className={styles.loading} aria-hidden="true" />Opening checkout…</> : `Choose ${plan.name}`}
+                  </button>
+                ) : (
+                  <a className={styles.secondaryButton} href={`mailto:${salesEmail}?subject=${encodeURIComponent(`${plan.name} plan availability`)}`}>Ask about availability</a>
+                )}
+                <ul className={styles.allowances}>
+                  <li><Check aria-hidden="true" /><span>{storageAllowance(plan)}
+                    {plan.usage && <span className={styles.planRate}>{formatUsageUsd(plan.usage.storageUsdPerGiB)} per {plan.interval === 'lifetime' ? 'GiB' : 'extra GiB'} per month</span>}
+                  </span></li>
+                  <li><Check aria-hidden="true" /><span>{transcriptionAllowance(plan)}
+                    {weightedMinute !== undefined && <span className={styles.planRate}>{formatUsageUsd(weightedMinute)} per {plan.interval === 'lifetime' ? 'weighted minute' : 'extra weighted minute'}</span>}
+                  </span></li>
+                  {!plan.usage && <li><Check aria-hidden="true" /><span>{extraUsage(plan)}</span></li>}
+                </ul>
+                {checkoutError?.key === plan.key && <p className={styles.checkoutError} role="alert">{checkoutError.message}</p>}
+              </article>
+            );
+          })}
         </div>
       ) : (
         <div className={styles.empty}>
@@ -145,7 +158,7 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
               <thead><tr><th scope="col">Included with your plan</th>{pricing.trial && <th scope="col">Free trial</th>}{pricing.plans.map(plan => <th scope="col" key={plan.key}>{plan.name}</th>)}</tr></thead>
               <tbody>
                 <tr><th scope="row">Storage</th>{pricing.trial && <td>{formatMarketingStorage(pricing.trial.storageBytes)}</td>}{pricing.plans.map(plan => <td key={plan.key}>{plan.storageBytes === null ? 'Contact us' : plan.interval === 'lifetime' && plan.storageBytes === 0 ? 'Paid as you use it' : formatMarketingStorage(plan.storageBytes)}</td>)}</tr>
-                <tr><th scope="row">Transcription minutes</th>{pricing.trial && <td>{count(pricing.trial.weightedMinutes)} for the trial</td>}{pricing.plans.map(plan => <td key={plan.key}>{plan.weightedMinutes === null ? 'Contact us' : plan.interval === 'lifetime' && plan.weightedMinutes === 0 ? 'Paid as you use it' : `${count(plan.weightedMinutes)} per month`}</td>)}</tr>
+                <tr><th scope="row">Weighted transcription minutes</th>{pricing.trial && <td>{count(pricing.trial.weightedMinutes)} for the trial</td>}{pricing.plans.map(plan => <td key={plan.key}>{plan.weightedMinutes === null ? 'Contact us' : plan.interval === 'lifetime' && plan.weightedMinutes === 0 ? 'Paid as you use it' : `${count(plan.weightedMinutes)} per month`}</td>)}</tr>
                 <tr><th scope="row">Extra usage</th>{pricing.trial && <td>Choose a paid plan</td>}{pricing.plans.map(plan => <td key={plan.key}>{extraUsage(plan)}</td>)}</tr>
                 <tr><th scope="row">Payment</th>{pricing.trial && <td>Free for {pricing.trial.durationDays} days</td>}{pricing.plans.map(plan => <td key={plan.key}>{plan.interval === 'lifetime' ? 'One-time access purchase' : 'Monthly'}</td>)}</tr>
               </tbody>
@@ -158,8 +171,8 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
         <section className={styles.usage} aria-labelledby="usage-heading">
           <div className={styles.sectionHeading}>
             <h2 id="usage-heading">Understand what you use.</h2>
-            <p>{postpaidRecurring && 'Subscription plans use included allowances first. With extra usage enabled, we charge $5 each time unpaid usage reaches $5. Any balance left is added to your monthly payment. '}
-              {lifetime && 'Lifetime has no recurring base fee. Usage is billed in $5 payments, with any remaining payable balance due monthly.'}</p>
+            {postpaidRecurring && <p>Subscription plans use included allowances first. With extra usage enabled, we charge {subscriptionUsagePayment} each time unpaid usage reaches that amount before tax. The remaining balance is added to your monthly payment.</p>}
+            {postpaidLifetime && <p>Lifetime usage is collected at {lifetimeUsagePayment} mid-cycle. At month-end, balances of {monthlyUsageMinimum} or more are due, and smaller balances carry forward. If you close your account, we collect final usage balances of {finalUsageMinimum} or more and waive smaller balances.</p>}
           </div>
           <div className={styles.usageExplanation}>
             <p>Audio time is rounded up to the next 15 seconds. Your transcription choice changes how quickly included minutes are used.</p>
@@ -167,19 +180,19 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
           </div>
           {usagePlans.length > 0 && (
             <div className={styles.rateList}>
-              {usagePlans.map(plan => (
+              {usagePlans.map(({ plan, usage }) => (
                 <details key={plan.key} className={styles.rateDetail}>
                   <summary>{plan.name} usage rates<span aria-hidden="true">+</span></summary>
                   <div className={styles.rateContent}>
                     <div className={styles.tableScroll} role="region" aria-label={`${plan.name} transcription rates`} tabIndex={0}>
                       <table className={styles.ratesTable}>
-                        <caption className={styles.srOnly}>{plan.name} additional transcription prices</caption>
-                        <thead><tr><th scope="col">Transcription option</th><th scope="col">Per audio minute</th><th scope="col">Included minutes used</th></tr></thead>
-                        <tbody>{plan.usage!.providers.map(provider => <tr key={provider.id}><th scope="row">{provider.name}</th><td>{dollars(provider.usdPerMinute)}</td><td>{count(provider.multiplier)}× audio length</td></tr>)}</tbody>
+                        <caption className={styles.srOnly}>{plan.name} billable transcription prices</caption>
+                        <thead><tr><th scope="col">Transcription provider</th><th scope="col">Per audio minute</th><th scope="col">Weight</th></tr></thead>
+                        <tbody>{usage.providers.map(provider => <tr key={provider.id}><th scope="row">{provider.name}</th><td>{formatUsageUsd(provider.usdPerMinute)}</td><td>{count(provider.multiplier)}×</td></tr>)}</tbody>
                       </table>
                     </div>
-                    <p>Extra storage: {dollars(plan.usage!.storageUsdPerGiB)} per GiB of monthly peak storage above your allowance.</p>
-                    <p>{Number(plan.usage!.minimumRecordingUsd) === 0 ? 'No minimum charge per recording.' : `Minimum charge for a recording with extra usage: ${dollars(plan.usage!.minimumRecordingUsd)}.`}</p>
+                    <p>Audio-minute prices already include the provider’s weight.</p>
+                    {Number(usage.minimumRecordingUsd) > 0 && <p>Minimum charge for a recording with billable usage is {formatUsageUsd(usage.minimumRecordingUsd)}.</p>}
                   </div>
                 </details>
               ))}

@@ -4,6 +4,8 @@ import { UpgradePlanModal } from './upgrade-plan-modal';
 import { UsageProgressBar } from './usage-progress-bar';
 import { formatBytes, formatSeconds } from './format';
 import type { PublicPlan } from '@/lib/billing/public-types';
+import { formatMarketingPrice } from '@/lib/marketing-pricing';
+import { postpaidThresholdMinor } from '../../../../shared/postpaid-terms';
 
 type CurrentPlanCardProps = {
     planName: string;
@@ -12,6 +14,7 @@ type CurrentPlanCardProps = {
     canToggleOverage: boolean;
     allowOverage: boolean;
     requiresUsageBillingSetup?: boolean;
+    overageThresholdMinor?: number;
     isLifetime?: boolean;
     operatorFunded?: boolean;
     needsBillingAttention?: boolean;
@@ -38,6 +41,7 @@ export function CurrentPlanCard({
     canToggleOverage,
     allowOverage,
     requiresUsageBillingSetup = false,
+    overageThresholdMinor,
     isLifetime = false,
     operatorFunded = false,
     needsBillingAttention = false,
@@ -56,6 +60,8 @@ export function CurrentPlanCard({
     onCheckout,
     onToggleOverage,
 }: CurrentPlanCardProps) {
+    const thresholdMinor = overageThresholdMinor ?? postpaidThresholdMinor(isLifetime);
+    const usagePayment = formatMarketingPrice(thresholdMinor / 100, 'USD');
     return (
         <Card>
             <Card.Content className="space-y-5 p-5 sm:p-6">
@@ -124,8 +130,8 @@ export function CurrentPlanCard({
                                 </div>
                                 <p className="max-w-2xl text-sm leading-6 text-muted">
                                     {isLifetime
-                                        ? 'Use a saved payment method for storage and transcription. We collect $5 at a time as usage builds up, with any remaining payable balance due monthly.'
-                                        : 'After your included allowances, we charge your saved card each time unpaid usage reaches $5. Anything left is added to your monthly payment. Usage already incurred remains payable if you turn this off.'}
+                                        ? `Use a saved payment method for storage and transcription. We charge ${usagePayment} each time unpaid usage reaches that amount before tax.`
+                                        : `After your included allowances, we charge your saved card each time unpaid usage reaches ${usagePayment} before tax. The remaining balance is added to your monthly payment. Usage already incurred remains payable if you turn this off.`}
                                 </p>
                             </div>
 

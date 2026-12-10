@@ -7,11 +7,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { MongoClient } from 'mongodb';
+import { POSTPAID_THRESHOLD_MINOR as thresholdMinor } from '../shared/postpaid-terms.ts';
 import { utcMonthBoundary } from '../src/lib/billing/calendar.ts';
 
 const testApi = 'https://test.dodopayments.com';
 const baseMinor = 1000;
-const thresholdMinor = 500;
 const id = value => typeof value === 'string' && /^[\w-]{1,200}$/.test(value);
 const timestamp = value => typeof value === 'string' ? Date.parse(value) : NaN;
 const minor = value => Number.isSafeInteger(value) && value >= 0;
@@ -42,10 +42,10 @@ function readStoragePack(manifest) {
     const pack = manifest.storagePack;
     if (pack === undefined) return undefined;
     const tier = pack?.tier;
-    requireEvidence(manifest.usageMinor === 800 && id(tier?.key) && id(tier?.version) && typeof tier?.name === 'string'
+    requireEvidence(manifest.usageMinor === 1100 && id(tier?.key) && id(tier?.version) && typeof tier?.name === 'string'
         && tier.name.length > 0 && tier.name.length <= 120 && tier.amountMinor === 400 && tier.storageBytes === 1024 ** 3
         && minor(pack.baseBytes) && pack.baseBytes < tier.storageBytes && id(pack.activationChangeId) && id(pack.removalChangeId)
-        && pack.activationChangeId !== pack.removalChangeId, 'Use the USD 4, 1 GiB storage pack for the isolated USD 8 usage example.');
+        && pack.activationChangeId !== pack.removalChangeId, 'Use the USD 4, 1 GiB storage pack for the isolated USD 11 usage example.');
     return pack;
 }
 
@@ -53,7 +53,7 @@ function readManifestFields(config, manifest) {
     requireEvidence(manifest?.schemaVersion === 1 && manifest.environment === 'test' && manifest.appOrigin === testOrigin(config.app)
         && ['subject', 'customerId', 'productId', 'authorizationId'].every(key => id(manifest[key])), 'Use the Test Mode manifest for the exact fixture.');
     const totalUsageMinor = manifest.usageMinor;
-    requireEvidence([300, 800, 1200].includes(totalUsageMinor), 'Use 300, 800, or 1200 cents for the hosted usage example.');
+    requireEvidence([300, 1100, 1800].includes(totalUsageMinor), 'Use 300, 1100, or 1800 cents for the hosted usage example.');
     const interim = manifest.thresholds;
     requireEvidence(Array.isArray(interim) && interim.length === Math.floor(totalUsageMinor / thresholdMinor),
         'Supply the exact number of interim payment references for this usage example.');
@@ -201,7 +201,8 @@ export async function verifyPostpaidThreshold(config, db, manifest, fetcher = fe
     }
     await Promise.all(expected.map(payment => verifySignedPayment(db, config, payment.paymentId)));
     return { stage: storagePack ? 'dodo-postpaid-storage-pack' : 'dodo-postpaid-threshold', environment: 'test', verified: true, automaticDeliveries: expected.length,
-        currency: 'USD', basePrincipalMinor: baseMinor, thresholdPayments: interimCount, thresholdPrincipalMinor: interimCount * thresholdMinor,
+        currency: 'USD', basePrincipalMinor: baseMinor, postpaidThresholdMinor: thresholdMinor,
+        thresholdPayments: interimCount, thresholdPrincipalMinor: interimCount * thresholdMinor,
         renewalPrincipalMinor: principal(expected[interimCount + 1]), renewalOveragePrincipalMinor: remainingMinor,
         ...(storagePack ? { renewalStoragePackPrincipalMinor: storagePack.tier.amountMinor, removalRenewalPrincipalMinor: principal(expected.at(-1)) } : {}),
         totalOveragePrincipalMinor: totalUsageMinor, outstandingMicros: 0 };

@@ -90,7 +90,8 @@ async function dodoPostpaid() {
   assert.equal(process.env.NEXT_PUBLIC_ENABLE_BILLING, 'true');
   assert.equal(publicApp.origin, 'https://billing.acceptance.invalid', 'Use the reserved, synthetic HTTPS origin.');
   assert.ok(process.env.DODO_PAYMENTS_API_KEY === ['dodo', 'test', 'acceptance-fixture'].join('_'), 'Use the synthetic Test Mode fixture key.');
-  assert.equal(process.env.DODO_PAYMENTS_LIVE_ENABLED, 'false');
+  assert.equal(process.env.DODO_PAYMENTS_MODE, 'test');
+  assert.equal(process.env.DODO_PAYMENTS_COLLECTION_ENABLED, 'true');
   const { identity, session } = await signUpOperator();
   await assertFreshDodoBillingBootstrap({ db, request: call, token: session, subject: identity.user.id });
   // Model the proxy's second client address so the fixture respects the sign-in rate limit.

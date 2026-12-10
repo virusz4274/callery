@@ -26,6 +26,8 @@ import { useExportJob } from '../../src/hooks/settings/use-export-job';
 import { useToast } from '../../src/components/toast-provider';
 import type { BillingAccountStatus } from '../../src/lib/billing/public-types';
 import { storagePackBilling } from './storage-packs';
+import { MANAGED_LAUNCH_WEIGHTS } from '../../shared/managed-launch-pricing';
+import { LIFETIME_POSTPAID_THRESHOLD_MINOR } from '../../shared/postpaid-terms';
 
 function PersonalExportFixture() {
     const { toast } = useToast();
@@ -62,17 +64,22 @@ function AdminFixture() {
     else if (pathname === '/admin/recordings') content = <AdminPageShell eyebrow="" title="Company recordings"><CompanyRecordings key={JSON.stringify([params.get('employeeId'), search, params.get('startDate'), params.get('endDate'), page])} administration={teamAdministration} data={{ recordings: [companyRecording], total: 26, page, totalPages: 2 }} /></AdminPageShell>;
     else if (pathname === '/admin/team-settings') content = <AdminPageShell eyebrow="" title="Company setup"><TeamSettingsForm initial={params.has('setup') ? undefined : teamSettings} providers={[]} /></AdminPageShell>;
     else if (pathname === '/admin/storage-packs-fixture') content = <AdminPageShell eyebrow="" title="Storage billing"><StoragePacksFixture /></AdminPageShell>;
+    else if (pathname === '/admin/billing-plan-picker-fixture') content = <AdminPageShell eyebrow="" title="Trial billing"><BillingSettings userProfile={{
+        ...adminProfile, planKey: 'free-trial', planName: 'Free Trial',
+        billingStatus: { entitlement: 'trial', lifetimePurchased: false, hasPaidAccount: false, needsAttention: false, paymentPastDue: false },
+    }} billingAccountStatus={{ paymentProvider: 'dodo', collection: 'ready' }} /></AdminPageShell>;
     else if (pathname === '/admin/billing-fixture') {
         const ready = params.get('usage') === 'ready';
+        const unpaidMinor = ready ? 240 : LIFETIME_POSTPAID_THRESHOLD_MINOR;
         content = <AdminPageShell eyebrow="" title="Billing recovery"><BillingSettings userProfile={{
             ...adminProfile, planKey: 'lifetime', planName: 'Lifetime', storageAllocation: 0, transcriptionAllocation: 0,
             billingStatus: { entitlement: 'lifetime', lifetimePurchased: true, hasPaidAccount: true,
                 needsAttention: !ready, paymentPastDue: false },
         }} billingAccountStatus={{ paymentProvider: 'dodo', collection: 'ready',
             capabilities: { portal: true },
-            postpaidOverage: { enabled: true, thresholdMinor: 500, unpaidMinor: ready ? 240 : 500,
-                nextChargeMinor: ready ? 240 : 500, baseMinor: 0, receipts: [],
-                ...(ready ? {} : { issue: 'payment_failed', usageNeedsAttention: true, pendingMinor: 500 }) },
+            postpaidOverage: { enabled: true, thresholdMinor: LIFETIME_POSTPAID_THRESHOLD_MINOR, unpaidMinor,
+                nextChargeMinor: ready ? 0 : unpaidMinor, nextChargeAt: '2099-02-12T00:00:00.000Z', baseMinor: 0, receipts: [],
+                ...(ready ? {} : { issue: 'payment_failed', usageNeedsAttention: true, pendingMinor: unpaidMinor }) },
         }} /></AdminPageShell>;
     }
     else if (pathname === '/admin/plans') content = <AdminPageShell eyebrow="" title="Plans and offers"><PlansList initialPlans={empty ? [] : adminPlans} /></AdminPageShell>;
@@ -89,7 +96,7 @@ function AdminFixture() {
         content = <AdminPageShell eyebrow="" title="System settings">{params.has('fail') ? <AdminPageRetry title="Could not load system settings" /> : <SettingsForm settings={{
             id: 'settings', transcriptionPolicyMode: managed ? 'managed' : 'self-hosted', allowSignups: true,
             maintenanceMode: false, defaultPlanId: plans[0].id,
-            transcriptionMultipliers: managed ? { soniox: 1, gemini: 3, elevenlabs: 5 } : { soniox: 1, elevenlabs: 2, gemini: 3, openai_compat: 1 },
+            transcriptionMultipliers: managed ? MANAGED_LAUNCH_WEIGHTS : { soniox: 1, elevenlabs: 2, gemini: 3, openai_compat: 1 },
             updatedAt: adminProfile.createdAt,
         }} plans={plans} />}</AdminPageShell>;
     }

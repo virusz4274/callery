@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MemoryBillingDatabase } from '@/test/billing-fixtures';
-import { findPublishedOffer, offerPublicationInput, prepareOfferPublication, publishOfferCatalog, readOfferPublication } from './offer-catalog';
+import { findPublishedOffer, managedLaunchOfferDraft, offerPublicationInput, prepareOfferPublication, publishOfferCatalog, readOfferPublication } from './offer-catalog';
 
 const scope = { provider: 'dodo', merchantAccount: 'account-a', environment: 'test' } as const;
 const originalOfferId = 'standard-product-2026-11';
@@ -14,6 +14,21 @@ const input = {
     }],
     bindings: [{ key: 'standard', productId: originalOfferId }],
 };
+
+test('the Admin starter proves all launch amounts, allowances and independent usage rates', () => {
+    const draft = prepareOfferPublication(managedLaunchOfferDraft(), scope);
+    assert.deepEqual(draft.offers.map(offer => ({
+        key: offer.planKey, amountMinor: offer.price.amountMinor, ...offer.allowance,
+        storageRate: offer.tariffs.storage.unitAmountDecimal,
+        transcriptionRate: offer.tariffs.transcription.unitAmountDecimal,
+    })), [
+        { key: 'lifetime', amountMinor: 20000, storageBytes: 0, transcriptionSeconds: 0, storageRate: '0.005', transcriptionRate: '0.875' },
+        { key: 'pro', amountMinor: 2000, storageBytes: 30 * 1024 ** 3, transcriptionSeconds: 600 * 60, storageRate: '0.0075', transcriptionRate: '1' },
+        { key: 'standard', amountMinor: 1000, storageBytes: 10 * 1024 ** 3, transcriptionSeconds: 300 * 60, storageRate: '0.01', transcriptionRate: '1.25' },
+    ]);
+    assert.equal(draft.offers[0].lifetimeUsageProductId, 'replace-with-lifetime-usage-product');
+    assert.equal(new Set([...draft.bindings.map(binding => binding.productId), draft.offers[0].lifetimeUsageProductId]).size, 4);
+});
 
 test('publishes and binds immutable postpaid terms', async () => {
     const db = new MemoryBillingDatabase().asDb();
@@ -38,12 +53,11 @@ test('publishes and binds immutable postpaid terms', async () => {
     assert.equal(findPublishedOffer(publication, expected.planKey, expected.catalogVersion).offer.id, originalOfferId);
 });
 
-test('publication requires verified products and rejects ambiguous, invalid, and live input', async () => {
+test('publication requires verified products and rejects ambiguous or invalid input', async () => {
     const db = new MemoryBillingDatabase().asDb();
     const prepared = prepareOfferPublication(input, scope);
     await assert.rejects(publishOfferCatalog(db, prepared, null, 'reviewer', async () => { throw new Error('remote mismatch'); }), /remote mismatch/);
     assert.equal(await readOfferPublication(db, scope), null);
-    assert.throws(() => prepareOfferPublication(input, { ...scope, environment: 'live' }), /reviewed live Dodo/);
     assert.throws(() => prepareOfferPublication({ ...input, bindings: [...input.bindings, ...input.bindings] }, scope), /own plan key/);
     for (const productId of [' padded ', 'offer\nchanged', '']) {
         assert.throws(() => prepareOfferPublication({ ...input, bindings: [{ key: 'standard', productId }] }, scope), /valid offers/);
@@ -51,10 +65,9 @@ test('publication requires verified products and rejects ambiguous, invalid, and
     assert.throws(() => prepareOfferPublication({ ...input, offers: [{ ...input.offers[0], storageCentsPerMilliGiB: '0' }] }, scope), /valid offers/);
 });
 
-test('live publication still verifies the scoped product and rejects changed terms under the same publication ID', async () => {
+test('live publication verifies the scoped product, including on republish, and rejects changed saved terms', async () => {
     const live = { provider: 'dodo', merchantAccount: 'merchant-live', environment: 'live' } as const;
-    assert.throws(() => prepareOfferPublication(input, live), /reviewed live Dodo/);
-    const draft = prepareOfferPublication(input, live, { allowLive: true });
+    const draft = prepareOfferPublication(input, live);
     const db = new MemoryBillingDatabase().asDb();
     await publishOfferCatalog(db, draft, null, 'reviewer', async offer => {
         assert.equal(offer.offer.environment, 'live');
@@ -62,6 +75,9 @@ test('live publication still verifies the scoped product and rejects changed ter
     });
     assert.equal((await readOfferPublication(db, live))?._id, draft._id);
     assert.equal(await readOfferPublication(db, { ...live, environment: 'test' }), null);
+    await assert.rejects(publishOfferCatalog(db, draft, draft._id, 'reviewer', async () => {
+        throw new Error('Dodo product no longer matches');
+    }), /Dodo product no longer matches/);
     await db.collection<{ _id: string }>('billing_offer_publications').updateOne({ _id: draft._id }, { $set: {
         offers: [{ ...draft.offers[0], allowance: { storageBytes: 1000, transcriptionSeconds: 3600 } }],
     } });

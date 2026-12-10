@@ -40,7 +40,7 @@ async function fixtureAssets() {
                 }createRoot(document.getElementById('root')).render(<Fixture/>);` },
             bundle: true, write: false, format: 'esm', jsx: 'automatic', logLevel: 'silent',
             alias: { '@': path.resolve('src') },
-            define: { 'process.env.NODE_ENV': '"development"', 'process.env': '{}' },
+            define: { 'process.env.NODE_ENV': '"development"', 'process.env.NEXT_PUBLIC_ENABLE_BILLING': '"true"', 'process.env': '{}' },
             plugins: [{ name: 'closure-fixture', setup(plugin: Plugin) {
                 plugin.onResolve({ filter: /^(next\/(?:link|image)|@\/lib\/auth\/(?:client|auth-client)|@\/app\/actions\/delete-account)$/ }, ({ path: module }) => ({
                     path: module === 'next/image' ? 'image' : module === 'next/link' ? 'link' : module.endsWith('auth-client') ? 'session' : module.includes('/actions/') ? 'action' : 'auth', namespace: 'closure',
@@ -68,7 +68,9 @@ async function mockClosure(page: Page, options: {
     await page.route('**/*', async route => {
         const request = route.request();
         const pathname = new URL(request.url()).pathname;
-        if (pathname === '/brand/callery-logo.png') return route.fulfill({ contentType: 'image/png', body: await readFile('public/brand/callery-logo.png') });
+        if (['/brand/callery-logo.png', '/brand/callery-wordmark.png', '/brand/callery-wordmark-dark.png'].includes(pathname)) {
+            return route.fulfill({ contentType: 'image/png', body: await readFile(`public${pathname}`) });
+        }
         if (pathname === '/api/system-settings/public') return route.fulfill({ json: { ...(options.company ? { team: { enabled: true, companyName: 'Fixture Company' } } : {}) } });
         if (pathname === '/__closure-action') {
             const input = request.postDataJSON() as AccountClosureInput;
@@ -101,6 +103,7 @@ for (const width of [390, 1280]) {
         const dialog = page.getByRole('dialog', { name: 'Permanently delete account?' });
         const submit = dialog.getByRole('button', { name: 'Permanently delete account', exact: true });
         await expect(dialog.getByRole('link', { name: 'Export your recordings first' })).toHaveAttribute('href', '/settings?tab=export');
+        await expect(dialog.getByText('We waive final usage balances below $1.', { exact: false })).toBeVisible();
         await expect(submit).toBeDisabled();
         await dialog.getByLabel('Type your email to confirm').fill('wrong@example.test');
         await expect(submit).toBeDisabled();

@@ -1,76 +1,88 @@
 import 'server-only';
 import type { Db } from 'mongodb';
-import { readOfferPublication, findPublishedOffer } from '@/lib/billing/offer-catalog';
-import { PaymentProviderError, type PaymentProviderAdapter, type ProviderScope } from '@/lib/billing/providers/contract';
-import { type LocalLaunchFeatures } from '@/lib/billing/launch-acceptance';
-import { dodoConnectionRequested, dodoCustomerPortalEnabled, type DodoSettings } from './dodo-settings';
-import { createDodoSettlementAdapter, initializeReviewedDodoAdapter, initializeTestDodoAdapter, scopedDodoConfiguration } from './provider-resolver';
-export { createDodoSettlementAdapter } from './provider-resolver';
-export { dodoCustomerPortalEnabled, getDodoCatalogScope } from './dodo-settings';
+import { findPublishedOffer, readOfferPublication } from '@/lib/billing/offer-catalog';
+import { PaymentProviderError, type ExternalReference, type PaymentProviderAdapter, type ProviderScope } from '@/lib/billing/providers/contract';
+import { createDodoAdapter, type DodoCollectionPolicy } from '@/lib/billing/providers/dodo';
+import type { User } from '@/lib/db/types';
+import { Collections } from '@/lib/mongodb';
+import { dodoConnectionRequested, readDodoConnectionSettings, type DodoSettings } from './dodo-settings';
+import { scopedDodoConfiguration } from './provider-resolver';
+import type { BillingCollectionStatus } from './worker-connection';
 
-type Publication = Awaited<ReturnType<typeof readOfferPublication>>;
+export { createDodoSettlementAdapter } from './provider-resolver';
+export { getDodoCatalogScope } from './dodo-settings';
+
+type Publication = NonNullable<Awaited<ReturnType<typeof readOfferPublication>>>;
 
 export interface ConfiguredDodoRuntime {
     adapter: PaymentProviderAdapter;
     scope: ProviderScope;
-    publication: Publication;
+    publication: Publication | null;
     collectionEnabled: boolean;
-    /** Readiness for new base checkout. Settlement for existing payments remains available when checkout is paused. */
-    collectionStatus: 'ready' | 'paused' | 'publication_required' | 'acceptance_required';
+    /** Readiness for new collection. Previously submitted payments keep settling while paused. */
+    collectionStatus: BillingCollectionStatus;
     portalEnabled: boolean;
-    acceptance?: ReturnType<typeof initializeReviewedDodoAdapter>['acceptance'];
+}
+
+function collectionOffers(publication: Publication): Pick<DodoCollectionPolicy, 'lifetimeOffers' | 'postpaidOffers'> {
+    const terms = publication.offers.map(offer => findPublishedOffer(publication, offer.planKey, offer.catalogVersion));
+    const lifetimeOffers = terms.filter(term => term.interval === 'lifetime').map(({ offer, price }) => ({ offer, price }));
+    const postpaidOffers = terms.flatMap(({ offer, interval, price, lifetimeUsageOffer }) => interval === 'month'
+        ? [{ offer, price, interval: 'month' as const, mandateOnly: false }]
+        : lifetimeUsageOffer ? [{ offer: lifetimeUsageOffer, price: { currency: price.currency, amountMinor: 0 },
+            interval: 'month' as const, mandateOnly: true }] : []);
+    return { lifetimeOffers, postpaidOffers };
+}
+
+async function hasSavedLifetimeOffer(db: Db, customer: ExternalReference<'customer'>, offer: ExternalReference<'offer'>) {
+    try {
+        return Boolean(await db.collection<User>(Collections.USERS).findOne({
+            'localBilling.source': 'lifetime', 'localBilling.terms.postpaid': true,
+            'localBilling.customer.provider': customer.provider, 'localBilling.customer.merchantAccount': customer.merchantAccount,
+            'localBilling.customer.environment': customer.environment, 'localBilling.customer.id': customer.id,
+            'localBilling.lifetimeUsageOffer.provider': offer.provider, 'localBilling.lifetimeUsageOffer.merchantAccount': offer.merchantAccount,
+            'localBilling.lifetimeUsageOffer.environment': offer.environment, 'localBilling.lifetimeUsageOffer.id': offer.id,
+        }, { projection: { _id: 1 } }));
+    } catch {
+        throw new PaymentProviderError('preflight_failed', 'The saved Lifetime authorization product could not be verified.');
+    }
 }
 
 export async function loadConfiguredDodoRuntime(db: Db, settings: DodoSettings = process.env): Promise<ConfiguredDodoRuntime | null> {
     if (!dodoConnectionRequested(settings)) return null;
-    const settlement = createDodoSettlementAdapter(settings);
+    const configured = scopedDodoConfiguration(settings);
+    const settlement = createDodoAdapter(configured);
     const scope = settlement.scope;
-    const runtime: ConfiguredDodoRuntime = {
-        adapter: settlement, scope, publication: null, collectionEnabled: false, collectionStatus: 'publication_required',
-        portalEnabled: false,
-    };
-    try { runtime.publication = await readOfferPublication(db, scope); }
-    catch { return runtime; }
-    if (scope.environment === 'test') {
-        const portalEnabled = dodoCustomerPortalEnabled(settings);
-        const ready = Boolean(runtime.publication?.offers.length);
-        return {
-            ...runtime, adapter: initializeTestDodoAdapter(scope, settings, { customerPortalEnabled: portalEnabled }),
-            collectionEnabled: ready, collectionStatus: ready ? 'ready' : 'publication_required', portalEnabled,
-        };
+    const collectionRequested = settings.DODO_PAYMENTS_COLLECTION_ENABLED === 'true';
+    const publication = await readOfferPublication(db, scope).catch(() => null);
+    if (!collectionRequested || !publication) {
+        return { adapter: settlement, scope, publication, collectionEnabled: false,
+            collectionStatus: collectionRequested ? 'publication_required' : 'paused', portalEnabled: false };
     }
-    if (settings.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED !== 'true') return { ...runtime, collectionStatus: 'paused' };
-    const publication = runtime.publication;
-    if (!publication) return runtime;
-    const features: LocalLaunchFeatures = {
-        customerPortal: dodoCustomerPortalEnabled(settings),
-        lifetimeUsageProductId: publication.offers.find(offer => offer.interval === 'lifetime')?.lifetimeUsageProductId,
-        ...(publication.storageAddons?.length ? { storageAddonRenewals: true } : {}),
-    };
-    try {
-        const productIds = [...publication.bindings.map(binding => binding.productId),
-            ...publication.offers.map(offer => offer.lifetimeUsageProductId)].filter(Boolean);
-        const versions = new Set(publication.offers.map(offer => offer.catalogVersion));
-        if (productIds.length !== new Set(productIds).size || !publication.offers.length || versions.size !== publication.offers.length
-            || publication.bindings.length !== publication.offers.length || publication.bindings.some(binding => !versions.has(binding.offerVersion))) {
-            throw new Error('The accepted offer catalog and authorization products must have distinct bindings.');
-        }
-        const terms = publication.offers.map(offer => findPublishedOffer(publication, offer.planKey, offer.catalogVersion));
-        const offers = terms.filter(offer => offer.interval === 'lifetime').map(({ offer, price }) => ({ offer, price, purpose: 'lifetime' as const }));
-        const postpaidOffers = terms.flatMap(({ offer, interval, price, lifetimeUsageOffer }) => interval === 'month'
-            ? [{ offer, price, interval: 'month' as const, mandateOnly: false }]
-            : lifetimeUsageOffer ? [{ offer: lifetimeUsageOffer, price: { currency: price.currency, amountMinor: 0 },
-                interval: 'month' as const, mandateOnly: true }] : []);
-        const { adapter, acceptance } = initializeReviewedDodoAdapter(scope, {
-            enabled: true, evidence: JSON.parse(settings.DODO_PAYMENTS_LIVE_ACCEPTANCE_JSON || 'null'),
-            publication: { publicationId: publication._id, bindings: publication.bindings, features },
-            configured: { ...scopedDodoConfiguration(scope, settings), customerPortalEnabled: features.customerPortal,
-                collectionPolicy: { offers, postpaidOffers } },
-        });
-        return { ...runtime, adapter, acceptance, collectionEnabled: true, collectionStatus: 'ready', portalEnabled: features.customerPortal };
-    } catch {
-        return { ...runtime, collectionStatus: 'acceptance_required' };
-    }
+
+    const portalEnabled = settings.DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED === 'true';
+    const adapter = createDodoAdapter({ ...configured, collectionPolicy: {
+        ...collectionOffers(publication),
+        customerPortalEnabled: portalEnabled,
+        hasSavedLifetimeOffer: (customer, offer) => hasSavedLifetimeOffer(db, customer, offer),
+        beforeSubmit: async operation => {
+            const active = await readOfferPublication(db, scope).catch(() => null);
+            const current = readDodoConnectionSettings(settings);
+            if (settings.DODO_PAYMENTS_COLLECTION_ENABLED !== 'true'
+                || (operation === 'portal' && settings.DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED !== 'true')) {
+                throw new PaymentProviderError('preflight_failed', 'New Dodo Payments collection is paused.');
+            }
+            if (!current || current.environment !== scope.environment || current.merchantAccount !== scope.merchantAccount
+                || current.brandId !== configured.brandId || current.appOrigin !== configured.appOrigin
+                || current.apiKey !== configured.apiKey || current.webhookSecret !== configured.webhookSecret) {
+                throw new PaymentProviderError('preflight_failed', 'The Dodo Payments connection changed before submission.');
+            }
+            if (active?._id !== publication._id) {
+                throw new PaymentProviderError('preflight_failed', 'The verified Dodo offer publication changed before submission.');
+            }
+        },
+    } });
+    return { adapter, scope, publication, collectionEnabled: true, collectionStatus: 'ready', portalEnabled };
 }
 
 export function matchesConfiguredDodoScope(runtime: ConfiguredDodoRuntime | null, expectedScope?: ProviderScope): runtime is ConfiguredDodoRuntime {
@@ -82,11 +94,4 @@ export function assertConfiguredDodoScope(runtime: ConfiguredDodoRuntime | null,
     if (!matchesConfiguredDodoScope(runtime, expectedScope)) {
         throw new PaymentProviderError('unsupported', 'The payment connection does not match the saved Dodo Payments account.');
     }
-}
-
-export async function createConfiguredDodoAdapter(db: Db, options: { scope?: ProviderScope; requireCollection?: boolean; settings?: DodoSettings } = {}) {
-    const runtime = await loadConfiguredDodoRuntime(db, options.settings);
-    assertConfiguredDodoScope(runtime, options.scope);
-    if (options.requireCollection && !runtime.collectionEnabled) throw new PaymentProviderError('unsupported', 'New Dodo Payments collection is paused.');
-    return runtime.adapter;
 }

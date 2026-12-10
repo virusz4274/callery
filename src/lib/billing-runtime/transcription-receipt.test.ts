@@ -28,8 +28,8 @@ function useManagedPricing(t: TestContext) {
         }
     });
     process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
-    delete process.env.TRANSCRIPTION_PRICING_JSON;
-    return () => { process.env.TRANSCRIPTION_PRICING_JSON = '{"soniox":1,"elevenlabs":2,"gemini":3,"openai_compat":0.1}'; };
+    process.env.TRANSCRIPTION_PRICING_JSON = '{"elevenlabs":5}';
+    return () => { delete process.env.TRANSCRIPTION_PRICING_JSON; };
 }
 
 test('a managed ElevenLabs receipt keeps its original weight when new receipts switch to 2×', async t => {

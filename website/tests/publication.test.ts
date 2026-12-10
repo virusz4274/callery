@@ -14,10 +14,10 @@ const astroCli = fileURLToPath(new URL(`../node_modules/astro/${astroManifest.bi
 const gibibyte = 1024 ** 3;
 const proUsage = {
     providers: [
-        { id: 'soniox', name: 'Soniox', multiplier: 1, usdPerMinute: '0.021' },
+        { id: 'soniox', name: 'Soniox', multiplier: 2, usdPerMinute: '0.042' },
         { id: 'gemini', name: 'Gemini', multiplier: 4, usdPerMinute: '0.084' },
     ],
-    storageUsdPerGiB: '0.0125', minimumRecordingUsd: '0',
+    storageUsdPerGiB: '0.0125', minimumRecordingUsd: '0', transcriptionUsdPerWeightedMinute: '0.021',
 };
 const lifetimeUsage = {
     providers: [{ id: 'soniox', name: 'Soniox', multiplier: 1, usdPerMinute: '0.018' }],
@@ -250,12 +250,17 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         assert.match(standardCard, /4 GiB/);
         assert.match(standardCard, /90 weighted transcription minutes/);
         assert.match(standardCard, /Pay after you use extra storage or transcription when enabled/);
+        assert.doesNotMatch(standardCard, /per extra weighted minute|per additional GiB/);
         assert.ok(standardCard.includes(`href="${fixture.sourceAppOrigin}/pricing"`));
         assert.match(proCard, /\$24/);
+        assert.match(renderedText(proCard), /\$0\.021 per extra weighted minute/);
+        assert.match(renderedText(proCard), /\$0\.0125 per additional GiB per month/);
         assert.match(proCard, /Pay after you use extra storage or transcription when enabled/);
         assert.doesNotMatch(proCard, /<a\b[^>]*href=/, 'Unavailable plans have no purchase button');
         const lifetimeText = renderedText(lifetimeCard);
         assert.match(lifetimeText, /\$175\s+once\s*\+\s*usage/i);
+        assert.match(lifetimeText, /\$0\.018 per weighted minute/, 'A legacy snapshot can use its published 1× price');
+        assert.match(lifetimeText, /\$0\.0065 per GiB per month/);
         assert.doesNotMatch(lifetimeText, /0 MiB|0 weighted transcription minutes/);
         const trial = /<(?:section|aside)\b[^>]*class="[^"]*\btrial-offer\b[^"]*"[^>]*>[\s\S]*?<\/(?:section|aside)>/.exec(pricing)?.[0];
         assert.ok(trial, 'The free trial belongs in a separate section');
@@ -264,9 +269,10 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         assert.ok(planCards.every(card => !/Free trial/i.test(card)));
         const usage = /<section\b[^>]*id="usage-rates"[^>]*>[\s\S]*?<\/section>/.exec(pricing)?.[0];
         assert.ok(usage);
-        assert.match(usage, /charge \$5 each time unpaid usage reaches \$5/);
+        assert.match(usage, /charge \$8 each time unpaid usage reaches \$8 before tax/);
         assert.match(usage, /remaining balance is added to your monthly payment/);
         assert.match(usage, /per audio minute/i);
+        assert.match(renderedText(usage), /per minute of audio, with the provider’s weight already applied/);
         assert.match(usage, /\$0\.0125\b/, 'Catalog storage rates preserve fractional cents');
         assert.match(usage, /\$0\.0065\b/, 'Lifetime uses its own published storage rate');
         assert.match(usage, /\$0\.018\b/, 'Lifetime uses its own published transcription rate');
@@ -278,6 +284,8 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         assert.doesNotMatch(pricing, /\$(?:10|20|200)\b|Founder Lifetime Access/i,
             'Open pricing must use the published catalog instead of the preview');
         assert.match(pricing, /id="pricing-faq"/);
+        assert.match(pricing, /We charge \$50 each time unpaid usage reaches that amount before tax\. At monthly billing, balances of \$8 or more are due, and smaller balances carry forward\./);
+        assert.match(pricing, /If you close your account, we collect final usage balances of \$1 or more and waive smaller balances\./);
         const schemaText = /<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/.exec(pricing)![1];
         const application = JSON.parse(schemaText)['@graph'].find((node: { '@type': string }) => node['@type'] === 'SoftwareApplication');
         assert.deepEqual(application.offers.map((offer: { price: number }) => offer.price), [12, 175],
@@ -300,7 +308,6 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         assert.match(comingSoonPricing, /name="robots" content="noindex, nofollow"/);
         assert.match(comingSoonPricing, /Planned launch pricing/);
         assert.match(comingSoonPricing, /Managed signup is coming soon/);
-        assert.doesNotMatch(comingSoonPricing, /charge \$5 each time unpaid usage reaches \$5/);
         const previews = [...comingSoonPricing.matchAll(/<article\b[^>]*>[\s\S]*?<\/article>/g)].map(([card]) => card);
         assert.equal(previews.length, 3);
         const previewHeadings = previews.map(card => /<h[23]\b[^>]*>([\s\S]*?)<\/h[23]>/.exec(card)?.[1].trim());
@@ -341,8 +348,8 @@ test('offline publication preserves content and enforces launch, pricing, and pr
             'The launch stage must withhold the saved catalog, including the trial');
         assert.doesNotMatch(comingSoonPricing, /\b(?:50\s+licen[cs]es|30\s+days)\b/i,
             'An unconfigured founder campaign makes no claims about capacity or duration');
-        assert.doesNotMatch(comingSoonPricing, /\$5(?:\.00)?\b(?!\.\d)/,
-            'The preview must not promise the unfinished collection threshold');
+        assert.doesNotMatch(comingSoonPricing, /\$(?:5|8|50)(?:\.00)?\b(?!\.\d)/,
+            'The preview keeps the collection thresholds for open pricing');
         const comingSoonSchema = JSON.parse(/<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/.exec(comingSoonPricing)![1]);
         for (const node of comingSoonSchema['@graph']) assert.equal('offers' in node, false);
         const comingSoonSitemap = await readFile(path.join(destination, 'dist/sitemap-0.xml'), 'utf8');

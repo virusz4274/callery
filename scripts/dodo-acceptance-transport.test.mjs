@@ -50,8 +50,8 @@ test('the same saved authorization charges the exact upfront base, interim overa
     product_price: principal, product_currency: 'USD', metadata: metadata(id, 'charge'),
     customer_balance_config: { allow_customer_credits_purchase: false, allow_customer_credits_usage: wallet },
   });
-  await assert.rejects(sendCharge(randomUUID(), 500, true));
-  for (const amountMinor of [500, 1300]) {
+  await assert.rejects(sendCharge(randomUUID(), 800, true));
+  for (const amountMinor of [800, 1300]) {
     const chargeId = randomUUID();
     await assert.rejects(settleDodoFixtureCharge(stateDir, chargeId), /production worker must submit/);
     const charge = await sendCharge(chargeId, amountMinor);
@@ -91,13 +91,15 @@ test('the fixture refuses live or external network and checks for a disposable d
   const env = {
     NEXT_PUBLIC_APP_URL: dodoFixture.appOrigin, NEXT_PUBLIC_ENABLE_BILLING: 'true',
     DODO_PAYMENTS_API_KEY: dodoFixture.apiKey, DODO_PAYMENTS_BUSINESS_ID: dodoFixture.businessId,
-    DODO_PAYMENTS_BRAND_ID: dodoFixture.brandId, DODO_PAYMENTS_LIVE_ENABLED: 'false',
-    DODO_PAYMENTS_LIVE_COLLECTION_ENABLED: 'false',
+    DODO_PAYMENTS_BRAND_ID: dodoFixture.brandId, DODO_PAYMENTS_MODE: 'test',
+    DODO_PAYMENTS_COLLECTION_ENABLED: 'true',
     MONGODB_URI: 'mongodb://mongo:27017/callery_api_' + 'a'.repeat(32),
   };
   assert.doesNotThrow(() => assertDodoFixturePreloadEnvironment(env));
   assert.throws(() => assertDodoFixturePreloadEnvironment({ ...env, MONGODB_URI: 'mongodb://mongo:27017/callery' }), /dedicated synthetic/);
-  assert.throws(() => assertDodoFixturePreloadEnvironment({ ...env, DODO_PAYMENTS_LIVE_COLLECTION_ENABLED: 'true' }), /dedicated synthetic/);
+  assert.throws(() => assertDodoFixturePreloadEnvironment({ ...env, NEXT_PUBLIC_APP_URL: 'https://app.getcallery.com' }), /dedicated synthetic/);
+  assert.throws(() => assertDodoFixturePreloadEnvironment({ ...env, DODO_PAYMENTS_MODE: 'live' }), /dedicated synthetic/);
+  assert.throws(() => assertDodoFixturePreloadEnvironment({ ...env, DODO_PAYMENTS_COLLECTION_ENABLED: 'false' }), /dedicated synthetic/);
 });
 
 test('the fixture forwards uploads only to the isolated MinIO service and blocks redirects', async t => {

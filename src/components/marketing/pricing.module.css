@@ -171,6 +171,13 @@
   color: var(--mk-blue);
 }
 
+.planRate {
+  display: block;
+  margin-top: 2px;
+  color: var(--mk-ink);
+  font-variant-numeric: tabular-nums;
+}
+
 .planFootnote,
 .usageFootnote {
   max-width: 820px;

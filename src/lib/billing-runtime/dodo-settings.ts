@@ -1,28 +1,30 @@
 import type { ProviderScope } from '@/lib/billing/providers/contract';
+import { getDodoAppOrigin, parseDodoMode } from './dodo-deployment.mjs';
 
 export type DodoSettings = Readonly<Record<string, string | undefined>>;
-export const DODO_LIVE_APP_ORIGIN = 'https://app.getcallery.com';
+const DODO_ID = /^[\w-]{1,200}$/;
 
 export function dodoConnectionRequested(settings: DodoSettings = process.env): boolean {
-    return Boolean(settings.DODO_PAYMENTS_API_KEY?.trim()) || settings.DODO_PAYMENTS_LIVE_ENABLED === 'true';
+    return parseDodoMode(settings.DODO_PAYMENTS_MODE) !== 'off';
+}
+
+export function readDodoConnectionSettings(settings: DodoSettings) {
+    const environment = parseDodoMode(settings.DODO_PAYMENTS_MODE);
+    if (environment !== 'test' && environment !== 'live') return null;
+    const merchantAccount = settings.DODO_PAYMENTS_BUSINESS_ID?.trim() ?? '';
+    const brandId = settings.DODO_PAYMENTS_BRAND_ID?.trim() ?? '';
+    const apiKey = settings.DODO_PAYMENTS_API_KEY?.trim() ?? '';
+    const webhookSecret = settings.DODO_PAYMENTS_WEBHOOK_KEY?.trim() ?? '';
+    const secretData = webhookSecret.replace(/^whsec_/, '');
+    const appOrigin = getDodoAppOrigin(settings.NEXT_PUBLIC_APP_URL, environment);
+    if (!appOrigin || !DODO_ID.test(merchantAccount) || !DODO_ID.test(brandId)
+        || !/^dodo_(test|live)_[\w.-]+$/.test(apiKey) || !apiKey.startsWith(`dodo_${environment}_`)
+        || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(secretData) || !Buffer.from(secretData, 'base64').length) return null;
+    return { environment, merchantAccount, brandId, apiKey, webhookSecret, appOrigin } as const;
 }
 
 export function getDodoCatalogScope(settings: DodoSettings = process.env): ProviderScope | null {
-    const merchant = settings.DODO_PAYMENTS_BUSINESS_ID?.trim();
-    const apiKey = settings.DODO_PAYMENTS_API_KEY?.trim() || '';
-    const app = URL.parse(settings.NEXT_PUBLIC_APP_URL || '');
-    if (!merchant || !/^[\w-]{1,200}$/.test(merchant) || !app || app.protocol !== 'https:' || app.username || app.password) return null;
-    if (settings.DODO_PAYMENTS_LIVE_ENABLED === 'true') {
-        if (app.origin !== DODO_LIVE_APP_ORIGIN || !/^dodo_live_[\w.-]+$/.test(apiKey)) return null;
-        return { provider: 'dodo', merchantAccount: merchant, environment: 'live' };
-    }
-    if (!/^dodo_test_[\w.-]+$/.test(apiKey) || ['app.getcallery.com', 'getcallery.com'].includes(app.hostname)) return null;
-    return { provider: 'dodo', merchantAccount: merchant, environment: 'test' };
-}
-
-/** A configuration hint. Routes still check live publication and launch evidence. */
-export function dodoCustomerPortalEnabled(settings: DodoSettings = process.env): boolean {
-    const environment = getDodoCatalogScope(settings)?.environment;
-    return environment === 'test' ? settings.DODO_PAYMENTS_TEST_PORTAL_REVIEWED === 'true'
-        : environment === 'live' && settings.DODO_PAYMENTS_LIVE_COLLECTION_ENABLED === 'true' && settings.DODO_PAYMENTS_LIVE_PORTAL_REVIEWED === 'true';
+    const configured = readDodoConnectionSettings(settings);
+    if (!configured) return null;
+    return { provider: 'dodo', merchantAccount: configured.merchantAccount, environment: configured.environment };
 }

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Db } from 'mongodb';
 import { z } from 'zod';
+import { MANAGED_LAUNCH_OFFERS } from '../../../shared/managed-launch-pricing';
 import { MAX_PAYMENT_PRINCIPAL_MINOR } from './amounts';
 import type { LocalBillingOffer } from './local-account';
 import { externalReference, PaymentProviderError, type ProviderScope } from './providers/contract';
@@ -53,10 +54,26 @@ const pointers = (db: Db) => db.collection<Pointer>('billing_offer_pointers');
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const scopeKey = (scope: ProviderScope) => hash([scope.provider, scope.merchantAccount, scope.environment]);
 
-export function prepareOfferPublication(input: unknown, scope: ProviderScope, options: { allowLive?: boolean } = {}) {
+/** Starter terms for the Admin editor. Replace the placeholders with verified Dodo products before publishing. */
+export function managedLaunchOfferDraft() {
+    return {
+        offers: MANAGED_LAUNCH_OFFERS.map(({ key, name, description, features, interval, price, storageBytes, weightedMinutes, tariff }) => ({
+            key, name, description, features: [...features], interval: interval === 'monthly' ? 'month' : 'lifetime',
+            amountMinor: price * 100, storageBytes, weightedSeconds: weightedMinutes * 60,
+            storageCentsPerMilliGiB: canonicalUnitAmountDecimal((tariff.storageGiB * 100 / 1000).toFixed(12)),
+            transcriptionCentsPerWeightedBlock: canonicalUnitAmountDecimal((tariff.weightedMinute * 100 / 4).toFixed(12)),
+            postpaid: true,
+            ...(key === 'lifetime' ? { lifetimeUsageProductId: 'replace-with-lifetime-usage-product' } : {}),
+        })),
+        bindings: MANAGED_LAUNCH_OFFERS.map(({ key }) => ({ key, productId: `replace-with-${key}-product` })),
+        storageAddons: [],
+    };
+}
+
+export function prepareOfferPublication(input: unknown, scope: ProviderScope) {
     const parsed = Input.safeParse(input);
-    if (scope.provider !== 'dodo' || (scope.environment === 'live' && !options.allowLive)) {
-        throw new PaymentProviderError('invalid_request', 'Select the reviewed live Dodo connection before preparing a live catalog.');
+    if (scope.provider !== 'dodo') {
+        throw new PaymentProviderError('invalid_request', 'Select a configured Dodo connection before preparing a catalog.');
     }
     if (!parsed.success) {
         throw new PaymentProviderError('invalid_request', 'Enter valid offers and product bindings.');
@@ -132,7 +149,7 @@ export function offerPublicationInput(publication: Pick<Publication, 'offers' | 
 
 function assertOfferPublicationIntegrity(publication: Omit<Publication, 'publishedAt' | 'publishedBy'>) {
     try {
-        const rebuilt = prepareOfferPublication(offerPublicationInput(publication), publication.scope, { allowLive: true });
+        const rebuilt = prepareOfferPublication(offerPublicationInput(publication), publication.scope);
         if (rebuilt._id !== publication._id || !isDeepStrictEqual(rebuilt.offers, publication.offers)
             || !isDeepStrictEqual(rebuilt.bindings, publication.bindings)
             || !isDeepStrictEqual(rebuilt.storageAddons, publication.storageAddons)) throw new Error('Catalog content hash differs');
@@ -160,10 +177,17 @@ export async function publishOfferCatalog(
 ) {
     assertOfferPublicationIntegrity(draft);
     const current = await readOfferPublication(db, draft.scope);
-    if (current?._id === draft._id) return current;
-    if ((current?._id ?? null) !== expectedActiveId) throw new PaymentProviderError('invalid_request', 'The active catalog changed. Reload it before publishing.');
+    const alreadyPublished = current?._id === draft._id;
+    if (!alreadyPublished && (current?._id ?? null) !== expectedActiveId) {
+        throw new PaymentProviderError('invalid_request', 'The active catalog changed. Reload it before publishing.');
+    }
     for (const offer of draft.offers) {
         await verify(bindPublishedOffer(draft, offer));
+    }
+    if (alreadyPublished) {
+        const active = await readOfferPublication(db, draft.scope);
+        if (active?._id === draft._id) return active;
+        throw new PaymentProviderError('invalid_request', 'Another catalog was published. Reload it before trying again.');
     }
     const publication = { ...draft, publishedAt: new Date(), publishedBy };
     await publications(db).updateOne({ _id: draft._id }, { $setOnInsert: publication }, { upsert: true });
