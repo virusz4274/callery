@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Db } from 'mongodb';
 import { utcMonthBoundary } from './calendar';
 import type { LocalBillingOffer } from './local-account';
+import { matchesPostpaidAuthorization } from './postpaid-usage';
 import {
     assertProviderReference, PaymentProviderError, type CheckoutRequest, type ExternalReference, type Money,
     type PaymentProviderAdapter, type PaymentSnapshot, type ProviderScope,
@@ -331,8 +332,7 @@ async function verifyPurchase(
     }
     assertProviderReference(purchase.scope, 'authorization', authorization);
     const remote = await adapter.postpaid.retrieveAuthorization(authorization);
-    if (!isSameReference(authorization, remote.authorization) || !isSameReference(payment.customer, remote.customer)
-        || !isSameReference(purchase.offer, remote.offer) || remote.operationId !== purchase._id
+    if (!matchesPostpaidAuthorization(remote, { authorization, customer: payment.customer, offer: purchase.offer, purchaseOperationId: purchase._id })
         || remote.status !== 'ready' || !remote.hasPaymentMethod) {
         throw invalidPurchase('The verified payment method does not match this postpaid checkout.');
     }

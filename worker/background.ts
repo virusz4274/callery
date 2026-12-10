@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { MongoServerError } from 'mongodb';
+import { dodoConnectionRequested } from '@/lib/billing-runtime/dodo-settings';
 import { getMongoDb } from '@/lib/mongodb';
 import { billingEnabled } from '@/lib/config';
 import { logger } from '@/lib/logger';
@@ -135,14 +136,12 @@ async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorker
             return result.more;
         }
         case 'payment-events': {
-            if (!billingEnabled()) return false;
-            const [{ processPaymentInbox }, { dodoPaymentProvider }] = await Promise.all([
-                import('@/lib/billing-runtime/reconciliation'), import('@/lib/billing-runtime/dodo-payment-provider'),
+            if (!billingEnabled() || !dodoConnectionRequested()) return false;
+            const [{ processPaymentInbox }, { createDodoSettlementAdapter }] = await Promise.all([
+                import('@/lib/billing-runtime/reconciliation'), import('@/lib/billing-runtime/provider-resolver'),
             ]);
             const db = await getMongoDb();
-            const connection = await dodoPaymentProvider.loadWorker(db);
-            if (!connection) return false;
-            const result = await processPaymentInbox(db, connection.adapter);
+            const result = await processPaymentInbox(db, createDodoSettlementAdapter());
             const oldest = await db.collection<{ receivedAt: Date }>('billing_provider_event_inbox').findOne({ status: 'pending',
                 nextAttemptAt: { $lte: new Date() }, discoveryPartition: { $exists: false },
             }, { sort: { nextAttemptAt: 1, receivedAt: 1 }, projection: { _id: 0, receivedAt: 1 } });

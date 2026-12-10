@@ -9,8 +9,7 @@ import type { LocalPaymentProvider } from './local-payment-providers';
 
 export function dodoPaymentConnection(runtime: ConfiguredDodoRuntime | null, customer: ExternalReference<'customer'>): LocalPaymentConnection {
     assertConfiguredDodoScope(runtime, customer);
-    const { adapter, collectionEnabled } = runtime;
-    return { adapter, collectionEnabled };
+    return { adapter: runtime.adapter, collectionEnabled: runtime.collectionStatus === 'ready' };
 }
 
 export const dodoPaymentProvider: LocalPaymentProvider = {
@@ -26,7 +25,7 @@ export const dodoPaymentProvider: LocalPaymentProvider = {
             return [];
         }
         if (runtime.publication) return runtime.publication.offers.map(offer => ({
-            ...publicOffer(offer), isPurchasable: runtime.collectionEnabled,
+            ...publicOffer(offer), isPurchasable: runtime.collectionStatus === 'ready',
         })).sort((a, b) => a.price - b.price || a.name.localeCompare(b.name));
         if (strict) throw new Error('Published pricing requires a Dodo offer catalog.');
         return [];

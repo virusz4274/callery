@@ -5,7 +5,8 @@ import { MICROS_PER_CENT } from '@/lib/billing/catalog';
 import { prepareOfferPublication } from '@/lib/billing/offer-catalog';
 import { createPostpaidUsage } from '@/lib/billing/postpaid-usage';
 import { reconcileProviderPaymentSnapshot, startProviderPurchase } from '@/lib/billing/purchases';
-import { externalReference, PaymentProviderError, type PaymentProviderAdapter, type PaymentSnapshot } from '@/lib/billing/providers/contract';
+import { externalReference, PaymentProviderError, type PaymentProviderAdapter, type PaymentSnapshot,
+    type PostpaidAuthorizationSnapshot } from '@/lib/billing/providers/contract';
 import { contractFixture, MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { getBillingAccount } from './account-ledger';
 import { withBillingLease } from './account-lock';
@@ -47,6 +48,10 @@ test('paid postpaid checkout recovers a lost response and activates one locally 
         netMinor: 1000, taxMinor: 60, createdAt: start.toISOString(), reversals: 'none', kind: 'on_demand', products: [], servicePeriods: [],
         postpaidCorrelation: { operationId, purpose: 'setup' },
     };
+    const verified: PostpaidAuthorizationSnapshot = {
+        authorization, customer, offer, operationId, createdAt: start.toISOString(), status: 'ready', hasPaymentMethod: true,
+    };
+    let remote = verified;
     const adapter: PaymentProviderAdapter = {
         scope, startCheckout: unavailable, verifyWebhook: unavailable,
         retrieveCheckout: async () => ({ checkout, status: 'succeeded', payment }), retrievePayment: async () => settled,
@@ -60,7 +65,7 @@ test('paid postpaid checkout recovers a lost response and activates one locally 
             },
             async retrieveAuthorization(reference) {
                 assert.deepEqual(reference, authorization);
-                return { authorization, customer, offer, operationId, createdAt: start.toISOString(), status: 'ready', hasPaymentMethod: true };
+                return remote;
             },
         },
     };
@@ -70,6 +75,19 @@ test('paid postpaid checkout recovers a lost response and activates one locally 
     } }, { db, adapter });
     assert.equal(started.status, 'needs_review');
     const deps = { db, adapter, fulfill: (proof: Parameters<typeof applyPurchasedBilling>[0]) => applyPurchasedBilling(proof, db, adapter) };
+    for (const mismatch of [
+        { authorization: { ...authorization, id: 'different-mandate' } },
+        { customer: { ...customer, environment: 'live' } },
+        { offer: { ...offer, merchantAccount: 'different-merchant' } },
+        { operationId: 'different-setup' },
+        { status: 'unavailable' },
+        { hasPaymentMethod: false },
+    ] satisfies Partial<PostpaidAuthorizationSnapshot>[]) {
+        remote = { ...verified, ...mismatch };
+        await assert.rejects(reconcileProviderPaymentSnapshot(settled, deps), /payment method does not match this postpaid checkout/);
+        assert.equal((await memory.collection('users').findOne({ authSubject: subject }))?.localBilling, undefined);
+    }
+    remote = verified;
     assert.equal((await reconcileProviderPaymentSnapshot(settled, deps))?.status, 'paid');
     await reconcileProviderPaymentSnapshot(settled, deps);
     const user = await memory.collection('users').findOne({ authSubject: subject }) as unknown as typeof fixture;

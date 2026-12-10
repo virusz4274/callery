@@ -5,6 +5,7 @@ import { prepareOfferPublication, publishOfferCatalog } from '@/lib/billing/offe
 import { externalReference, type ProviderScope } from '@/lib/billing/providers/contract';
 import { contractFixture, MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { assertConfiguredDodoScope, createDodoSettlementAdapter, getDodoCatalogScope, loadConfiguredDodoRuntime } from './dodo-config';
+import { dodoPaymentConnection } from './dodo-payment-provider';
 import { resolveSettlementAdapter } from './provider-resolver';
 
 const appOrigin = 'https://app.getcallery.com';
@@ -57,14 +58,16 @@ test('each mode requires its verified publication, preserves settlement during p
     const db = new MemoryBillingDatabase().asDb();
     for (const scope of [testScope, liveScope]) {
         const settings = { ...settingsFor(scope), DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED: 'true' };
+        const customer = externalReference(scope, 'customer', 'fixture-customer');
         const unpublished = await loadConfiguredDodoRuntime(db, settings);
         assert.equal(unpublished?.collectionStatus, 'publication_required');
         assert.equal(unpublished?.adapter.customerPortal, undefined);
+        assert.equal(dodoPaymentConnection(unpublished, customer).collectionEnabled, false);
         const publication = await publish(db, scope);
         const paused = await loadConfiguredDodoRuntime(db, { ...settings, DODO_PAYMENTS_COLLECTION_ENABLED: 'TRUE' });
         assert.equal(paused?.collectionStatus, 'paused');
         assert.equal(paused?.publication?._id, publication._id);
-        assert.equal(paused?.collectionEnabled, false);
+        assert.equal(dodoPaymentConnection(paused, customer).collectionEnabled, false);
         assert.ok(paused?.adapter.postpaid && paused.adapter.reversalHistory);
         assert.equal(paused.adapter.customerPortal, undefined);
         const portalOff = await loadConfiguredDodoRuntime(db, { ...settings, DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED: undefined });
@@ -73,8 +76,8 @@ test('each mode requires its verified publication, preserves settlement during p
         const ready = await loadConfiguredDodoRuntime(db, settings);
         assert.equal(ready?.collectionStatus, 'ready');
         assert.equal(ready?.publication?._id, publication._id);
-        assert.equal(ready?.collectionEnabled, true);
-        assert.ok(ready?.adapter.customerPortal && ready.portalEnabled);
+        assert.equal(dodoPaymentConnection(ready, customer).collectionEnabled, true);
+        assert.ok(ready?.adapter.customerPortal);
         assertConfiguredDodoScope(ready, scope);
         assert.throws(() => assertConfiguredDodoScope(ready, scope === testScope ? liveScope : testScope), /does not match/);
         for (const [product, amountMinor] of [['unpublished-product', 1000], ['monthly-fixture', 999]] as const) {

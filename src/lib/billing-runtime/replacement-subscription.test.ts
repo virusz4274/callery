@@ -67,7 +67,7 @@ async function fixture() {
             },
         },
     };
-    const runtime = { adapter, publication, scope, collectionEnabled: true, collectionStatus: 'ready' as const, portalEnabled: false };
+    const runtime = { adapter, publication, scope, collectionStatus: 'ready' as const };
     return { db, memory, adapter, runtime, contract, terminal: () => { terminal = true; }, submissions: () => started,
         open: () => startDodoReplacementCheckout(db, runtime, 'owner', 'standard', publication.offers[0].catalogVersion, { success: app, cancel: app }) };
 }

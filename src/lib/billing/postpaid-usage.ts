@@ -2,7 +2,7 @@ import { POSTPAID_MINIMUM_MINOR, postpaidThresholdMinor } from '../../../shared/
 import { utcMonthBoundary } from './calendar';
 import { MICROS_PER_CENT } from './catalog';
 import { sameExternalReference } from './local-account';
-import { assertProviderReference, type ExternalReference, type PaymentSnapshot } from './providers/contract';
+import { assertProviderReference, type ExternalReference, type PaymentSnapshot, type PostpaidAuthorizationSnapshot } from './providers/contract';
 import { assertBillingQuantity } from './amounts';
 import type { StorageAddonTier } from './storage-addon';
 
@@ -125,4 +125,11 @@ export function matchesPostpaidOwner(state: PostpaidOwner, owner: PostpaidOwner)
     return state.contractId === owner.contractId && state.purchaseOperationId === owner.purchaseOperationId
         && sameExternalReference(state.customer, owner.customer) && sameExternalReference(state.offer, owner.offer)
         && sameExternalReference(state.authorization, owner.authorization);
+}
+
+export function matchesPostpaidAuthorization(remote: PostpaidAuthorizationSnapshot,
+    expected: Pick<PostpaidOwner, 'authorization' | 'customer' | 'offer' | 'purchaseOperationId'>) {
+    return sameExternalReference(remote.authorization, expected.authorization)
+        && sameExternalReference(remote.customer, expected.customer) && sameExternalReference(remote.offer, expected.offer)
+        && remote.operationId === expected.purchaseOperationId;
 }

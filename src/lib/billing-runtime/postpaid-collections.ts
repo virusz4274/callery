@@ -5,7 +5,7 @@ import { MICROS_PER_CENT } from '@/lib/billing/catalog';
 import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { sameExternalReference } from '@/lib/billing/local-account';
 import { nextPostpaidCollection } from '@/lib/billing/postpaid-collection';
-import { matchesPostpaidOwner, samePostpaidCycle, type PostpaidCharge, type PostpaidCycle, type PostpaidReceipt,
+import { matchesPostpaidAuthorization, matchesPostpaidOwner, samePostpaidCycle, type PostpaidCharge, type PostpaidCycle, type PostpaidReceipt,
     type PostpaidUsage } from '@/lib/billing/postpaid-usage';
 import { assertProviderReference, PaymentProviderError, type ExternalReference, type PaymentProviderAdapter,
     type PaymentSnapshot, type ProviderScope } from '@/lib/billing/providers/contract';
@@ -455,9 +455,9 @@ async function sweepAccount(db: Db, adapter: PaymentProviderAdapter, subject: st
                 if (current && !current.pending && current.nextCheckAt <= now) defer(current, now);
             }, db);
             const authorization = await postpaid.retrieveAuthorization(state.authorization);
-            if (authorization.status !== 'ready' || !authorization.hasPaymentMethod || !sameExternalReference(authorization.authorization, state.authorization)
-                || !sameExternalReference(authorization.customer, state.customer) || !sameExternalReference(authorization.offer, state.offer)
-                || authorization.operationId !== state.purchaseOperationId) throw new Error('Dodo could not verify the postpaid payment method.');
+            if (authorization.status !== 'ready' || !authorization.hasPaymentMethod || !matchesPostpaidAuthorization(authorization, state)) {
+                throw new Error('Dodo could not verify the postpaid payment method.');
+            }
         }
         const operationId = randomUUID();
         const claimed = await mutateBillingAccount(subject, async (ledger, latest) => {

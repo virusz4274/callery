@@ -126,7 +126,7 @@ async function storageFixture(usageMinor = 0, smallAmountMinor = 400) {
             { key: 'archive-5', name: '5 GiB', storageBytes: 5 * 1024 ** 3, amountMinor: 1400 }],
     }, scope);
     const publication = await publishOfferCatalog(db, draft, null, 'fixture-admin', async () => {});
-    const runtime: ConfiguredDodoRuntime = { adapter: f.adapter, scope, publication, collectionEnabled: true, collectionStatus: 'ready', portalEnabled: false };
+    const runtime: ConfiguredDodoRuntime = { adapter: f.adapter, scope, publication, collectionStatus: 'ready' };
     const [small, large] = publication.storageAddons!;
     const select = (version: string | null, expectedChangeId: string | null = null, now = inside, renewal = February,
         configured: ConfiguredDodoRuntime | null = runtime) => scheduleStorageAddon(db, 'owner',
@@ -519,6 +519,19 @@ test('Lifetime carries a $7.99 balance and collects once the monthly total reach
     await f.run(later(March));
     assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [800]);
     assert.equal((await f.read()).billingAccount!.postpaidUsage!.outstandingMicros, 0);
+});
+
+test('Lifetime leaves the cycle and carried balance intact when the mandate belongs to a different purchase', async t => {
+    const f = await fixture({ baseMinor: 0, usageMinor: 799 });
+    t.mock.method(f.adapter.postpaid!, 'retrieveAuthorization', async () => ({
+        status: 'ready', authorization, customer, offer, operationId: 'different-setup', hasPaymentMethod: true,
+    }));
+
+    assert.deepEqual(await f.run(February, false), { checked: 0, failed: 1 });
+    const state = (await f.read()).billingAccount!.postpaidUsage!;
+    assert.deepEqual(state.cycle, { start: January, end: February });
+    assert.equal(state.outstandingMicros, micros(799));
+    assert.deepEqual(f.submissions, []);
 });
 
 test('final settlement keeps the $1 floor for Lifetime and recurring customers', async (t) => {

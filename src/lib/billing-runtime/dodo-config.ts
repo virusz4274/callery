@@ -18,10 +18,8 @@ export interface ConfiguredDodoRuntime {
     adapter: PaymentProviderAdapter;
     scope: ProviderScope;
     publication: Publication | null;
-    collectionEnabled: boolean;
     /** Readiness for new collection. Previously submitted payments keep settling while paused. */
     collectionStatus: BillingCollectionStatus;
-    portalEnabled: boolean;
 }
 
 function collectionOffers(publication: Publication): Pick<DodoCollectionPolicy, 'lifetimeOffers' | 'postpaidOffers'> {
@@ -56,14 +54,12 @@ export async function loadConfiguredDodoRuntime(db: Db, settings: DodoSettings =
     const collectionRequested = settings.DODO_PAYMENTS_COLLECTION_ENABLED === 'true';
     const publication = await readOfferPublication(db, scope).catch(() => null);
     if (!collectionRequested || !publication) {
-        return { adapter: settlement, scope, publication, collectionEnabled: false,
-            collectionStatus: collectionRequested ? 'publication_required' : 'paused', portalEnabled: false };
+        return { adapter: settlement, scope, publication, collectionStatus: collectionRequested ? 'publication_required' : 'paused' };
     }
 
-    const portalEnabled = settings.DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED === 'true';
     const adapter = createDodoAdapter({ ...configured, collectionPolicy: {
         ...collectionOffers(publication),
-        customerPortalEnabled: portalEnabled,
+        customerPortalEnabled: settings.DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED === 'true',
         hasSavedLifetimeOffer: (customer, offer) => hasSavedLifetimeOffer(db, customer, offer),
         beforeSubmit: async operation => {
             const active = await readOfferPublication(db, scope).catch(() => null);
@@ -82,7 +78,7 @@ export async function loadConfiguredDodoRuntime(db: Db, settings: DodoSettings =
             }
         },
     } });
-    return { adapter, scope, publication, collectionEnabled: true, collectionStatus: 'ready', portalEnabled };
+    return { adapter, scope, publication, collectionStatus: 'ready' };
 }
 
 export function matchesConfiguredDodoScope(runtime: ConfiguredDodoRuntime | null, expectedScope?: ProviderScope): runtime is ConfiguredDodoRuntime {

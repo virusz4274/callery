@@ -29,7 +29,7 @@ export async function startDodoPlanCheckout(
         }
         const runtime = await loadConfiguredDodoRuntime(db);
         if (runtime && !runtime.publication) throw new PaymentProviderError('unsupported', 'Publish approved offers before checking out.');
-        if (!runtime?.collectionEnabled || !runtime.publication) {
+        if (runtime?.collectionStatus !== 'ready' || !runtime.publication) {
             const pending = await findActiveProviderPurchase(subject, db);
             if (pending) return { operationId: pending.operationId, status: pending.status };
             throw new PaymentProviderError('unsupported', 'New purchases with Dodo are paused.');

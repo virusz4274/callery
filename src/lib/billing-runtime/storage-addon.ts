@@ -47,7 +47,7 @@ export function storageAddonsStatus(user: User, runtime: ConfiguredDodoRuntime |
     if (!active && !scheduled && !tiers.length) return;
     const canManage = canManageStorageAddon(user, account, now);
     return {
-        canManage, canSelect: canManage && Boolean(configured?.collectionEnabled) && tiers.length > 0,
+        canManage, canSelect: canManage && configured?.collectionStatus === 'ready' && tiers.length > 0,
         baseBytes: account.allowance.storageBytes, effectiveBytes: storageAllowance(account), tiers,
         renewalAt: coverage.end.toISOString(),
         ...(active ? { active } : {}),
@@ -82,7 +82,7 @@ export async function scheduleStorageAddon(db: Db, subject: string, request: Sto
         if (!undo && request.version !== null) {
             const runtime = await loadRuntime(db);
             assertConfiguredDodoScope(runtime, account.customer);
-            if (!runtime.collectionEnabled) throw new PaymentProviderError('unsupported', 'New storage pack purchases are paused.');
+            if (runtime.collectionStatus !== 'ready') throw new PaymentProviderError('unsupported', 'New storage pack purchases are paused.');
             const published = runtime.publication?.storageAddons?.find(item => item.version === request.version && tierFits(account, item));
             if (!published) throw changed();
             tier = published;
