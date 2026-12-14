@@ -219,8 +219,8 @@ importers:
         specifier: ^11.8.0
         version: 11.8.0(@babel/core@7.29.7(supports-color@10.2.2))(next@16.4.6(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.1)(@playwright/test@1.64.1)(@types/node@24.19.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(vite@8.3.4(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.3)(tsx@4.23.15)(yaml@2.9.1))(webpack@5.111.1(csso@5.0.5)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.5(@types/node@24.19.2))(svgo@4.1.0))
       '@serwist/next':
-        specifier: ^9.5.14
-        version: 9.5.14(@typescript/typescript6@6.0.2)(next@16.4.6(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.1)(@playwright/test@1.64.1)(@types/node@24.19.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(webpack@5.111.1(csso@5.0.5)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.5(@types/node@24.19.2))(svgo@4.1.0))
+        specifier: ^9.6.0
+        version: 9.6.0(@typescript/typescript6@6.0.2)(next@16.4.6(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.1)(@playwright/test@1.64.1)(@types/node@24.19.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(webpack@5.111.1(csso@5.0.5)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.5(@types/node@24.19.2))(svgo@4.1.0))
       '@smithy/fetch-http-handler':
         specifier: 5.8.0
         version: 5.8.0
@@ -376,8 +376,8 @@ importers:
         specifier: ^16.4.5
         version: 16.4.6(@typescript-eslint/parser@8.71.2(@typescript/typescript6@6.0.2)(eslint@10.13.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.13.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
       serwist:
-        specifier: ^9.5.14
-        version: 9.5.14(@typescript/typescript6@6.0.2)(browserslist@4.29.3)
+        specifier: ^9.6.0
+        version: 9.6.0(@typescript/typescript6@6.0.2)(browserslist@4.29.3)
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -2428,8 +2428,8 @@ packages:
     resolution: {integrity: sha512-Gc9Ej4P5BRBcVtZzNWW1WzjeoH2lakYXdw7gxS2dLyPATkTYnMVFmd/i0NyJdAjYBCUFlnSHtnGwqVku9Jrqvw==}
     engines: {node: '>=20.19.0 <22.0.0 || >=22.12.0 <23.0.0 || >=23.2.0'}
 
-  '@serwist/build@9.5.14':
-    resolution: {integrity: sha512-jUk+LUdKGO4lRKfCf/VhJvhUO14HquPd9ygU6QAMURdJFOyQ1IjfYswjq4fHA1PRU5LfU6eCgSNQLVdCgS0wug==}
+  '@serwist/build@9.6.0':
+    resolution: {integrity: sha512-I+PTTYsR5JVH8VczXnPmIoRi24MXpg2ApKps4GCFg48vhcQ2n2TAvpQpiMrksf5f9AgvBzIjp8y5aYlkFEk27A==}
     engines: {node: '>=18.0.0'}
     peerDependencies:
       typescript: '>=5.0.0'
@@ -2437,11 +2437,11 @@ packages:
       typescript:
         optional: true
 
-  '@serwist/next@9.5.14':
-    resolution: {integrity: sha512-woBsLQMhPIzJ7gwWDbxwtKevl/MJD1/8BABQw3uuE680Xa1steQcINY8wxGGa/DsQLtnd3OyY0HwX+V2RleUdw==}
+  '@serwist/next@9.6.0':
+    resolution: {integrity: sha512-vBTKQCxD2KnV7vkG4+yQrJFTX0eIMRAjJ5GHyfwd46t4AGqwFKRN74LNmFpAPHxnZYLFfmzWG7gC+txG7X88WA==}
     engines: {node: '>=18.0.0'}
     peerDependencies:
-      '@serwist/cli': ^9.5.14
+      '@serwist/cli': ^9.6.0
       next: '>=14.0.0'
       react: '>=18.0.0'
       typescript: '>=5.0.0'
@@ -2451,16 +2451,16 @@ packages:
       typescript:
         optional: true
 
-  '@serwist/utils@9.5.14':
-    resolution: {integrity: sha512-Ssr34/t6y4ri2O9cdXs3obx56dnWzAgmsFTgjA675IXgx6NvBTssaSweXarNoW/qJW2Eywf1HP5yPubYTPMPVw==}
+  '@serwist/utils@9.6.0':
+    resolution: {integrity: sha512-e4HdJE4tEeaaBh2ODOLIvqvb1aep2CZxJloah4puLAgx7l4jMwJutdr6zk3RmWbP12mJKjPMsGC28nWxHUtRAw==}
     peerDependencies:
       browserslist: '>=4'
     peerDependenciesMeta:
       browserslist:
         optional: true
 
-  '@serwist/webpack-plugin@9.5.14':
-    resolution: {integrity: sha512-L1paXdBGoElQjSD1hGqf0avn8g7FdaeWUJJn0bbXqO97QhB67Z58OwnPhr7HVGe/GyeK8wE7RPg05kTpAkdptw==}
+  '@serwist/webpack-plugin@9.6.0':
+    resolution: {integrity: sha512-jtG23PLUOGmM58GklgmgChcDqapSFjHgnPqT/T+Lx3IE8j5mnrPJfJJJYFqHzkw3UMe/tx7VGtYimza7pxErVw==}
     engines: {node: '>=18.0.0'}
     peerDependencies:
       typescript: '>=5.0.0'
@@ -2471,8 +2471,8 @@ packages:
       webpack:
         optional: true
 
-  '@serwist/window@9.5.14':
-    resolution: {integrity: sha512-FOlDrbCqfcZ28P1H3Hy9OTo6GCNU9tkhbqOXEdgcGzlzkSuntOcPmiyZlqV+4bFdwzWUpVsT3OxHHnhDQ+hanQ==}
+  '@serwist/window@9.6.0':
+    resolution: {integrity: sha512-7PKU0fCHZaug+O7a3TiKokH39VqVJRMpEduHIwZKNGXHbls3udh23D0l/yXpbhFVIsz/e8L7sZ7DIwZfeD95Hg==}
     peerDependencies:
       typescript: '>=5.0.0'
     peerDependenciesMeta:
@@ -5654,8 +5654,8 @@ packages:
   server-only@0.0.1:
     resolution: {integrity: sha512-qepMx2JxAa5jjfzxG79yPPq+8BuFToHd1hm7kI+Z4zAq1ftQiP7HcxMhDDItrbtwVeLg/cY2JnKnrcFkmiswNA==}
 
-  serwist@9.5.14:
-    resolution: {integrity: sha512-DsKXY8b3hAFxHrnSDugzm29fKGHF9tnAKqvUdbGU3Ui8QHE9izeh+j1na95m3ANk/yIIAvmbpxA8XS0cs3H8Lw==}
+  serwist@9.6.0:
+    resolution: {integrity: sha512-uCKap2fCpZ+y30dcO1b3Z9BpStPjFaehWgH32msBy0rOvjBuGzDbb9mydH/oasd+B9LcFuEaGGcdhlDhZPIoYA==}
     peerDependencies:
       typescript: '>=5.0.0'
     peerDependenciesMeta:
@@ -8296,9 +8296,9 @@ snapshots:
       '@sentry/core': 11.8.0
       '@sentry/server-utils': 11.8.0
 
-  '@serwist/build@9.5.14(@typescript/typescript6@6.0.2)(browserslist@4.29.3)':
+  '@serwist/build@9.6.0(@typescript/typescript6@6.0.2)(browserslist@4.29.3)':
     dependencies:
-      '@serwist/utils': 9.5.14(browserslist@4.29.3)
+      '@serwist/utils': 9.6.0(browserslist@4.29.3)
       common-tags: 1.8.2
       glob: 14.0.6
       pretty-bytes: 6.1.1
@@ -8310,33 +8310,33 @@ snapshots:
     transitivePeerDependencies:
       - browserslist
 
-  '@serwist/next@9.5.14(@typescript/typescript6@6.0.2)(next@16.4.6(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.1)(@playwright/test@1.64.1)(@types/node@24.19.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(webpack@5.111.1(csso@5.0.5)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.5(@types/node@24.19.2))(svgo@4.1.0))':
+  '@serwist/next@9.6.0(@typescript/typescript6@6.0.2)(next@16.4.6(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.1)(@playwright/test@1.64.1)(@types/node@24.19.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(webpack@5.111.1(csso@5.0.5)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.5(@types/node@24.19.2))(svgo@4.1.0))':
     dependencies:
-      '@serwist/build': 9.5.14(@typescript/typescript6@6.0.2)(browserslist@4.29.3)
-      '@serwist/utils': 9.5.14(browserslist@4.29.3)
-      '@serwist/webpack-plugin': 9.5.14(@typescript/typescript6@6.0.2)(browserslist@4.29.3)(webpack@5.111.1(csso@5.0.5)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.5(@types/node@24.19.2))(svgo@4.1.0))
-      '@serwist/window': 9.5.14(@typescript/typescript6@6.0.2)(browserslist@4.29.3)
+      '@serwist/build': 9.6.0(@typescript/typescript6@6.0.2)(browserslist@4.29.3)
+      '@serwist/utils': 9.6.0(browserslist@4.29.3)
+      '@serwist/webpack-plugin': 9.6.0(@typescript/typescript6@6.0.2)(browserslist@4.29.3)(webpack@5.111.1(csso@5.0.5)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.5(@types/node@24.19.2))(svgo@4.1.0))
+      '@serwist/window': 9.6.0(@typescript/typescript6@6.0.2)(browserslist@4.29.3)
       browserslist: 4.29.3
       glob: 14.0.6
       kolorist: 1.8.0
       next: 16.4.6(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.1)(@playwright/test@1.64.1)(@types/node@24.19.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react: 19.3.1
       semver: 7.8.5
-      serwist: 9.5.14(@typescript/typescript6@6.0.2)(browserslist@4.29.3)
+      serwist: 9.6.0(@typescript/typescript6@6.0.2)(browserslist@4.29.3)
       zod: 4.6.7
     optionalDependencies:
       typescript: '@typescript/typescript6@6.0.2'
     transitivePeerDependencies:
       - webpack
 
-  '@serwist/utils@9.5.14(browserslist@4.29.3)':
+  '@serwist/utils@9.6.0(browserslist@4.29.3)':
     optionalDependencies:
       browserslist: 4.29.3
 
-  '@serwist/webpack-plugin@9.5.14(@typescript/typescript6@6.0.2)(browserslist@4.29.3)(webpack@5.111.1(csso@5.0.5)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.5(@types/node@24.19.2))(svgo@4.1.0))':
+  '@serwist/webpack-plugin@9.6.0(@typescript/typescript6@6.0.2)(browserslist@4.29.3)(webpack@5.111.1(csso@5.0.5)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.5(@types/node@24.19.2))(svgo@4.1.0))':
     dependencies:
-      '@serwist/build': 9.5.14(@typescript/typescript6@6.0.2)(browserslist@4.29.3)
-      '@serwist/utils': 9.5.14(browserslist@4.29.3)
+      '@serwist/build': 9.6.0(@typescript/typescript6@6.0.2)(browserslist@4.29.3)
+      '@serwist/utils': 9.6.0(browserslist@4.29.3)
       pretty-bytes: 6.1.1
       zod: 4.6.7
     optionalDependencies:
@@ -8345,10 +8345,10 @@ snapshots:
     transitivePeerDependencies:
       - browserslist
 
-  '@serwist/window@9.5.14(@typescript/typescript6@6.0.2)(browserslist@4.29.3)':
+  '@serwist/window@9.6.0(@typescript/typescript6@6.0.2)(browserslist@4.29.3)':
     dependencies:
       '@types/trusted-types': 2.0.7
-      serwist: 9.5.14(@typescript/typescript6@6.0.2)(browserslist@4.29.3)
+      serwist: 9.6.0(@typescript/typescript6@6.0.2)(browserslist@4.29.3)
     optionalDependencies:
       typescript: '@typescript/typescript6@6.0.2'
     transitivePeerDependencies:
@@ -11763,9 +11763,9 @@ snapshots:
 
   server-only@0.0.1: {}
 
-  serwist@9.5.14(@typescript/typescript6@6.0.2)(browserslist@4.29.3):
+  serwist@9.6.0(@typescript/typescript6@6.0.2)(browserslist@4.29.3):
     dependencies:
-      '@serwist/utils': 9.5.14(browserslist@4.29.3)
+      '@serwist/utils': 9.6.0(browserslist@4.29.3)
       idb: 8.0.3
     optionalDependencies:
       typescript: '@typescript/typescript6@6.0.2'
