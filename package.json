@@ -114,6 +114,6 @@
     "serwist": "^9.5.14",
     "tsx": "^4.23.15",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "vite": "8.3.4"
+    "vite": "8.3.7"
   }
 }
