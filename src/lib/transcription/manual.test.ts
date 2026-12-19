@@ -395,6 +395,9 @@ test('saved corrected-source enrichment does not require permission to replace t
 test('a confirmed replacement preserves corrections if the provider fails before accepting a new result', async () => {
     const state = setup();
     state.recording.fullTranscript = [{ speakerId: 'A', text: 'Corrected source to retain.', words: [] }];
+    state.recording.transcriptionProvider = 'soniox';
+    state.recording.transcriptionCostMultiplier = 1;
+    state.recording.transcriptionModel = 'saved-model';
     state.recording.transcriptEdit = { version: 4, updatedAt: new Date(), updatedBy: 'owner' };
     state.recording.speakerNames = { A: 'Fictional caller' };
     const source = structuredClone(state.recording.fullTranscript), edits = structuredClone(state.recording.transcriptEdit);
@@ -404,6 +407,9 @@ test('a confirmed replacement preserves corrections if the provider fails before
         replaceTranscriptEdits: { expectedRevision: revision, expectedVersion: 4 } }, { jobId: 'replacement', attemptId: 'new-audio' });
     assert.ok(result.error); assert.equal(state.providerCalls, 1);
     assert.deepEqual(state.recording.fullTranscript, source); assert.deepEqual(state.recording.transcriptEdit, edits);
+    assert.equal(state.recording.transcriptionProvider, 'soniox');
+    assert.equal(state.recording.transcriptionCostMultiplier, 1);
+    assert.equal(state.recording.transcriptionModel, 'saved-model');
     assert.deepEqual(state.recording.speakerNames, { A: 'Fictional caller' });
 });
 

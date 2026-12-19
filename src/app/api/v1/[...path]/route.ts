@@ -97,7 +97,7 @@ async function dispatch(request: NextRequest, context: Context) {
             }
             if (path.length === 2 && method === 'GET') {
                 const recording = await apiRecording(actor, path[1], 'read');
-                const processing = await recordingJobStatus(recording.authSubject, path[1]);
+                const processing = await recordingJobStatus(recording.authSubject, recording._id.toHexString());
                 await recordCompanyArchiveAccess(actor.user, recording.authSubject, 'COMPANY_RECORDING_VIEW', path[1], { channel: 'integration' });
                 return respond({ ...recordingResponse(recording, true), processing });
             }

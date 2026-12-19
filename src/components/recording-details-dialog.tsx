@@ -86,7 +86,8 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
     ? updatedRecording : recording;
   const canEdit = Boolean(user && (currentRecording.authSubject === user.id || (team?.enabled && userProfile?.role === 'admin')));
   const applyUpdated = async (next: Recording) => { setCurrentRecording(next); await onRecordingUpdated?.(next); };
-  const staleTarget = Boolean(initialTarget?.transcriptRevision && currentRecording.transcriptRevision && initialTarget.transcriptRevision !== currentRecording.transcriptRevision);
+  const staleTarget = Boolean(initialTarget?.transcriptRevision && currentRecording.transcriptRevision && initialTarget.transcriptRevision !== currentRecording.transcriptRevision &&
+    initialTarget.transcriptRevision !== `${currentRecording.transcriptRevision}.${currentRecording.transcriptEditVersion ?? 0}`);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [pendingProvider, setActiveTranscriptionProvider] = useState<TranscriptionProviderId | null>(null);
   const activeTranscriptionProvider = currentRecording.transcriptionStatus === 'processing' ? pendingProvider : null;
@@ -129,8 +130,9 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
     return `${mins}m ${secs}s`;
   };
 
+  const resumeEnrichment = enrichmentNeedsResume(currentRecording.processingStatus);
   const handleTranscribe = async (provider?: TranscriptionProviderId, acknowledgeProviderOutcome = false) => {
-    if (isTranscribing) {
+    if (isTranscribing || currentRecording.bulkImportId) {
       return;
     }
     const replacesEdits = Boolean((currentRecording.transcriptEditVersion || Object.keys(currentRecording.speakerNames ?? {}).length) && !enrichmentNeedsResume(currentRecording.processingStatus));
@@ -168,13 +170,14 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
       }
 
       toast({
-        title: 'Transcription Started',
+        title: resumeEnrichment ? 'Enrichment queued' : 'Transcription queued',
         description: 'Results will appear here when ready.',
         status: 'success',
       });
 
-      await applyUpdated({ ...currentRecording, transcriptionStatus: 'processing', transcriptionProvider: provider ?? currentRecording.transcriptionProvider,
-        processingStatus: { stage: 'transcription', state: 'running', code: 'queued', providerOutcome: 'not_started' } });
+      await applyUpdated({ ...currentRecording, transcriptionStatus: 'processing',
+        processingStatus: { stage: resumeEnrichment ? 'summary' : 'transcription', state: 'running',
+          code: resumeEnrichment ? 'enrichment_queued' : 'queued', providerOutcome: 'not_started' } });
 
     } catch (error) {
       if (!mountedRef.current) {
@@ -199,6 +202,11 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
 
   const handleRequestTranscribe = () => {
     if (isProcessing) {
+      return;
+    }
+
+    if (resumeEnrichment) {
+      void handleTranscribe();
       return;
     }
 
@@ -289,12 +297,15 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
             <Accordion className="mt-1" hideSeparator><Accordion.Item id="filename"><Accordion.Heading><Accordion.Trigger className="min-h-11 text-xs text-muted">Original filename<Accordion.Indicator /></Accordion.Trigger></Accordion.Heading><Accordion.Panel><Accordion.Body className="break-all text-xs text-muted">{currentRecording.fileName}</Accordion.Body></Accordion.Panel></Accordion.Item></Accordion>
           </div>
           <div className="min-h-0 flex-1 md:p-6">
+            {currentRecording.bulkImportId && <p role="status" className="px-4 py-2 text-sm text-muted">
+              {currentRecording.transcriptionStatus === 'completed' ? 'Completed bulk imports cannot be transcribed again here.' : 'Manage this bulk import in Transcription.'}
+            </p>}
             {staleTarget && <p role="status" className="px-4 py-2 text-sm text-warning">This transcript has changed. Search again to find the updated passage.</p>}
             <RecordingContent
               recording={currentRecording} playbackUrl={null} autoPlay={autoPlay}
               transcriptTools={canEdit && user ? <div className="space-y-3"><RecordingOrganization key={`${user.id}:${currentRecording.id}`} recording={currentRecording} onUpdated={applyUpdated} /><TranscriptEditor key={`editor:${user.id}:${currentRecording.id}`} recording={currentRecording} actor={user.id} onUpdated={applyUpdated} /></div> : undefined}
               playbackOwnerId={user?.id} initialTarget={staleTarget ? undefined : initialTarget}
-              onTranscribe={availableProviders.length && (!currentRecording.processingProgress?.transcriptAvailable || currentRecording.fullTranscript) &&
+              onTranscribe={!currentRecording.bulkImportId && (resumeEnrichment || availableProviders.length > 0) && (!currentRecording.processingProgress?.transcriptAvailable || currentRecording.fullTranscript) &&
                 (!team || (team.transcriptionMode !== 'off' && recording.authSubject === user?.id)) ? handleRequestTranscribe : undefined}
               isProcessing={isProcessing} activeTranscriptionProvider={activeTranscriptionProvider}
               workspace mobilePanelActive={hasPanel}

@@ -1,3 +1,4 @@
+import { RECORDING_LIST_PROJECTION } from '@/lib/db/recordings/list-projection';
 import { processingProgress } from '@/lib/transcription/progress';
 import { ObjectId, type Filter } from 'mongodb';
 import { Collections } from '@/lib/mongodb';
@@ -10,6 +11,21 @@ import { currentSummary, readerTranscript } from '@/lib/transcript-content';
 import { OrganizationFilterSchema, organizationFilter } from '@/lib/recording-metadata';
 import { z } from 'zod';
 
+function publicProcessing(recording: Pick<Recording, 'transcriptionQueuedJobId' | 'transcriptionStatus' | 'processingStatus' | 'transcriptionEnrichmentPending'> & {
+    hasTranscript?: boolean; fullTranscript?: unknown[];
+}) {
+    const queued = recording.transcriptionQueuedJobId && recording.transcriptionStatus !== 'processing';
+    const processingStatus: Recording['processingStatus'] = queued ? {
+        stage: recording.transcriptionEnrichmentPending ? 'summary' : 'transcription', state: 'running',
+        code: recording.transcriptionEnrichmentPending ? 'enrichment_queued' : 'queued', providerOutcome: 'not_started',
+    } : recording.processingStatus;
+    return {
+        transcriptionStatus: queued ? 'pending' as const : recording.transcriptionStatus,
+        processingStatus,
+        processingProgress: processingProgress({ ...recording, processingStatus }),
+    };
+}
+
 export const RecordingStatusBatchSchema = z.object({
     recordingIds: z.array(z.string().regex(/^[a-f\d]{24}$/i)).min(1).max(100),
 }).strict();
@@ -19,12 +35,12 @@ export async function readRecordingStatusBatch(actor: ApiActor, input: z.infer<t
     if (!company) requireScope(actor, 'recordings:read');
     const ids = [...new Set(input.recordingIds.map(id => id.toLowerCase()))];
     const rows = await (await integrationDb()).collection<Recording>(Collections.RECORDINGS).aggregate<Pick<Recording,
-        '_id' | 'updatedAt' | 'transcriptionStatus' | 'processingStatus' | 'transcriptionEnrichmentPending'> &
+        '_id' | 'updatedAt' | 'transcriptionQueuedJobId' | 'transcriptionStatus' | 'processingStatus' | 'transcriptionEnrichmentPending'> &
         { hasTranscript: boolean; summaryAvailable: boolean; deletionPending: boolean }>([
         { $match: { _id: { $in: ids.map(id => new ObjectId(id)) }, ...(!company ? { authSubject: actor.principal.owner } : {}) } },
         { $project: {
-            updatedAt: 1, transcriptionStatus: 1, processingStatus: 1, transcriptionEnrichmentPending: 1,
-            hasTranscript: { $gt: [{ $size: { $ifNull: ['$fullTranscript', []] } }, 0] },
+            updatedAt: 1, transcriptionQueuedJobId: 1, transcriptionStatus: 1, processingStatus: 1, transcriptionEnrichmentPending: 1,
+            hasTranscript: { $isArray: '$fullTranscript' },
             summaryAvailable: { $and: [{ $ne: [{ $ifNull: ['$derivedContentStale.summary', false] }, true] }, { $ne: [{ $ifNull: ['$summary', ''] }, ''] }] },
             deletionPending: { $ne: [{ $type: '$apiDeletion.requestedAt' }, 'missing'] },
         } },
@@ -33,16 +49,16 @@ export async function readRecordingStatusBatch(actor: ApiActor, input: z.infer<t
     return { recordings: ids.map(id => {
         const row = byId.get(id);
         if (!row) return { id, found: false as const };
+        const current = publicProcessing(row);
         return {
-            id, found: true as const, updatedAt: row.updatedAt.toISOString(), transcriptionStatus: row.transcriptionStatus,
-            processingStatus: row.processingStatus ?? null, processingProgress: processingProgress(row),
+            id, found: true as const, updatedAt: row.updatedAt.toISOString(), ...current, processingStatus: current.processingStatus ?? null,
             summaryAvailable: row.summaryAvailable, deletionPending: row.deletionPending,
         };
     }) };
 }
 
 export function recordingResponse(recording: Recording, detail = false) {
-    return { id: recording._id.toString(), url: recordingAppUrl(recording._id.toString()), contactId: recording.contactId?.toString() ?? null, contactName: recording.contactName, phoneNumber: recording.phoneNumber, fileName: recording.fileName, displayName: recording.standardizedDisplayName, fileSize: recording.fileSize, mimeType: recording.mimeType, duration: recording.duration, recordedAt: recording.recordedAt.toISOString(), createdAt: recording.createdAt.toISOString(), updatedAt: recording.updatedAt.toISOString(), transcriptionStatus: recording.transcriptionStatus, processingStatus: recording.processingStatus, processingProgress: processingProgress(recording), tags: recording.tags, isArchived: recording.isArchived, isStarred: recording.isStarred, speakerNames: recording.speakerNames ?? {}, derivedContentStale: recording.derivedContentStale ?? {}, source: recording.integration?.source ?? null, externalId: recording.integration?.externalId ?? null, metadata: recording.integration?.metadata ?? {}, ...(detail ? { summary: currentSummary(recording) ?? null, transcript: readerTranscript(recording.fullTranscript) ?? null, languageCode: recording.languageCode ?? null, transcriptionProvider: recording.transcriptionProvider ?? null, transcriptionModel: recording.transcriptionModel ?? null } : {}) };
+    return { id: recording._id.toString(), url: recordingAppUrl(recording._id.toString()), contactId: recording.contactId?.toString() ?? null, contactName: recording.contactName, phoneNumber: recording.phoneNumber, fileName: recording.fileName, displayName: recording.standardizedDisplayName, fileSize: recording.fileSize, mimeType: recording.mimeType, duration: recording.duration, recordedAt: recording.recordedAt.toISOString(), createdAt: recording.createdAt.toISOString(), updatedAt: recording.updatedAt.toISOString(), ...publicProcessing(recording), tags: recording.tags, isArchived: recording.isArchived, isStarred: recording.isStarred, speakerNames: recording.speakerNames ?? {}, derivedContentStale: recording.derivedContentStale ?? {}, source: recording.integration?.source ?? null, externalId: recording.integration?.externalId ?? null, metadata: recording.integration?.metadata ?? {}, ...(detail ? { summary: currentSummary(recording) ?? null, transcript: readerTranscript(recording.fullTranscript) ?? null, languageCode: recording.languageCode ?? null, transcriptionProvider: recording.transcriptionProvider ?? null, transcriptionModel: recording.transcriptionModel ?? null } : {}) };
 }
 export async function apiRecording(actor: ApiActor, id: string, purpose: 'read' | 'download' | 'transcribe') {
     if (!/^[a-f\d]{24}$/i.test(id)) throw new ApiError(404, 'not_found', 'Recording not found.');
@@ -86,6 +102,6 @@ export async function listRecordings(actor: ApiActor, params: URLSearchParams) {
             { $and: [{ 'derivedContentStale.summary': { $ne: true } }, { summary: { $regex: expression, $options: 'i' } }] }];
     }
     const collection = (await integrationDb()).collection<Recording>(Collections.RECORDINGS);
-    const [recordings, totalCount] = await Promise.all([collection.find(filter, { projection: { fullTranscript: 0 } }).sort({ recordedAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).toArray(), collection.countDocuments(filter)]);
+    const [recordings, totalCount] = await Promise.all([collection.find(filter, { projection: { ...RECORDING_LIST_PROJECTION, integration: 1 } }).sort({ recordedAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).toArray(), collection.countDocuments(filter)]);
     return { recordings: recordings.map(recording => recordingResponse(recording)), page, limit, totalCount, totalPages: Math.ceil(totalCount / limit) };
 }

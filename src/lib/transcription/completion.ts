@@ -62,7 +62,7 @@ export async function acceptTranscriptionResult(owner: string, recordingId: stri
             processingStatus: deferEnrichment ? { stage: 'summary', state: 'blocked', code: 'enrichment_queued', retryAction: 'none', providerOutcome: 'not_started' }
                 : { stage: 'summary', state: 'running', providerOutcome: 'not_started' },
             transcriptionProvider: result.provider, transcriptionModel: result.model,
-            transcriptionCostMultiplier: result.multiplier,
+            transcriptionCostMultiplier: result.multiplier, transcriptionAttemptConfig: undefined,
             ...(result.providerResultId ? { externalTranscriptionId: result.providerResultId } : {}),
             ...(deferEnrichment ? { transcriptionCompletionPending: execution } : {}),
         };

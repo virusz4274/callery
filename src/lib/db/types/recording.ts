@@ -52,8 +52,6 @@ export interface Recording {
     contactName: string | null;
     phoneNumber: string;
     normalizedPhoneNumber: string;
-    /** How the caller was identified. Only set for new uploads; never exposed in API responses. */
-    contactMatchSource?: 'phone' | 'name';
 
     // File metadata
     r2Key: string;
@@ -92,6 +90,9 @@ export interface Recording {
     /** Server-only queue journal identity, projected as public queued processing state. */
     transcriptionQueuedJobId?: string;
     transcriptionAttemptId?: string;
+    /** Configuration for an in-flight replacement, separate from the retained transcript. */
+    transcriptionAttemptConfig?: { model?: string; multiplier: number };
+    pendingProcessingNotice?: { outcome: 'completed' | 'partial' | 'failed'; attemptId: string; retryAt: Date };
     transcriptionError?: string;
     /** A saved transcript may still need summaries, transliteration or embeddings. */
     transcriptionEnrichmentPending?: boolean;

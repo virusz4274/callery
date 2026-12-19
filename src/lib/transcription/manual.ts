@@ -285,9 +285,9 @@ export async function executeTranscription(uid: string, recordingId: string, opt
             : undefined;
         const acceptedMultiplier = receipt?.multiplier ?? multiplier;
         const claimed = await claimRecordingForTranscription(validatedRecordingId, uid, {
-            transcriptionProvider: providerId,
-            transcriptionModel: model,
-            transcriptionCostMultiplier: acceptedMultiplier,
+            ...(!recording.fullTranscript ? { transcriptionProvider: providerId, transcriptionModel: model,
+                transcriptionCostMultiplier: acceptedMultiplier } : {}),
+            transcriptionAttemptConfig: { model, multiplier: acceptedMultiplier },
             transcriptionJobId: execution.jobId,
             transcriptionAttemptId: execution.attemptId,
             transcriptionError: '',

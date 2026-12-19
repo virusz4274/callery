@@ -190,7 +190,7 @@ const hook = registerHooks({
         return nextResolve(specifier, context);
     },
 });
-const { batchJobId, reconcileTranscriptionBatches, assertQueuedWebhookExecution, dispatchTranscriptionJobs, enqueueSearchIndex, enqueueTranscriptRefresh, enqueueTranscription, isTranscriptionExecutionAuthorized, processTranscriptionJobs, queueDeferredTranscriptionCompletion, requestTranscription, resetBatchJobsForRetry, settleQueuedTranscription } = await import('./jobs');
+const { batchJobId, recordingJobStatus, reconcileTranscriptionBatches, assertQueuedWebhookExecution, dispatchTranscriptionJobs, enqueueSearchIndex, enqueueTranscriptRefresh, enqueueTranscription, isTranscriptionExecutionAuthorized, processTranscriptionJobs, queueDeferredTranscriptionCompletion, requestTranscription, resetBatchJobsForRetry, settleQueuedTranscription } = await import('./jobs');
 const { saveAcceptedTranscriptionResult, updateEnrichmentCheckpoint, updateTranscriptionAttempt } = await import('@/lib/transcription/execution');
 after(() => hook.deregister());
 
@@ -352,6 +352,7 @@ test('already queued automatic and manual jobs for one recording make only one p
     assert.equal(await processTranscriptionJobs(10, db), 1);
     assert.equal(state.calls.length, 1);
     assert.equal(database.collection('integration_jobs').values.filter(job => job.state === 'completed').length, 2);
+    assert.equal(database.collection('integration_jobs').values.flatMap(job => job.webhookEvents ?? []).length, 1);
 });
 
 test('a persisted explicit retranscription approval can process an already completed recording', async () => {
@@ -1490,4 +1491,61 @@ test('a late callback after review leaves a previously paused batch paused', asy
     await processTranscriptionJobs(5, db);
     assert.equal(batch.status, 'paused');
     assert.deepEqual(state.calls.map(call => call.recordingId), [ids[0]]);
+});
+
+test('a pending automatic job can be approved explicitly before dispatch', async () => {
+    const { state, database, db, recordings: [recording] } = setup(1);
+    const id = recording._id.toHexString();
+    await enqueueTranscription('owner', id, {}, 'auto:' + id, true, db);
+    database.collection('users').values[0].transcriptionSettings = { autoTranscribe: false };
+    await requestTranscription('owner', recording as Recording, {});
+    await processTranscriptionJobs(5, db);
+    assert.equal(state.calls.length, 1);
+    assert.equal(database.collection('integration_jobs').values.length, 1);
+});
+
+test('replacement validation failure is visible while preserving the original transcript', async () => {
+    const { state, db, recordings: [recording] } = setup(1);
+    const id = recording._id.toHexString();
+    Object.assign(recording, { transcriptionStatus: 'completed', fullTranscript: ['Original'] });
+    await requestTranscription('owner', recording as Recording, {}, true);
+    state.rejectId = id;
+    await processTranscriptionJobs(1, db);
+    assert.equal(recording.transcriptionStatus, 'failed');
+    assert.deepEqual((recording as Row).fullTranscript, ['Original']);
+    assert.equal(state.calls.length, 0);
+});
+
+test('retrying an older manual job makes it current in detail regardless of ID case', async () => {
+    const { database, db, recordings: [recording] } = setup(1);
+    const id = recording._id.toHexString();
+    for (const [readyAt, jobId] of [[1, 'manual:' + id], [2, 'refresh:' + id]] as const) {
+        database.collection('integration_jobs').values.push({ _id: jobId, owner: 'owner', recordingId: id,
+            state: 'failed', createdAt: new Date(readyAt), readyAt: new Date(readyAt), options: {}, automatic: false });
+    }
+    await requestTranscription('owner', recording as Recording, {});
+    assert.equal((await recordingJobStatus('owner', id.toUpperCase()))?.state, 'pending');
+    await processTranscriptionJobs(1, db);
+    assert.equal((await recordingJobStatus('owner', id))?.state, 'completed');
+});
+
+test('restart honors a saved rejection and recovers orphaned terminal locks only for the exact attempt', async () => {
+    const { database, db, state, recordings: [row] } = setup(1);
+    const id = row._id.toHexString(), jobId = 'manual:' + id, attemptId = 'rejected';
+    await enqueueTranscription('owner', id, {}, jobId, false, db);
+    const job = database.collection('integration_jobs').values[0];
+    const status = { stage: 'transcription', state: 'failed', providerOutcome: 'responded', code: 'provider_quota' };
+    Object.assign(row, { transcriptionStatus: 'failed', processingStatus: status, transcriptionJobId: jobId, transcriptionAttemptId: attemptId });
+    Object.assign(job, { state: 'running', attemptId });
+    processingSlotFixture(database, id, jobId, attemptId);
+    await processTranscriptionJobs(0, db);
+    assert.equal(job.state, 'failed');
+    assert.deepEqual(job.processingStatus, status);
+    assert.deepEqual((row as Row).processingStatus, status);
+    for (const attempt of ['different', attemptId]) {
+        Object.assign(row, { processingLease: { kind: 'processing', until: new Date(0), jobId, attemptId: attempt } });
+        await processTranscriptionJobs(0, db);
+        assert.equal(Boolean((row as Row).processingLease), attempt !== attemptId);
+    }
+    assert.equal(state.calls.length, 0);
 });

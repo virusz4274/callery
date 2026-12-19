@@ -174,7 +174,8 @@ export async function applySonioxCallback(identity: SonioxCallbackIdentity, payl
         try {
             const normalizedResult = {
                 segments, languageCode, provider: 'soniox', providerResultId: recording.externalTranscriptionId,
-                multiplier: recording.transcriptionCostMultiplier || 1, model: recording.transcriptionModel,
+                multiplier: recording.transcriptionAttemptConfig?.multiplier ?? recording.transcriptionCostMultiplier ?? 1,
+                model: recording.transcriptionAttemptConfig?.model ?? recording.transcriptionModel,
             } as const;
             if (!alreadyEnriched) {
                 const accepted = await acceptTranscriptionResult(authSubject, recordingId, normalizedResult, execution, true);

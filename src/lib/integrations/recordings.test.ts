@@ -28,6 +28,7 @@ test('batch recording status deduplicates IDs, keeps queries owner-scoped and pr
     const response = await readRecordingStatusBatch(actor, input);
     assert.deepEqual(state.pipeline[0], { $match: { _id: { $in: [missing, known] }, authSubject: actor.principal.owner } });
     assert.deepEqual(response.recordings[0], { id: missing.toHexString(), found: false });
+    assert.ok(response.recordings[1].found);
     assert.equal(response.recordings[1].summaryAvailable, true);
     assert.equal(response.recordings.length, 2);
     assert.doesNotMatch(JSON.stringify(response), /private (content|summary)/);
@@ -79,4 +80,22 @@ test('contact lists combine the linked contact, owner, date, and archive filters
             (error: unknown) => error instanceof ApiError && error.code === 'invalid_query');
     }
     assert.equal(state.queries, 0);
+});
+
+test('detail and batch status expose the new queue state and retain earlier transcript availability', async () => {
+    const date = new Date(), _id = new ObjectId();
+    const recording = { _id, updatedAt: date, createdAt: date, recordedAt: date, transcriptionStatus: 'failed',
+        transcriptionQueuedJobId: 'manual:fixture', fullTranscript: [], processingStatus: { stage: 'transcription', state: 'failed', code: 'provider_rejected' } } as unknown as Recording;
+    const detail = recordingResponse(recording, true);
+    assert.equal(detail.transcriptionStatus, 'pending');
+    assert.equal(detail.processingStatus?.code, 'queued');
+    assert.equal(detail.processingProgress.transcriptAvailable, true);
+    state.rows = [{ ...recording, fullTranscript: undefined, hasTranscript: true }];
+    const batch = await readRecordingStatusBatch(actor, { recordingIds: [_id.toHexString()] });
+    const row = batch.recordings[0];
+    assert.ok(row.found);
+    assert.equal(row.transcriptionStatus, detail.transcriptionStatus);
+    assert.deepEqual(row.processingProgress, detail.processingProgress);
+    assert.deepEqual(row.processingStatus, detail.processingStatus);
+    assert.equal((state.pipeline[1].$project as Record<string, unknown>).transcriptionQueuedJobId, 1);
 });
