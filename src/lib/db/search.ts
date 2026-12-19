@@ -124,11 +124,12 @@ export async function searchRecordingsByAtlas(
 
     const sortStage: Record<string, unknown> = {};
     if (options?.sortBy === 'duration') {
-        sortStage.$sort = { duration: options.sortOrder === 'asc' ? 1 : -1 };
+        sortStage.$sort = { duration: options.sortOrder === 'asc' ? 1 : -1, _id: options.sortOrder === 'asc' ? 1 : -1 };
     } else if (options?.sortBy === 'date') {
-        sortStage.$sort = { recordedAt: options.sortOrder === 'asc' ? 1 : -1 };
+        sortStage.$sort = { recordedAt: options.sortOrder === 'asc' ? 1 : -1, _id: options.sortOrder === 'asc' ? 1 : -1 };
+    } else {
+        sortStage.$sort = { score: { $meta: 'searchScore' }, _id: -1 };
     }
-    // Default relevance order: no $sort stage (Atlas returns by score).
 
     const basePipeline: Record<string, unknown>[] = [searchStage];
     if (Object.keys(match).length > 0) basePipeline.push({ $match: match });

@@ -46,7 +46,7 @@ function ContactDetailsContent() {
     const { user, isUserLoading } = useUser();
     const { data: contact, error: contactError, isLoading: isContactsLoading, mutate: retryContact } = useContactDetails(user?.id, contactId);
     const { data: recordings, isLoading: isRecordingsLoading, totalCount, error: recordingsError, refetch: retryRecordings } = useRecordings({
-        page: 1, limit: 30, contactId, sortBy: 'date', sortOrder: 'desc',
+        page: 1, limit: 30, contactId, archiveState: 'all', sortBy: 'date', sortOrder: 'desc',
     });
     const workspace = useRecordingWorkspace(recordings || []);
 
@@ -79,7 +79,7 @@ function ContactDetailsContent() {
     const recordingCount = recordings ? totalCount : contact.totalRecordings;
     const lastCallAt = contact.lastRecordingAt || timeline[0]?.recordedAt;
     const topics = Array.from(new Set(timeline.flatMap(recording => recording.tags || []).filter(tag => tag?.trim()))).slice(0, 10);
-    const recordingsHref = `/recordings?contact=${contact.id}`;
+    const recordingsHref = `/recordings?contact=${contact.id}&archive=all`;
 
     return <div className="min-w-0 space-y-6">
         {backLink}

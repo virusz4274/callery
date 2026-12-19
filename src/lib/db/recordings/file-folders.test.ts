@@ -34,3 +34,20 @@ test('file folder cursor is bound to its path and seeks past equal call dates by
     assert.equal(second.nextCursor, null);
     assert.equal(isFileFolderPath([...path, 'invalid']), false);
 });
+
+test('unlinked calls sharing a number retain their names regardless of folder page size', async () => {
+    const rows = ['Taylor', 'Sky'].map((contactName, index) => ({
+        _id: new ObjectId(), authSubject: 'owner', contactId: null, phoneNumber: '+12025550100',
+        recordedAt: new Date(2026, 5, 27 - index, 12), fileSize: 512, contactName,
+    }));
+    const path = ['phone-+12025550100', '2026', '06'];
+    const db = { collection: () => ({ find: (filter: { $or?: unknown }) => ({
+        sort: () => filter.$or ? rows.slice(1) : rows,
+    }) }) } as unknown as Db;
+    const together = await listFileFolder('owner', path, null, 2, db);
+    assert.deepEqual(together.items.map(node => node.name), ['Taylor', 'Sky']);
+    const first = await listFileFolder('owner', path, null, 1, db);
+    const last = await listFileFolder('owner', path, readFileFolderCursor(first.nextCursor!, path), 1, db);
+    assert.deepEqual(last.folders, first.folders);
+    assert.deepEqual([...first.items, ...last.items], together.items);
+});

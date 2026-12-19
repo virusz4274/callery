@@ -73,7 +73,7 @@ export function ContactList({
                                             <ContactPhoneDisplay phoneNumbers={contact.phoneNumbers} contactName={contact.name} />
                                         </div>
                                         <div className="relative col-span-full row-start-3 min-w-0 pl-14 lg:col-span-1 lg:col-start-3 lg:row-start-1 lg:pl-0" data-testid="contact-recordings">
-                                            {contact.totalRecordings > 0 ? <Link href={`/recordings?contact=${contact.id}`} aria-label={`View recordings for ${contact.name}`}
+                                            {contact.totalRecordings > 0 ? <Link href={`/recordings?contact=${contact.id}&archive=all`} aria-label={`View recordings for ${contact.name}`}
                                                 className={`inline-flex min-h-11 items-center text-sm font-medium tabular-nums text-accent ${focusStyle}`}>
                                                 {contact.totalRecordings} recording{contact.totalRecordings === 1 ? '' : 's'}
                                             </Link> : <span className="flex min-h-6 items-center text-sm text-muted lg:min-h-11">0 recordings</span>}

@@ -201,10 +201,10 @@ for (const width of [375, 1280]) {
         await page.setViewportSize({ width, height: 900 });
         const fixture = await mockCorrections(page);
         await page.getByRole('button', { name: 'Edit tags', exact: true }).click();
-        await page.getByLabel('Tags, separated by commas', { exact: true }).fill('work, WORK, follow-up');
+        await page.getByLabel('Tags, one per line', { exact: true }).fill('work\nWORK\nfollow-up');
         await page.getByRole('button', { name: 'Save tags', exact: true }).click();
         await expect.poll(() => fixture.calls.filter(call => call.name === 'updateRecordingAction').length).toBe(1);
-        expect(fixture.calls.find(call => call.name === 'updateRecordingAction')!.args).toEqual([id, { tags: ['WORK', 'follow-up'] }, 'owner-a']);
+        expect(fixture.calls.find(call => call.name === 'updateRecordingAction')!.args).toEqual([id, { tags: ['WORK', 'follow-up'], expectedTags: [] }, 'owner-a']);
         await page.getByRole('button', { name: 'Star', exact: true }).click();
         await expect(page.getByRole('button', { name: 'Starred', exact: true })).toHaveAttribute('aria-pressed', 'true');
         await page.getByRole('button', { name: 'Archive', exact: true }).click();
@@ -212,7 +212,7 @@ for (const width of [375, 1280]) {
         const filters = page.getByRole('region', { name: 'Archive filters', exact: true });
         await filters.getByLabel('Archive view', { exact: true }).selectOption('archived');
         await filters.getByRole('button', { name: 'Starred only', exact: true }).click();
-        await filters.getByLabel('Filter tags', { exact: true }).fill('Work, work, follow-up');
+        await filters.getByLabel('Filter tags', { exact: true }).fill('Work\nwork\nfollow-up');
         await filters.getByRole('button', { name: 'Apply tags', exact: true }).click();
         expect(await page.evaluate(() => (window as unknown as { correctionFilters: object }).correctionFilters)).toEqual({ archiveState: 'archived', isStarred: true, tags: ['work', 'follow-up'] });
         await filters.getByLabel('Archive view', { exact: true }).selectOption('all');

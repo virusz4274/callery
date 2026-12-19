@@ -5,6 +5,7 @@ import { Button, Input, Label, Modal, SearchField, TextField } from '@heroui/rea
 import { SlidersHorizontal } from 'lucide-react';
 import type { MobileRecordingFilters, RecordingsToolbarProps } from './types';
 import { ContactFilterPicker } from './contact-filter-picker';
+import { recentWeek } from '@/lib/recording-filter-values';
 import { ActiveFilters } from './active-filters';
 import { SemanticFeedback } from './semantic-feedback';
 import { RecordingDateField, RecordingSortSelect } from './recording-filter-fields';
@@ -44,10 +45,9 @@ export function MobileRecordingsToolbar(props: RecordingsToolbarProps) {
               <RecordingDateField label="To date" value={draft.endDate} min={draft.startDate} onChange={endDate => update({ endDate })} />
             </div>
             {props.searchMode === 'text' && <RecordingSortSelect value={`${draft.sortBy}-${draft.sortOrder}`} onChange={value => { const [sortBy, sortOrder] = value.split('-') as [MobileRecordingFilters['sortBy'], MobileRecordingFilters['sortOrder']]; update({ sortBy, sortOrder }); }} />}
-            <fieldset><legend className="mb-1 text-sm font-medium">Row density</legend><div className="flex gap-2">{(['comfortable', 'dense'] as const).map(density => <Button key={density} variant={draft.density === density ? 'secondary' : 'ghost'} className="min-h-11 flex-1" aria-pressed={draft.density === density} onPress={() => update({ density })}>{density === 'dense' ? 'Dense' : 'Comfortable'}</Button>)}</div></fieldset>
+            <fieldset><legend className="mb-1 text-sm font-medium">Row density</legend><div className="flex gap-2">{(['comfortable', 'dense'] as const).map(density => <Button key={density} variant={draft.density === density ? 'secondary' : 'ghost'} className="min-h-11 flex-1" aria-pressed={draft.density === density} onPress={() => setDraft(current => ({ ...current, density }))}>{density === 'dense' ? 'Dense' : 'Comfortable'}</Button>)}</div></fieldset>
             {props.searchMode === 'text' && <><fieldset><legend className="mb-2 text-sm font-medium">Collections</legend><div className="flex flex-wrap gap-2">{props.smartCollections.map(collection => <Button key={collection.id} className="min-h-11" variant={draft.collectionId === collection.id ? 'secondary' : 'ghost'} onPress={() => {
-              const end = new Date(); const start = new Date(end.getTime() - 6 * 86400000);
-              update({ collectionId: collection.id, ...(collection.id === 'recent-week' ? { startDate: start.toISOString().slice(0, 10), endDate: end.toISOString().slice(0, 10), sortBy: 'date', sortOrder: 'desc' } : collection.id === 'longest-calls' ? { sortBy: 'duration', sortOrder: 'desc' } : {}) });
+              update({ collectionId: collection.id, ...(collection.id === 'recent-week' ? { ...recentWeek(), sortBy: 'date', sortOrder: 'desc' } : collection.id === 'longest-calls' ? { sortBy: 'duration', sortOrder: 'desc' } : {}) });
             }}>{collection.name}</Button>)}</div></fieldset>
             <div className="space-y-2"><h3 className="text-sm font-medium">Saved views</h3>{props.savedViews.map(view => <div key={view.id} className="flex gap-2"><Button className="min-h-11 min-w-0 flex-1 justify-start" variant={draft.viewId === view.id ? 'secondary' : 'ghost'} onPress={() => setDraft({ ...view, search: view.search || '', density: draft.density, viewId: view.id, collectionId: view.needsTranscription ? 'needs-transcription' : undefined })}>{view.name}</Button><Button variant="ghost" className="min-h-11" aria-label={`Delete ${view.name} view`} onPress={() => props.onDeleteSavedView(view.id)}>Delete</Button></div>)}
               <TextField value={name} onChange={setName}><Label>Save currently applied filters as</Label><Input className="min-h-11 text-base" placeholder="View name" maxLength={80} /></TextField>

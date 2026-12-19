@@ -17,6 +17,7 @@ import { Upload, CheckCircle2, X } from 'lucide-react';
 import { PageHeader } from '@/components/page-header';
 import { buildLoginRedirectHref } from '@/lib/auth-redirect';
 import { useLocalStorage } from '@/hooks/use-local-storage';
+import { encodeTags, localDateBounds } from '@/lib/recording-filter-values';
 import { useRecordingsFilters } from '@/hooks/use-recordings-filters';
 import { OrganizationFilters } from '@/components/recordings/organization-filters';
 import { useSemanticSearch } from '@/hooks/use-semantic-search';
@@ -37,6 +38,12 @@ const SMART_COLLECTIONS: SmartCollection[] = [
 ];
 
 export function RecordingsPage() {
+    // Remount account-local state before any storage effect can write under a new key.
+    const { user } = useUser();
+    return <RecordingLibrary key={user?.id} />;
+}
+
+function RecordingLibrary() {
     const router = useRouter();
     const { user } = useUser();
 
@@ -48,6 +55,8 @@ export function RecordingsPage() {
         handlePageChange, handleSearchChange, handleSortChange,
         handleDateChange, handleContactChange, applySmartCollection,
     } = useRecordingsFilters();
+    const scope = useMemo(() => ({ contactId, ...localDateBounds(startDate, endDate), archiveState, isStarred, tags }),
+        [contactId, startDate, endDate, archiveState, isStarred, tags]);
 
     const {
         inputMode: searchMode,
@@ -71,9 +80,9 @@ export function RecordingsPage() {
         hasRun: hasRunSemanticSearch,
         search: runSemanticSearch,
         clear: clearSemanticSearch,
-    } = useSemanticSearch(limit, { contactId, startDate, endDate, archiveState, isStarred, tags });
+    } = useSemanticSearch(limit, scope);
 
-    const [savedViews, setSavedViews] = useLocalStorage<SavedRecordingsView[]>(SAVED_VIEWS_STORAGE_KEY, EMPTY_SAVED_VIEWS);
+    const [savedViews, setSavedViews] = useLocalStorage<SavedRecordingsView[]>(`${SAVED_VIEWS_STORAGE_KEY}:${user?.id}`, EMPTY_SAVED_VIEWS);
     const [isChecklistDismissed, setIsChecklistDismissed] = useLocalStorage<boolean>(CHECKLIST_DISMISSED_STORAGE_KEY, false);
 
     const [density, setDensity] = useLocalStorage<'comfortable' | 'dense'>(DENSITY_STORAGE_KEY, 'dense');
@@ -86,8 +95,8 @@ export function RecordingsPage() {
         return () => window.clearTimeout(timer);
     }, [search]);
     const queryOptions = useMemo(
-        () => ({ page, limit, search: searchQuery, sortBy, sortOrder, startDate, endDate, contactId, archiveState, isStarred, tags, needsTranscription: activeSmartCollectionId === 'needs-transcription' }),
-        [page, limit, searchQuery, sortBy, sortOrder, startDate, endDate, contactId, archiveState, isStarred, tags, activeSmartCollectionId]
+        () => ({ page, limit, search: searchQuery, sortBy, sortOrder, ...scope, needsTranscription: activeSmartCollectionId === 'needs-transcription' }),
+        [page, limit, searchQuery, sortBy, sortOrder, scope, activeSmartCollectionId]
     );
     const { data: recordings, totalCount, isLoading: isLoadingRecordings, error: recordingsError, refetch } = useRecordings(queryOptions);
     const { data: contacts, isLoading: isLoadingContacts } = useContacts();
@@ -106,7 +115,7 @@ export function RecordingsPage() {
             contact: view.contactId || undefined,
             archive: view.archiveState === 'active' ? undefined : view.archiveState,
             starred: view.isStarred ? 'true' : undefined,
-            tags: view.tags?.join(',') || undefined,
+            tags: encodeTags(view.tags),
             view: view.id,
             collection: view.needsTranscription ? 'needs-transcription' : undefined,
             page: '1',
@@ -183,6 +192,17 @@ export function RecordingsPage() {
     const shouldShowChecklist = !isChecklistDismissed && !isLoadingRecordings && !isLoadingContacts && !recordingsError && (!hasRecordings || !hasContacts);
     const workspace = useRecordingWorkspace(displayedRecordings);
 
+    // Removing the final row can invalidate the current page. Replace the
+    // obsolete history entry only after this exact filtered request resolves.
+    useEffect(() => {
+        if (isShowingSemanticResults || isLoadingRecordings || recordingsError || !recordings || searchQuery !== search) return;
+        const last = Math.max(1, Math.ceil(totalCount / limit));
+        if (page <= last) return;
+        const url = new URL(window.location.href);
+        url.searchParams.set('page', String(last));
+        window.history.replaceState(null, '', url);
+    }, [isShowingSemanticResults, isLoadingRecordings, recordingsError, recordings, totalCount, limit, page, search, searchQuery]);
+
     // -- Effects --
     useEffect(() => {
         if (!user) router.replace(buildLoginRedirectHref(redirectPath));
@@ -236,7 +256,7 @@ export function RecordingsPage() {
             )}
 
             <div className="flex flex-col gap-6">
-                <OrganizationFilters key={tags.join(',')} archiveState={archiveState} isStarred={isStarred} tags={tags} onChange={updates => updateUrl({ ...updates, page: '1', view: undefined, collection: undefined })} />
+                <OrganizationFilters key={encodeTags(tags)} archiveState={archiveState} isStarred={isStarred} tags={tags} onChange={updates => updateUrl({ ...updates, page: '1', view: undefined, collection: undefined })} />
                 <RecordingsToolbar
                     archiveState={archiveState} isStarred={isStarred} tags={tags}
                     onApplyMobileFilters={(filters) => {
@@ -245,7 +265,7 @@ export function RecordingsPage() {
                         updateUrl({ q: filters.search || undefined, contact: filters.contactId,
                             start: filters.startDate, end: filters.endDate, sortBy: filters.sortBy,
                             order: filters.sortOrder, view: filters.viewId, collection: filters.collectionId,
-                            archive: filters.archiveState === 'active' ? undefined : filters.archiveState, starred: filters.isStarred ? 'true' : undefined, tags: filters.tags?.join(',') || undefined, page: '1' });
+                            archive: filters.archiveState === 'active' ? undefined : filters.archiveState, starred: filters.isStarred ? 'true' : undefined, tags: encodeTags(filters.tags), page: '1' });
                     }}
                     search={search}
                     onSearchChange={handleSearchChange}
@@ -286,7 +306,7 @@ export function RecordingsPage() {
                     onResetAll={handleResetAll}
                 />
 
-                {isShowingSemanticResults && <SearchIndexingControls key={user.id} scope={{ contactId, startDate, endDate }} onUpdated={retrySemanticSearch} />}
+                {isShowingSemanticResults && <SearchIndexingControls key={user.id} scope={scope} onUpdated={retrySemanticSearch} />}
                 {isShowingSemanticResults && semanticInvalidated && <p role="status" className="text-sm text-muted">Recordings changed. Run AI search again to refresh matches.</p>}
 
                 <section>

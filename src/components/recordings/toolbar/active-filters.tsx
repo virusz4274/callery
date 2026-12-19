@@ -16,6 +16,7 @@ export function ActiveFilters(props: RecordingsToolbarProps) {
     const removePreset = (kind: 'view' | 'collection') => props.onApplyMobileFilters({
         search: props.search, contactId: props.contactId, startDate: props.startDate, endDate: props.endDate,
         sortBy: props.sortBy, sortOrder: props.sortOrder, density: props.density,
+        archiveState: props.archiveState, isStarred: props.isStarred, tags: props.tags,
         viewId: kind === 'view' ? undefined : props.activeViewId,
         collectionId: kind === 'collection' ? undefined : props.activeSmartCollectionId,
     });

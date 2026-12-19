@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 
 /**
  * Generic selection state for tables/lists.
@@ -49,7 +49,11 @@ export interface UseTableSelectionResult<T extends { id: string }> {
 export function useTableSelection<T extends { id: string }>({
     items,
 }: UseTableSelectionOptions<T>): UseTableSelectionResult<T> {
-    const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+    const [selection, setSelectedIds] = useState<Set<string>>(new Set());
+    const selectedIds = useMemo(() => new Set(items.filter(item => selection.has(item.id)).map(item => item.id)), [items, selection]);
+    // Drop off-page selections immediately so going back cannot silently
+    // restore an old delete selection.
+    if (selectedIds.size !== selection.size) setSelectedIds(selectedIds);
 
     const selectedCount = selectedIds.size;
     const isAllSelected = items.length > 0 && selectedIds.size === items.length;

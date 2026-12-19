@@ -77,14 +77,25 @@ export async function listFileFolder(owner: string, path: string[], cursor: Curs
     const nodes: FileSystemNode[] = [];
     const distinct = new Set<string>();
     let label: string | undefined;
+    // A page cursor changes the first row. For unlinked callers, use the
+    // newest call in the group for the breadcrumb, and each call's own name below.
+    if (!group.startsWith('contact-') && (year || after)) {
+        for await (const candidate of collection.find({ ...active, contactId: null }, { projection: FILE_TREE_PROJECTION }).sort({ recordedAt: -1, _id: -1 })) {
+            if (getFileFolderKey(candidate) !== group) continue;
+            label = getRecordingCallerLabel(candidate);
+            break;
+        }
+    }
+    let found = false;
     for await (const row of collection.find(filter, { projection: FILE_TREE_PROJECTION }).sort({ recordedAt: -1, _id: -1 })) {
         if (getFileFolderKey(row) !== group) continue;
+        found = true;
         if (label === undefined) {
             const [named] = await hydrateRecordingContacts(owner, [row], db);
             label = getRecordingCallerLabel(named);
         }
         if (month) {
-            nodes.push(recordingFileNode(row, label));
+            nodes.push(recordingFileNode(row, row.contactId ? label : getRecordingCallerLabel(row)));
             if (nodes.length > limit) break;
         } else {
             const id = year ? String(row.recordedAt.getMonth() + 1).padStart(2, '0') : String(row.recordedAt.getFullYear());
@@ -100,6 +111,6 @@ export async function listFileFolder(owner: string, path: string[], cursor: Curs
         if (month) folders.push({ id: month, name: month });
     }
     if (!month) nodes.sort(compareFolders);
-    return { folders, folderExists: Boolean(label !== undefined || after),
+    return { folders, folderExists: Boolean(found || after),
         ...pageOf(cursor && !month ? nodes.filter(node => compareFolders(node, cursor) > 0) : nodes, path, limit) };
 }

@@ -25,7 +25,7 @@ export interface SearchResponse {
 }
 const SearchInput = OrganizationFilterSchema.extend({ query: z.string().trim().min(1).max(2000), page: z.number().int().min(1).max(100_000).default(1),
     pageSize: z.number().int().min(1).max(50).default(10), contactId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
-    startDate: z.iso.date().optional(), endDate: z.iso.date().optional() }).strict();
+    startDate: z.union([z.iso.date(), z.iso.datetime()]).optional(), endDate: z.union([z.iso.date(), z.iso.datetime()]).optional() }).strict();
 
 export async function searchRecordingsAction(input: SemanticSearchInput): Promise<SearchResponse> {
     try {

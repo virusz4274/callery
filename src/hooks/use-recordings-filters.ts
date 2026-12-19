@@ -3,6 +3,7 @@
 import { useCallback, useMemo } from 'react';
 import type { ArchiveState } from '@/lib/recording-metadata';
 import { useSearchParams, usePathname } from 'next/navigation';
+import { decodeTags, recentWeek } from '@/lib/recording-filter-values';
 import { buildCurrentPath } from '@/lib/auth-redirect';
 
 export function useRecordingsFilters() {
@@ -48,7 +49,7 @@ export function useRecordingsFilters() {
     const archiveState: ArchiveState = searchParams.get('archive') === 'archived' ? 'archived' : searchParams.get('archive') === 'all' ? 'all' : 'active';
     const isStarred = searchParams.get('starred') === 'true' ? true : undefined;
     const tagQuery = searchParams.get('tags') || '';
-    const tags = useMemo(() => tagQuery.split(',').map(tag => tag.trim()).filter(Boolean).slice(0, 20), [tagQuery]);
+    const tags = useMemo(() => decodeTags(tagQuery), [tagQuery]);
     const activeViewId = searchParams.get('view') || undefined;
     const activeSmartCollectionId = searchParams.get('collection') || undefined;
     const linkedRecordingId = searchParams.get('id') || undefined;
@@ -90,9 +91,7 @@ export function useRecordingsFilters() {
 
     const applySmartCollection = useCallback(
         (collectionId: string) => {
-            const today = new Date();
-            const toDate = today.toISOString().slice(0, 10);
-            const fromDate = new Date(today.getTime() - 6 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+            const { startDate: fromDate, endDate: toDate } = recentWeek();
 
             if (collectionId === 'recent-week') {
                 updateUrl({
