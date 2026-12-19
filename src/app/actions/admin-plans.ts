@@ -1,6 +1,7 @@
 'use server';
 
-import { AdminPlanSchema, validationFailure } from '@/lib/admin-validation';
+import { withTeamAccessLock } from '@/lib/team-policy';
+import { AdminPlanFields, AdminPlanSchema, validationFailure } from '@/lib/admin-validation';
 import { logAdminAction } from '@/app/actions/audit-log';
 import { CreatePlanInput, Plan, PlanResponse, UpdatePlanInput } from '@/lib/db/types';
 import { parseObjectId, requireCurrentAdmin } from '@/lib/admin-auth';
@@ -75,22 +76,23 @@ export async function createPlan(data: CreatePlanInput) {
 
 export async function updatePlan(id: string, data: UpdatePlanInput) {
     const admin = await requireCurrentAdmin();
-    const validation = AdminPlanSchema.partial().safeParse(data);
+    const validation = AdminPlanFields.partial().safeParse(data);
     if (!validation.success) return validationFailure(validation.error);
 
     const db = await getMongoDb();
     const planObjectId = parseObjectId(id, 'planId');
-    const existing = await db.collection<Plan>(Collections.PLANS).findOne({ _id: planObjectId });
-    if (!existing) throw new Error('Plan not found.');
-    const next = { ...existing, ...validation.data, updatedAt: new Date() };
-    await assertPlanUpdatePreservesOnboarding(db, next);
-
-    await db.collection(Collections.PLANS).updateOne(
-        { _id: planObjectId },
-        {
-            $set: { ...validation.data, updatedAt: next.updatedAt },
-        }
-    );
+    const failure = await withTeamAccessLock(async () => {
+        const plans = db.collection<Plan>(Collections.PLANS);
+        const existing = await plans.findOne({ _id: planObjectId });
+        if (!existing) throw new Error('Plan not found.');
+        const next = { ...existing, ...validation.data, updatedAt: new Date() };
+        if (next.key !== existing.key) throw new Error('Plan keys cannot change. Edit the plan name instead.');
+        const complete = AdminPlanSchema.safeParse(next);
+        if (!complete.success) return validationFailure(complete.error);
+        await assertPlanUpdatePreservesOnboarding(db, next);
+        await plans.updateOne({ _id: planObjectId }, { $set: { ...validation.data, updatedAt: next.updatedAt } });
+    }, db);
+    if (failure) return failure;
 
     await logAdminAction(admin._id.toString(), 'PLAN_UPDATE', { planId: id, updates: data }, id, 'PLAN');
 
@@ -103,9 +105,14 @@ export async function deletePlan(id: string) {
     const db = await getMongoDb();
     const planObjectId = parseObjectId(id, 'planId');
 
-    const plan = await db.collection<Plan>(Collections.PLANS).findOne({ _id: planObjectId });
-    await assertPlanDeletionPreservesOnboarding(db, plan);
-    await db.collection(Collections.PLANS).updateOne({ _id: planObjectId }, { $set: { isActive: false, updatedAt: new Date() } });
+    const plan = await withTeamAccessLock(async () => {
+        const plans = db.collection<Plan>(Collections.PLANS);
+        const existing = await plans.findOne({ _id: planObjectId });
+        if (!existing) throw new Error('Plan not found.');
+        await assertPlanDeletionPreservesOnboarding(db, existing);
+        await plans.updateOne({ _id: planObjectId }, { $set: { isActive: false, updatedAt: new Date() } });
+        return existing;
+    }, db);
 
     await logAdminAction(
         admin._id.toString(),

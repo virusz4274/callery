@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { MemoryBillingDatabase } from '@/test/billing-fixtures';
+import { withTeamAccessLock } from '@/lib/team-policy';
+import { INITIAL_SYSTEM_SETTINGS_ID } from './system-settings-singleton';
 import { ObjectId, type Db } from 'mongodb';
 import { Collections } from '@/lib/mongodb';
 import { INSTALLATION_PLANS } from '@/lib/installation-defaults';
@@ -37,4 +40,15 @@ test('unreferenced plan edits remain independent', async () => {
     const selected = plan('custom'), other = plan('pro'), db = database(selected._id);
     await assert.doesNotReject(assertPlanUpdatePreservesOnboarding(db, { ...other, isActive: false }, true));
     await assert.doesNotReject(assertPlanDeletionPreservesOnboarding(db, other));
+});
+
+test('onboarding settings and plan edits cannot pass their checks concurrently', async () => {
+    const selected = plan('free-trial'), next = plan('custom'), db = new MemoryBillingDatabase().asDb();
+    const settings = db.collection(Collections.SYSTEM_SETTINGS);
+    await settings.insertOne({ _id: INITIAL_SYSTEM_SETTINGS_ID, defaultPlanId: selected._id });
+    await withTeamAccessLock(async () => {
+        await assert.rejects(withTeamAccessLock(() => assertPlanDeletionPreservesOnboarding(db, next), db), /in progress/);
+        await settings.updateOne({ _id: INITIAL_SYSTEM_SETTINGS_ID }, { $set: { defaultPlanId: next._id } });
+    }, db);
+    await assert.rejects(withTeamAccessLock(() => assertPlanDeletionPreservesOnboarding(db, next), db), /cannot be deleted/);
 });

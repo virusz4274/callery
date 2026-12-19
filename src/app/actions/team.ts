@@ -14,7 +14,7 @@ import { billingEnabled, emailProvider } from '@/lib/config';
 import { sendNotificationEmail } from '@/lib/email';
 import { getConfiguredPublicAppOrigin } from '@/lib/public-url';
 import { TranscriptionFactory } from '@/services/transcription/factory';
-import type { TeamInvitation } from '@/lib/team-invitations';
+import { deliverTeamInvitation, revokePendingInvitation, type TeamInvitation } from '@/lib/team-invitations';
 import type { User } from '@/lib/db/types';
 import { toRecordingListResponse, type RecordingListRow } from '@/lib/db/converters';
 import { buildRecordingsQuery } from '@/lib/db/recordings/query-utils';
@@ -95,17 +95,10 @@ export async function inviteTeamMember(rawEmail: string) {
     const db = await getMongoDb();
     const profile = await db.collection<User>(Collections.USERS).findOne({ email });
     if (profile && !profile.teamInvitationPending) throw new Error('This employee already has an account. Manage their access in the user list.');
-    const now = new Date();
-    // One invitation per email; re-sending renews its validity and never creates another account.
-    await db.collection<TeamInvitation>(Collections.TEAM_INVITATIONS).updateOne({ email }, {
-        $set: { status: 'pending', expiresAt: new Date(now.getTime() + 7 * 86400_000), inviter: admin.authSubject, updatedAt: now },
-        $unset: { acceptedBy: '' }, $setOnInsert: { createdAt: now },
-    }, { upsert: true });
     const url = new URL('/signup', getConfiguredPublicAppOrigin());
     url.searchParams.set('email', email);
-    const sent = await sendNotificationEmail({ to: email, subject: `Join ${team.companyName} on Callery`,
-        html: `<p>You have been invited to ${escapeHtml(team.companyName)}.</p><p><a href="${escapeHtml(url.toString())}">Create your account</a> and verify this email address within seven days.</p><p>Recordings you upload belong to this company archive and can be accessed by its administrator.</p>` });
-    if (!sent) throw new Error('Email delivery is unavailable. Configure SMTP or Resend and resend the invitation.');
+    await deliverTeamInvitation(db, email, admin.authSubject, () => sendNotificationEmail({ to: email, subject: `Join ${team.companyName} on Callery`,
+        html: `<p>You have been invited to ${escapeHtml(team.companyName)}.</p><p><a href="${escapeHtml(url.toString())}">Create your account</a> and verify this email address within seven days.</p><p>Recordings you upload belong to this company archive and can be accessed by its administrator.</p>` }));
     await logAdminAction(admin._id.toString(), 'TEAM_INVITE', { email }, undefined, 'USER');
     revalidatePath('/admin/users');
     return { success: true as const };
@@ -115,7 +108,7 @@ export async function revokeTeamInvitation(id: string) {
     const admin = await requireCurrentAdmin();
     if (!(await getTeamSettings()).enabled || !ObjectId.isValid(id)) throw new Error('Invalid invitation');
     const db = await getMongoDb();
-    await db.collection<TeamInvitation>(Collections.TEAM_INVITATIONS).updateOne({ _id: new ObjectId(id), status: 'pending' }, { $set: { status: 'revoked', updatedAt: new Date() } });
+    await revokePendingInvitation(db, new ObjectId(id));
     await logAdminAction(admin._id.toString(), 'TEAM_INVITE_REVOKE', {}, id, 'USER');
     revalidatePath('/admin/users');
 }

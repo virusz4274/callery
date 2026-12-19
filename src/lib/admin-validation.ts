@@ -5,7 +5,7 @@ export type AdminValidationFailure = { success: false; fieldErrors: AdminFieldEr
 const nonnegative = z.number({ error: 'Enter a finite number of zero or more.' }).finite('Enter a finite number.').nonnegative('Enter a number of zero or more.');
 export const AdminLimitsSchema = z.object({ storageAllocation: nonnegative, transcriptionAllocation: nonnegative });
 export const AdminUsageSchema = z.object({ storageUsed: nonnegative, transcriptionUsed: nonnegative });
-export const AdminPlanSchema = z.object({
+export const AdminPlanFields = z.object({
     key: z.string().trim().min(1, 'Enter a plan key.'),
     name: z.string().trim().min(1, 'Enter a plan name.'),
     description: z.string().optional(),
@@ -16,6 +16,10 @@ export const AdminPlanSchema = z.object({
     features: z.array(z.string()),
     isActive: z.boolean(),
 });
+export const AdminPlanSchema = AdminPlanFields.refine(
+    plan => (plan.interval === 'trial') === (plan.key === 'free-trial'),
+    { path: ['interval'], message: 'The one-time trial is reserved for the free-trial plan.' },
+);
 export const AdminAnnouncementSchema = z.object({
     title: z.string().trim().min(1, 'Enter a title.'),
     message: z.string().trim().min(1, 'Enter a message.'),

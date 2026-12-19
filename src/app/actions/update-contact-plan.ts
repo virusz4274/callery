@@ -28,6 +28,10 @@ export async function updateContactPlan(
         return { success: false, message: 'Plan not found' };
     }
 
+    if (plan.interval === 'trial' && plan.key !== 'free-trial') {
+        return { success: false, message: 'Only Free Trial supports a one-time trial. Correct the plan interval before assigning it.' };
+    }
+
     const oldUser = await db.collection<User>(Collections.USERS).findOne({ _id: userObjectId });
     if (!oldUser) return { success: false, message: 'User not found' };
 
@@ -37,7 +41,7 @@ export async function updateContactPlan(
             if (current.localBilling || await hasUnresolvedProviderPurchase(db, current.authSubject)) {
                 throw new PlanAssignmentError('Resolve this account’s paid contract or pending checkout before assigning another plan.');
             }
-            if (current.billingRecovery?.purgingAt || current.billingRecovery?.purgedAt) throw new PlanAssignmentError('Archive cleanup has already started. Restore the account separately before assigning Internal access.');
+            if (current.billingRecovery?.purgingAt || current.billingRecovery?.purgedAt) throw new PlanAssignmentError('Archive cleanup has already started. Restore the account separately before assigning a plan.');
             if (plan.key === 'free-trial' && (current.planKey !== 'free-trial' || current.billingEntitlement?.source !== 'trial'
                 || !(current.trialEndsAt instanceof Date) || current.trialEndsAt <= new Date())) {
                 throw new PlanAssignmentError('The one-time Free Trial cannot be restarted through administrator plan assignment.');
@@ -53,7 +57,7 @@ export async function updateContactPlan(
                         'billingSettings.allowOverage': false,
                         updatedAt: new Date(),
                     },
-                    ...(plan.key === 'internal' ? { $unset: { billingRecovery: '' } } : {}),
+                    ...(plan.key !== 'free-trial' ? { $unset: { billingRecovery: '' } } : {}),
                 }
             );
             if (!updated.matchedCount) throw new PlanAssignmentError('Billing changed during plan assignment. Retry shortly.');

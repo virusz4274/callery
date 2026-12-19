@@ -3,7 +3,7 @@ import test from 'node:test';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { registerHooks } from 'node:module';
 import { ObjectId } from 'mongodb';
-import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
+import { contractFixture, MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { oauthAccountActive } from '@/lib/integrations/oauth-state';
 import { credentialSurvivesRevocation } from '@/lib/account-access';
 import type { User } from '@/lib/db/types';
@@ -32,7 +32,7 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
     }
     return source ? { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true } : next(specifier, context);
 } });
-const { deleteUserMutation, restoreUserMutation, updateUserRoleMutation, toggleUserStatusMutation } = await import('./mutations');
+const { updateUserLimitsMutation, updateUserUsageMutation, deleteUserMutation, restoreUserMutation, updateUserRoleMutation, toggleUserStatusMutation } = await import('./mutations');
 const { tokenIsActive } = await import('@/lib/integrations/tokens');
 hooks.deregister();
 
@@ -163,4 +163,22 @@ test('a restore at expiry declines without requesting deletion', async () => {
     await assert.rejects(f.run(f.admin, () => restoreUserMutation(f.member._id.toString())), /window has expired/);
     assert.deepEqual(f.state.logged, []);
     assert.deepEqual((await f.memory.asDb().collection('users').findOne({ _id: f.member._id }))?.softDelete, expired);
+});
+
+test('a paid contract blocks direct edits to quotas and usage without a success audit', async () => {
+    const f = setup();
+    const id = f.member._id.toString();
+    await f.memory.asDb().collection('users').updateOne({ _id: f.member._id }, { $set: { localBilling: contractFixture() } });
+    await assert.rejects(f.run(f.admin, () => updateUserLimitsMutation(id, { storageAllocation: 12, transcriptionAllocation: 15 })), /paid contract/);
+    await assert.rejects(f.run(f.admin, () => updateUserUsageMutation(id, { storageUsed: 0, transcriptionUsed: 0 })), /paid contract/);
+    assert.deepEqual(f.state.logged, []);
+});
+
+test('a bootstrap administrator cannot be demoted until the deployment setting is removed', async t => {
+    const f = setup(true);
+    const previous = process.env.ADMIN_EMAILS;
+    t.after(() => { if (previous === undefined) delete process.env.ADMIN_EMAILS; else process.env.ADMIN_EMAILS = previous; });
+    process.env.ADMIN_EMAILS = f.admin.email.toUpperCase();
+    await assert.rejects(f.run(f.admin, () => updateUserRoleMutation(f.admin._id.toString(), 'user')), /ADMIN_EMAILS/);
+    assert.deepEqual(f.state.logged, []);
 });

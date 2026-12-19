@@ -118,3 +118,15 @@ test('plan assignment requires an administrator before looking up the target acc
     await assert.rejects(updateContactPlan(id, 'internal'), /Forbidden/);
     assert.equal(state.audits.length, 0);
 });
+
+test('ordinary grants end pre-purge recovery and a custom trial cannot become an indefinite grant', async () => {
+    const { memory, id, state } = setup();
+    memory.user().billingRecovery = { startedAt: new Date(0), purgeAt: new Date(1), warnings: [] };
+    memory.collection('plans').values.push({ ...planFixture({ key: 'custom-trial', interval: 'trial' }) }, { ...planFixture({ key: 'custom' }) });
+    assert.equal((await updateContactPlan(id, 'custom-trial')).success, false);
+    assert.ok(memory.user().billingRecovery);
+    assert.equal(state.audits.length, 0);
+    assert.equal((await updateContactPlan(id, 'custom')).success, true);
+    assert.equal(memory.user().billingRecovery, undefined);
+    assert.equal(memory.user().billingEntitlement?.source, 'admin');
+});

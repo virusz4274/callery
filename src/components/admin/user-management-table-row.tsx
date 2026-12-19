@@ -33,6 +33,7 @@ export function UserManagementTableRow({
     onDeleteUser,
     onRestoreUser,
 }: UserManagementTableRowProps) {
+    const paid = user.billingStatus?.hasPaidAccount === true;
     const isSoftDeleted = user.softDelete?.isDeleted;
     const [mobileActions, setMobileActions] = useState(false);
     const act = (callback: () => void) => { setMobileActions(false); callback(); };
@@ -125,11 +126,11 @@ export function UserManagementTableRow({
                                 View Details
                             </Dropdown.Item>
 
-                            <Dropdown.Item id="plan" onAction={() => onManagePlan(user)}>
+                            <Dropdown.Item id="plan" isDisabled={paid} onAction={() => onManagePlan(user)}>
                                 Manage Plan
                             </Dropdown.Item>
 
-                            <Dropdown.Item id="usage" onAction={() => onEditUsage(user)}>
+                            <Dropdown.Item id="usage" isDisabled={paid} onAction={() => onEditUsage(user)}>
                                 Adjust Usage
                             </Dropdown.Item>
 
@@ -137,12 +138,12 @@ export function UserManagementTableRow({
                                 {user.role === 'admin' ? 'Demote to User' : 'Promote to Admin'}
                             </Dropdown.Item>
 
-                            <Dropdown.Item id="edit_limits" onAction={() => onEditLimits(user)}>
+                            <Dropdown.Item id="edit_limits" isDisabled={paid} onAction={() => onEditLimits(user)}>
                                 Edit Limits
                             </Dropdown.Item>
 
-                            <Dropdown.Item id="limits" onAction={() => onResetLimits(user)}>
-                                Reset Defaults
+                            <Dropdown.Item id="limits" isDisabled={paid} onAction={() => onResetLimits(user)}>
+                                Set 5 GiB and 60 min
                             </Dropdown.Item>
 
                             {!isSoftDeleted ? (
@@ -174,11 +175,11 @@ export function UserManagementTableRow({
                             <p className="mb-4 break-words font-medium text-foreground">{user.name || user.email}</p>
                             <div className="grid gap-2">
                                 <Link href={`/admin/users/${user.id}`} onPress={() => { rememberUsersPosition(); setMobileActions(false); }} className="min-h-11 py-3">View Details</Link>
-                                <Button variant="secondary" className="h-auto min-h-11 whitespace-normal py-3" onPress={() => act(() => onManagePlan(user))}>Manage Plan</Button>
-                                <Button variant="secondary" className="h-auto min-h-11 whitespace-normal py-3" onPress={() => act(() => onEditUsage(user))}>Adjust Usage</Button>
+                                <Button variant="secondary" className="h-auto min-h-11 whitespace-normal py-3" isDisabled={paid} onPress={() => act(() => onManagePlan(user))}>Manage Plan</Button>
+                                <Button variant="secondary" className="h-auto min-h-11 whitespace-normal py-3" isDisabled={paid} onPress={() => act(() => onEditUsage(user))}>Adjust Usage</Button>
                                 <Button variant="secondary" className="h-auto min-h-11 whitespace-normal py-3" onPress={() => act(() => onToggleRole(user))}>{user.role === 'admin' ? 'Demote to User' : 'Promote to Admin'}</Button>
-                                <Button variant="secondary" className="h-auto min-h-11 whitespace-normal py-3" onPress={() => act(() => onEditLimits(user))}>Edit Limits</Button>
-                                <Button variant="secondary" className="h-auto min-h-11 whitespace-normal py-3" onPress={() => act(() => onResetLimits(user))}>Reset Defaults</Button>
+                                <Button variant="secondary" className="h-auto min-h-11 whitespace-normal py-3" isDisabled={paid} onPress={() => act(() => onEditLimits(user))}>Edit Limits</Button>
+                                <Button variant="secondary" className="h-auto min-h-11 whitespace-normal py-3" isDisabled={paid} onPress={() => act(() => onResetLimits(user))}>Set 5 GiB and 60 min</Button>
                                 {!isSoftDeleted && <Button variant={user.disabled ? 'secondary' : 'danger-soft'} className="h-auto min-h-11 whitespace-normal py-3" onPress={() => act(() => onToggleStatus(user))}>{user.disabled ? 'Enable User' : 'Disable User'}</Button>}
                                 <Button variant={isSoftDeleted ? 'secondary' : 'danger-soft'} className="h-auto min-h-11 whitespace-normal py-3" onPress={() => act(() => isSoftDeleted ? onRestoreUser(user) : onDeleteUser(user))}>{isSoftDeleted ? 'Restore User' : 'Delete User'}</Button>
                             </div>

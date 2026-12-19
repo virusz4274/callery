@@ -5,12 +5,13 @@ import type { PlanFormValues } from './types';
 import { INTERVALS } from './types';
 
 type PlanFormBodyProps = {
+    editing: boolean;
     values: PlanFormValues;
     errors: AdminFieldErrors;
     setField: <K extends keyof PlanFormValues>(key: K, value: PlanFormValues[K]) => void;
 };
 
-export function PlanFormBody({ values, setField, errors }: PlanFormBodyProps) {
+export function PlanFormBody({ editing, values, setField, errors }: PlanFormBodyProps) {
     return (
         <div className="space-y-6">
             <Surface variant="secondary" className="p-4">
@@ -22,7 +23,7 @@ export function PlanFormBody({ values, setField, errors }: PlanFormBodyProps) {
                     <div className="flex flex-col gap-2">
                         <Label htmlFor="plan-key" className="text-sm font-medium">Plan key</Label>
                         <Input
-                            aria-label="Plan key"
+                            aria-label="Plan key" readOnly={editing}
                             placeholder="free-trial, pro, team..."
                             id="plan-key" aria-invalid={!!errors.key} aria-describedby={errors.key ? "key-error" : undefined} value={values.key}
                             onChange={(event) => setField('key', event.target.value)}
@@ -89,6 +90,7 @@ export function PlanFormBody({ values, setField, errors }: PlanFormBodyProps) {
                                 </ListBox>
                             </Select.Popover>
                         </Select>
+                        <FieldError errors={errors} name="interval" />
                     </div>
 
                     <div className="flex flex-col gap-2">

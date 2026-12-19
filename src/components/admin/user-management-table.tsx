@@ -55,9 +55,9 @@ export function UserManagementTable({
     const clearSearch = () => { state.setSearchTerm(''); searchRef.current?.focus(); };
     const confirmationDescriptions = {
         delete: teamMode ? 'Remove access immediately and keep all company recordings. Access can be restored later.' : 'The account will be disabled immediately and scheduled for deletion. It can be restored during the existing restore window.',
-        role: state.confirmation?.user.role === 'admin' ? `Remove this account’s administrative access and change its role to ${teamMode ? 'Member' : 'User'}.` : 'Grant this account access to the admin console and administrative actions.',
+        role: state.confirmation?.user.role === 'admin' ? `Remove this account’s administrative access and change its role to ${teamMode ? 'Member' : 'User'}. If the address is in ADMIN_EMAILS, remove it there first.` : 'Grant this account access to the admin console and administrative actions.',
         status: state.confirmation?.user.disabled ? 'Enable this account to access the application again.' : 'Disable this account so it can no longer access the application.',
-        limits: 'Replace custom allocations with the defaults: 5 GB storage and 60 minutes of transcription.',
+        limits: 'Set this account to 5 GiB storage and 60 minutes of transcription, regardless of the plan limits.',
     };
     return (
         <>

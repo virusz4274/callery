@@ -5,6 +5,7 @@ import { User } from '@/lib/db/types';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import { buildRestoreDeadline } from '@/lib/db/users/soft-delete';
 import { revalidateAdminUsers } from './shared';
+import { isBootstrapAdminEmail } from '@/lib/admin-bootstrap';
 import { getTeamSettings, withTeamAccessLock, assertNotLastAdmin, revokeUserSessions } from '@/lib/team-policy';
 
 export async function updateUserRoleMutation(userId: string, role: 'user' | 'admin') {
@@ -43,10 +44,13 @@ async function updateUserRoleUnlocked(userId: string, role: 'user' | 'admin') {
     const user = await db.collection<User>(Collections.USERS).findOne({ _id: userObjectId });
     if (!user) throw new Error('User not found');
     if ((await getTeamSettings()).enabled && user.teamInvitationPending) throw new Error('Employee must verify their invitation first.');
-    if (role !== 'admin') await assertNotLastAdmin(user, db);
+    if (role !== 'admin') {
+        await assertNotLastAdmin(user, db);
+        if (isBootstrapAdminEmail(user.email)) throw new Error('Remove this address from ADMIN_EMAILS before demoting this administrator.');
+    }
 
-    await db.collection<User>(Collections.USERS).updateOne(
-        { _id: userObjectId },
+    const updated = await db.collection<User>(Collections.USERS).updateOne(
+        { _id: userObjectId, email: user.email },
         {
             $set: {
                 role,
@@ -55,6 +59,7 @@ async function updateUserRoleUnlocked(userId: string, role: 'user' | 'admin') {
         }
     );
 
+    if (!updated.matchedCount) throw new Error('The account changed. Reload the user list.');
     await logAdminAction(admin._id.toString(), 'USER_ROLE_UPDATE', { role }, userId, 'USER');
     revalidateAdminUsers();
 }
@@ -113,8 +118,8 @@ export async function updateUserLimitsMutation(
 
     const oldUser = await db.collection<User>(Collections.USERS).findOne({ _id: userObjectId });
 
-    await db.collection<User>(Collections.USERS).updateOne(
-        { _id: userObjectId },
+    const updated = await db.collection<User>(Collections.USERS).updateOne(
+        { _id: userObjectId, localBilling: { $exists: false } },
         {
             $set: {
                 storageAllocation: limits.storageAllocation,
@@ -124,6 +129,7 @@ export async function updateUserLimitsMutation(
         }
     );
 
+    if (!updated.matchedCount) throw new Error('Account unavailable or managed by a paid contract. Reload the user list.');
     await logAdminAction(
         admin._id.toString(),
         'USER_LIMITS_UPDATE',
@@ -154,8 +160,8 @@ export async function updateUserUsageMutation(
 
     const oldUser = await db.collection<User>(Collections.USERS).findOne({ _id: userObjectId });
 
-    await db.collection<User>(Collections.USERS).updateOne(
-        { _id: userObjectId },
+    const updated = await db.collection<User>(Collections.USERS).updateOne(
+        { _id: userObjectId, localBilling: { $exists: false } },
         {
             $set: {
                 storageUsed: usage.storageUsed,
@@ -165,6 +171,7 @@ export async function updateUserUsageMutation(
         }
     );
 
+    if (!updated.matchedCount) throw new Error('Account unavailable or managed by a paid contract. Reload the user list.');
     await logAdminAction(
         admin._id.toString(),
         'USER_USAGE_UPDATE',

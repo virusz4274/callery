@@ -91,7 +91,7 @@ function PlanFormDialogContent({ onClose, planToEdit, onPendingChange }: PlanFor
     return (
         <>
             <Modal.Body className="px-5 py-4">
-                <form ref={form} id="admin-plan-form" noValidate onSubmit={event => { event.preventDefault(); void handleSubmit(); }}><PlanFormBody values={values} setField={setField} errors={errors} />{saveError && <p role="alert" className="mt-4 text-sm text-danger">{saveError} Your changes are retained; try saving again.</p>}<FieldError errors={errors} name="form" /></form>
+                <form ref={form} id="admin-plan-form" noValidate onSubmit={event => { event.preventDefault(); void handleSubmit(); }}><PlanFormBody editing={!!planToEdit} values={values} setField={setField} errors={errors} />{saveError && <p role="alert" className="mt-4 text-sm text-danger">{saveError} Your changes are retained; try saving again.</p>}<FieldError errors={errors} name="form" /></form>
             </Modal.Body>
 
             <Modal.Footer className="flex-wrap gap-2 border-t border-border px-5 py-4">

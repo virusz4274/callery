@@ -1,3 +1,5 @@
+import type { Db } from 'mongodb';
+import { withTeamAccessLock } from '@/lib/team-policy';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { SystemSettings, UpdateSystemSettingsInput } from './types';
 import { readSystemSettingsSingleton } from './system-settings-singleton';
@@ -6,6 +8,12 @@ import { assertValidDefaultPlan } from './default-plan';
 /** Admin edits require a previously initialized singleton. */
 export async function updateSystemSettingsDocument(data: UpdateSystemSettingsInput): Promise<void> {
     const db = await getMongoDb();
+    // Default selection and plan deactivation must share a lease on standalone MongoDB.
+    if (data.defaultPlanId !== undefined) return withTeamAccessLock(() => writeSettings(db, data), db);
+    return writeSettings(db, data);
+}
+
+async function writeSettings(db: Db, data: UpdateSystemSettingsInput) {
     const settings = await readSystemSettingsSingleton(db, Collections.SYSTEM_SETTINGS);
     if (!settings) throw new Error('System settings are missing. Run `pnpm db:init` first.');
     if (data.defaultPlanId !== undefined) {

@@ -45,8 +45,8 @@ Outside company mode, admins can use `/admin/users` to:
 - disable or re-enable accounts
 - soft-delete users
 - restore soft-deleted users during the restore window
-- edit storage and transcription allocations
-- edit reported usage values
+- edit storage and transcription allocations and reported usage for users without paid contracts
+- apply a fixed allowance of 5 GiB and 60 minutes to those users
 
 Soft deletion preserves restore state in the user document and defers final cleanup to the retention flow.
 The restore window defaults to `30 days` and is controlled by `SOFT_DELETE_RESTORE_DAYS`.
@@ -56,7 +56,7 @@ links. Restoration keeps the archive and login identity, but requires a fresh
 sign-in and newly created integration credentials or share links. If credential
 cleanup fails, the account stays disabled until a retry succeeds.
 In every deployment, the last active administrator cannot be disabled,
-soft-deleted, or demoted. Configured bootstrap emails do not bypass this guard.
+soft-deleted, or demoted. Configured bootstrap emails do not bypass this guard. Remove an address from `ADMIN_EMAILS` before demoting its administrator.
 
 In company mode, the page provides invitations, role changes, **Remove access**,
 and **Restore access**. Removal preserves company recordings and usage instead
