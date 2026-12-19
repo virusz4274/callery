@@ -75,6 +75,7 @@ function coreIndexTasks(collections: CollectionsMap): IndexTask[] {
             label: 'Recordings',
             collection: collections.RECORDINGS,
             indexes: [
+                { key: { 'pendingProcessingNotice.retryAt': 1 }, sparse: true, name: 'processing_notice_due' },
                 { key: { searchMetadataPending: 1 }, sparse: true, name: 'pending_search_metadata' },
                 { key: { 'transcriptionCompletionPending.jobId': 1 }, name: 'deferred_transcription_completion', partialFilterExpression: { 'transcriptionCompletionPending.jobId': { $type: 'string' } } },
                 { key: { authSubject: 1, recordedAt: -1 }, name: 'authSubject_recordedAt' },
