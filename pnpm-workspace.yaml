@@ -8,6 +8,9 @@ allowBuilds:
   workerd: true
 overrides:
   # Security backports for SDKs which still pin older transitive versions.
+  # SVGO and css-select still request css-what 7; consumer tests cover 8.
+  'css-what@<8.1.0': 8.1.0
+  'semver@>=7.0.0 <7.8.6': 7.8.6
   'fflate@<0.7.5': ^0.7.5
   'source-map-js@<1.2.2': ^1.2.2
   'fast-uri@<3.1.9': ^3.1.9

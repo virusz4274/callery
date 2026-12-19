@@ -46,6 +46,49 @@ test('Workers pass through deployment transcription weights with or without bill
   assert.deepEqual(selfhost.TRANSCRIPTION_PRICING_JSON, { type: 'text', value: weights });
 });
 
+test('Worker declares Google OAuth and Contacts only when selected at build time', () => {
+  const disabled = readWorkerBindings(productionAppEnvironment({}));
+  for (const key of ['NEXT_PUBLIC_GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_TOKEN_ENCRYPTION_KEY', 'NEXT_PUBLIC_GOOGLE_REDIRECT_URI']) {
+    assert.equal(disabled[key], undefined);
+  }
+  const id = 'synthetic-client.apps.googleusercontent.com';
+  const google = { NEXT_PUBLIC_GOOGLE_CLIENT_ID: id, GOOGLE_CLIENT_SECRET: 'synthetic-oauth-secret',
+    GOOGLE_TOKEN_ENCRYPTION_KEY: 'synthetic-encryption-secret' };
+  const login = readWorkerBindings(productionAppEnvironment(google));
+  assert.deepEqual(login.NEXT_PUBLIC_GOOGLE_CLIENT_ID, { type: 'text', value: id });
+  assert.deepEqual(login.GOOGLE_CLIENT_SECRET, { type: 'secret' });
+  assert.equal(login.GOOGLE_TOKEN_ENCRYPTION_KEY, undefined);
+  const callback = 'https://app.getcallery.com/api/auth/google/callback';
+  const contacts = readWorkerBindings(productionAppEnvironment({ ...google, CALLERY_WORKER_GOOGLE_CONTACTS: 'true',
+    NEXT_PUBLIC_GOOGLE_REDIRECT_URI: callback }));
+  assert.deepEqual(contacts.GOOGLE_TOKEN_ENCRYPTION_KEY, { type: 'secret' });
+  assert.deepEqual(contacts.NEXT_PUBLIC_GOOGLE_REDIRECT_URI, { type: 'text', value: callback });
+  assert.equal(JSON.stringify(contacts).includes('synthetic-oauth-secret'), false);
+  assert.equal(JSON.stringify(contacts).includes('synthetic-encryption-secret'), false);
+  assert.throws(() => readWorkerBindings(productionAppEnvironment({ CALLERY_WORKER_GOOGLE_CONTACTS: 'true' })),
+    /requires NEXT_PUBLIC_GOOGLE_CLIENT_ID/);
+});
+
+test('Worker declares optional browser push and server Sentry secrets without embedding their values', () => {
+  const disabled = readWorkerBindings(productionAppEnvironment({}));
+  for (const key of ['NEXT_PUBLIC_VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_CONTACT_EMAIL', 'SENTRY_DSN']) {
+    assert.equal(disabled[key], undefined);
+  }
+  const enabled = readWorkerBindings(productionAppEnvironment({
+    NEXT_PUBLIC_VAPID_PUBLIC_KEY: 'synthetic-public-key', VAPID_PRIVATE_KEY: 'synthetic-vapid-secret',
+    VAPID_CONTACT_EMAIL: 'synthetic-contact@example.invalid', CALLERY_WORKER_SENTRY: 'true',
+    SENTRY_DSN: 'synthetic-server-dsn',
+  }));
+  assert.deepEqual(enabled.NEXT_PUBLIC_VAPID_PUBLIC_KEY, { type: 'text', value: 'synthetic-public-key' });
+  for (const key of ['VAPID_PRIVATE_KEY', 'VAPID_CONTACT_EMAIL', 'SENTRY_DSN']) {
+    assert.deepEqual(enabled[key], { type: 'secret' });
+  }
+  const serialized = JSON.stringify(enabled);
+  for (const value of ['synthetic-vapid-secret', 'synthetic-contact@example.invalid', 'synthetic-server-dsn']) {
+    assert.equal(serialized.includes(value), false);
+  }
+});
+
 test('production Worker keeps Dodo credentials server-only and collection opt-in', () => {
   const secretNames = ['DODO_PAYMENTS_API_KEY', 'DODO_PAYMENTS_BRAND_ID', 'DODO_PAYMENTS_BUSINESS_ID', 'DODO_PAYMENTS_WEBHOOK_KEY'];
   const off = readWorkerBindings(productionAppEnvironment({ DODO_PAYMENTS_API_KEY: 'fixture-credential',
@@ -133,6 +176,21 @@ test('Worker background uses deployment model settings and reserves managed spee
   assert.equal(defaults.TRANSCRIPTION_PROVIDER.value, 'soniox');
   assert.equal(defaults.GEMINI_MODEL_SUMMARY, undefined);
   assert.equal(defaults.ELEVENLABS_WEBHOOK_ID, undefined);
+  assert.equal(defaults.ELEVENLABS_API_KEY, undefined);
+
+  const elevenlabsDefault = readWorkerBindings({ ...background, TRANSCRIPTION_PROVIDER: 'elevenlabs', ELEVENLABS_WEBHOOK_ID: 'fixture-webhook' });
+  assert.deepEqual(elevenlabsDefault.ELEVENLABS_API_KEY, { type: 'secret' });
+  assert.deepEqual(elevenlabsDefault.ELEVENLABS_WEBHOOK_SECRET, { type: 'secret' });
+  assert.equal(elevenlabsDefault.ELEVENLABS_WEBHOOK_ID.value, 'fixture-webhook');
+  const elevenlabsAdditional = readWorkerBindings({ ...background, CALLERY_WORKER_ELEVENLABS: 'true' });
+  assert.equal(elevenlabsAdditional.TRANSCRIPTION_PROVIDER.value, 'soniox');
+  assert.deepEqual(elevenlabsAdditional.ELEVENLABS_API_KEY, { type: 'secret' });
+
+  const managedDefaults = readWorkerBindings(productionAppEnvironment({ ...background, CALLERY_WORKER_ELEVENLABS: 'false' }));
+  assert.equal(managedDefaults.TRANSCRIPTION_PROVIDER.value, 'soniox');
+  for (const key of ['SONIOX_API_KEY', 'SONIOX_WEBHOOK_SECRET', 'GOOGLE_GENERATIVE_AI_API_KEY', 'ELEVENLABS_API_KEY', 'ELEVENLABS_WEBHOOK_SECRET']) {
+    assert.deepEqual(managedDefaults[key], { type: 'secret' });
+  }
 
   const deployment = { ...background, ...selectedModels, CALLERY_WORKER_ELEVENLABS: 'true', ELEVENLABS_WEBHOOK_ID: 'fixture-webhook' };
   const selfhost = readWorkerBindings(deployment);

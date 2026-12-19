@@ -10,6 +10,10 @@ const capacity = processingCeilings(billingEnabled);
 const recordingConsumers = capacity.active + Math.min(capacity.active, 8);
 const dodoMode = parseDodoMode(process.env.DODO_PAYMENTS_MODE);
 const background = process.env.CALLERY_WORKER_BACKGROUND === "true";
+const googleClientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim();
+const googleContacts = process.env.CALLERY_WORKER_GOOGLE_CONTACTS === "true";
+const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim();
+const sentryServer = process.env.CALLERY_WORKER_SENTRY === "true";
 const workerName = production ? "callery" : "callery-preview";
 const recordingQueue = `${workerName}-recordings`;
 const maintenanceQueue = `${workerName}-maintenance`;
@@ -37,6 +41,9 @@ if (dodoMode !== "off") {
 }
 if (cpuMs !== undefined && (!Number.isInteger(cpuMs) || cpuMs < 10 || cpuMs > 300_000)) {
   throw new Error("CALLERY_WORKER_CPU_MS must be an integer from 10 to 300000.");
+}
+if (googleContacts && !googleClientId) {
+  throw new Error("Worker Google Contacts requires NEXT_PUBLIC_GOOGLE_CLIENT_ID at build time.");
 }
 
 function optionalTextBindings(names: string[]) {
@@ -78,6 +85,18 @@ export default defineConfig({
       // --- Non-secret configuration (safe to commit) ---
       EMAIL_PROVIDER: bindings.text("resend"),
       ...optionalTextBindings(["TRANSCRIPTION_PRICING_JSON"]),
+      ...(vapidPublicKey ? {
+        NEXT_PUBLIC_VAPID_PUBLIC_KEY: bindings.text(vapidPublicKey),
+        VAPID_PRIVATE_KEY: bindings.secret(),
+        VAPID_CONTACT_EMAIL: bindings.secret(),
+      } : {}),
+      ...(sentryServer ? { SENTRY_DSN: bindings.secret() } : {}),
+      ...(googleClientId ? {
+        NEXT_PUBLIC_GOOGLE_CLIENT_ID: bindings.text(googleClientId),
+        GOOGLE_CLIENT_SECRET: bindings.secret(),
+        ...optionalTextBindings(["NEXT_PUBLIC_GOOGLE_REDIRECT_URI"]),
+        ...(googleContacts ? { GOOGLE_TOKEN_ENCRYPTION_KEY: bindings.secret() } : {}),
+      } : {}),
       ...(production || background ? {
         NEXT_PUBLIC_APP_URL: bindings.text(runtimeOrigin!),
         NEXT_PUBLIC_MARKETING_URL: bindings.text(marketingOrigin),
@@ -119,7 +138,7 @@ export default defineConfig({
         ...(!production && process.env.SONIOX_API_BASE_URL ? { SONIOX_API_BASE_URL: bindings.text(process.env.SONIOX_API_BASE_URL) } : {}),
         CALLERY_PAUSE_RECORDING_ADMISSION: bindings.text(String(process.env.CALLERY_PAUSE_RECORDING_ADMISSION === "true")),
         BILLING_STORAGE_LENGTH_VERIFIED: bindings.text(String(process.env.BILLING_STORAGE_LENGTH_VERIFIED === "true")),
-        ...(process.env.CALLERY_WORKER_ELEVENLABS === "true" ? {
+        ...(billingEnabled || process.env.CALLERY_WORKER_ELEVENLABS === "true" || process.env.TRANSCRIPTION_PROVIDER === "elevenlabs" ? {
           ELEVENLABS_API_KEY: bindings.secret(), ELEVENLABS_WEBHOOK_SECRET: bindings.secret(),
           ...optionalTextBindings(["ELEVENLABS_WEBHOOK_ID"]),
           ...(!billingEnabled ? optionalTextBindings(["ELEVENLABS_MODEL_ID"]) : {}),

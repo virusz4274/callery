@@ -9,6 +9,28 @@ function restoreEnvironment(previous: Record<string, string | undefined>) {
     }
 }
 
+test('managed provider listing includes all configured providers with Soniox as the default', t => {
+    const names = ['NEXT_PUBLIC_ENABLE_BILLING', 'TRANSCRIPTION_PROVIDER', 'TRANSCRIPTION_PRICING_JSON',
+        'SONIOX_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'ELEVENLABS_API_KEY'] as const;
+    const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+    t.after(() => restoreEnvironment(previous));
+    Object.assign(process.env, {
+        NEXT_PUBLIC_ENABLE_BILLING: 'true', TRANSCRIPTION_PROVIDER: 'soniox', TRANSCRIPTION_PRICING_JSON: '',
+        SONIOX_API_KEY: 'synthetic-soniox', GOOGLE_GENERATIVE_AI_API_KEY: 'synthetic-gemini',
+        ELEVENLABS_API_KEY: 'synthetic-elevenlabs',
+    });
+
+    const listed = () => TranscriptionFactory.getAvailableProviders().map(provider => provider.id);
+    assert.deepEqual(listed(), ['soniox', 'elevenlabs', 'gemini']);
+    delete process.env.ELEVENLABS_API_KEY;
+    assert.deepEqual(listed(), ['soniox', 'gemini']);
+    process.env.ELEVENLABS_API_KEY = 'synthetic-elevenlabs';
+    delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    assert.deepEqual(listed(), ['soniox', 'elevenlabs']);
+    delete process.env.SONIOX_API_KEY;
+    assert.deepEqual(listed(), ['elevenlabs']);
+});
+
 test('managed factory listing uses configured weights and filters providers before availability checks', t => {
     const previous = { NEXT_PUBLIC_ENABLE_BILLING: process.env.NEXT_PUBLIC_ENABLE_BILLING, TRANSCRIPTION_PRICING_JSON: process.env.TRANSCRIPTION_PRICING_JSON };
     t.after(() => restoreEnvironment(previous));

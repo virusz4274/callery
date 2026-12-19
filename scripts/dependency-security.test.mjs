@@ -16,6 +16,17 @@ const chains = [
 const directories = [...new Set(chains.map(resolvePackageChain))];
 const require = createRequire(import.meta.url);
 
+test('SVGO preserves used CSS selectors while removing unused rules', () => {
+    const directory = resolvePackageChain(['@serwist/next', 'webpack', 'minimizer-webpack-plugin', 'svgo']);
+    const { optimize } = createRequire(path.join(directory, 'package.json'))('svgo');
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><style>.primary{fill:#ff0000}.unused{fill:blue}</style><g class="primary"><path d="M0 0h10v10H0z"/></g></svg>';
+    const result = optimize(svg, { multipass: true });
+    assert.match(result.data, /<svg/);
+    assert.match(result.data, /<path/);
+    assert.match(result.data, /fill:\s*red/);
+    assert.doesNotMatch(result.data, /\.unused/);
+});
+
 for (const directory of directories) {
     const braces = require(path.join(directory, 'index.js'));
     test('braces preserves ordinary expansion, balanced nesting, escaped and quoted literals', () => {

@@ -3,7 +3,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { sourceFileAllowed, isolatedEnvironment } from './ci-acceptance.mjs';
@@ -30,6 +30,19 @@ const files = [...new Set(execFileSync('git', ['ls-files', '--cached', '--others
   .split('\0').filter(file => file && sourceFileAllowed(file)))];
 const temporary = await mkdtemp(path.join(tmpdir(), 'callery-runtime-builds-'));
 const keep = process.argv.includes('--keep');
+async function assertNoBrowserSecrets(directory) {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const location = path.join(directory, entry.name);
+    if (entry.isDirectory()) await assertNoBrowserSecrets(location);
+    else if (entry.isFile() && /\.(?:js|html)$/.test(entry.name)) {
+      const contents = await readFile(location, 'utf8');
+      for (const secret of ['synthetic-google-secret', 'synthetic-google-encryption-key',
+        'synthetic-vapid-private-key', 'synthetic-vapid-contact@example.invalid', 'synthetic-server-sentry-dsn']) {
+        assert.equal(contents.includes(secret), false, 'Worker secrets must not enter browser assets.');
+      }
+    }
+  }
+}
 try {
   // Snapshot every target before the first build so no generated declarations,
   // PWA output or vinext metadata can contaminate another target's inputs.
@@ -63,7 +76,14 @@ try {
       SMTP_HOST: '127.0.0.1', SMTP_PORT: '1', SMTP_SECURE: 'false', EMAIL_FROM: 'fixture@build.invalid',
       BETTER_AUTH_SECRET: randomBytes(32).toString('hex'), GOOGLE_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
       SHARE_LINK_SECRET: randomBytes(32).toString('hex'), SENTRY_SUPPRESS_INSTRUMENTATION_FILE_WARNING: '1',
-      ...(target.workerBackground ? { CALLERY_WORKER_BACKGROUND: 'true', CALLERY_WORKER_MEDIA_BUCKET: 'callery-fixture-media' } : {}),
+      ...(target.workerBackground ? { CALLERY_WORKER_BACKGROUND: 'true', CALLERY_WORKER_MEDIA_BUCKET: 'callery-fixture-media',
+        TRANSCRIPTION_PROVIDER: 'soniox', ELEVENLABS_WEBHOOK_ID: 'fixture-webhook',
+        NEXT_PUBLIC_GOOGLE_CLIENT_ID: 'fixture-client.apps.googleusercontent.com', CALLERY_WORKER_GOOGLE_CONTACTS: 'true',
+        GOOGLE_CLIENT_SECRET: 'synthetic-google-secret', GOOGLE_TOKEN_ENCRYPTION_KEY: 'synthetic-google-encryption-key',
+        NEXT_PUBLIC_GOOGLE_REDIRECT_URI: 'https://fixture.example.invalid/api/auth/google/callback',
+        NEXT_PUBLIC_VAPID_PUBLIC_KEY: 'synthetic-vapid-public-key', VAPID_PRIVATE_KEY: 'synthetic-vapid-private-key',
+        VAPID_CONTACT_EMAIL: 'synthetic-vapid-contact@example.invalid', CALLERY_WORKER_SENTRY: 'true',
+        SENTRY_DSN: 'synthetic-server-sentry-dsn' } : {}),
       ...(target.dodoMode ? { DODO_PAYMENTS_MODE: target.dodoMode, DODO_PAYMENTS_COLLECTION_ENABLED: 'true',
         DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED: 'true' } : {}),
       ...(target.dodoMode === 'test' && !productionWorker ? { NEXT_PUBLIC_APP_URL: 'https://callery-preview.example.invalid' } : {}),
@@ -88,6 +108,22 @@ try {
       assert.equal(consumers.find(trigger => trigger.name === `${workerName}-maintenance`)?.maxConcurrency, 2);
       assert.equal(config.triggers.filter(trigger => trigger.type === 'scheduled').length, 1);
       assert.ok(config.exports.ExportWorkflow);
+      assert.equal(config.env.TRANSCRIPTION_PROVIDER.value, 'soniox');
+      assert.equal(config.env.ELEVENLABS_WEBHOOK_ID.value, 'fixture-webhook');
+      assert.equal(config.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID.value, 'fixture-client.apps.googleusercontent.com');
+      assert.equal(config.env.NEXT_PUBLIC_GOOGLE_REDIRECT_URI.value, 'https://fixture.example.invalid/api/auth/google/callback');
+      assert.equal(config.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY.value, 'synthetic-vapid-public-key');
+      for (const key of ['SONIOX_API_KEY', 'SONIOX_WEBHOOK_SECRET', 'GOOGLE_GENERATIVE_AI_API_KEY', 'ELEVENLABS_API_KEY', 'ELEVENLABS_WEBHOOK_SECRET', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_TOKEN_ENCRYPTION_KEY',
+        'VAPID_PRIVATE_KEY', 'VAPID_CONTACT_EMAIL', 'SENTRY_DSN']) {
+        assert.equal(config.env[key]?.type, 'secret', `Worker integration secret slot missing: ${key}`);
+      }
+      const bindingsJson = JSON.stringify(config.env);
+      assert.equal(bindingsJson.includes('synthetic-google-secret'), false);
+      assert.equal(bindingsJson.includes('synthetic-google-encryption-key'), false);
+      assert.equal(bindingsJson.includes('synthetic-vapid-private-key'), false);
+      assert.equal(bindingsJson.includes('synthetic-vapid-contact@example.invalid'), false);
+      assert.equal(bindingsJson.includes('synthetic-server-sentry-dsn'), false);
+      await assertNoBrowserSecrets(path.join(output, 'assets'));
       const worker = await readFile(path.join(output, 'assets/sw.js'), 'utf8');
       assert.match(worker, /\/_next\/static\//);
       assert.match(worker, /\/push-sw\.js/);

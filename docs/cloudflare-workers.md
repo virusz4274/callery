@@ -100,9 +100,27 @@ accepted work and recovery checkpoints.
 The native background configuration declares Soniox credentials, a Soniox webhook
 secret, a Gemini key, and administrator bootstrap settings. Review those binding
 requirements even if a different provider is your default. Set
-`TRANSCRIPTION_PROVIDER` to choose the default. Optional ElevenLabs bindings
-are enabled with `CALLERY_WORKER_ELEVENLABS=true`. See the [provider setup
-guide](setup-guide.md) for webhook and model settings.
+`TRANSCRIPTION_PROVIDER` to choose the default. Managed Workers also declare
+ElevenLabs bindings so users can choose Soniox, Gemini, or ElevenLabs. A
+self-hosted Worker declares ElevenLabs when it is the default or when
+`CALLERY_WORKER_ELEVENLABS=true`. Store each enabled provider's API and webhook
+secrets in the Worker secret store. See the [provider setup guide](setup-guide.md)
+for webhook and model settings.
+
+To enable Google sign-in, pass `NEXT_PUBLIC_GOOGLE_CLIENT_ID` when building and
+store `GOOGLE_CLIENT_SECRET` in the Worker secret store. For Google Contacts, also
+set `CALLERY_WORKER_GOOGLE_CONTACTS=true` when building and store
+`GOOGLE_TOKEN_ENCRYPTION_KEY` as a Worker secret. Pass
+`NEXT_PUBLIC_GOOGLE_REDIRECT_URI` at build time only if a custom Contacts callback
+is needed. Register both callback URLs with the Google OAuth client as described
+in the [setup guide](setup-guide.md#google-login-and-contacts).
+
+To enable browser push, pass `NEXT_PUBLIC_VAPID_PUBLIC_KEY` at build time and
+store `VAPID_PRIVATE_KEY` and `VAPID_CONTACT_EMAIL` as Worker secrets. For
+server-side Sentry, set `CALLERY_WORKER_SENTRY=true` at build time and store
+`SENTRY_DSN` as a Worker secret. Pass `NEXT_PUBLIC_SENTRY_DSN` at build time
+for browser reporting. Verify push and Sentry delivery on the deployed Worker;
+the vinext build does not run Next.js Sentry source-map upload plugins.
 
 ## Compatibility checks for a deployment
 

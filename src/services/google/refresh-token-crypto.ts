@@ -9,13 +9,15 @@ const ENCRYPTION_SCHEME = 'gcm-v1';
 const GOOGLE_TOKEN_ENCRYPTION_ERROR =
     'GOOGLE_TOKEN_ENCRYPTION_KEY must be set before Google refresh tokens can be stored or used.';
 
-function getKeyMaterial(env: EnvLike = process.env): Buffer {
-    const rawSecret = env.GOOGLE_TOKEN_ENCRYPTION_KEY?.trim();
-    if (!rawSecret) {
+export function assertGoogleTokenEncryptionConfigured(env: EnvLike = process.env): void {
+    if (!env.GOOGLE_TOKEN_ENCRYPTION_KEY?.trim()) {
         throw new Error(GOOGLE_TOKEN_ENCRYPTION_ERROR);
     }
+}
 
-    return createHash('sha256').update(rawSecret).digest();
+function getKeyMaterial(env: EnvLike = process.env): Buffer {
+    assertGoogleTokenEncryptionConfigured(env);
+    return createHash('sha256').update(env.GOOGLE_TOKEN_ENCRYPTION_KEY!.trim()).digest();
 }
 
 export function hasStoredGoogleRefreshToken(googleSync?: GoogleSyncLike): boolean {

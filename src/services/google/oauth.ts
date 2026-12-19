@@ -1,6 +1,7 @@
 import { OAuth2Client } from 'google-auth-library';
 import { serverEnv } from '@/lib/config';
 import { getGoogleCredentials } from '@/lib/auth/config';
+import { assertGoogleTokenEncryptionConfigured } from './refresh-token-crypto';
 
 export function getOAuth2Client(redirectUri?: string) {
   const credentials = getGoogleCredentials();
@@ -23,6 +24,7 @@ export function getOAuth2Client(redirectUri?: string) {
 
 /** Contacts authorization is requested separately from identity login. */
 export function buildGoogleContactsAuthUrl(state: string): string {
+  assertGoogleTokenEncryptionConfigured();
   return getOAuth2Client().generateAuthUrl({
     access_type: 'offline',
     scope: ['https://www.googleapis.com/auth/contacts.readonly'],

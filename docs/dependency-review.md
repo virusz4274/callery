@@ -26,8 +26,8 @@ audit fix for advisory IDs supplied as strings. [Node release](https://nodejs.or
 
 TypeScript-ESLint stays on 8.72.x to work with the pinned TypeScript 7.0 CLI
 and TypeScript 6 JavaScript API. Keep the ESLint config's TypeScript-ESLint
-bundle on the same line as the direct parser. The Cloudflare release candidate
-pair uses the v1 build output layout. The Worker build checks verify the
+bundle on the same line as the direct parser. The Cloudflare tooling uses the
+v1 build output layout. The Worker build checks verify the
 generated bindings and PWA assets there. The optional archived MinIO build has
 separate security findings and supported alternatives in the [release guide](releases.md).
 
@@ -45,6 +45,17 @@ Local verification with the pinned pnpm 12.14.0 and host Node 24.22.0 generated 
 
 The December 2 launch cleanup pins patched resolutions for glob, cross-spawn, minimatch, ws, and terser. Both the full and production registry audits passed after the lockfile update.
 
+## Worker dependency refresh — 2026-12-19
+
+The Worker toolchain now uses the stable Cloudflare Vite plugin 2.2.0 and
+`cf` 1.2.0 with vinext 1.4.9 and Vite 8.4.4. Next.js and its ESLint config are
+16.5.3, and the MongoDB driver is 7.10.1. The lockfile also overrides semver 7
+to 7.8.6 and css-what to 8.1.0 for recently reported security fixes. The latter
+crosses SVGO and css-select's declared major range; the dependency checks
+exercise SVGO selector optimization, and production builds need verification
+whenever that compatibility boundary changes. [semver advisory](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) ·
+[css-what advisory](https://github.com/advisories/GHSA-4x64-245j-54h4)
+
 ## Compatibility choices
 
 - The independent `website/` workspace uses Astro 7.4.11, `@astrojs/check` 0.9.12, `@astrojs/sitemap` 3.7.4, and locally served Manrope 5.3.0. It shares the pinned pnpm lockfile and the intentional TypeScript compiler API alias; its checks are separate from the Next.js app. App typechecking excludes the website, and the Docker dependency stage includes both workspace manifests.
@@ -55,7 +66,7 @@ The December 2 launch cleanup pins patched resolutions for glob, cross-spawn, mi
 - Archiver 8 is ESM and exports `ZipArchive`; exports now use that class instead of the removed default factory. ZIP regression checks cover binary audio, Unicode paths and transcript data.
 - On Windows, Next's standalone tracer copies pnpm 12 relative directory links as file links, which fail at runtime with `EPERM`. The postbuild preparation recreates those with the correct directory type, preserving relative targets after verifying both link and target stay inside `.next/standalone`. It modifies generated links only and is skipped on Linux/macOS.
 - Next bundles the S3 client and request presigner through `transpilePackages`. Without this setting, standalone tracing omits a dependency link for the current SDK's checksum subpath and direct uploads fail with `MODULE_NOT_FOUND`, despite a successful build.
-- `cf` 1.0.0-rc.9 and the Cloudflare Vite plugin 2.0.0-rc.10 are pinned together for `cloudflare.config.ts`. Both resolve Miniflare 5.20261203.0-beta.
+- `cf` 1.2.0 and the Cloudflare Vite plugin 2.2.0 are pinned together for `cloudflare.config.ts`. Both resolve Miniflare 5.20261216.0. The same update uses Next.js/eslint-config-next 16.5.3, vinext 1.4.9, Vite 8.4.4, and MongoDB 7.10.1.
 - The Google SDK's transitive `googleapis-common` was refreshed to 9.3.1 so it shares google-auth-library 11.3.1 with the app. Leaving its old lockfile entry produced incompatible OAuth client types from duplicate library versions; no type casts or application API changes were needed.
 - The Vite build embeds the existing brand PNG as the social-image module's data URL. Workers do not have a `public/` filesystem directory; the previous eager read prevented every dynamic route from starting. The Node implementation and source PNG are unchanged.
 - The test command quotes its file glob so Node discovers nested suites. Its setup selects the server condition only for the `server-only` marker, while preserving normal React exports elsewhere.

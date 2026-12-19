@@ -237,7 +237,7 @@ The current settings tabs are:
 - `Retention`: usage review and automatic deletion policy
 - `Export`: archive export jobs and downloads
 - `Notifications`: activity digest and browser notification preferences
-- `Billing`: plan, usage, invoices, portal, and checkout when billing is enabled
+- `Billing`: plan, usage, payment history, portal, and checkout when billing is enabled
 
 Notable settings behavior:
 
@@ -245,6 +245,11 @@ Notable settings behavior:
 - export jobs create downloadable archive parts and an offline viewer
 - billing is hidden unless `NEXT_PUBLIC_ENABLE_BILLING=true`
 - billing controls appear under the `Billing & Plans` panel title when enabled
+
+In **Settings → Processing**, choose your default from the configured
+transcription providers and save your settings. The choice applies to automatic
+transcription and is the default for manual requests, even when auto-transcription
+is off. Individual recordings and batches can also offer a provider choice.
 
 In a company archive, **Processing** and **Retention** show the administrator's
 policy instead of personal editing controls. **Integrations** creates scoped API
@@ -330,6 +335,13 @@ or transcription quotas. When billing is available, users can:
 - enable or disable overage on an eligible recurring plan
 - open checkout or the available Dodo customer portal
 - review payment and usage history
+
+In **Billing & Plans → Billing history**, eligible paid customers can use **Open
+payment portal**, when available, to view receipts or update a payment method on
+Dodo. Updating the payment method on an overdue subscription can collect the
+outstanding renewal. The Callery billing history shows payment summaries; Dodo
+provides the invoice in its transaction email and customer portal. If the portal
+is unavailable, contact support for help updating a payment method.
 
 Free trials have fixed allowances. On a Standard or Pro plan, extra transcription and storage accumulate after you enable overages. Callery collects $8 each time unpaid usage reaches $8 before tax. The next monthly payment combines the base price and any remaining usage.
 

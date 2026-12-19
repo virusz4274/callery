@@ -9,6 +9,7 @@ import { getAuthSubjectFromSession } from '@/lib/auth-utils';
 export async function getGoogleAuthUrl() {
   if (!await getAuthSubjectFromSession()) throw new Error('Unauthorized');
   const state = crypto.randomUUID();
+  const url = buildGoogleContactsAuthUrl(state);
 
   (await cookies()).set('google_oauth_state', state, {
     httpOnly: true,
@@ -18,5 +19,5 @@ export async function getGoogleAuthUrl() {
     maxAge: 60 * 10,
   });
 
-  return { url: buildGoogleContactsAuthUrl(state) };
+  return { url };
 }

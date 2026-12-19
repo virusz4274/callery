@@ -79,8 +79,10 @@ test('managed hosting requires a verifying email provider while self-hosting can
 
 test('Contacts requests its own callback and permission while auth redirects stay local', () => {
     const saved = process.env.NEXT_PUBLIC_GOOGLE_REDIRECT_URI;
+    const savedEncryptionKey = process.env.GOOGLE_TOKEN_ENCRYPTION_KEY;
     try {
         process.env.NEXT_PUBLIC_GOOGLE_REDIRECT_URI = '';
+        process.env.GOOGLE_TOKEN_ENCRYPTION_KEY = 'fixture-encryption-key';
         const url = new URL(buildGoogleContactsAuthUrl('fixture-state'));
         assert.equal(url.searchParams.get('client_id'), process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID);
         assert.equal(url.searchParams.get('redirect_uri'), `${process.env.NEXT_PUBLIC_APP_URL}/api/auth/google/callback`);
@@ -92,7 +94,13 @@ test('Contacts requests its own callback and permission while auth redirects sta
         }
         assert.equal(resolvePostAuthRedirect('/upload?folder=one#files'), '/upload?folder=one#files');
         assert.equal(buildAuthPageHref('/login', resolvePostAuthRedirect('/contacts')), '/login?redirect=%2Fcontacts');
+        delete process.env.GOOGLE_TOKEN_ENCRYPTION_KEY;
+        assert.throws(() => buildGoogleContactsAuthUrl('fixture-state'), /GOOGLE_TOKEN_ENCRYPTION_KEY/);
+        process.env.GOOGLE_TOKEN_ENCRYPTION_KEY = '   ';
+        assert.throws(() => buildGoogleContactsAuthUrl('fixture-state'), /GOOGLE_TOKEN_ENCRYPTION_KEY/);
     } finally {
         process.env.NEXT_PUBLIC_GOOGLE_REDIRECT_URI = saved;
+        if (savedEncryptionKey === undefined) delete process.env.GOOGLE_TOKEN_ENCRYPTION_KEY;
+        else process.env.GOOGLE_TOKEN_ENCRYPTION_KEY = savedEncryptionKey;
     }
 });
