@@ -36,6 +36,8 @@ export interface Recording {
         storageStartedAt?: Date;
     };
     retentionRetryAt?: Date;
+    /** Compare the token before clearing so another edit cannot lose its retry. */
+    searchMetadataPending?: ObjectId;
     processingLease?: { token: string; kind: 'processing' | 'edit'; jobId?: string; attemptId?: string; until: Date; transcriptRevision?: string; reviewAt?: Date };
     speakerNames?: Record<string, string>;
     transcriptEdit?: { version: number; updatedAt: Date; updatedBy: string };
