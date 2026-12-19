@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TagsSchema } from '@/lib/recording-metadata';
 import { createHash } from 'node:crypto';
 import { INTEGRATION_SCOPES } from './shared';
 
@@ -45,7 +46,7 @@ export const UploadSchema = z.object({
     contactId: z.string().regex(/^[a-f\d]{24}$/i).nullable().optional(),
     contactName: z.string().trim().max(200).nullable().optional(),
     phoneNumber: z.string().trim().max(40).optional(),
-    tags: z.array(z.string().trim().min(1).max(64)).max(50).default([]),
+    tags: TagsSchema.default([]),
     source: z.string().trim().min(1).max(100).optional(),
     externalId: z.string().trim().min(1).max(255).optional(),
     metadata: metadata.optional(),

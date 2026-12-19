@@ -14,7 +14,7 @@ import { activeIntegration, type ApiActor } from './tokens';
 import { accountUpload, releaseUpload, reserveUpload } from './accounting';
 import { ingestionStorage } from './storage';
 import { enqueueTranscription } from './jobs';
-import { parseRecordingFilename } from '@/lib/utils/filename-parser';
+import { parseRecordingFilename, parseUploadContactFromFilename } from '@/lib/utils/filename-parser';
 import { checkStorageAccess } from '@/lib/access-control';
 import { billingEnabled } from '@/lib/config';
 import { hasAcceptedTrialUpload } from '@/lib/billing-runtime/local-usage-ledger';
@@ -41,27 +41,44 @@ export function uploadResponse(session: UploadSession, parts?: unknown[]) {
     return { id: session._id, state: session.state, fileSize: session.input.fileSize, partSize: PART_BYTES, partCount: Math.ceil(session.input.fileSize / PART_BYTES), expiresAt: session.expiresAt.toISOString(), recordingId: session.recordingId ?? null,
         ...(parts ? { parts } : {}), ...(session.errorCode ? { errorCode: session.errorCode } : {}) };
 }
-async function preparedContext(owner: string, input: UploadInput) {
+/** Both preparation and completion use the original caller fields. Never infer
+ * which number was called from the order of a contact's numbers. */
+export async function currentUploadCaller(owner: string, input: UploadInput, prepared: PreparedUploadContext, db: Db) {
+    const parsed = parseUploadContactFromFilename(input.fileName);
+    const phone = input.phoneNumber ?? parsed.phoneNumber;
+    const name = input.contactName === undefined ? parsed.name : input.contactName;
+    const explicit = input.contactId !== undefined;
+    const byName = !explicit && input.phoneNumber === undefined && (input.contactName !== undefined || !phone);
+    const contactMatchSource: Recording['contactMatchSource'] = explicit ? 'explicit' : byName && name ? 'name' : phone ? 'phone' : undefined;
+    let contact: Contact | null = null;
+    if (explicit) {
+        if (input.contactId) contact = await findContactById(owner, input.contactId, db);
+    } else if (byName && name) {
+        if (prepared.contactMatchSource === 'name' && prepared.contactId && input.contactName === undefined) {
+            contact = await findContactById(owner, prepared.contactId, db);
+        }
+        contact ??= await findContactByName(owner, name, db);
+    } else if (phone) {
+        contact = await findContactByPhone(owner, phone, db);
+    }
+    return {
+        contactId: contact?._id ?? null, contactMatchSource,
+        contactName: input.contactName !== undefined ? input.contactName : contact?.name ?? name,
+        phoneNumber: phone ?? contact?.phoneNumbers[0] ?? 'Unknown',
+        googleContactId: contact?.googleContactId,
+    };
+}
+
+async function preparedContext(owner: string, input: UploadInput, db: Db) {
     const prepared = await prepareUploadContext(owner, input.fileName, input.mimeType);
     if ('error' in prepared) throw new ApiError(400, 'unsupported_file', prepared.error);
-    let contact = null;
-    if (input.contactId) {
-        contact = await findContactById(owner, input.contactId);
-        if (!contact) throw new ApiError(400, 'invalid_contact', 'Contact does not belong to this account.');
-    } else if (input.contactId !== null && input.phoneNumber !== undefined) {
-        contact = input.phoneNumber ? await findContactByPhone(owner, input.phoneNumber) : null;
-    } else if (input.contactId !== null && input.contactName !== undefined) {
-        contact = input.contactName ? await findContactByName(owner, input.contactName) : null;
-    } else if (input.contactId === undefined) {
-        contact = prepared.contactId ? await findContactById(owner, prepared.contactId) : null;
-    }
-    prepared.contactId = contact?._id.toString() ?? null;
-    if (input.contactId !== undefined || input.phoneNumber !== undefined || input.contactName !== undefined) {
-        prepared.contactMatchSource = input.phoneNumber ? 'phone' : input.contactName ? 'name' : undefined;
-        prepared.googleContactId = contact?.googleContactId;
-    }
-    prepared.contactName = input.contactName !== undefined ? input.contactName : contact?.name ?? prepared.contactName;
-    prepared.phoneNumber = input.phoneNumber !== undefined ? input.phoneNumber : contact?.phoneNumbers[0] ?? prepared.phoneNumber;
+    const caller = await currentUploadCaller(owner, input, prepared, db);
+    if (input.contactId && !caller.contactId) throw new ApiError(400, 'invalid_contact', 'Contact does not belong to this account.');
+    prepared.contactId = caller.contactId?.toString() ?? null;
+    prepared.contactMatchSource = caller.contactMatchSource === 'explicit' ? undefined : caller.contactMatchSource;
+    prepared.googleContactId = caller.googleContactId;
+    prepared.contactName = caller.contactName;
+    prepared.phoneNumber = caller.phoneNumber;
     prepared.recordedAt = input.recordedAt ? new Date(input.recordedAt) : prepared.recordedAt;
     prepared.standardizedDisplayName = buildRecordingDisplayName(prepared, prepared.recordedAt);
     prepared.r2Key = generateRecordingKey(owner, prepared.contactId, prepared.phoneNumber, prepared.recordedAt, prepared.extension);
@@ -96,10 +113,10 @@ async function createPrincipalUpload(principal: UploadPrincipal, input: UploadIn
         const duplicate = await db.collection<Recording>(Collections.RECORDINGS).findOne({ authSubject: principal.owner, 'integration.source': input.source, 'integration.externalId': input.externalId });
         if (duplicate) {
             if (duplicate.integration?.fingerprint !== fingerprint(input)) throw new ApiError(409, 'external_id_conflict', 'The source/external ID already identifies a different recording.');
-            return duplicateReceipt(principal, input, requestKey, signature, duplicate, db);
+            return duplicateReceipt(principal, input, requestKey, signature, duplicate, db, mode, bulkImportId);
         }
     }
-    const prepared = await preparedContext(principal.owner, input);
+    const prepared = await preparedContext(principal.owner, input, db);
     const id = randomUUID(); const now = new Date();
     const session: UploadSession = { _id: id, owner: principal.owner, integrationId: principal.integrationId, requestKey, fingerprint: signature, input, prepared, mode, state: 'initializing', stagingKey: `_staging/${principal.owner}/${id}`, finalKey: prepared.r2Key, createdAt: now, expiresAt: new Date(now.getTime() + SESSION_MS), leaseUntil: new Date(0), cleanupPending: false, ...(bulkImportId ? { bulkImportId } : {}) };
     try { await uploads.insertOne(session); }
@@ -109,11 +126,11 @@ async function createPrincipalUpload(principal: UploadPrincipal, input: UploadIn
     }
     return initializeUpload(session, db);
 }
-async function duplicateReceipt(principal: UploadPrincipal, input: UploadInput, key: string, signature: string, recording: Recording, db: Db): Promise<UploadSession> {
+async function duplicateReceipt(principal: UploadPrincipal, input: UploadInput, key: string, signature: string, recording: Recording, db: Db, mode: UploadSession['mode'], bulkImportId?: string): Promise<UploadSession> {
     const now = new Date();
-    const session: UploadSession = { _id: randomUUID(), owner: principal.owner, integrationId: principal.integrationId, requestKey: key, fingerprint: signature, input, prepared: { contactId: recording.contactId?.toString() ?? null, contactName: recording.contactName, phoneNumber: recording.phoneNumber, extension: '', mimeType: recording.mimeType, recordedAt: recording.recordedAt, standardizedDisplayName: recording.standardizedDisplayName, r2Key: recording.r2Key }, mode: 'direct', state: 'completed', recordingId: recording._id.toString(), stagingKey: '', finalKey: recording.r2Key, createdAt: now, expiresAt: new Date(now.getTime() + SESSION_MS), leaseUntil: new Date(0), cleanupPending: false, autoQueued: true };
+    const session: UploadSession = { _id: randomUUID(), owner: principal.owner, integrationId: principal.integrationId, requestKey: key, fingerprint: signature, input, prepared: { contactId: recording.contactId?.toString() ?? null, contactName: recording.contactName, phoneNumber: recording.phoneNumber, extension: '', mimeType: recording.mimeType, recordedAt: recording.recordedAt, standardizedDisplayName: recording.standardizedDisplayName, r2Key: recording.r2Key }, mode, ...(bulkImportId && { bulkImportId }), state: 'completed', recordingId: recording._id.toString(), stagingKey: '', finalKey: recording.r2Key, createdAt: now, expiresAt: new Date(now.getTime() + SESSION_MS), leaseUntil: new Date(0), cleanupPending: false, autoQueued: true };
     try { await db.collection<UploadSession>(IntegrationCollections.uploads).insertOne(session); return session; }
-    catch (error) { if (!(error instanceof MongoServerError) || error.code !== 11000) throw error; return createPrincipalUpload(principal, input, key, principal.kind === 'browser' ? 'browser' : 'direct'); }
+    catch (error) { if (!(error instanceof MongoServerError) || error.code !== 11000) throw error; return createPrincipalUpload(principal, input, key, mode, bulkImportId); }
 }
 export async function initializeUpload(session: UploadSession, database?: Db) {
     const db = database || await integrationDb();
@@ -138,6 +155,17 @@ export async function initializeUpload(session: UploadSession, database?: Db) {
         if (!updated) throw new ApiError(410, 'upload_cancelled', 'Upload was cancelled.');
         return updated;
     } catch (error) {
+        // A retry with the original key must be able to resume the hold and
+        // any durable storage ID after a temporary provider failure.
+        if (claimed.mode !== 'mobile' && (!(error instanceof ApiError) || error.status >= 500)) {
+            const resumed = await uploads.updateOne({ _id: claimed._id, state: 'initializing', leaseOwner: lease },
+                { $set: { leaseUntil: new Date(0), ...(storageUploadId && { storageUploadId }) }, $unset: { leaseOwner: '' } });
+            if (!resumed.matchedCount && createdUploadId && !await uploads.findOne({ _id: claimed._id, storageUploadId: createdUploadId })) {
+                await ingestionStorage.abort(claimed.stagingKey, createdUploadId).catch(() => {});
+            }
+            if (error instanceof ApiError) throw error;
+            throw new ApiError(503, 'upload_interrupted', 'Upload initialization interrupted. Retry with the same Idempotency-Key.', 5);
+        }
         const cancelled = await uploads.updateOne({ _id: session._id, leaseOwner: lease }, { $set: { state: 'cancelled', cleanupPending: true, leaseUntil: new Date(0),
             ...(error instanceof ApiError ? { errorCode: error.code } : {}) }, $unset: { leaseOwner: '' } });
         if (cancelled.matchedCount) {
@@ -170,6 +198,18 @@ export async function cancelUpload(session: UploadSession, database?: Db) {
     await cleanupUpload(result, db);
     return uploadResponse(result);
 }
+/** Cancel only the rejected transfer we still own. Cleanup remains durable on provider failure. */
+export async function rejectUpload(session: UploadSession, leaseOwner: string, failure: ApiError, db: Db): Promise<never> {
+    const cancelled = await db.collection<UploadSession>(IntegrationCollections.uploads).findOneAndUpdate(
+        { _id: session._id, state: session.state, leaseOwner },
+        { $set: { state: 'cancelled', cleanupPending: true, leaseUntil: new Date(0), errorCode: failure.code }, $unset: { leaseOwner: '' } },
+        { returnDocument: 'after' },
+    );
+    if (!cancelled) throw new ApiError(409, 'upload_busy', 'Upload state changed. Refresh its status.', 5);
+    await cleanupUpload(cancelled, db).catch(() => {});
+    throw new ApiError(failure.status, failure.code, `${failure.message} This upload was cancelled. Use a new Idempotency-Key for corrected data.`);
+}
+
 export async function completeUpload(session: UploadSession, database?: Db) {
     const db = database || await integrationDb(); const uploads = db.collection<UploadSession>(IntegrationCollections.uploads);
     if (session.state === 'completed') return session;
@@ -180,15 +220,22 @@ export async function completeUpload(session: UploadSession, database?: Db) {
     // The durable session owns ingestion policy, including holds, even when a
     // client or recovery worker supplied an older copy of the session.
     session = claimed;
+    let assembled = false;
     const heartbeat = setInterval(() => { void uploads.updateOne({ _id: session._id, leaseOwner: lease }, { $set: { leaseUntil: new Date(Date.now() + 5 * 60_000) } }).catch(() => {}); }, 30_000); heartbeat.unref();
     try {
         let recording = await db.collection<Recording>(Collections.RECORDINGS).findOne({ ingestionId: session._id });
         if (!recording) {
             await assertUploadAccess(session, db);
             let head = await ingestionStorage.head(session.finalKey);
+            assembled = Boolean(head);
             if (!head) {
                 let staging = await ingestionStorage.head(session.stagingKey);
-                if (!staging && session.storageUploadId) { await ingestionStorage.complete(session.stagingKey, session.storageUploadId, session.input.fileSize); staging = await ingestionStorage.head(session.stagingKey); }
+                assembled = Boolean(staging);
+                if (!staging && session.storageUploadId) {
+                    await ingestionStorage.complete(session.stagingKey, session.storageUploadId, session.input.fileSize);
+                    assembled = true;
+                    staging = await ingestionStorage.head(session.stagingKey);
+                }
                 if (!staging || staging.ContentLength !== session.input.fileSize) throw new ApiError(409, 'size_mismatch', 'Uploaded file size does not match the declared size.');
                 if (staging.ContentType?.split(';')[0].toLowerCase() !== session.prepared.mimeType) throw new ApiError(400, 'mime_mismatch', 'Uploaded MIME type does not match initialization.');
                 session.verifiedDuration = await ingestionStorage.validate(session.stagingKey, session.prepared.mimeType, session.input.fileSize, staging.ETag);
@@ -199,11 +246,11 @@ export async function completeUpload(session: UploadSession, database?: Db) {
             if (!head || head.ContentLength !== session.input.fileSize) throw new ApiError(409, 'size_mismatch', 'Final object verification failed.');
             const duration = session.verifiedDuration ?? await ingestionStorage.validate(session.finalKey, session.prepared.mimeType, session.input.fileSize);
             // Revalidate contact ownership at completion; contacts can change during transfer.
-            const contact = session.prepared.contactId ? await db.collection<Contact>(Collections.CONTACTS).findOne({ _id: new ObjectId(session.prepared.contactId), authSubject: session.owner }) : null;
+            const caller = await currentUploadCaller(session.owner, session.input, session.prepared, db);
             const current = await uploads.findOne({ _id: session._id, state: 'finalizing', leaseOwner: lease });
             if (!current) throw new ApiError(409, 'upload_busy', 'Completion lease was lost.', 5);
             await assertUploadAccess(session, db);
-            const doc = { ...buildRecordingWriteData({ authSubject: session.owner, contactId: contact?._id ?? null, contactName: session.prepared.contactName, phoneNumber: session.prepared.phoneNumber, contactMatchSource: session.prepared.contactMatchSource, r2Key: session.finalKey, fileName: session.input.fileName, standardizedDisplayName: session.prepared.standardizedDisplayName, fileSize: session.input.fileSize, mimeType: session.prepared.mimeType, duration, recordedAt: session.prepared.recordedAt, recordingDateKey: parseRecordingFilename(session.input.fileName).calendarDate, ...(session.bulkImportId ? { bulkImportId: session.bulkImportId } : {}), transcriptionStatus: 'pending', tags: session.input.tags, isArchived: false, isStarred: false, ingestionId: session._id, integration: { source: session.input.source, externalId: session.input.externalId, metadata: session.input.metadata, fingerprint: fingerprint(session.input) } }, new Date()), _id: new ObjectId() };
+            const doc = { ...buildRecordingWriteData({ authSubject: session.owner, contactId: caller.contactId, contactName: caller.contactName, contactMatchSource: caller.contactMatchSource, phoneNumber: caller.phoneNumber, r2Key: session.finalKey, fileName: session.input.fileName, standardizedDisplayName: buildRecordingDisplayName(caller, session.prepared.recordedAt), fileSize: session.input.fileSize, mimeType: session.prepared.mimeType, duration, recordedAt: session.prepared.recordedAt, recordingDateKey: parseRecordingFilename(session.input.fileName).calendarDate, ...(session.bulkImportId ? { bulkImportId: session.bulkImportId } : {}), transcriptionStatus: 'pending', tags: session.input.tags, isArchived: false, isStarred: false, ingestionId: session._id, integration: { source: session.input.source, externalId: session.input.externalId, metadata: session.input.metadata, fingerprint: fingerprint(session.input) } }, new Date()), _id: new ObjectId() };
             try { await db.collection<Recording>(Collections.RECORDINGS).insertOne(doc); recording = doc; }
             catch (error) {
                 if (!(error instanceof MongoServerError) || error.code !== 11000) throw error;
@@ -225,7 +272,10 @@ export async function completeUpload(session: UploadSession, database?: Db) {
         return completed;
     } catch (error) {
         const failure = error instanceof ApiError ? error : new ApiError(503, 'storage_unavailable', 'Completion was interrupted. Retry this upload.', 30);
-        // Validation failures return to uploading; transient failures keep a durable
+        if (assembled && ['invalid_audio', 'mime_mismatch', 'size_mismatch', 'external_id_conflict'].includes(failure.code)) {
+            return rejectUpload(session, lease, failure, db);
+        }
+        // Missing parts can still be uploaded. Transient failures keep a durable
         // finalizing checkpoint so cron can recover even if the client disappears.
         await uploads.updateOne({ _id: session._id, leaseOwner: lease }, { $set: { state: failure.code === 'account_unavailable' ? 'cancelled' : failure.status < 500 ? 'uploading' : 'finalizing', ...(failure.code === 'account_unavailable' ? { cleanupPending: true } : {}), errorCode: failure.code, leaseUntil: new Date(Date.now() + (failure.status >= 500 ? 30_000 : 0)) }, $unset: { leaseOwner: '' } });
         throw failure;

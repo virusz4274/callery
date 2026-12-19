@@ -8,7 +8,7 @@ export interface ParsedContactInfo {
 export type RecordingFilenameFormat = 'samsung' | 'miui' | 'coloros' | 'huawei' |
     'grapheneos' | 'lineageos' | 'bcr' | 'asus-sequence' | 'oppo-recorder';
 export type RecordingFilenameIssue = 'invalid-filename' | 'invalid-date' | 'invalid-caller' |
-    'missing-caller' | 'missing-date' | 'unrecognized-pattern';
+    'ambiguous-caller' | 'missing-caller' | 'missing-date' | 'unrecognized-pattern';
 
 export interface ParsedRecordingFilename extends ParsedContactInfo {
     format: RecordingFilenameFormat | null;
@@ -26,6 +26,7 @@ export interface ParsedRecordingFilename extends ParsedContactInfo {
 type Candidate = {
     format: RecordingFilenameFormat;
     caller?: string;
+    ambiguousCaller?: boolean;
     phone?: string;
     date?: string;
     time?: string;
@@ -50,8 +51,12 @@ function findCandidate(stem: string): Candidate | null {
         const first = tail ? (split < 0 ? tail : tail.slice(0, split)) : undefined;
         const unknownTail = tail !== undefined && UNKNOWN_CALLER.test(tail.trim());
         const hasPhone = first !== undefined && looksLikePhone(first);
+        // BCR uses underscores as field boundaries. A second numeric field
+        // could continue the number or start a name. Never link the prefix.
+        const second = split < 0 ? '' : tail?.slice(split + 1).split('_')[0] ?? '';
+        const ambiguousCaller = hasPhone && /\d/.test(first!) && /\d/.test(second) && looksLikePhone(second);
         return {
-            format: 'bcr', date: match[1], time: match[2], milliseconds: match[3], offset: match[4],
+            ambiguousCaller, format: 'bcr', date: match[1], time: match[2], milliseconds: match[3], offset: match[4],
             direction: match[5]?.toLowerCase() as Candidate['direction'],
             simSlot: match[6] ? Number(match[6]) : undefined,
             phone: unknownTail ? tail : hasPhone ? first : undefined,
@@ -153,7 +158,8 @@ export function parseRecordingFilename(filename: string): ParsedRecordingFilenam
     result.simSlot = candidate.simSlot ?? null;
     result.timestampMeaning = candidate.date ? candidate.timestampMeaning ?? 'call' : null;
 
-    const caller = candidate.caller?.trim();
+    if (candidate.ambiguousCaller) result.issues.push('ambiguous-caller');
+    const caller = candidate.ambiguousCaller ? undefined : candidate.caller?.trim();
     if (caller && !UNKNOWN_CALLER.test(caller)) {
         if (looksLikePhone(caller)) {
             result.phoneNumber = parsePhone(caller);
@@ -162,7 +168,7 @@ export function parseRecordingFilename(filename: string): ParsedRecordingFilenam
             result.name = caller.replace(/_/g, ' ').replace(/\s+/g, ' ').trim() || null;
         }
     }
-    if (candidate.phone && !UNKNOWN_CALLER.test(candidate.phone.trim())) {
+    if (!candidate.ambiguousCaller && candidate.phone && !UNKNOWN_CALLER.test(candidate.phone.trim())) {
         result.phoneNumber = parsePhone(candidate.phone);
         if (!result.phoneNumber) result.issues.push('invalid-caller');
     }

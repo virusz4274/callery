@@ -130,7 +130,9 @@ Recording formats are MP3, WAV, M4A, MP4, and WebM. Maximum recording size is
 
 Explicit timestamp/contact fields take precedence over filename parsing. Timestamps
 require a timezone. Contact IDs must belong to the uploader. Use `contactId: null`
-to avoid linking a contact. Arbitrary metadata is an embedded JSON object limited
+to keep a recording unlinked across directory syncs. A selected ID stays linked to
+that contact until it disappears. Omit the ID to follow automatic matches as
+numbers change. Arbitrary metadata is an embedded JSON object limited
 to 16 KiB, five nesting levels, and 100 characters per top-level key. Tags are
 limited to 50 entries of 64 characters each.
 
@@ -221,7 +223,11 @@ Their pair is unique within the owner's recordings. Reusing it with conflicting 
 Clients should back off on `409 upload_busy`, `429`, and `503`, honoring
 `Retry-After`. Inspect the existing session after a timeout. A cancelled/expired
 session requires a new upload key. Simple uploads restart the transfer on retry;
-resumable uploads retain confirmed parts. Multipart ETags are not whole-file hashes.
+resumable uploads retain confirmed parts. A temporary initialization failure can
+be retried with the same key. For `incomplete_upload`, supply the missing parts
+and complete the same session. A rejected assembled file or simple upload with
+a byte count different from the declaration is cancelled. Start corrected data
+with a new key. Multipart ETags are not whole-file hashes.
 
 ### Mobile restart and CRM synchronization
 

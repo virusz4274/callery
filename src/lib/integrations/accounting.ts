@@ -18,7 +18,7 @@ export async function reserveUpload(owner: string, id: string, bytes: number, da
     if (billingEnabled() && user.localBilling) {
         if (hasAcceptedTrialUpload(user, id, bytes)) return;
         if (!user.billingAccount?.localUsage?.uploads[id]) {
-            const reserved = Object.values(user.uploadReservations || {}).reduce((sum, size) => sum + size, 0);
+            const reserved = Object.entries(user.uploadReservations || {}).reduce((sum, [key, size]) => sum + (key === id ? 0 : size), 0);
             const access = checkStorageAccess({ ...user, storageUsed: user.storageUsed + reserved }, bytes);
             if (!access.allowed) throw new ApiError(403, 'storage_quota_exceeded', access.reason || 'Storage quota exceeded.');
         }
@@ -29,7 +29,7 @@ export async function reserveUpload(owner: string, id: string, bytes: number, da
         }
         return;
     }
-    const reserved = Object.values(user.uploadReservations || {}).reduce((sum, size) => sum + size, 0);
+    const reserved = Object.entries(user.uploadReservations || {}).reduce((sum, [key, size]) => sum + (key === id ? 0 : size), 0);
     const access = checkStorageAccess({ ...user, storageUsed: user.storageUsed + reserved }, bytes);
     if (!access.allowed) throw new ApiError(403, 'storage_quota_exceeded', access.reason || 'Storage quota exceeded.');
     const quota = billingEnabled();

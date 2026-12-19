@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import { ApiError, PART_BYTES, UploadSchema, simpleUploadLimit, type UploadInput } from './contracts';
 import type { ApiActor } from './tokens';
 import { IntegrationCollections, integrationDb } from './database';
-import { createUpload, completeUpload, ensureUploading, type UploadSession } from './uploads';
+import { createUpload, completeUpload, ensureUploading, rejectUpload, type UploadSession } from './uploads';
 import { ingestionStorage } from './storage';
 
 /** Streaming multipart form. Metadata must precede the file so authorization,
@@ -18,7 +18,7 @@ export async function simpleUpload(request: Request, actor: ApiActor, key: strin
     try { parser = busboy({ headers: { 'content-type': request.headers.get('content-type')! }, limits: { files: 1, fields: 1, parts: 3, fileSize: limit + 1, fieldSize: 64 * 1024 } }); }
     catch { throw new ApiError(400, 'invalid_request', 'Invalid multipart boundary.'); }
     let metadata: UploadInput | undefined; let session: UploadSession | undefined; let task: Promise<void> | undefined; let failure: unknown;
-    const abort = (error: unknown) => { failure = error; parser.destroy(error instanceof Error ? error : new Error('Upload failed')); };
+    const abort = (error: unknown) => { failure ??= error; parser.destroy(error instanceof Error ? error : new Error('Upload failed')); };
     parser.on('field', (name, value, info) => {
         if (name !== 'metadata' || metadata || info.valueTruncated) { abort(new ApiError(400, 'invalid_request', 'Supply one metadata JSON field before the file.')); return; }
         try {
@@ -59,6 +59,13 @@ export async function simpleUpload(request: Request, actor: ApiActor, key: strin
                 }
                 if (bytes !== metadata!.fileSize) throw new ApiError(400, 'size_mismatch', 'File size does not match metadata.');
                 if (buffer.length) await ingestionStorage.putPart(currentSession.stagingKey, uploadId, part, buffer);
+            } catch (error) {
+                const rejection = failure instanceof ApiError ? failure : error;
+                if (rejection instanceof ApiError && ['size_mismatch', 'request_too_large'].includes(rejection.code)) {
+                    // Keep the streaming lease until the terminal state is persisted.
+                    await rejectUpload(currentSession, lease, rejection, db);
+                }
+                throw error;
             } finally {
                 clearInterval(heartbeat);
                 await uploads.updateOne({ _id: currentSession._id, leaseOwner: lease }, { $set: { leaseUntil: new Date(0) }, $unset: { leaseOwner: '' } });
@@ -66,7 +73,7 @@ export async function simpleUpload(request: Request, actor: ApiActor, key: strin
         })();
         // Attach rejection handling immediately; the body pipeline may still be
         // consuming later multipart fields when storage reports a failure.
-        void task.catch(abort);
+        void task.catch(error => { if (error instanceof ApiError) failure = error; abort(error); });
     });
     for (const event of ['filesLimit', 'fieldsLimit', 'partsLimit'] as const) parser.on(event, () => abort(new ApiError(400, 'invalid_request', 'Only metadata and one file are accepted.')));
     let total = 0;

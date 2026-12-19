@@ -1,12 +1,12 @@
-import { ObjectId } from 'mongodb';
+import { ObjectId, type Db } from 'mongodb';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { Contact } from '../types';
 import { normalizeContactName, normalizeContactPhoneNumber } from './normalize';
 import { buildContactSearchFilter } from './search';
 
-export async function findContactById(authSubject: string, contactId: string): Promise<Contact | null> {
+export async function findContactById(authSubject: string, contactId: string, database?: Db): Promise<Contact | null> {
     if (!ObjectId.isValid(contactId)) return null;
-    const db = await getMongoDb();
+    const db = database ?? await getMongoDb();
     return db.collection<Contact>(Collections.CONTACTS).findOne({ _id: new ObjectId(contactId), authSubject });
 }
 
@@ -35,8 +35,8 @@ export async function getContactsByUser(
 /**
  * Find a contact by phone number for a specific user.
  */
-export async function findContactByPhone(authSubject: string, phoneNumber: string): Promise<Contact | null> {
-    const db = await getMongoDb();
+export async function findContactByPhone(authSubject: string, phoneNumber: string, database?: Db): Promise<Contact | null> {
+    const db = database ?? await getMongoDb();
     const normalizedPhoneNumber = normalizeContactPhoneNumber(phoneNumber);
 
     if (!normalizedPhoneNumber) {
@@ -57,8 +57,8 @@ export async function findContactByPhone(authSubject: string, phoneNumber: strin
 /**
  * Find a contact by name for a specific user.
  */
-export async function findContactByName(authSubject: string, name: string): Promise<Contact | null> {
-    const db = await getMongoDb();
+export async function findContactByName(authSubject: string, name: string, database?: Db): Promise<Contact | null> {
+    const db = database ?? await getMongoDb();
     const normalizedName = normalizeContactName(name);
 
     if (!normalizedName) {

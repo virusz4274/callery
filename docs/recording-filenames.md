@@ -76,8 +76,11 @@ and it does not migrate recordings previously made in Google Phone.
   they do not identify the phone's timezone. Local DST gaps are rejected.
 - Phone numbers preserve their leading zeros and formatting. Only a leading plus,
   digits, whitespace, hyphens and balanced parentheses are accepted, with 3–15 digits.
-  Underscores in phone fields are removed. No country code is guessed. Name underscores become spaces; Unicode names and
-  joining characters are preserved.
+  Underscores inside a phone field are removed except in BCR, where they separate
+  fields. Use spaces or hyphens within a BCR number. Adjacent numeric fields such
+  as `555_0100_Alex` are ambiguous, so Callery keeps the timestamp and leaves
+  the caller unlinked. No country code is guessed. Name underscores become spaces.
+  Unicode names and joining characters are preserved.
 - Unknown/private caller placeholders and sequence numbers never identify contacts.
 - Empty names, paths, control/bidirectional formatting characters and names over
   1024 characters are rejected before upload preparation.

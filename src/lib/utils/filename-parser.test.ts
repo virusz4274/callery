@@ -147,3 +147,15 @@ test('voice recorder end times are recognized but not used as call start dates',
     assert.equal(parsed.calendarDate, null);
     assert.deepEqual(parseUploadContactFromFilename('REC20190410134327.mp3'), { name: null, phoneNumber: null, date: null });
 });
+
+test('BCR ambiguous numeric fields do not link short prefixes or lose the timestamp', () => {
+    const filename = (tail: string) => `20260627_053508.088+0530_in_sim1_${tail}.m4a`;
+    for (const tail of ['555_0100_Alex', '+1_555_0100_Alex', '5550100_007_Alex']) {
+        assert.ok(parseRecordingFilename(filename(tail)).issues.includes('ambiguous-caller'));
+        assert.deepEqual(parseUploadContactFromFilename(filename(tail)), {
+            name: null, phoneNumber: null, date: new Date('2026-06-27T00:05:08.088Z'),
+        });
+    }
+    assert.equal(parseRecordingFilename(filename('555_Alex')).phoneNumber, '555');
+    assert.equal(parseRecordingFilename(filename('5550100_7th_Street')).name, '7th Street');
+});

@@ -170,6 +170,28 @@ test('API token isolation, atomic quota, retryable ingestion and standalone reco
             const wrong = new FormData(); wrong.set('file', new Blob([wav]), 'simple.wav'); wrong.set('metadata', '{}');
             await assert.rejects(simpleUpload(new Request('https://app.test/api', { method: 'POST', body: wrong }), actor, fingerprint('wrong-order')), ApiError);
         });
+        await t.test('simple receipt races keep their mode and size errors free reservations', async () => {
+            const request = (fileSize: number) => {
+                const body = new FormData();
+                body.set('metadata', JSON.stringify({ fileName: 'sample.wav', fileSize, source: 'fixture', externalId: 'race' }));
+                body.set('file', new Blob([wav]), 'sample.wav');
+                return new Request('https://app.test/api/v1/recordings', { method: 'POST', body });
+            };
+            for (const size of [wav.length - 1, wav.length + 1]) {
+                const requestKey = fingerprint(size);
+                await assert.rejects(simpleUpload(request(size), actor, requestKey), /new Idempotency-Key/);
+                const session = await db.collection<UploadSession>(IntegrationCollections.uploads).findOne({ owner, requestKey });
+                assert.equal(session?.state, 'cancelled');
+                assert.equal((await db.collection(Collections.USERS).findOne({ authSubject: owner }))!.uploadReservations?.[session!._id], undefined);
+            }
+            const first = await simpleUpload(request(wav.length), actor, fingerprint('first'));
+            const race = () => simpleUpload(request(wav.length), actor, fingerprint('shared'));
+            const receipts = await Promise.all([race(), race()]);
+            for (const receipt of receipts) {
+                assert.equal(receipt.mode, 'simple');
+                assert.equal(receipt.recordingId, first.recordingId);
+            }
+        });
         await t.test('API deletion is scoped, retries storage errors and decrements accounting once', async () => {
             const allowed = { ...actor, principal: { ...actor.principal, scopes: [...actor.principal.scopes, 'recordings:delete' as const] } };
             const outsider = { ...otherActor, principal: { ...otherActor.principal, scopes: ['recordings:delete' as const] } };
