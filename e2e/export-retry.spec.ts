@@ -112,3 +112,24 @@ for (const width of [390, 1280]) {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     });
 }
+
+test('a partial former employee archive stays downloadable and rebuilds under the selected identity', async ({ page }) => {
+    const employeeId = adminUsers[2].id;
+    let job = failedJob({ status: 'completed', progress: 100, error: undefined, missingAudio: 2,
+        parts: [{ url: '/__partial-package', expiresAt: new Date(Date.now() + 900_000).toISOString() }] });
+    const fixture = await mockAdmin(page, `/admin/recordings?team=1&employeeId=${employeeId}`, name => {
+        if (name === 'getAvailableProviders') return [];
+        if (name === 'getExportStatus') return job;
+        if (name === 'retryExport') {
+            job = { ...job, status: 'pending', progress: 0, missingAudio: undefined, retryAvailable: false, parts: [] };
+            return { success: true, jobId: job.id };
+        }
+        return { success: true };
+    });
+    await expect(page.getByRole('alert')).toContainText('Audio missing for 2');
+    await expect(page.getByRole('link', { name: 'Download part 1' })).toHaveAttribute('href', '/__partial-package');
+    await page.getByRole('button', { name: 'Rebuild after restoring audio' }).click();
+    await expect(page.getByRole('button', { name: 'Queued for export' })).toBeDisabled();
+    expect(fixture.calls.filter(call => call.name === 'retryExport').map(call => call.args)).toEqual([[job.id, employeeId]]);
+    expect(fixture.calls.some(call => call.name === 'startExport')).toBe(false);
+});

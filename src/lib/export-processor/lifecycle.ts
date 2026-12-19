@@ -118,7 +118,7 @@ export async function finalizeJob(
                 html: `
                 <h2>${missingAudio ? 'Incomplete export' : 'Export completed'}</h2>
                 <p>${missingAudio ? `Audio missing for ${missingAudio} recording(s). Metadata and transcript files are included. Check storage before retrying.` : `Your data has been successfully exported into ${signedParts.length} archive(s).`}</p>
-                <p>These links expire in 15 minutes. Open Export in settings to obtain fresh links. The archive is deleted after 7 days.</p>
+                <p>These links expire in 15 minutes. Open ${requester.authSubject === authSubject ? 'Export in settings' : 'the employee archive in company recordings'} to obtain fresh links. The archive is deleted after 7 days.</p>
                 <ul>${linksHtml}</ul>
                 <p>Each archive contains a viewer that allows you to browse that specific part. Extract all parts to the same folder to merge them.</p>
             `,

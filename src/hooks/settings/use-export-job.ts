@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { getExportStatus, retryExport, startExport } from '@/app/actions/export';
 import type { ExportJobResponse } from '@/lib/db/types';
 
@@ -8,19 +8,24 @@ type ToastFn = (params: {
     status: 'success' | 'danger';
 }) => void;
 
-export function useExportJob(toast: ToastFn) {
+export function useExportJob(toast: ToastFn, employeeId?: string) {
     const [exportJob, setExportJob] = useState<ExportJobResponse | null>(null);
     const [isExportStarting, setIsExportStarting] = useState(false);
 
+    const reportStatusError = useEffectEvent(() => toast({
+        title: 'Export status unavailable', description: 'Checking again automatically.', status: 'danger',
+    }));
     useEffect(() => {
+        let warned = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let active = true;
 
         const checkStatus = async () => {
             let delay = 5000;
             try {
-                const status = await getExportStatus();
+                const status = employeeId ? await getExportStatus(employeeId) : await getExportStatus();
                 if (!active) return;
+                warned = false;
                 setExportJob(status);
                 if (status?.status === 'pending' || status?.status === 'processing') delay = 3000;
                 else {
@@ -28,7 +33,10 @@ export function useExportJob(toast: ToastFn) {
                     if (!part) return;
                     delay = Math.max(5000, Date.parse(part.expiresAt) - Date.now() - 60_000);
                 }
-            } catch { /* Retry even when the initial request failed. */ }
+            } catch {
+                if (active && !warned) reportStatusError();
+                warned = true;
+            }
             if (active) timer = setTimeout(checkStatus, delay);
         };
 
@@ -38,17 +46,22 @@ export function useExportJob(toast: ToastFn) {
             active = false;
             clearTimeout(timer);
         };
-    }, [isExportStarting]);
+    }, [isExportStarting, employeeId]);
 
+    const target: [] | [string] = employeeId ? [employeeId] : [];
     const handleStartExport = async () => {
         if (isExportStarting) return;
         setIsExportStarting(true);
         try {
-            const result = await startExport();
+            const result = await startExport(...target);
             if (result.success && 'cached' in result && result.cached) {
-                const current = await getExportStatus();
+                const current = await getExportStatus(...target);
                 setExportJob(current);
-                toast({ title: current?.status === 'completed' ? 'Existing export available' : 'Export already in progress', status: 'success' });
+                if (current?.status === 'completed' && current.missingAudio) {
+                    toast({ title: 'Existing export has missing audio', description: 'Review the incomplete archive before rebuilding.', status: 'danger' });
+                } else {
+                    toast({ title: current?.status === 'completed' ? 'Existing export available' : 'Export already in progress', status: 'success' });
+                }
             } else if (result.success) {
                 toast({
                     title: 'Export Queued',
@@ -70,13 +83,13 @@ export function useExportJob(toast: ToastFn) {
         if (!exportJob || isExportStarting) return;
         setIsExportStarting(true);
         try {
-            const result = await retryExport(exportJob.id);
+            const result = await retryExport(exportJob.id, ...target);
             if (result.success) {
                 toast({ title: 'Export Retry Queued', description: exportJob.missingAudio ? 'The archive will be rebuilt to include restored audio.' : 'Your existing archive will resume from its saved progress.', status: 'success' });
                 setExportJob({ ...exportJob, status: 'pending', error: undefined, parts: [], missingAudio: undefined, retryAvailable: false, retryUnavailableReason: undefined });
             } else {
                 toast({ title: 'Export Retry Unavailable', description: result.message, status: 'danger' });
-                const current = await getExportStatus();
+                const current = await getExportStatus(...target);
                 setExportJob(current);
             }
         } catch {
