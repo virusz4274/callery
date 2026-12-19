@@ -5,6 +5,7 @@ import type { Recording, User } from '@/lib/db/types';
 import { billingEnabled } from '@/lib/config';
 import { validateTranscriptionRequest, executeTranscription, type ManualTranscriptionOptions, type TranscriptionExecution } from '@/lib/transcription/manual';
 import type { TranscriptionBatch } from '@/lib/transcription/batch-types';
+import { needsProviderReconciliation } from '@/lib/transcription/review';
 import { getTeamSettings } from '@/lib/team-policy';
 import { IntegrationCollections, integrationDb } from './database';
 import { ApiError, fingerprint } from './contracts';
@@ -166,7 +167,8 @@ export async function enqueueSearchIndex(owner: string, recordingId: string, pro
     if (job.state === 'completed' && recording.searchIndex?.state === 'ready' && recording.searchIndex.profileId === profileId
         && recording.searchIndex.transcriptRevision === revision) return { jobId: id, recordingId, state: 'completed' as const };
     if (['pending', 'running', 'submitted'].includes(job.state)) return { jobId: id, recordingId, state: 'queued' as const };
-    if ((job.state === 'needs_review' || job.processingStatus?.providerOutcome === 'unknown') && !acknowledgeProviderOutcome) {
+    if ((job.state === 'needs_review' || job.processingStatus?.providerOutcome === 'unknown')
+        && (!acknowledgeProviderOutcome || needsProviderReconciliation(recording, job))) {
         return { jobId: id, recordingId, state: 'needs_review' as const, error: job.error, processingStatus: job.processingStatus };
     }
     if (acknowledgeProviderOutcome && job.attemptId) {
@@ -218,7 +220,8 @@ export async function requestTranscription(owner: string, recording: Recording, 
     try { await validateTranscriptionRequest(owner, recording._id.toString(), options); }
     catch (error) { throw new ApiError(403, 'transcription_blocked', error instanceof Error ? error.message : 'Transcription is unavailable.'); }
     const uncertainJobs = await db.collection<IngestionJob>(IntegrationCollections.jobs).find({ owner, recordingId: recording._id.toString(), state: 'needs_review', kind: { $ne: 'search_index' } }).toArray();
-    if (uncertainJobs.some(job => job.processingStatus && ['contact_admin', 'none'].includes(job.processingStatus.retryAction || ''))) {
+    if (uncertainJobs.some(job => needsProviderReconciliation(recording, job)
+        || job.processingStatus && ['contact_admin', 'none'].includes(job.processingStatus.retryAction || ''))) {
         throw new ApiError(409, 'processing_review_required', 'This processing result needs administrator review before it can resume.');
     }
     if (uncertainJobs.length && !options.acknowledgeProviderOutcome) throw new ApiError(409, 'transcription_review_required', 'The provider outcome is uncertain. Review it before requesting another transcription.');
@@ -411,6 +414,13 @@ export async function resetBatchJobsForRetry(owner: string, batchId: string, rec
     const reviewed = [...unsafe, ...pending];
     if (!reviewed.length || reviewed.length !== new Set(recordingIds).size || reviewed.some(job => !recordingIds.includes(job.recordingId))) {
         throw new ApiError(409, 'review_all_failures', 'Review all failed or uncertain recordings in this batch before retrying.');
+    }
+    for (const job of unsafe) {
+        if (job.state !== 'needs_review' && job.processingStatus?.providerOutcome !== 'unknown') continue;
+        const recording = await db.collection<Recording>(Collections.RECORDINGS).findOne({ _id: new ObjectId(job.recordingId), authSubject: owner });
+        if (recording && needsProviderReconciliation(recording, job)) {
+            throw new ApiError(409, 'processing_review_required', 'An administrator must confirm the failed provider request before retrying.');
+        }
     }
     const histories = reviewed.map(archiveAttempt);
     for (const [index, job] of reviewed.entries()) {

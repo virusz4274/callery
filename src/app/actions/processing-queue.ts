@@ -1,5 +1,6 @@
 'use server';
 
+import { confirmUndeliveredProcessing } from '@/lib/transcription/review';
 import { requireCurrentAdmin } from '@/lib/admin-auth';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { Recording } from '@/lib/db/types';
@@ -48,9 +49,10 @@ export async function getProcessingQueueStatus() {
 }
 
 /** Explicit confirmation clears the recording guard and any remaining provider reservation. */
-export async function reconcileProcessingQueueReview(raw: { jobId: string; attemptId: string; providerStopped: true }) {
+export async function reconcileProcessingQueueReview(raw: { jobId: string; attemptId: string; verifiedNoDelivery: true }) {
     const admin = await requireCurrentAdmin(), db = await getMongoDb();
-    const input = z.object({ jobId: z.string().min(1).max(1000), attemptId: z.string().min(1).max(500), providerStopped: z.literal(true) }).strict().parse(raw);
+    const input = z.object({ jobId: z.string().min(1).max(1000), attemptId: z.string().min(1).max(500), verifiedNoDelivery: z.literal(true) }).strict().parse(raw);
+    await confirmUndeliveredProcessing(db, input);
     const reviewed = await mutateProcessingCoordinator(db, current => {
         const match = current.slots.find(item => item.jobId === input.jobId && item.attemptId === input.attemptId && item.state === 'quarantined')
             || current.waits.find(item => item.jobId === input.jobId && item.attemptId === input.attemptId && item.state === 'unknown');

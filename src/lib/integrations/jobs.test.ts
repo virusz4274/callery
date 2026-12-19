@@ -530,6 +530,18 @@ function previousTimeout(database: MemoryDatabase, recording: Row) {
     return job;
 }
 
+test('a user acknowledgement does not orphan an uncertain audio receipt or a lost summary checkpoint', async () => {
+    const { database, recordings } = setup(1);
+    const row = recordings[0] as Row;
+    const job = previousTimeout(database, row);
+    row.transcriptionReceipt = { sourceAttemptId: job.attemptId };
+    await assert.rejects(requestTranscription('owner', row as unknown as Recording, { acknowledgeProviderOutcome: true }), /administrator review/);
+    delete row.transcriptionReceipt;
+    Object.assign(row, { transcriptionEnrichmentPending: true, aiWorkCheckpoints: { summary: { state: 'unknown' } } });
+    await assert.rejects(requestTranscription('owner', row as unknown as Recording, { acknowledgeProviderOutcome: true }), /administrator review/);
+    assert.equal(job.state, 'needs_review');
+});
+
 test('cron repairs an existing failed recording left running after its terminal journal released the slot', async () => {
     const { state, database, db, recordings } = setup(1);
     const recording = recordings[0] as Recording;

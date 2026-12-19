@@ -20,7 +20,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
         '@/lib/mongodb': `export const Collections={RECORDINGS:'recordings'}; export async function getMongoDb(){return {collection(name){s().tables.add(name);
             const aggregate = backlogName => pipeline => ({async next(){const backlog=s()[backlogName];return backlog.count
                 ? {count:Math.min(backlog.count,pipeline[2].$limit),oldestAt:backlog.oldest} : null;}});
-            if(name==='integration_jobs')return {aggregate:aggregate('jobs')};
+            if(name==='integration_jobs')return {aggregate:aggregate('jobs'),async findOne(){return null;}};
             if(name==='worker_task_runs')return {find(){return {async toArray(){return s().runs;}};}};
             return {
             aggregate:aggregate('deletions'),async findOne(){return structuredClone(s().coordinator);},find(){return {sort(){return this;},limit(){return this;},async toArray(){return s().parked;}};},
@@ -45,7 +45,7 @@ test('queue status, settings, and outcome reconciliation require an active admin
     const fixture = setup(); fixture.allowed = false;
     await assert.rejects(getProcessingQueueStatus(), /Unauthorized/);
     await assert.rejects(saveProcessingQueueLimits({ active: 1, asyncGlobal: 1, asyncPerProvider: 1, asyncPerOwner: 1 }), /Unauthorized/);
-    await assert.rejects(reconcileProcessingQueueReview({ jobId: 'synthetic-review', attemptId: 'old', providerStopped: true }), /Unauthorized/);
+    await assert.rejects(reconcileProcessingQueueReview({ jobId: 'synthetic-review', attemptId: 'old', verifiedNoDelivery: true }), /Unauthorized/);
     assert.equal(fixture.tables.size, 0); assert.equal(fixture.audits.length, 0);
 });
 test('invalid limits cannot alter accepted work, and reducing limits preserves existing leases', async () => {
@@ -87,9 +87,9 @@ test('capacity status shows lowered deployment ceilings and providers at their l
 test('explicit provider review releases only its exact uncertain attempt and touches no billing state', async () => {
     const fixture = setup();
     const status = await getProcessingQueueStatus(); assert.equal(status.review, 1); assert.equal(status.reviews[0].attemptId, 'old');
-    await assert.rejects(reconcileProcessingQueueReview({ jobId: 'synthetic-review', attemptId: 'newer', providerStopped: true }), /review changed/);
+    await assert.rejects(reconcileProcessingQueueReview({ jobId: 'synthetic-review', attemptId: 'newer', verifiedNoDelivery: true }), /review changed/);
     assert.equal(fixture.coordinator.slots.length, 2);
-    await reconcileProcessingQueueReview({ jobId: 'synthetic-review', attemptId: 'old', providerStopped: true });
+    await reconcileProcessingQueueReview({ jobId: 'synthetic-review', attemptId: 'old', verifiedNoDelivery: true });
     assert.equal(fixture.coordinator.slots.length, 1); assert.equal(fixture.coordinator.slots[0].attemptId, 'current');
     assert.equal(fixture.releases, 1); assert.equal(fixture.audits.length, 1);
     assert.deepEqual(fixture.tables, new Set(['processing_coordinator', 'recordings', 'integration_jobs', 'worker_task_runs']));
@@ -123,7 +123,7 @@ test('parked review frees the active pool and clears only its saved recording gu
         processingLease: { jobId: previous.jobId, attemptId: previous.attemptId } });
     const status = await getProcessingQueueStatus();
     assert.equal(status.active, 1); assert.equal(status.review, 1); assert.equal(status.reviews[0].attemptId, previous.attemptId);
-    await reconcileProcessingQueueReview({ jobId: previous.jobId, attemptId: previous.attemptId, providerStopped: true });
+    await reconcileProcessingQueueReview({ jobId: previous.jobId, attemptId: previous.attemptId, verifiedNoDelivery: true });
     assert.equal(fixture.parked.length, 0); assert.equal(fixture.coordinator.slots[0].attemptId, 'current');
     assert.equal(fixture.wakes, 1);
 });
