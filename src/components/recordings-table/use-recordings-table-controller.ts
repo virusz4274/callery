@@ -65,7 +65,9 @@ export function useRecordingsTableController({
             try {
                 const result = await deleteRecordings(recordingsToDelete);
                 if (!result.success) {
-                    toast({ title: 'Error', description: result.message, status: 'danger' });
+                    toast({ title: 'Deletion incomplete', description: result.message, status: 'danger' });
+                    await onRecordingsChange?.();
+                    router.refresh();
                     return;
                 }
 

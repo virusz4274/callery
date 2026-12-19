@@ -31,8 +31,11 @@ export interface Recording {
         auditId: ObjectId;
         actorId: string;
         actorEmail: string;
-        tokenId: string;
+        tokenId?: string;
+        channel?: 'browser' | 'retention';
+        storageStartedAt?: Date;
     };
+    retentionRetryAt?: Date;
     processingLease?: { token: string; kind: 'processing' | 'edit'; jobId?: string; attemptId?: string; until: Date; transcriptRevision?: string; reviewAt?: Date };
     speakerNames?: Record<string, string>;
     transcriptEdit?: { version: number; updatedAt: Date; updatedBy: string };
@@ -43,6 +46,7 @@ export interface Recording {
     _id: ObjectId;
     authSubject: string;
     contactId: ObjectId | null;
+    contactMatchSource?: 'phone' | 'name' | 'explicit';
     contactName: string | null;
     phoneNumber: string;
     normalizedPhoneNumber: string;

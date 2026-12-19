@@ -6,6 +6,7 @@ import { recalculateContactStats } from '@/lib/db/contacts';
 import { removeRecordingDerivedData } from '@/lib/db/recording-derived-data';
 import type { AdminLog, Recording } from '@/lib/db/types';
 import { Collections } from '@/lib/mongodb';
+import { recordingRetentionCutoff } from '@/lib/db/recordings/retention';
 import { getTeamSettings } from '@/lib/team-settings';
 import { ApiError } from './contracts';
 import { IntegrationCollections, integrationDb } from './database';
@@ -29,10 +30,7 @@ export async function requestRecordingDeletion(actor: ApiActor, id: string, data
     const owned = { _id: new ObjectId(id), authSubject: actor.principal.owner };
     const recording = await recordings.findOne(owned, { projection: { ingestionId: 1, apiDeletion: 1 } });
     if (recording?.apiDeletion) return { id, state: 'pending' as const };
-    if (recording?.ingestionId && await db.collection<UploadSession>(IntegrationCollections.uploads)
-        .findOne({ _id: recording.ingestionId, state: { $in: ['initializing', 'uploading', 'finalizing'] } }, { projection: { _id: 1 } })) {
-        throw new ApiError(409, 'upload_busy', 'The recording is still being finalized. Retry shortly.', 5);
-    }
+    if (recording) await requireFinalized(db, recording);
     const now = new Date();
     if (recording) await recordings.updateOne({ ...owned, apiDeletion: { $exists: false } }, {
         $set: { apiDeletion: {
@@ -46,10 +44,45 @@ export async function requestRecordingDeletion(actor: ApiActor, id: string, data
     return { id, state: pending ? 'pending' as const : 'deleted' as const };
 }
 
-export async function processRecordingDeletions(db: Db, limit = 5) {
+async function requireFinalized(db: Db, recording: Pick<Recording, 'ingestionId'>) {
+    if (recording.ingestionId && await db.collection<UploadSession>(IntegrationCollections.uploads)
+        .findOne({ _id: recording.ingestionId, state: { $in: ['initializing', 'uploading', 'finalizing'] } }, { projection: { _id: 1 } })) {
+        throw new ApiError(409, 'upload_busy', 'The recording is still being finalized. Retry shortly.', 5);
+    }
+}
+
+type Source = { channel: 'browser'; actorId: string; actorEmail: string } | { channel: 'retention' };
+
+/** The caller checks browser permissions. Install the same durable intent used by
+ * ingestion maintenance before touching storage, then attempt just this row. */
+export async function deleteSelectedRecording(db: Db, recording: Pick<Recording, '_id' | 'authSubject' | 'r2Key'>, source: Source) {
+    const { _id, authSubject, r2Key } = recording;
+    const recordings = db.collection<Recording>(Collections.RECORDINGS);
+    const owned = { _id, authSubject, r2Key };
+    const current = await recordings.findOne(owned, { projection: { ingestionId: 1, apiDeletion: 1 } });
+    if (!current) return 'absent';
+    if (current.apiDeletion) return 'pending';
+    try { await requireFinalized(db, current); }
+    catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        if (source.channel === 'retention') await recordings.updateOne(owned, { $set: { retentionRetryAt: new Date(Date.now() + deletionRetryMs) } });
+        return 'busy';
+    }
+    const now = new Date();
+    const cutoff = source.channel === 'retention' ? await recordingRetentionCutoff(db, authSubject, now) : null;
+    if (source.channel === 'retention' && !cutoff) return 'skipped';
+    const intent = source.channel === 'browser' ? source : { ...source, actorId: 'system', actorEmail: '' };
+    const claim = await recordings.updateOne({ ...owned, apiDeletion: { $exists: false }, ...(cutoff && { recordedAt: { $lt: cutoff } }) },
+        { $set: { apiDeletion: { ...intent, requestedAt: now, retryAt: now, auditId: new ObjectId() }, updatedAt: now } });
+    if (!claim.matchedCount) return 'skipped';
+    const result = await processRecordingDeletions(db, 1, _id);
+    return result.deleted ? 'deleted' : 'pending';
+}
+
+export async function processRecordingDeletions(db: Db, limit = 5, selected?: ObjectId) {
     const recordings = db.collection<Recording>(Collections.RECORDINGS);
     const now = new Date();
-    const due = { 'apiDeletion.retryAt': { $lte: now } };
+    const due = { ...(selected && { _id: selected }), 'apiDeletion.retryAt': { $lte: now } };
     const result = { deleted: 0, failed: 0, more: false };
     for (let index = 0; index < limit; index++) {
         const until = new Date(Date.now() + deletionLeaseMs);
@@ -62,12 +95,22 @@ export async function processRecordingDeletions(db: Db, limit = 5) {
         const claimed = { _id: recording._id, authSubject: owner, 'apiDeletion.retryAt': until };
         const intent = recording.apiDeletion!;
         try {
+            // Recheck delayed work before the first storage request. Once sent,
+            // an ambiguous storage result must be retried to completion.
+            if (intent.channel === 'retention' && !intent.storageStartedAt) {
+                const cutoff = await recordingRetentionCutoff(db, owner, new Date());
+                if (!cutoff || !(recording.recordedAt < cutoff)) {
+                    await recordings.updateOne(claimed, { $unset: { apiDeletion: '' } });
+                    continue;
+                }
+                if (!(await recordings.updateOne(claimed, { $set: { 'apiDeletion.storageStartedAt': new Date() } })).matchedCount) continue;
+            }
             await db.collection<AdminLog>(Collections.ADMIN_LOGS).updateOne({ _id: intent.auditId }, { $setOnInsert: {
                 adminId: intent.actorId, adminEmail: intent.actorEmail, action: 'RECORDING_DELETE', targetType: 'RECORDING',
-                targetId: id, details: { channel: 'integration', state: 'requested', tokenId: intent.tokenId }, createdAt: intent.requestedAt,
+                targetId: id, details: { channel: intent.channel ?? 'integration', state: 'requested', ...(intent.tokenId && { tokenId: intent.tokenId }) }, createdAt: intent.requestedAt,
             } }, { upsert: true });
-            await removeRecordingDerivedData([id], owner, db);
             await ingestionStorage.remove(recording.r2Key);
+            await removeRecordingDerivedData([id], owner, db);
             if (await db.collection(Collections.USERS).findOne({ authSubject: owner }, { projection: { _id: 1 } })) {
                 await mutateBillingAccount(owner, async (account, user) => {
                     if (account.apiRecordingDeletions?.[id] || !await recordings.findOne(claimed, { projection: { _id: 1 } })) return;

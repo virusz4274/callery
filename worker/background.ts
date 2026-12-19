@@ -188,7 +188,7 @@ async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorker
         case 'retention': {
             const { processRecordingRetention } = await import('@/lib/db/recordings/retention-worker');
             const result = await processRecordingRetention();
-            return { more: result.more, failed: result.storageErrors > 0 };
+            return { more: result.more, failed: result.failed > 0 || result.purgeFailed > 0 };
         }
         case 'digest': {
             const { processActivityDigest } = await import('@/lib/email/digest-worker');

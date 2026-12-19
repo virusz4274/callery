@@ -1,45 +1,52 @@
 import { type ObjectId } from 'mongodb';
 import { Collections, getMongoDb } from '@/lib/mongodb';
-import { deleteFromR2 } from '@/lib/r2';
-import { decrementStorageUsed } from '@/lib/db/users';
+import { deleteSelectedRecording } from '@/lib/integrations/recording-deletions';
 import { purgeExpiredSoftDeletedUsers } from '@/lib/db/users/soft-delete';
-import { deleteRecordings } from './write';
 import { recordingRetentionCutoff, retentionCandidates } from './retention';
 import type { Recording } from '../types';
 
 export async function processRecordingRetention(now = new Date()) {
     const db = await getMongoDb();
-    const progress = db.collection<{ _id: string; after?: ObjectId }>('worker_task_runs');
+    const progress = db.collection<{ _id: string; after?: ObjectId; backlog?: boolean }>('worker_task_runs');
     const recordings = db.collection<Recording>(Collections.RECORDINGS);
     const key = { _id: 'retention-cursor' };
     const saved = await progress.findOne(key);
     let after = saved?.after;
+    let backlog = !!saved?.backlog;
     const users = await retentionCandidates(db, after, 21);
-    const result = { scanned: 0, deleted: 0, storageErrors: 0, more: false, purged: 0 };
+    const result = { scanned: 0, deleted: 0, failed: 0, deferred: 0, more: false, purged: 0, purgeFailed: 0, purgeDeferred: 0 };
     const deadline = Date.now() + 45_000;
     for (const user of users.slice(0, 20)) {
         if (Date.now() >= deadline || result.scanned >= 24) break;
         const cutoff = await recordingRetentionCutoff(db, user.authSubject, now);
         if (!cutoff) { after = user._id; continue; }
-        const candidates = await recordings.find({ authSubject: user.authSubject, recordedAt: { $lt: cutoff }, apiDeletion: { $exists: false } })
-            .sort({ recordedAt: 1, _id: 1 }).limit(Math.min(4, 24 - result.scanned))
-            .project<Pick<Recording, '_id' | 'r2Key'>>({ _id: 1, r2Key: 1 }).toArray();
-        for (const candidate of candidates) {
-            if (Date.now() >= deadline) break;
+        const limit = Math.min(4, 24 - result.scanned);
+        const candidates = await recordings.find({ authSubject: user.authSubject, recordedAt: { $lt: cutoff }, apiDeletion: { $exists: false },
+            $or: [{ retentionRetryAt: { $exists: false } }, { retentionRetryAt: { $lte: now } }] })
+            .sort({ recordedAt: 1, _id: 1 }).limit(limit + 1)
+            .project<Pick<Recording, '_id' | 'r2Key' | 'authSubject'>>({ _id: 1, r2Key: 1, authSubject: 1 }).toArray();
+        if (candidates.length > limit) backlog = true;
+        for (const candidate of candidates.slice(0, limit)) {
+            if (Date.now() >= deadline) { backlog = true; break; }
             result.scanned++;
-            const filter = { _id: candidate._id, authSubject: user.authSubject, r2Key: candidate.r2Key, recordedAt: { $lt: cutoff }, apiDeletion: { $exists: false } };
-            if (!await recordings.findOne(filter, { projection: { _id: 1 } })) continue;
-            try { await deleteFromR2(candidate.r2Key); }
-            catch { result.storageErrors++; continue; }
-            const removed = await deleteRecordings([candidate._id.toString()], user.authSubject);
-            if (removed[0]) await decrementStorageUsed(user.authSubject, removed[0].fileSize);
-            result.deleted += removed.length;
+            const state = await deleteSelectedRecording(db, candidate, { channel: 'retention' });
+            if (state === 'deleted') result.deleted++;
+            if (state === 'pending') result.failed++;
+            if (state === 'busy') result.deferred++;
         }
         after = user._id;
     }
+    // Finish this owner rotation before revisiting backlogs. Failed deletes have
+    // their own durable retry schedule and never occupy the first page again.
     const last = users.at(-1)?._id;
-    result.more = last !== undefined && !last.equals(after);
-    await progress.updateOne(key, result.more && after ? { $set: { after } } : { $unset: { after: '' } }, { upsert: true });
-    if (!result.more && Date.now() < deadline) result.purged = (await purgeExpiredSoftDeletedUsers(2)).purged;
+    const continuing = last !== undefined && !last.equals(after);
+    result.more = continuing || backlog;
+    await progress.updateOne(key, continuing && after ? { $set: { after, backlog } } : { $unset: { after: '', backlog: '' } }, { upsert: true });
+    if (!continuing && Date.now() < deadline) {
+        const purge = await purgeExpiredSoftDeletedUsers(2);
+        result.purged = purge.purged;
+        result.purgeFailed = purge.failed;
+        result.purgeDeferred = purge.deferred;
+    }
     return result;
 }

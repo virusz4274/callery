@@ -2,13 +2,11 @@
 
 import { logger } from '@/lib/logger';
 
-import { deleteRecordings as deleteRecordingsFromDb } from '@/lib/db/recordings';
-import { deleteFromR2 } from '@/lib/r2';
-import { decrementStorageUsed } from '@/lib/db/users';
+import { getMongoDb } from '@/lib/mongodb';
+import { deleteSelectedRecording } from '@/lib/integrations/recording-deletions';
 import { getAuthSubjectFromSession } from '@/lib/auth-utils';
-import { assertRecordingDeletionAllowed, getRecordingForActor, getTeamSettings } from '@/lib/team-policy';
+import { assertRecordingDeletionAllowed, getRecordingForActor } from '@/lib/team-policy';
 import { findUserByAuthSubject } from '@/lib/db/users';
-import { logAdminAction } from './audit-log';
 import { revalidatePath } from 'next/cache';
 
 /**
@@ -29,66 +27,40 @@ export async function deleteRecordings(
 
   try {
     await assertRecordingDeletionAllowed(authSubject);
-    const results = await Promise.all([...new Set(recordingIds)].map(id => getRecordingForActor(id, authSubject)));
-    const candidateRecordings = results.filter(recording => recording !== null);
-
-    if (candidateRecordings.length === 0) {
-      return { success: false, message: 'No recordings found to delete' };
-    }
-
-    const r2Errors: string[] = [];
-    const successfulDeleteIds: string[] = [];
-    const deletePromises = candidateRecordings.map(async (recording) => {
+    const actor = await findUserByAuthSubject(authSubject);
+    if (!actor) return { success: false, message: 'Account unavailable.' };
+    const db = await getMongoDb();
+    const ids = new Set(recordingIds.map(id => id.toLowerCase()));
+    let deleted = 0, pending = 0, busy = 0;
+    for (const id of ids) {
       try {
-        await deleteFromR2(recording.r2Key);
-        successfulDeleteIds.push(recording._id.toString());
-      } catch (r2Error) {
-        logger.error(`Error deleting ${recording.r2Key} from R2:`, r2Error);
-        r2Errors.push(recording.r2Key);
+        const recording = await getRecordingForActor(id, authSubject);
+        if (!recording) continue;
+        const state = await deleteSelectedRecording(db, recording, {
+          channel: 'browser', actorId: actor._id.toString(), actorEmail: actor.email,
+        });
+        if (state === 'deleted') deleted++;
+        if (state === 'pending') pending++;
+        if (state === 'busy') busy++;
+      } catch {
+        logger.error('Could not complete recording deletion');
       }
-    });
-
-    await Promise.all(deletePromises);
-
-    if (successfulDeleteIds.length === 0) {
-      return {
-        success: false,
-        message: `Unable to delete ${candidateRecordings.length} recording(s) from storage. No database records were removed.`,
-      };
-    }
-
-    const deletedRecordings = [];
-    for (const uploader of new Set(candidateRecordings.map(recording => recording.authSubject))) {
-      const ids = candidateRecordings.filter(recording => recording.authSubject === uploader && successfulDeleteIds.includes(recording._id.toString())).map(recording => recording._id.toString());
-      if (!ids.length) continue;
-      const deleted = await deleteRecordingsFromDb(ids, uploader);
-      await decrementStorageUsed(uploader, deleted.reduce((sum, recording) => sum + recording.fileSize, 0));
-      deletedRecordings.push(...deleted);
-    }
-    if ((await getTeamSettings()).enabled) {
-      const admin = await findUserByAuthSubject(authSubject);
-      await logAdminAction(admin!._id.toString(), 'RECORDING_DELETE', { recordingIds: deletedRecordings.map(r => r._id.toString()) }, undefined, 'SYSTEM');
     }
     revalidatePath('/admin/recordings');
     revalidatePath('/recordings');
     revalidatePath('/files');
-
-    if (r2Errors.length > 0) {
-      return {
-        success: true,
-        message: `Deleted ${deletedRecordings.length} recording(s). ${r2Errors.length} file(s) could not be removed from storage, so their database records were kept for retry.`,
-      };
-    }
-
+    const failed = ids.size - deleted - pending - busy;
     return {
-      success: true,
-      message: `${deletedRecordings.length} recording(s) deleted successfully.`,
+      success: deleted === ids.size,
+      message: [
+        `${deleted} recording(s) deleted.`,
+        pending && `${pending} pending automatic cleanup.`,
+        busy && `${busy} still uploading. Retry after upload finishes.`,
+        failed && `${failed} unavailable or failed. Refresh and retry.`,
+      ].filter(Boolean).join(' '),
     };
-  } catch (error) {
-    logger.error('Error deleting recordings:', error);
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : 'An unknown error occurred',
-    };
+  } catch {
+    logger.error('Could not prepare recording deletion');
+    return { success: false, message: 'Unable to delete recordings. Check your permissions and try again.' };
   }
 }

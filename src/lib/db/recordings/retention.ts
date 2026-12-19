@@ -1,6 +1,6 @@
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { Recording } from '../types';
-import { getTeamSettings } from '@/lib/team-policy';
+import { getTeamSettings } from '@/lib/team-settings';
 import type { Db, ObjectId } from 'mongodb';
 import type { User } from '../types';
 import { retentionCutoff, TeamRetentionPolicySchema } from '@/lib/team-config';
@@ -59,6 +59,7 @@ export async function getExpiredRecordings(
                 authSubject: user.authSubject,
                 recordedAt: { $lt: cutoffDate },
                 apiDeletion: { $exists: false },
+                $or: [{ retentionRetryAt: { $exists: false } }, { retentionRetryAt: { $lte: now } }],
             })
             .limit(batchSize)
             .toArray();

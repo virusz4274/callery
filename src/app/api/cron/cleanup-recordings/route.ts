@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getExpiredRecordings, deleteRecordings as deleteRecordingsFromDb } from '@/lib/db/recordings';
-import { deleteFromR2 } from '@/lib/r2';
-import { decrementStorageUsed } from '@/lib/db/users';
+import { getExpiredRecordings } from '@/lib/db/recordings';
+import { getMongoDb } from '@/lib/mongodb';
+import { deleteSelectedRecording } from '@/lib/integrations/recording-deletions';
 import { purgeExpiredSoftDeletedUsers } from '@/lib/db/users/soft-delete';
 import { logger } from '@/lib/logger';
 import { serverEnv } from '@/lib/config';
@@ -32,104 +32,35 @@ export async function GET(request: NextRequest) {
     logger.info('[cleanup-recordings] Starting automatic deletion cleanup');
 
     try {
-        // Get all expired recordings grouped by user
         const expiredByUser = await getExpiredRecordings(100);
-
-        let totalDeleted = 0;
-        let totalR2Errors = 0;
-        const userResults: { authSubject: string; deleted: number; errors: number }[] = [];
-
-        // Process each user's expired recordings
+        const db = await getMongoDb();
+        const details = [];
+        let deleted = 0, failed = 0, deferred = 0;
         for (const { authSubject, recordings } of expiredByUser) {
-            logger.info(`[cleanup-recordings] Processing ${recordings.length} expired recordings for user ${authSubject}`);
-
-            let r2Errors = 0;
-            const successfulDeleteIds: string[] = [];
-
-            const deletePromises = recordings.map(async (recording) => {
-                try {
-                    await deleteFromR2(recording.r2Key);
-                    successfulDeleteIds.push(recording._id.toString());
-                } catch (error) {
-                    logger.error(`[cleanup-recordings] Failed to delete R2 key ${recording.r2Key}:`, error);
-                    r2Errors++;
-                }
-            });
-
-            await Promise.all(deletePromises);
-
-            if (successfulDeleteIds.length === 0) {
-                totalR2Errors += r2Errors;
-                userResults.push({
-                    authSubject,
-                    deleted: 0,
-                    errors: r2Errors,
-                });
-                continue;
+            const entry = { authSubject, deleted: 0, errors: 0, deferred: 0 };
+            for (const recording of recordings) {
+                const state = await deleteSelectedRecording(db, recording, { channel: 'retention' });
+                if (state === 'deleted') entry.deleted++;
+                if (state === 'pending') entry.errors++;
+                if (state === 'busy') entry.deferred++;
             }
-
-            const deletedRecordings = await deleteRecordingsFromDb(successfulDeleteIds, authSubject);
-            const totalSizeDeleted = deletedRecordings.reduce((acc, curr) => acc + curr.fileSize, 0);
-
-            // Update user's storage usage
-            if (totalSizeDeleted > 0) {
-                await decrementStorageUsed(authSubject, totalSizeDeleted);
-            }
-
-            totalDeleted += deletedRecordings.length;
-            totalR2Errors += r2Errors;
-
-            userResults.push({
-                authSubject,
-                deleted: deletedRecordings.length,
-                errors: r2Errors,
-            });
+            deleted += entry.deleted;
+            failed += entry.errors;
+            deferred += entry.deferred;
+            details.push(entry);
         }
-
-        const purgeResult = await purgeExpiredSoftDeletedUsers(50);
-        if (purgeResult.purged > 0) {
-            logger.info(
-                `[cleanup-recordings] Purged ${purgeResult.purged} soft-deleted user(s). R2 errors during purge: ${purgeResult.r2Errors}`
-            );
-        }
-        await recordMaintenanceResult('retention', totalR2Errors === 0 && purgeResult.r2Errors === 0);
-
-        if (expiredByUser.length === 0 && purgeResult.purged === 0) {
-            logger.info('[cleanup-recordings] No expired recordings or users pending permanent deletion');
-            return NextResponse.json({
-                success: true,
-                message: 'No expired recordings or users pending permanent deletion',
-                deleted: 0,
-                users: 0,
-                softDeletedUsersPurged: 0,
-            });
-        }
-
-        logger.info(
-            `[cleanup-recordings] Completed. Deleted ${totalDeleted} recordings from ${userResults.length} users. R2 errors: ${totalR2Errors}. Soft-deleted users purged: ${purgeResult.purged}`
-        );
-
+        const purge = await purgeExpiredSoftDeletedUsers(50);
+        const success = failed === 0 && purge.failed === 0;
+        await recordMaintenanceResult('retention', success);
         return NextResponse.json({
-            success: true,
-            message: `Deleted ${totalDeleted} expired recording(s)`,
-            deleted: totalDeleted,
-            users: userResults.length,
-            r2Errors: totalR2Errors,
-            details: userResults,
-            softDeletedUsersPurged: purgeResult.purged,
-            softDeletePurgeR2Errors: purgeResult.r2Errors,
-            softDeletedUserIds: purgeResult.userIds,
+            success, deleted, failed, deferred, details, users: details.length,
+            softDeletedUsersPurged: purge.purged, softDeletePurgeR2Errors: purge.r2Errors,
+            softDeletedUserIds: purge.userIds, softDeleteCleanup: purge,
+            message: `Deleted ${deleted} recordings and purged ${purge.purged} accounts. ${deferred + purge.deferred} deferred, ${failed + purge.failed} need retry.`,
         });
-
-    } catch (error) {
+    } catch {
         await recordMaintenanceResult('retention', false);
-        logger.error('[cleanup-recordings] Error during cleanup:', error);
-        return NextResponse.json(
-            {
-                success: false,
-                error: error instanceof Error ? error.message : 'Unknown error',
-            },
-            { status: 500 }
-        );
+        logger.error('[cleanup-recordings] Cleanup interrupted');
+        return NextResponse.json({ success: false, error: 'Cleanup interrupted. Retry the maintenance job.' }, { status: 500 });
     }
 }

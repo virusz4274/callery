@@ -4,7 +4,7 @@ import { ObjectId } from 'mongodb';
 import { Collections } from '@/lib/mongodb';
 import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { ApiError } from './contracts';
-import { processRecordingDeletions, requestRecordingDeletion } from './recording-deletions';
+import { deleteSelectedRecording, processRecordingDeletions, requestRecordingDeletion } from './recording-deletions';
 import { ingestionStorage } from './storage';
 import type { ApiActor } from './tokens';
 
@@ -51,4 +51,27 @@ test('recording deletion resumes after a lost checkpoint without recounting or a
     assert.equal(memory.user().totalDuration, 5);
     assert.equal(memory.collection(Collections.ADMIN_LOGS).values.length, 1);
     assert.equal(remove.mock.callCount(), 2);
+});
+
+test('browser and retention deletion respect pending ingestion and the latest retention decision', async t => {
+    const memory = new MemoryBillingDatabase();
+    const db = memory.asDb();
+    const user = userFixture({ storageSettings: { deletionPolicy: 'never' } });
+    const row = { _id: new ObjectId(), authSubject: user.authSubject, recordedAt: new Date(0),
+        r2Key: 'fixture', ingestionId: 'upload' };
+    memory.collection(Collections.USERS).values.push({ ...user });
+    memory.collection(Collections.RECORDINGS).values.push(row);
+    memory.collection('integration_uploads').values.push({ _id: 'upload', state: 'finalizing' });
+    const remove = t.mock.method(ingestionStorage, 'remove', async () => { throw new Error('Storage unavailable'); });
+    const browser = { channel: 'browser' as const, actorId: user._id.toString(), actorEmail: user.email };
+    assert.equal(await deleteSelectedRecording(db, row, browser), 'busy');
+    assert.equal(await deleteSelectedRecording(db, row, { channel: 'retention' }), 'busy');
+    memory.collection('integration_uploads').values[0].state = 'completed';
+    assert.equal(await deleteSelectedRecording(db, row, { channel: 'retention' }), 'skipped');
+    assert.equal(remove.mock.callCount(), 0);
+    assert.equal(await deleteSelectedRecording(db, row, browser), 'pending');
+    assert.equal(remove.mock.callCount(), 1);
+    assert.equal(await deleteSelectedRecording(db, row, browser), 'pending');
+    assert.equal(remove.mock.callCount(), 1);
+    assert.equal(memory.collection(Collections.ADMIN_LOGS).values.length, 1);
 });
