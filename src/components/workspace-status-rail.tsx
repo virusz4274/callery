@@ -27,55 +27,64 @@ type StatusItem = {
     icon: typeof MailWarning;
 };
 
-const DISMISSED_KEY = 'callery:workspace-status:dismissed';
+export function WorkspaceStatusRail(props: WorkspaceStatusRailProps) {
+    const owner = props.user?.id ?? props.userProfile?.id;
+    if (!owner) return null;
+    // Account changes and cleared billing warnings reset transient dismissals.
+    const status = props.userProfile?.billingStatus;
+    const episode = status?.needsAttention ? status.attentionSince ?? 'attention' : 'ok';
+    return <AccountStatusRail key={`${owner}:${episode}`} storageKey={`callery:workspace-status:${owner}`} {...props} />;
+}
 
-export function WorkspaceStatusRail({
-    user,
-    userProfile,
-    onResendVerification,
-}: WorkspaceStatusRailProps) {
+function AccountStatusRail({ user, userProfile, onResendVerification, storageKey }: WorkspaceStatusRailProps & { storageKey: string }) {
     const [announcements, setAnnouncements] = React.useState<AnnouncementResponse[]>([]);
     const [dismissedIds, setDismissedIds] = React.useState<Set<string>>(new Set());
     const [pendingActionId, setPendingActionId] = React.useState<string | null>(null);
 
     React.useEffect(() => {
         try {
-            const stored = window.localStorage.getItem(DISMISSED_KEY);
-            if (!stored) {
-                return;
-            }
-            const parsed = JSON.parse(stored) as string[];
-            if (Array.isArray(parsed)) {
+            const parsed: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? '[]');
+            if (Array.isArray(parsed) && parsed.every(id => typeof id === 'string')) {
                 // Browser storage hydration runs once after the server render.
                 // eslint-disable-next-line react-hooks/set-state-in-effect
-                setDismissedIds(new Set(parsed));
+                setDismissedIds(new Set(parsed.filter(id => id.startsWith('announcement:'))));
             }
         } catch {
-            // Ignore malformed local storage state.
+            // Dismissals still work for this page when storage is unavailable.
         }
-    }, []);
+    }, [storageKey]);
 
     React.useEffect(() => {
-        const fetchAnnouncements = async () => {
+        let active = true;
+        let loading = false;
+        const refresh = async () => {
+            if (loading || document.hidden) return;
+            loading = true;
             try {
                 const data = await getActiveAnnouncements();
-                setAnnouncements(data);
+                if (active) setAnnouncements(data);
             } catch {
-                setAnnouncements([]);
-            }
+                // Retry on the next refresh without losing existing notices.
+            } finally { loading = false; }
         };
-
-        void fetchAnnouncements();
+        void refresh();
+        const timer = window.setInterval(refresh, 30_000);
+        document.addEventListener('visibilitychange', refresh);
+        return () => {
+            active = false;
+            window.clearInterval(timer);
+            document.removeEventListener('visibilitychange', refresh);
+        };
     }, []);
 
-    const dismiss = React.useCallback((id: string) => {
-        setDismissedIds((current) => {
-            const next = new Set(current);
-            next.add(id);
-            window.localStorage.setItem(DISMISSED_KEY, JSON.stringify(Array.from(next)));
-            return next;
-        });
-    }, []);
+    const dismiss = (id: string) => {
+        const next = new Set(dismissedIds).add(id);
+        setDismissedIds(next);
+        if (id.startsWith('announcement:')) {
+            const current = Array.from(next).filter(key => key.startsWith('announcement:')).slice(-100);
+            try { window.localStorage.setItem(storageKey, JSON.stringify(current)); } catch { /* Page-only dismissal. */ }
+        }
+    };
 
     const items = React.useMemo<StatusItem[]>(() => {
         const nextItems: StatusItem[] = [];
@@ -102,7 +111,7 @@ export function WorkspaceStatusRail({
 
             if ((userProfile.billingStatus?.needsAttention ?? isPastDue) && !isTrialExpired) {
                 nextItems.push({
-                    id: 'billing-past-due',
+                    id: isPastDue ? 'billing-past-due' : 'billing-attention',
                     title: isPastDue ? 'Payment failed' : 'Billing needs attention',
                     description: 'Resolve billing to start new uploads and transcription. Existing recordings remain available.',
                     tone: 'danger',
@@ -125,7 +134,7 @@ export function WorkspaceStatusRail({
 
         for (const announcement of announcements) {
             nextItems.push({
-                id: `announcement:${announcement.id}`,
+                id: `announcement:${announcement.id}:${announcement.updatedAt ?? announcement.createdAt}`,
                 title: announcement.title,
                 description: announcement.message,
                 tone: announcement.type === 'alert'

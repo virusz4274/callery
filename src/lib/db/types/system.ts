@@ -33,6 +33,7 @@ export interface Announcement {
     startDate: Date;
     endDate?: Date;
     createdAt: Date;
+    updatedAt?: Date;
     createdBy: ObjectId; // Admin ID
 }
 
@@ -165,8 +166,8 @@ export interface RateLimitBucket {
 
 export type UpdateSystemSettingsInput = Partial<Omit<SystemSettings, '_id' | 'updatedAt'>>;
 
-export type CreateAnnouncementInput = Omit<Announcement, '_id' | 'createdAt' | 'createdBy'>;
-export type UpdateAnnouncementInput = Partial<Omit<Announcement, '_id' | 'createdAt' | 'createdBy'>>;
+export type CreateAnnouncementInput = Omit<Announcement, '_id' | 'createdAt' | 'createdBy' | 'updatedAt'>;
+export type UpdateAnnouncementInput = Partial<Omit<Announcement, '_id' | 'createdAt' | 'createdBy' | 'updatedAt'>>;
 
 export type CreateExportJobInput = { archiveExpiresAt?: Date } & Omit<ExportJob, 'archiveExpiresAt' | 'generationAttempts' | '_id' | 'createdAt' | 'updatedAt'>;
 
@@ -195,6 +196,7 @@ export interface AnnouncementResponse {
     startDate: string;
     endDate?: string;
     createdAt: string;
+    updatedAt?: string;
 }
 
 export interface NotificationResponse {

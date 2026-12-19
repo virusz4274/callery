@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import { ObjectId } from 'mongodb';
 import type { Notification, NotificationResponse } from './db/types';
 import type { NotificationPageOptions } from './notification-pagination';
-import { compareNotificationOrder, mergeNotificationHistory } from './notification-pagination';
+import { compareNotificationOrder, mergeNotificationHistory, notificationRefreshLimit } from './notification-pagination';
 
 type Filter = Record<string, unknown>;
 type State = { rows: Notification[]; limits: number[]; connections: number };
@@ -154,4 +154,10 @@ test('history merging keeps older rows, updates read state and sorts without dup
     assert.equal(merged[1].isRead, true);
     assert.equal(previous[0].isRead, false);
     assert.ok(compareNotificationOrder(item('d'), item('c')) < 0);
+});
+
+test('refresh spans a loaded second page while respecting the server limit', () => {
+    assert.equal(notificationRefreshLimit(0), 20);
+    assert.equal(notificationRefreshLimit(21), 21);
+    assert.equal(notificationRefreshLimit(101), 100);
 });

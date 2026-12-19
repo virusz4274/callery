@@ -169,6 +169,8 @@ export function toUserResponse(user: User, planName: string): UserResponse {
         billingSettings: user.billingSettings,
         billingStatus: {
             recoveryDeadline: user.billingRecovery?.purgeAt.toISOString(),
+            attentionSince: (user.billingAccount?.postpaidUsage?.pending?.startedAt ?? user.billingRecovery?.startedAt
+                ?? user.billingReview?.createdAt ?? local?.paidThrough?.end)?.toISOString(),
             ...(local?.state === 'ended' ? { recoveryReason: 'contract_ended' as const } : {}),
             entitlement: hasBlockingBillingReview(user.billingReview) ? 'review' : entitlement ?? 'review',
             hasPaidAccount: Boolean(local),

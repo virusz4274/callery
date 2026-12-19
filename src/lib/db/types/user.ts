@@ -165,6 +165,7 @@ export interface UserResponse {
     };
     billingStatus?: {
         recoveryDeadline?: string;
+        attentionSince?: string;
         entitlement: BillingEntitlement['source'] | 'review';
         lifetimePurchased: boolean;
         needsAttention: boolean;

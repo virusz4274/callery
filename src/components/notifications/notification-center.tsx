@@ -8,7 +8,7 @@ import { clearAllNotifications, fetchNotifications, readAllNotifications, readNo
 import { useToast } from '@/components/toast-provider';
 import type { NotificationResponse } from '@/lib/db/types';
 import { observeNotifications } from '@/lib/notification-presentation';
-import { compareNotificationOrder, mergeNotificationHistory, type NotificationPage } from '@/lib/notification-pagination';
+import { compareNotificationOrder, mergeNotificationHistory, notificationRefreshLimit, type NotificationPage } from '@/lib/notification-pagination';
 import { useUser } from '@/lib/auth/client';
 import { NotificationItem } from './notification-item';
 
@@ -45,7 +45,7 @@ function UserNotificationCenter() {
         if (cursor) setIsLoadingOlder(true);
         else setIsLoading(true);
         try {
-            const page = await fetchNotifications(cursor ? { cursor } : {});
+            const page = await fetchNotifications(cursor ? { cursor } : { limit: notificationRefreshLimit(historyRef.current.notifications.length) });
             if (version !== requestVersion.current) return;
             const previous = historyRef.current;
             const observed = observeNotifications(page.notifications, seenIds.current);
@@ -59,10 +59,13 @@ function UserNotificationCenter() {
             const gapBeforeHistory = !cursor && previous.notifications.length > 0
                 && !page.notifications.some(item => item.id === previous.notifications[0].id);
             const merged = completeHistory ? page.notifications : mergeNotificationHistory(previous.notifications, page.notifications);
+            // Beyond the refresh limit, discard stale pages rather than guessing which unread row changed.
+            const stale = !cursor && page.unreadCount > 0 && merged.filter(item => !item.isRead).length > page.unreadCount;
+            const reset = completeHistory || gapBeforeHistory || stale;
             publish({
-                notifications: page.unreadCount === 0 ? merged.map(item => ({ ...item, isRead: true })) : merged,
+                notifications: reset ? page.notifications : page.unreadCount === 0 ? merged.map(item => ({ ...item, isRead: true })) : merged,
                 unreadCount: page.unreadCount,
-                nextCursor: cursor || completeHistory || previous.notifications.length === 0 || gapBeforeHistory ? page.nextCursor : previous.nextCursor,
+                nextCursor: cursor || reset || !previous.notifications.length ? page.nextCursor : previous.nextCursor,
             });
             setError(null);
             if (announce && !openRef.current && arrivals.length > 0) {

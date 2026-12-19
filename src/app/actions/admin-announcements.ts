@@ -23,6 +23,7 @@ function mapAnnouncement(announcement: Announcement): AnnouncementResponse {
         startDate: announcement.startDate.toISOString(),
         endDate: announcement.endDate?.toISOString(),
         createdAt: announcement.createdAt.toISOString(),
+        updatedAt: announcement.updatedAt?.toISOString(),
     };
 }
 
