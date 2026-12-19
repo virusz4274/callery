@@ -11,6 +11,7 @@ import { processingProgress } from '@/lib/transcription/progress';
 import type { Recording, RecordingResponse, Contact, ContactResponse, User, UserResponse } from './types';
 import { hasStoredGoogleRefreshToken } from '@/services/google/refresh-token-crypto';
 import { hasBillingIssue, isBillingEnabled, isTrialExpired } from '@/lib/access-control-common';
+import { storageAllowance } from '@/lib/billing/storage-addon';
 import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { getTranscriptionAllowanceReserved, getTranscriptionAllowanceUsed, hasUnlimitedTranscription } from '@/lib/transcription/quota-policy';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
@@ -159,11 +160,11 @@ export function toUserResponse(user: User, planName: string): UserResponse {
         notificationSettings: { activityDigest: user.notificationSettings.activityDigest },
         storageSettings: user.storageSettings,
         storageUsed: user.storageUsed,
-        storageAllocation: user.storageAllocation,
+        storageAllocation: local ? storageAllowance(local) : user.storageAllocation,
         transcriptionUsed: user.transcriptionUsed,
         transcriptionAllowanceUsed: getTranscriptionAllowanceUsed(user),
         transcriptionAllowanceReserved: getTranscriptionAllowanceReserved(user),
-        transcriptionAllocation: user.transcriptionAllocation,
+        transcriptionAllocation: local?.allowance.transcriptionSeconds ?? user.transcriptionAllocation,
         transcriptionUnlimited: hasUnlimitedTranscription(user, isBillingEnabled()),
         transcriptionSettings: user.transcriptionSettings,
         billingSettings: user.billingSettings,

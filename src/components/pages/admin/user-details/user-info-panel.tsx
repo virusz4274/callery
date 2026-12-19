@@ -10,8 +10,10 @@ type UserInfoPanelProps = {
 };
 
 export function UserInfoPanel({ user, teamMode = false }: UserInfoPanelProps) {
+    const transcription = user.billingStatus?.entitlement === 'subscription'
+        ? user.transcriptionAllowanceUsed ?? user.transcriptionUsed : user.transcriptionUsed;
     if (teamMode) return <Card className="space-y-3 p-6"><h3 className="text-xl font-semibold">Employee usage</h3>
-        <p>{(user.storageUsed / 1024 ** 3).toFixed(2)} GB audio stored · {user.totalRecordings} recordings</p>
+        <p>{(user.storageUsed / 1024 ** 3).toFixed(2)} GiB audio stored · {user.totalRecordings} recordings</p>
         <p className="text-sm text-muted">Usage is informational. Removing access keeps the company archive.</p>
         <p className="text-sm text-muted">Last login: {user.lastLoginAt ? <ClientFormattedDate date={user.lastLoginAt} formatString="PPp" /> : 'Never'}</p>
     </Card>;
@@ -42,7 +44,7 @@ export function UserInfoPanel({ user, teamMode = false }: UserInfoPanelProps) {
                     <div className="mb-1 flex flex-wrap justify-between gap-2">
                         <span className="text-small">Storage Usage</span>
                         <span className="text-small text-muted">
-                            {(user.storageUsed / 1024 ** 3).toFixed(2)} / {(user.storageAllocation / 1024 ** 3).toFixed(2)} GB
+                            {(user.storageUsed / 1024 ** 3).toFixed(2)} / {(user.storageAllocation / 1024 ** 3).toFixed(2)} GiB
                         </span>
                     </div>
                     <SimpleProgress label="Storage usage" value={quotaPercent(user.storageUsed, user.storageAllocation)} />
@@ -51,10 +53,11 @@ export function UserInfoPanel({ user, teamMode = false }: UserInfoPanelProps) {
                     <div className="mb-1 flex flex-wrap justify-between gap-2">
                         <span className="text-small">Transcription Usage</span>
                         <span className="text-small text-muted">
-                            {(user.transcriptionUsed / 60).toFixed(1)} / {user.transcriptionUnlimited ? 'Unlimited' : `${Number((user.transcriptionAllocation / 60).toFixed(2))} min`}
+                            {(transcription / 60).toFixed(1)} / {user.transcriptionUnlimited ? 'Unlimited' : `${Number((user.transcriptionAllocation / 60).toFixed(2))} min`}
                         </span>
                     </div>
-                    <SimpleProgress label="Transcription usage" value={user.transcriptionUnlimited ? 0 : quotaPercent(user.transcriptionUsed, user.transcriptionAllocation)} />
+                    {!!user.transcriptionAllowanceReserved && <p className="text-sm text-muted">Pending jobs reserve another {user.transcriptionAllowanceReserved} weighted seconds.</p>}
+                    <SimpleProgress label="Transcription usage" value={user.transcriptionUnlimited ? 0 : quotaPercent(transcription, user.transcriptionAllocation)} />
                 </div>
             </Card.Content>
         </Card>

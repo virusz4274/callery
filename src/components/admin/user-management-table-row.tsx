@@ -34,13 +34,15 @@ export function UserManagementTableRow({
     onRestoreUser,
 }: UserManagementTableRowProps) {
     const paid = user.billingStatus?.hasPaidAccount === true;
+    const transcription = user.billingStatus?.entitlement === 'subscription'
+        ? user.transcriptionAllowanceUsed ?? user.transcriptionUsed : user.transcriptionUsed;
     const isSoftDeleted = user.softDelete?.isDeleted;
     const [mobileActions, setMobileActions] = useState(false);
     const act = (callback: () => void) => { setMobileActions(false); callback(); };
     if (teamMode) return <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
         <div className="min-w-0 space-y-1"><Link href={`/admin/users/${user.id}`} onPress={rememberUsersPosition} className="min-h-11 break-words font-semibold">{user.name || user.email}</Link>
             <p className="break-all text-sm text-muted">{user.email} · {user.role === 'admin' ? 'Administrator' : 'Member'}{user.disabled ? ' · Access removed' : ''}</p>
-            <p className="text-sm text-muted">{user.totalRecordings} recordings · {(user.storageUsed / 1024 ** 3).toFixed(2)} GB</p>
+            <p className="text-sm text-muted">{user.totalRecordings} recordings · {(user.storageUsed / 1024 ** 3).toFixed(2)} GiB</p>
         </div>
         <div className="flex flex-wrap gap-2"><Button variant="secondary" className="min-h-11" isDisabled={isDeleting} onPress={() => onToggleRole(user)}>{user.role === 'admin' ? 'Make member' : 'Make administrator'}</Button>
             <Button variant={user.disabled ? 'secondary' : 'danger-soft'} className="min-h-11" isDisabled={isDeleting} onPress={() => user.disabled ? onRestoreUser(user) : onDeleteUser(user)}>{user.disabled ? 'Restore access' : 'Remove access'}</Button>
@@ -80,8 +82,8 @@ export function UserManagementTableRow({
                     <p className="break-all text-sm text-muted">{user.email}</p>
                     <dl className="mt-2 space-y-1 text-sm text-muted xl:hidden">
                         <div className="flex flex-wrap gap-x-2"><dt>Plan:</dt><dd>{user.planName}</dd></div>
-                        <div className="flex flex-wrap gap-x-2"><dt>Storage:</dt><dd>{(user.storageUsed / 1024 ** 3).toFixed(2)} / {(user.storageAllocation / 1024 ** 3).toFixed(2)} GB</dd></div>
-                        <div className="flex flex-wrap gap-x-2"><dt>Transcription:</dt><dd>{(user.transcriptionUsed / 60).toFixed(1)} / {user.transcriptionUnlimited ? 'Unlimited' : `${(user.transcriptionAllocation / 60).toFixed(1)} min`}</dd></div>
+                        <div className="flex flex-wrap gap-x-2"><dt>Storage:</dt><dd>{(user.storageUsed / 1024 ** 3).toFixed(2)} / {(user.storageAllocation / 1024 ** 3).toFixed(2)} GiB</dd></div>
+                        <div className="flex flex-wrap gap-x-2"><dt>Transcription:</dt><dd>{(transcription / 60).toFixed(1)} / {user.transcriptionUnlimited ? 'Unlimited' : `${(user.transcriptionAllocation / 60).toFixed(1)} min`}</dd></div>
                         <div className="flex flex-wrap gap-x-2"><dt>Last active:</dt><dd>{user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleDateString() : 'Never'}</dd></div>
                     </dl>
                     {isSoftDeleted ? (
@@ -99,12 +101,12 @@ export function UserManagementTableRow({
                 <div className="text-right">
                     <p className="flex min-h-11 items-center justify-end font-medium">
                         {(user.storageUsed / (1024 * 1024 * 1024)).toFixed(2)} /{' '}
-                        {Number((user.storageAllocation / 1024 ** 3).toFixed(2))} GB
+                        {Number((user.storageAllocation / 1024 ** 3).toFixed(2))} GiB
                     </p>
                 </div>
                 <div className="text-right">
                     <p className="flex min-h-11 items-center justify-end font-medium">
-                        {(user.transcriptionUsed / 60).toFixed(1)} / {user.transcriptionUnlimited ? 'Unlimited' : `${Number((user.transcriptionAllocation / 60).toFixed(2))} min`}
+                        {(transcription / 60).toFixed(1)} / {user.transcriptionUnlimited ? 'Unlimited' : `${Number((user.transcriptionAllocation / 60).toFixed(2))} min`}
                     </p>
                 </div>
                 <div className="text-right">

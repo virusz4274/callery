@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ToastProvider } from '@/components/toast-provider';
 import type { BillingAccountStatus } from '@/lib/billing/public-types';
 import { toUserResponse } from '@/lib/db/converters';
-import { userFixture } from '@/test/billing-fixtures';
+import { contractFixture, userFixture } from '@/test/billing-fixtures';
 import { BillingHistoryCard } from './billing-history-card';
 import { UsageStorageCard } from '../data-settings/UsageStorageCard';
 import { BillingSettings } from '../billing-settings';
@@ -124,4 +124,11 @@ test('retention uses binary storage units for small plans and zero allocations',
     const empty = renderStorage();
     assert.match(empty, /0 B \/ 0 B/);
     assert.doesNotMatch(empty, /Infinity|NaN/);
+});
+
+test('paid profiles show the same allowances as admission despite older manual edits', () => {
+    const localBilling = contractFixture({ allowance: { storageBytes: 1024, transcriptionSeconds: 600 } });
+    const profile = toUserResponse(userFixture({ localBilling, storageAllocation: 99, transcriptionAllocation: 99 }), 'Paid');
+    assert.equal(profile.storageAllocation, 1024);
+    assert.equal(profile.transcriptionAllocation, 600);
 });
