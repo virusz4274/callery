@@ -11,7 +11,8 @@ import { storageBucket } from '@/lib/r2';
 import { getPartKey } from './part-metadata';
 import { isNotFoundError, withRetry } from './retry';
 import type { ExportPartMeta } from './types';
-import { abandonExportObjectWrite, assertExportActive, beginExportObjectWrite, completeExportObjectWrite } from './object-lifecycle';
+import { getMongoDb } from '@/lib/mongodb';
+import { EXPORT_OBJECT_WRITES, type ExportObjectWrite, abandonExportObjectWrite, assertExportActive, beginExportObjectWrite, completeExportObjectWrite } from './object-lifecycle';
 import { boundedExportStream } from './bounded-stream';
 import { getExportStorageClient } from './storage-client';
 import { ExportProcessingError, toExportFailure, wrapExportError } from './errors';
@@ -42,9 +43,9 @@ Your recordings are organized by Contact > Year > Month.
 export function archiveRecordingMembers(recording: Recording) {
     const date = new Date(recording.recordedAt);
     const displayName = recording.contactName || recording.phoneNumber || 'Unknown';
-    const safeName = sanitizeForPath(displayName).replace(/^\.+$/, '_');
+    const safeName = sanitizeForPath(displayName).slice(0, 100).replace(/^\.+$/, '_');
     const ext = sanitizeForPath(recording.fileName.split('.').pop() || 'm4a');
-    const member = `Contacts/${safeName}/${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, '0')}/${safeName}_${date.getTime()}`;
+    const member = `Contacts/${safeName}/${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, '0')}/${safeName}_${date.getTime()}_${recording._id.toString()}`;
     return {
         audioPath: `${member}.${ext}`,
         missingPath: `${member}.missing.txt`,
@@ -138,7 +139,8 @@ async function fetchRecordingStream(key: string, maximumBytes?: number): Promise
     }
 }
 
-async function uploadArchivePart(authSubject: string, jobId: string, key: string, chunk: Recording[], maximumArchiveBytes?: number, workerToken?: string): Promise<number> {
+async function uploadArchivePart(authSubject: string, jobId: string, key: string, chunk: Recording[], maximumArchiveBytes?: number, workerToken?: string): Promise<ExportPartMeta> {
+    let missingAudio = 0;
     const { ZipArchive } = await import('archiver');
     const tempDir = await mkdtemp(path.join(tmpdir(), 'callery-export-')).catch(error => { throw wrapExportError(error, 'archive-build', 'archive'); });
     const archivePath = path.join(tempDir, 'part.zip');
@@ -197,6 +199,7 @@ async function uploadArchivePart(authSubject: string, jobId: string, key: string
                         stream.once('end', () => sources.delete(stream));
                         archive.append(stream, { name: audioPath });
                     } else {
+                        missingAudio++;
                         archive.append('Source audio file not found in storage.', { name: missingPath });
                     }
 
@@ -230,7 +233,7 @@ async function uploadArchivePart(authSubject: string, jobId: string, key: string
                     await bodyClosed;
                 }
             }, 2);
-            if (!await completeExportObjectWrite(intent, undefined, workerToken)) {
+            if (!await completeExportObjectWrite(intent, undefined, workerToken, missingAudio)) {
                 try { await getExportStorageClient().send(new DeleteObjectCommand({ Bucket: storageBucket(), Key: key })); }
                 catch (cleanupError) { logger.warn('[Export] Cancelled archive object cleanup remains pending', toExportFailure(cleanupError, 'archive-upload')); }
                 throw new ExportProcessingError('archive-upload', 'cancelled');
@@ -241,7 +244,7 @@ async function uploadArchivePart(authSubject: string, jobId: string, key: string
             throw wrapExportError(error, 'archive-upload');
         }
 
-        return size;
+        return { key, size, missingAudio };
     } catch (error) {
         primaryFailure = wrapExportError(error, 'archive-build', 'archive');
         throw primaryFailure;
@@ -273,9 +276,14 @@ export async function ensurePartUploaded(
     const existingSize = await getExistingObjectSize(key);
     if (existingSize !== null) {
         await assertExportActive(authSubject, jobId, undefined, workerToken);
-        return { key, size: existingSize };
+        const ready = await (await getMongoDb()).collection<ExportObjectWrite>(EXPORT_OBJECT_WRITES).findOne({
+            _id: key, subject: authSubject, jobId, state: 'ready', expiresAt: { $gt: new Date() },
+        });
+        if (!ready || existingSize <= 0 || maximumArchiveBytes !== undefined && existingSize > maximumArchiveBytes) {
+            throw new ExportProcessingError('checkpoint', 'archive');
+        }
+        return { key, size: existingSize, missingAudio: ready.missingAudio };
     }
 
-    const uploadedSize = await uploadArchivePart(authSubject, jobId, key, chunk, maximumArchiveBytes, workerToken);
-    return { key, size: uploadedSize };
+    return uploadArchivePart(authSubject, jobId, key, chunk, maximumArchiveBytes, workerToken);
 }

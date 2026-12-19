@@ -139,6 +139,7 @@ export interface ExportJob {
     parts: {
         url: string; // R2 Signed URL (or public if bucket is public, likely signed)
         size: number;
+        missingAudio?: number;
         expiresAt: Date;
         key: string; // R2 Key
     }[];
@@ -242,6 +243,8 @@ export interface AdminLogResponse {
 }
 
 export interface ExportJobResponse {
+    missingAudio?: number;
+    previousArchive?: Pick<ExportJobResponse, 'id' | 'createdAt' | 'parts'>;
     id: string;
     status: 'pending' | 'processing' | 'completed' | 'failed';
     progress: number;

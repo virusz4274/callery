@@ -40,7 +40,7 @@ async function* audioChunks(body: ReadableStream<Uint8Array>) {
 }
 
 /** Every source is consumed before the next object is opened. No temp filesystem. */
-export function streamArchiveZip(bucket: WorkerMediaBucket, recordings: Recording[]): AsyncGenerator<Uint8Array> {
+export function streamArchiveZip(bucket: WorkerMediaBucket, recordings: Recording[], onMissing?: () => void): AsyncGenerator<Uint8Array> {
     return streamZip64((async function* (): AsyncGenerator<ArchiveEntry> {
         const encoder = new TextEncoder();
         const textEntry = (name: string, content: string) => {
@@ -56,6 +56,7 @@ export function streamArchiveZip(bucket: WorkerMediaBucket, recordings: Recordin
                 try { yield { name: audioPath, size: source.size, contents: audioChunks(source.body) }; }
                 finally { await source.body.cancel().catch(() => {}); }
             } else {
+                onMissing?.();
                 yield textEntry(missingPath, 'Source audio file not found in storage.');
             }
             yield textEntry(jsonPath, JSON.stringify(toSerializableRecording(recording), null, 2));
@@ -67,7 +68,7 @@ export function streamArchiveZip(bucket: WorkerMediaBucket, recordings: Recordin
 export async function ensureWorkerPartUploaded(
     bucket: WorkerMediaBucket, subject: string, jobId: string, key: string, recordings: Recording[],
     maximumArchiveBytes?: number, workerToken?: string,
-): Promise<{ key: string; size: number }> {
+): Promise<{ key: string; size: number; missingAudio?: number }> {
     const existing = await bucket.head(key);
     if (existing) {
         const db = await getMongoDb();
@@ -75,7 +76,7 @@ export async function ensureWorkerPartUploaded(
         const ready = await db.collection<ExportObjectWrite>(EXPORT_OBJECT_WRITES).findOne({
             _id: key, subject, jobId, state: 'ready', expiresAt: { $gt: new Date() },
         });
-        if (ready && existing.size > 0 && (maximumArchiveBytes === undefined || existing.size <= maximumArchiveBytes)) return { key, size: existing.size };
+        if (ready && existing.size > 0 && (maximumArchiveBytes === undefined || existing.size <= maximumArchiveBytes)) return { key, size: existing.size, missingAudio: ready.missingAudio };
         throw new ExportProcessingError('checkpoint', 'archive');
     }
     const intent = await beginExportObjectWrite(subject, jobId, key, undefined, workerToken);
@@ -83,7 +84,8 @@ export async function ensureWorkerPartUploaded(
     try {
         upload = await bucket.createMultipartUpload(key, { httpMetadata: { contentType: 'application/zip' } });
         await renewExportObjectWrite(intent, workerToken, upload.uploadId);
-        const { size, parts } = await uploadArchiveStream(streamArchiveZip(bucket, recordings),
+        let missingAudio = 0;
+        const { size, parts } = await uploadArchiveStream(streamArchiveZip(bucket, recordings, () => { missingAudio++; }),
             upload, () => renewExportObjectWrite(intent, workerToken), maximumArchiveBytes);
         await renewExportObjectWrite(intent, workerToken);
         const object = await upload.complete(parts).catch(async error => {
@@ -93,11 +95,11 @@ export async function ensureWorkerPartUploaded(
             throw error;
         });
         if (object.size !== size) throw new ExportProcessingError('archive-upload', 'storage');
-        if (!await completeExportObjectWrite(intent, undefined, workerToken)) {
+        if (!await completeExportObjectWrite(intent, undefined, workerToken, missingAudio)) {
             await bucket.delete(key).catch(() => {});
             throw new ExportProcessingError('archive-upload', 'cancelled');
         }
-        return { key, size };
+        return { key, size, missingAudio };
     } catch (error) {
         await upload?.abort().catch(() => {});
         await abandonExportObjectWrite(intent).catch(() => {});

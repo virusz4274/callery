@@ -1,20 +1,43 @@
 export const VIEWER_HTML_SCRIPT = `
         let db = { recordings: [], contacts: Object.create(null) };
 
+        let selection = 0;
+        let contact = null;
+
+        function showSelection() {
+            const rows = contact === null ? db.recordings : db.contacts[contact] || [];
+            const q = document.getElementById('searchInput').value.toLowerCase();
+            document.getElementById('currentContext').textContent = contact === null ? 'All Recordings' : contact;
+            renderRecordings(q ? rows.filter(r => r.contactName?.toLowerCase().includes(q)
+                || r.phoneNumber?.toLowerCase().includes(q)
+                || r.fullTranscript?.some(t => t.text.toLowerCase().includes(q))) : rows);
+        }
+
         async function handleFolderSelect(event) {
             const files = Array.from(event.target.files);
-            console.log('Loaded files:', files.length);
-
+            const generation = ++selection;
+            const player = document.getElementById('audioPlayer');
+            player.pause();
+            player.removeAttribute('src');
+            player.load();
+            document.getElementById('detailPanel').classList.add('hidden');
+            document.getElementById('detailName').textContent = '';
+            document.getElementById('detailMeta').textContent = '';
+            document.getElementById('transcriptContainer').innerHTML = '';
+            document.getElementById('searchInput').value = '';
+            for (const row of db.recordings) if (row.audioUrl) URL.revokeObjectURL(row.audioUrl);
+            contact = null;
             db = { recordings: [], contacts: Object.create(null) };
+            renderContacts();
+            showSelection();
+            const next = { recordings: [], contacts: Object.create(null) };
 
             // Process files
             // Logic: Parse path "Contacts/Name/Year/Month/file"
             // We need to match .json files with audio files
 
             const jsonFiles = files.filter(f => f.name.endsWith('.json'));
-            const audioFiles = files.filter(f => f.name.match(/\.(m4a|mp3|wav)$/));
-
-            console.log('JSONs:', jsonFiles.length, 'Audios:', audioFiles.length);
+            const audioFiles = files.filter(f => /\\.(m4a|mp3|wav|mp4|webm)$/i.test(f.name));
 
             const audioMap = new Map();
             audioFiles.forEach(f => audioMap.set(f.webkitRelativePath.split('.').slice(0, -1).join('.'), f));
@@ -22,34 +45,30 @@ export const VIEWER_HTML_SCRIPT = `
             for (const jsonFile of jsonFiles) {
                 try {
                     const text = await readFile(jsonFile);
+                    if (generation !== selection) return;
                     const data = JSON.parse(text);
+                    if (!data || !data.recordedAt) continue;
 
                     // Construct ID from path without extension
                     const basePath = jsonFile.webkitRelativePath.split('.').slice(0, -1).join('.');
                     const audioFile = audioMap.get(basePath);
 
-                    if (audioFile) {
-                        const rec = {
-                            ...data,
-                            audioUrl: URL.createObjectURL(audioFile),
-                            // Extract path info
-                            path: jsonFile.webkitRelativePath
-                        };
-                        db.recordings.push(rec);
-
-                        // Index by Contact
-                        const contactName = rec.contactName || rec.phoneNumber || 'Unknown';
-                        if (!db.contacts[contactName]) db.contacts[contactName] = [];
-                        db.contacts[contactName].push(rec);
-                    }
+                    const rec = { ...data, audioFile, audioUrl: null, path: jsonFile.webkitRelativePath };
+                    next.recordings.push(rec);
+                    const contactName = rec.contactName || rec.phoneNumber || 'Unknown';
+                    if (!next.contacts[contactName]) next.contacts[contactName] = [];
+                    next.contacts[contactName].push(rec);
                 } catch (e) {
                     console.error('Error parsing', jsonFile.name, e);
                 }
             }
 
+            if (generation !== selection) return;
+            db = next;
+            for (const row of db.recordings) if (row.audioFile) row.audioUrl = URL.createObjectURL(row.audioFile);
             db.recordings.sort((a,b) => new Date(b.recordedAt) - new Date(a.recordedAt));
             renderContacts();
-            renderRecordings(db.recordings);
+            showSelection();
         }
 
         function readFile(file) {
@@ -69,7 +88,7 @@ export const VIEWER_HTML_SCRIPT = `
             const allBtn = document.createElement('button');
             allBtn.className = 'w-full text-left px-3 py-2 rounded hover:bg-white/5 text-sm font-medium';
             allBtn.textContent = \`All Recordings (\${db.recordings.length})\`;
-            allBtn.onclick = () => renderRecordings(db.recordings);
+            allBtn.onclick = () => { contact = null; showSelection(); };
             list.appendChild(allBtn);
 
             Object.keys(db.contacts).sort().forEach(name => {
@@ -77,8 +96,8 @@ export const VIEWER_HTML_SCRIPT = `
                 btn.className = 'w-full text-left px-3 py-2 rounded hover:bg-white/5 text-sm truncate';
                 btn.textContent = \`\${name} (\${db.contacts[name].length})\`;
                 btn.onclick = () => {
-                   document.getElementById('currentContext').textContent = name;
-                   renderRecordings(db.contacts[name]);
+                   contact = name;
+                   showSelection();
                 };
                 list.appendChild(btn);
             });
@@ -104,7 +123,7 @@ export const VIEWER_HTML_SCRIPT = `
                 recorded.textContent = date;
                 const duration = document.createElement('div');
                 duration.className = 'text-sm font-mono text-gray-400';
-                duration.textContent = dur;
+                duration.textContent = rec.audioUrl ? dur : 'Audio unavailable';
                 info.append(name, recorded);
                 el.append(info, duration);
                 el.onclick = () => openDetail(rec);
@@ -120,7 +139,13 @@ export const VIEWER_HTML_SCRIPT = `
             document.getElementById('detailMeta').textContent = new Date(rec.recordedAt).toLocaleString();
 
             const player = document.getElementById('audioPlayer');
-            player.src = rec.audioUrl;
+            if (rec.audioUrl) player.src = rec.audioUrl;
+            else {
+                player.pause();
+                player.removeAttribute('src');
+                player.load();
+                document.getElementById('detailMeta').textContent += ' · Audio unavailable';
+            }
 
             const tContainer = document.getElementById('transcriptContainer');
             tContainer.innerHTML = '';
@@ -146,7 +171,7 @@ export const VIEWER_HTML_SCRIPT = `
                     div.append(label, text);
                     div.onclick = () => {
                          const start = seg.start ?? seg.words?.[0]?.start;
-                         if (typeof start === 'number' && Number.isFinite(start) && start >= 0) {
+                         if (rec.audioUrl && typeof start === 'number' && Number.isFinite(start) && start >= 0) {
                              player.currentTime = start;
                              player.play().catch(() => {});
                          }
@@ -168,17 +193,5 @@ export const VIEWER_HTML_SCRIPT = `
         }
 
         // Search
-        document.getElementById('searchInput').addEventListener('input', (e) => {
-            const q = e.target.value.toLowerCase();
-            if (!q) {
-                renderRecordings(db.recordings);
-                return;
-            }
-            const filtered = db.recordings.filter(r =>
-                (r.contactName?.toLowerCase().includes(q)) ||
-                (r.phoneNumber?.includes(q)) ||
-                (r.fullTranscript?.some(t => t.text.toLowerCase().includes(q)))
-            );
-            renderRecordings(filtered);
-        });
+        document.getElementById('searchInput').addEventListener('input', showSelection);
 `;

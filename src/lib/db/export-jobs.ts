@@ -40,10 +40,13 @@ export async function getExportJob(jobId: string, authSubject: string, database?
     });
 }
 
-export async function getLatestExportJob(authSubject: string, database?: import('mongodb').Db): Promise<ExportJob | null> {
+export async function getLatestExportJob(authSubject: string, database?: Db, completedOnly = false): Promise<ExportJob | null> {
     const db = database || await getMongoDb();
     const headers = await db.collection<ExportJob>(COLLECTIONS.EXPORT_JOBS)
-        .find({ authSubject })
+        .find({ authSubject, ...(completedOnly ? {
+            status: 'completed' as const, ...activeFilter(), archiveExpiresAt: { $gt: new Date() },
+            exportAccessSource: { $ne: 'recovery' }, 'parts.missingAudio': { $exists: false },
+        } : {}) })
         .sort({ createdAt: -1 })
         .limit(1)
         .toArray();
@@ -175,6 +178,7 @@ export function toExportJobResponse(job: ExportJob): ExportJobResponse {
         id: job._id.toString(),
         status: job.status,
         progress: job.progress,
+        missingAudio: job.parts.reduce((total, part) => total + (part.missingAudio || 0), 0),
         parts: job.parts.map(p => ({
             url: p.url,
             expiresAt: p.expiresAt.toISOString(),

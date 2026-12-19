@@ -200,3 +200,32 @@ test('development schedules a queued retry exactly once without running work ins
     assert.equal(state.after.length, 1); assert.deepEqual(state.processed, []);
     await state.after[0](); assert.deepEqual(state.processed, [job._id.toString()]);
 });
+
+test('empty libraries consume no quota and an active company admin can export a retained library', async () => {
+    const { memory, state } = await setup();
+    memory.collection('export_jobs').values.length = 0;
+    const recordings = memory.collection('recordings').values;
+    const first = recordings.pop()!;
+    assert.equal((await startExport()).success, false);
+    assert.equal(memory.collection('export_jobs').values.length, 0);
+    recordings.push(first);
+    state.team = true;
+    state.actor = 'active-admin';
+    memory.collection('system_settings').values.push({ team: { enabled: true } });
+    memory.collection('users').values.push(userFixture({ _id: new ObjectId(), authSubject: state.actor, role: 'admin' }) as unknown as Record<string, unknown>);
+    memory.user().disabled = true;
+    assert.equal((await startExport(String(memory.user()._id))).success, true);
+    assert.equal(memory.collection('export_jobs').values.length, 1);
+});
+
+test('a newer failed export does not hide a valid previous export', async () => {
+    const { memory, job } = await setup();
+    const previous = { ...job, _id: new ObjectId(), status: 'completed', createdAt: new Date(Date.now() - 25 * 3600000),
+        parts: [{ url: 'synthetic', expiresAt: new Date(Date.now() + 600000), size: 100, key: 'part1' }] };
+    memory.collection('export_jobs').values.push(previous);
+    const status = await getExportStatus();
+    assert.equal(status?.status, 'failed');
+    assert.equal(status?.previousArchive?.id, String(previous._id));
+    previous.archiveExpiresAt = new Date(0);
+    assert.equal((await getExportStatus())?.previousArchive, undefined);
+});

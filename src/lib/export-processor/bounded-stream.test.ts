@@ -18,3 +18,9 @@ test('archive source streaming preserves an exactly bounded source', async () =>
 test('archive requests do not multiply counted retries inside the S3 SDK', async () => {
     assert.equal(await getExportStorageClient().config.maxAttempts(), 1);
 });
+
+test('premature EOF fails even on a normal stream end', async () => {
+    await assert.rejects(async () => {
+        for await (const _chunk of boundedExportStream(Readable.from([Buffer.from('12')]), 32)) { /* drain */ }
+    }, /ended before its verified size/);
+});

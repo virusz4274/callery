@@ -131,3 +131,15 @@ test('export request leases exclude concurrent preparation and fence a lost owne
     }, db);
     assert.equal(memory.collection('export_request_leases').values[0].owner, 'new-owner');
 });
+
+test('recovery preparation can follow a changed library only before job creation', async () => {
+    const { db } = setup('recovery');
+    const budget = await reserveExportBudget('owner', snapshot, db);
+    await finishExportBudget('owner', budget!, db);
+    const changed = { ...snapshot, revision: 'changed' };
+    const next = await reserveExportBudget('owner', changed, db);
+    assert.equal(next!.jobId, budget!.jobId);
+    await createExportJob({ authSubject: 'owner', status: 'pending', progress: 0, totalRecordings: 1, processedRecordings: 0,
+        parts: [], checkpoint: { nextPartNumber: 1 }, sourceRevision: changed.revision, ...exportBudgetFields(next) }, db, new ObjectId(next!.jobId));
+    await assert.rejects(reserveExportBudget('owner', snapshot, db), /source changed/);
+});

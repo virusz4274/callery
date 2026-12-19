@@ -10,6 +10,7 @@ export function toStorageParts(parts: ExportPartMeta[]): ExportJob['parts'] {
     return parts.map((part) => ({
         key: part.key,
         size: part.size,
+        ...(part.missingAudio ? { missingAudio: part.missingAudio } : {}),
         url: '',
         expiresAt: new Date(0),
     }));

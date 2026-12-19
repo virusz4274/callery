@@ -309,3 +309,38 @@ test('checkpoint HEAD transport errors retain the checkpoint stage and leave sav
     assert.equal(JSON.stringify(state.logs).includes('private-head-endpoint'), false);
     assertTerminalLeaseReleased(state.job);
 });
+
+test('source drift between Worker parts never publishes an inconsistent archive', async () => {
+    for (const remove of [false, true]) {
+        const state = fixture({ totalRecordings: 2 });
+        state.records[0].fileSize = PART_SIZE_LIMIT;
+        state.records.push({ ...state.records[0], _id: new ObjectId(), fileSize: 10 });
+        const id = String(state.job._id);
+        const options = { bucket: {} as WorkerMediaBucket, onePart: true };
+        assert.equal(await processExport(id, 'owner', undefined, options), 'continue');
+        if (remove) state.records.pop();
+        state.revision = 'changed';
+        await processExport(id, 'owner', state.job.workerToken, { ...options, verifySavedParts: false });
+        assert.equal(state.job.status, 'failed');
+        assert.equal(state.job.failure?.code, 'source-changed');
+        assert.equal(state.emails + state.notifications, 0);
+    }
+});
+
+test('a partial archive can be rebuilt once after missing audio is restored', async () => {
+    const state = fixture();
+    const upload = state.upload;
+    state.upload = async (...args) => ({ ...await upload(...args), missingAudio: 1 });
+    await processExport(String(state.job._id), 'owner');
+    assert.equal(state.job.cacheEligible, false);
+    assert.equal(state.job.parts[0].missingAudio, 1);
+    assert.ok(state.job.parts[0].url);
+    await requeueFailedExport(state.job, 'owner', state.db, async () => {});
+    assert.equal(state.job.parts.length, 0);
+    assert.equal(state.job.processedRecordings, 0);
+    state.upload = upload;
+    await processExport(String(state.job._id), 'owner');
+    assert.equal(state.job.cacheEligible, true);
+    assert.equal(state.job.parts[0].missingAudio, undefined);
+    assert.equal(state.job.generationAttempts, 2);
+});

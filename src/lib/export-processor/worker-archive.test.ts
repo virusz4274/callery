@@ -63,3 +63,13 @@ test('multipart archive writes uniformly bounded parts and checks the budget bef
     await assert.rejects(uploadArchiveStream(chunks(), upload, async () => {}, 5), { code: 'budget' });
     assert.equal(written.length, 3);
 });
+
+test('colliding display names and times still yield stable, distinct archive members', async () => {
+    const { archiveRecordingMembers } = await import('./archive');
+    const one = sampleRecording({ contactName: '张' });
+    const two = sampleRecording({ contactName: '王' });
+    for (const member of ['audioPath', 'jsonPath', 'txtPath'] as const) {
+        assert.notEqual(archiveRecordingMembers(one)[member], archiveRecordingMembers(two)[member]);
+        assert.ok(archiveRecordingMembers(one)[member].includes(String(one._id)));
+    }
+});

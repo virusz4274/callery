@@ -19,6 +19,7 @@ export interface ExportObjectWrite {
     owner: string;
     state: 'writing' | 'ready' | 'pending' | 'deleting';
     multipartUploadId?: string;
+    missingAudio?: number;
     cleanupToken?: string;
     cleanupLeaseUntil?: Date;
     leaseUntil: Date;
@@ -69,7 +70,7 @@ export async function renewExportObjectWrite(intent: ExportObjectWrite, workerTo
 }
 
 /** A revoker changes state before deleting bytes, so a late writer cannot publish. */
-export async function completeExportObjectWrite(intent: ExportObjectWrite, database?: Db, workerToken?: string): Promise<boolean> {
+export async function completeExportObjectWrite(intent: ExportObjectWrite, database?: Db, workerToken?: string, missingAudio = 0): Promise<boolean> {
     const db = database || await getMongoDb();
     try { await assertExportActive(intent.subject, intent.jobId, db, workerToken); }
     catch (error) {
@@ -78,7 +79,7 @@ export async function completeExportObjectWrite(intent: ExportObjectWrite, datab
         return false;
     }
     const result = await db.collection<ExportObjectWrite>(EXPORT_OBJECT_WRITES).updateOne({ _id: intent._id, owner: intent.owner, state: 'writing', leaseUntil: { $gt: new Date() } }, {
-        $set: { state: 'ready', expiresAt: new Date(Date.now() + ARCHIVE_TTL_MS) }, $unset: { multipartUploadId: '' },
+        $set: { state: 'ready', missingAudio, expiresAt: new Date(Date.now() + ARCHIVE_TTL_MS) }, $unset: { multipartUploadId: '' },
     });
     if (!result.matchedCount) { await abandonExportObjectWrite(intent, db); return false; }
     return true;

@@ -21,6 +21,7 @@ export async function ensureRecoveryExport(subject: string, db: Db): Promise<{ j
             }
             const snapshot = await getExportSourceSnapshot(subject, db);
             await assertOwned();
+            if (!snapshot.count) return { warning: 'There are no recordings to export.' };
             const latest = await getLatestExportJob(subject, db);
             if (latest && !latest.cleanupPending && !latest.abortedAt && (['pending', 'processing'].includes(latest.status) || isReusableExport(latest, snapshot.revision))) {
                 await db.collection<User>(Collections.USERS).updateOne({ authSubject: subject, 'billingRecovery.startedAt': recovery.startedAt }, { $set: { 'billingRecovery.exportJobId': latest._id.toString() } });

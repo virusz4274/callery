@@ -30,12 +30,17 @@ function checkpointIsCoherent(job: ExportJob): boolean {
         && parts.every(part => typeof part.key === 'string' && part.key.startsWith(prefix) && Number.isSafeInteger(part.size) && part.size > 0);
 }
 
+function partialArchive(job: ExportJob) {
+    return job.status === 'completed' && job.parts.some(part => part.missingAudio);
+}
+
 function basicRetryReason(job: ExportJob, now = new Date()): string | undefined {
-    if (job.status !== 'failed') return 'This export is already queued, running, or complete.';
+    if (job.status !== 'failed' && !partialArchive(job)) return 'This export is already queued, running, or complete.';
     const archiveReason = unavailableArchiveReason(job, now);
     if (archiveReason) return archiveReason;
     const attempts = failedExportAttempts(job);
     if (!Number.isSafeInteger(attempts) || attempts < 0 || attempts >= 2) return `This export has used its single retry. ${freshExportGuidance}`;
+    if (partialArchive(job) && job.sourceRevision) return;
     if (!isRetryableExportFailure(job.failure)) return `This failure cannot be retried. ${freshExportGuidance}`;
     if (!job.sourceRevision || !checkpointIsCoherent(job)) return `This export cannot be safely resumed. ${freshExportGuidance}`;
     return undefined;
@@ -87,17 +92,19 @@ export async function getExportRetryAvailability(job: ExportJob, database?: Db):
 export async function requeueFailedExport(job: ExportJob, actorSubject: string, db: Db, assertOwned: () => Promise<void>): Promise<void> {
     const availability = await getExportRetryAvailability(job, db);
     if (!availability.retryAvailable) throw new ExportRetryUnavailableError(availability.retryUnavailableReason);
-    try { await verifyCheckpointParts(job, db); }
+    const rebuild = partialArchive(job);
+    try { if (!rebuild) await verifyCheckpointParts(job, db); }
     catch { throw new ExportRetryUnavailableError(`The saved archive parts could not be verified. ${freshExportGuidance}`); }
     await assertOwned();
     const attempts = failedExportAttempts(job);
     const result = await db.collection<ExportJob>(Collections.EXPORT_JOBS).updateOne({
-        _id: job._id, authSubject: job.authSubject, status: 'failed', updatedAt: job.updatedAt,
+        _id: job._id, authSubject: job.authSubject, status: job.status, updatedAt: job.updatedAt,
         cleanupPending: { $ne: true }, abortedAt: { $exists: false }, cleanedAt: { $exists: false },
         generationAttempts: job.generationAttempts,
         archiveExpiresAt: { $gt: new Date() },
     }, {
-        $set: { status: 'pending', requestedByAuthSubject: actorSubject, generationAttempts: attempts, updatedAt: new Date() },
+        $set: { status: 'pending', requestedByAuthSubject: actorSubject, generationAttempts: attempts, updatedAt: new Date(),
+            ...(rebuild ? { parts: [], processedRecordings: 0, progress: 0, checkpoint: { nextPartNumber: 1 } } : {}) },
         $unset: { error: '', failure: '', workerToken: '', workerLeaseUntil: '', completedAt: '' },
     });
     if (!result.matchedCount) throw new ExportRetryUnavailableError('This export changed while its retry was being prepared. Refresh its status and try again.');

@@ -62,15 +62,23 @@ export async function finalizeJob(
     if (!requester || requester.disabled || requester.softDelete?.isDeleted || requester.teamInvitationPending) throw new Error('Export requester is unavailable');
     await resolveExportSubject(requester.authSubject, requester.authSubject === authSubject ? undefined : user._id.toString());
 
+    if (!parts.length || job.processedRecordings !== job.totalRecordings) {
+        throw new ExportProcessingError('finalize', 'source-changed');
+    }
+    const missingAudio = parts.reduce((count, part) => count + (part.missingAudio || 0), 0);
     const signedParts = await Promise.all(
         parts.map(async (part) => ({
             key: part.key,
             size: part.size,
+            ...(part.missingAudio ? { missingAudio: part.missingAudio } : {}),
             url: await getSignedR2Url(part.key, DOWNLOAD_LINK_TTL_SECONDS),
             expiresAt: new Date(Date.now() + DOWNLOAD_LINK_TTL_SECONDS * 1000),
         }))
     );
     const currentRevision = job.sourceRevision ? (await getExportSourceSnapshot(authSubject)).revision : undefined;
+    if (job.sourceRevision && currentRevision !== job.sourceRevision) {
+        throw new ExportProcessingError('finalize', 'source-changed');
+    }
     const archiveExpiresAt = new Date(Date.now() + ARCHIVE_TTL_MS);
 
     await assertExportActive(authSubject, jobId, undefined, workerToken);
@@ -88,7 +96,7 @@ export async function finalizeJob(
         error: undefined,
         failure: undefined,
         archiveExpiresAt,
-        cacheEligible: Boolean(job.sourceRevision && currentRevision === job.sourceRevision),
+        cacheEligible: !missingAudio && Boolean(job.sourceRevision && currentRevision === job.sourceRevision),
     }, undefined, workerToken);
 
     if (email && signedParts.length > 0) {
@@ -106,11 +114,11 @@ export async function finalizeJob(
 
             await sendNotificationEmail({
                 to: email,
-                subject: 'Your Callery export is ready',
+                subject: missingAudio ? 'Your Callery export has missing audio' : 'Your Callery export is ready',
                 html: `
-                <h2>Export Completed</h2>
-                <p>Your data has been successfully exported into ${signedParts.length} archive(s).</p>
-                <p>These links expire in 15 minutes. Open Data &amp; Export in settings to obtain fresh links. The archive is deleted after 7 days.</p>
+                <h2>${missingAudio ? 'Incomplete export' : 'Export completed'}</h2>
+                <p>${missingAudio ? `Audio missing for ${missingAudio} recording(s). Metadata and transcript files are included. Check storage before retrying.` : `Your data has been successfully exported into ${signedParts.length} archive(s).`}</p>
+                <p>These links expire in 15 minutes. Open Export in settings to obtain fresh links. The archive is deleted after 7 days.</p>
                 <ul>${linksHtml}</ul>
                 <p>Each archive contains a viewer that allows you to browse that specific part. Extract all parts to the same folder to merge them.</p>
             `,
@@ -118,10 +126,10 @@ export async function finalizeJob(
 
             await createNotification(
                 new ObjectId(requester._id),
-                'success',
-                'Export Ready',
-                `Your data export (${signedParts.length} parts) is ready for download.`,
-                requester.authSubject === authSubject ? '/settings?tab=data' : `/admin/recordings?employeeId=${user._id.toString()}`
+                missingAudio ? 'warning' : 'success',
+                missingAudio ? 'Incomplete Export' : 'Export Ready',
+                missingAudio ? `Audio is missing for ${missingAudio} recording(s). Check storage before retrying.` : `Your data export (${signedParts.length} parts) is ready for download.`,
+                requester.authSubject === authSubject ? '/settings?tab=export' : `/admin/recordings?employeeId=${user._id.toString()}`
             );
         } catch (error) {
             logger.warn('[Export] Completion notification failed', toExportFailure(error, 'finalize'));

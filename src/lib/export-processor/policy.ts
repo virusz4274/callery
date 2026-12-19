@@ -82,9 +82,19 @@ export async function assertFreshExportWindow(subject: string, db: Db, now = new
     if (recent) throw new Error('One fresh full archive is available per 24 hours. Use the existing archive or individual recording downloads until the next window.');
 }
 
-export async function reserveExportBudget(subject: string, snapshot: ExportSourceSnapshot, db: Db): Promise<ExportBudget | undefined> {
+export async function reserveExportBudget(subject: string, snapshot: ExportSourceSnapshot, db: Db, requester = subject): Promise<ExportBudget | undefined> {
     const account = await db.collection<User>(Collections.USERS).findOne({ authSubject: subject });
-    if (!account || account.disabled || account.softDelete?.isDeleted || account.billingRecovery?.purgingAt || account.billingRecovery?.purgedAt) throw new Error('This archive is being removed; generation is unavailable.');
+    if (!account || (account.disabled && requester === subject) || account.softDelete?.isDeleted || account.billingRecovery?.purgingAt || account.billingRecovery?.purgedAt) throw new Error('This archive is being removed; generation is unavailable.');
+    if (account.disabled) {
+        // The caller has already resolved this retained archive through team policy.
+        const [actor, settings] = await Promise.all([
+            db.collection<User>(Collections.USERS).findOne({ authSubject: requester }),
+            db.collection(Collections.SYSTEM_SETTINGS).findOne({}),
+        ]);
+        if (!settings?.team?.enabled || actor?.role !== 'admin' || actor.disabled || actor.softDelete?.isDeleted || actor.teamInvitationPending) {
+            throw new Error('This archive is being removed; generation is unavailable.');
+        }
+    }
     if (!billingEnabled()) return undefined;
     const source = resolveFundingSource(account, true);
     // A physical resource bound is independent of provider pricing or cash.
@@ -124,7 +134,15 @@ async function reserveRecoveryExport(subject: string, snapshot: ExportSourceSnap
     try { await claims.updateOne({ _id: key }, { $setOnInsert: { subject, reservationId: recoveryId,
         jobId, sourceRevision: snapshot.revision, state: 'prepared', createdAt: new Date() } }, { upsert: true }); }
     catch (error) { if ((error as { code?: number }).code !== 11000) throw error; }
-    const claim = await claims.findOne({ _id: key });
+    let claim = await claims.findOne({ _id: key });
+    // A failed insertion consumed no generation. The deterministic job ID and
+    // account lease protect this repair from creating a second archive.
+    if (claim?.state === 'prepared' && claim.subject === subject && claim.reservationId === recoveryId
+        && claim.sourceRevision !== snapshot.revision && !await db.collection(Collections.EXPORT_JOBS).findOne({ _id: new ObjectId(jobId) })) {
+        await claims.updateOne({ _id: key, state: 'prepared', sourceRevision: claim.sourceRevision, jobId },
+            { $set: { sourceRevision: snapshot.revision } });
+        claim = await claims.findOne({ _id: key });
+    }
     if (!claim || claim.subject !== subject || claim.reservationId !== recoveryId || claim.sourceRevision !== snapshot.revision) {
         throw new Error('The accepted recovery archive source changed. Existing downloads remain available.');
     }

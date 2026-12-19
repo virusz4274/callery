@@ -47,11 +47,12 @@ export async function startExport(targetUserId?: string) {
         if (existingJob && !existingJob.cleanupPending && !existingJob.abortedAt && ['pending', 'processing'].includes(existingJob.status)) return { success: true as const, jobId: existingJob._id.toString(), cached: true };
         const source = await getExportSourceSnapshot(authSubject, db);
         await assertOwned();
+        if (!source.count) return { success: false as const, message: 'There are no recordings to export yet.' };
         if (existingJob && isReusableExport(existingJob, source.revision)) return { success: true as const, jobId: existingJob._id.toString(), cached: true };
         try { await assertFreshExportWindow(authSubject, db); }
         catch (error) { return { success: false as const, message: error instanceof Error ? error.message : 'The next fresh export window is not available.' }; }
         let budget;
-        try { budget = await reserveExportBudget(authSubject, source, db); }
+        try { budget = await reserveExportBudget(authSubject, source, db, actorSubject!); }
         catch (error) { return { success: false as const, message: error instanceof Error ? error.message : 'Archive generation is unavailable. Individual downloads remain available.' }; }
         let job;
         try { await assertOwned(); job = await createExportJob({
@@ -92,7 +93,17 @@ export async function getExportStatus(targetUserId?: string) {
     if (actorSubject !== authSubject && response.parts.some(part => part.url)) {
         await recordCompanyArchiveAccessForSubject(actorSubject, authSubject, 'COMPANY_EXPORT_LINK', response.id, { partCount: response.parts.length });
     }
-    if (current.status !== 'failed') return response;
+    if (!recoveryId && current.status !== 'completed') {
+        const previous = await getLatestExportJob(authSubject, db, true);
+        if (previous?.parts.length && previous.status === 'completed' && !previous.parts.some(part => part.missingAudio)) {
+            const { id, createdAt, parts } = toExportJobResponse(await refreshExportDownloadLinks(previous));
+            if (parts.length) {
+                response.previousArchive = { id, createdAt, parts };
+                if (actorSubject !== authSubject) await recordCompanyArchiveAccessForSubject(actorSubject, authSubject, 'COMPANY_EXPORT_LINK', id, { partCount: parts.length });
+            }
+        }
+    }
+    if (current.status !== 'failed' && !(current.status === 'completed' && response.missingAudio)) return response;
     try { return { ...response, ...await getExportRetryAvailability(current, db) }; }
     catch { return { ...response, retryAvailable: false, retryUnavailableReason: 'Retry availability could not be checked. Refresh the export status and try again.' }; }
 }

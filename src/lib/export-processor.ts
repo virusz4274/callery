@@ -76,6 +76,7 @@ export async function processExport(jobId: string, authSubject: string, claimedW
         const initialParts: ExportPartMeta[] = existingJob.parts.map((part) => ({
             key: part.key,
             size: part.size,
+            missingAudio: part.missingAudio,
         }));
 
         let parts = initialParts;
@@ -106,9 +107,7 @@ export async function processExport(jobId: string, authSubject: string, claimedW
         });
 
         if (totalRecordings === 0) {
-            stage = 'finalize';
-            await finalizeJob(jobId, authSubject, [], requester?.email, workerToken);
-            return;
+            throw new ExportProcessingError('validation', 'source-changed');
         }
 
         let pendingChunk: Recording[] = [];

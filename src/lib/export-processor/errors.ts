@@ -44,6 +44,7 @@ function applicationCode(message: unknown): ExportFailureCode | undefined {
     switch (message) {
         case 'Recordings changed while this archive was queued. Request a new export.': return 'source-changed';
         case 'An archive source exceeded its verified size and reserved cost budget.':
+        case 'An archive source ended before its verified size.':
         case 'A verified source size is required for this archive.': return 'source-size';
         case 'This archive changed beyond its reserved cost budget. Request a fresh export.':
         case 'The generated archive exceeded its reserved size budget.': return 'budget';
@@ -87,7 +88,7 @@ export function wrapExportError(error: unknown, stage: ExportFailureStage, fallb
 export function exportFailureMessage(failure: Pick<ExportFailure, 'stage' | 'code'>): string {
     switch (failure.code) {
         case 'source-changed': return 'Recordings changed while this archive was queued. Request a new export.';
-        case 'source-size': return 'A recording exceeded its verified size. Request a new export after its size is corrected.';
+        case 'source-size': return 'A recording did not match its verified size. Request a new export after its size is corrected.';
         case 'permission': return 'This archive is unavailable because access could not be verified.';
         case 'cancelled': return 'This export was cancelled because its archive is being removed.';
         case 'budget': return 'This archive exceeded its reserved size budget. Request a new export.';

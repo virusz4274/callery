@@ -59,7 +59,7 @@ export function ExportDataCard({
                         )}
                     </Button>
                 </div>
-                <p className="text-sm text-muted">Large exports may take a while. Download links expire after 7 days.</p>
+                <p className="text-sm text-muted">Large exports may take a while. Archives expire after 7 days. Download links refresh automatically.</p>
 
                 {exportJob && (
                     <div className="rounded-xl border border-default-200/80 bg-background p-4 sm:p-5">
@@ -71,9 +71,9 @@ export function ExportDataCard({
                             <Chip
                                 size="sm"
                                 variant="soft"
-                                color={exportJob.status === 'completed' ? 'success' : exportJob.status === 'failed' ? 'danger' : 'warning'}
+                                color={exportJob.status === 'completed' ? exportJob.missingAudio ? 'warning' : 'success' : exportJob.status === 'failed' ? 'danger' : 'warning'}
                             >
-                                {exportJob.status}
+                                {exportJob.status === 'completed' && exportJob.missingAudio ? 'Incomplete' : exportJob.status}
                             </Chip>
                         </div>
 
@@ -115,6 +115,11 @@ export function ExportDataCard({
 
                         {exportJob.status === 'completed' && (
                             <div className="mt-4 space-y-3 border-t border-default-100/80 pt-4">
+                                {Boolean(exportJob.missingAudio) && <div role="alert" className="space-y-2 text-sm text-warning">
+                                    <p>Audio missing for {exportJob.missingAudio} recording(s). Metadata and transcript files are included.</p>
+                                    {exportJob.retryAvailable ? <Button onPress={onRetryExport} isDisabled={isBusy} variant="secondary">Rebuild after restoring audio</Button>
+                                        : <p>{exportJob.retryUnavailableReason}</p>}
+                                </div>}
                                 <p className="text-sm font-medium text-foreground">Download packages</p>
                                 <div className="grid gap-2 sm:grid-cols-2">
                                     {exportJob.parts.map((part, index) => (
@@ -126,6 +131,12 @@ export function ExportDataCard({
                                 </div>
                             </div>
                         )}
+                        {exportJob.previousArchive && <div className="mt-4 space-y-2 border-t border-border pt-4">
+                            <p className="text-sm font-medium">Previous export from {new Date(exportJob.previousArchive.createdAt).toLocaleString()}</p>
+                            <div className="flex flex-wrap gap-2">
+                                {exportJob.previousArchive.parts.map((part, index) => <ActionLink key={index} href={part.url} target="_blank" rel="noopener noreferrer" size="sm" variant="outline">Download previous part {index + 1}</ActionLink>)}
+                            </div>
+                        </div>}
                     </div>
                 )}
             </Card.Content>

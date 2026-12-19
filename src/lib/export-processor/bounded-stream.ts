@@ -8,6 +8,8 @@ export function boundedExportStream(source: Readable, maximumBytes: number): Rea
         received += chunk.byteLength;
         if (received > maximumBytes) callback(new Error('An archive source exceeded its verified size and reserved cost budget.'));
         else callback(null, chunk);
+    }, flush(callback) {
+        callback(received === maximumBytes ? undefined : new Error('An archive source ended before its verified size.'));
     } });
     source.on('error', error => bounded.destroy(error));
     bounded.on('error', () => source.destroy());
