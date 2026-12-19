@@ -18,7 +18,7 @@ import { resolvePackageChain } from '../../../scripts/dependency-resolution.mjs'
 
 type State = {
     directories: string[]; uploads: ReadStream[]; uploaded: Buffer[]; abandoned: number; completed: number; deleted: number;
-    tokens: (string | undefined)[]; put: (body: ReadStream) => Promise<void>; source: () => Readable; publish: boolean;
+    tokens: (string | undefined)[]; put: (body: ReadStream) => Promise<void>; source: () => Readable | undefined; publish: boolean; missingAudio?: number;
     client?: S3Client; failAbandon?: boolean; failRemove?: boolean;
 };
 const symbol = Symbol.for('vosift.test.export-archive');
@@ -30,7 +30,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
             : specifier === '@/lib/r2' ? `export function storageBucket(){return 'synthetic';}`
             : specifier === '@/lib/export-viewer-template' ? `export const VIEWER_HTML='<html>synthetic</html>';`
             : specifier === 'node:fs/promises' ? `import {mkdtemp as realMkdtemp,rm as realRm,stat} from 'node:fs/promises';export {stat};export async function rm(...args){await realRm(...args);if(${stateRef}.failRemove)throw new Error('private cleanup error');}export async function mkdtemp(...args){const result=await realMkdtemp(...args);${stateRef}.directories.push(result);return result;}`
-            : specifier === './object-lifecycle' ? `export async function assertExportActive(subject,jobId,db,token){${stateRef}.tokens.push(token);}export async function beginExportObjectWrite(subject,jobId,key,db,token){${stateRef}.tokens.push(token);return {_id:key};}export async function completeExportObjectWrite(intent,db,token){${stateRef}.tokens.push(token);${stateRef}.completed++;return ${stateRef}.publish;}export async function abandonExportObjectWrite(){${stateRef}.abandoned++;if(${stateRef}.failAbandon)throw new Error('private cleanup error');}`
+            : specifier === './object-lifecycle' ? `export const EXPORT_OBJECT_WRITES='fixture-writes';export async function assertExportActive(subject,jobId,db,token){${stateRef}.tokens.push(token);}export async function beginExportObjectWrite(subject,jobId,key,db,token){${stateRef}.tokens.push(token);return {_id:key};}export async function completeExportObjectWrite(intent,db,token,missingAudio){${stateRef}.missingAudio=missingAudio;${stateRef}.tokens.push(token);${stateRef}.completed++;return ${stateRef}.publish;}export async function abandonExportObjectWrite(){${stateRef}.abandoned++;if(${stateRef}.failAbandon)throw new Error('private cleanup error');}`
             : undefined;
         if (source) return { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true };
     }
@@ -192,5 +192,21 @@ test('ZIP JSON and transcript files expose corrected text and assigned speakers 
     for (const secret of ['Private original provider text', 'Private obsolete summary', 'private-editor-id', 'private-lease-token', 'private-storage-key']) {
         assert.equal(json.includes(secret), false, secret); assert.equal(text.includes(secret), false, secret);
     }
+    await assertCleaned(state);
+});
+
+test('a missing source persists the incomplete count and cannot overwrite a same-time sibling', async () => {
+    const state = fixture();
+    let reads = 0;
+    state.source = () => ++reads === 1 ? undefined : Readable.from([Buffer.from('synthetic audio')]);
+    const part = await ensurePartUploaded('synthetic-subject', new ObjectId().toString(), 1, [recording(), recording()]);
+    assert.equal(part.missingAudio, 1);
+    assert.equal(state.missingAudio, 1);
+    const directory = resolvePackageChain(['vinext', '@vercel/og', 'satori', 'fflate']);
+    const { unzipSync } = createRequire(path.join(directory, 'package.json'))('fflate') as { unzipSync(input: Buffer): Record<string, Uint8Array> };
+    const names = Object.keys(unzipSync(state.uploaded[0]));
+    assert.equal(names.filter(name => name.endsWith('.json')).length, 2);
+    assert.equal(names.filter(name => name.endsWith('.missing.txt')).length, 1);
+    assert.equal(names.filter(name => name.endsWith('.wav')).length, 1);
     await assertCleaned(state);
 });
