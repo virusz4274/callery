@@ -1,7 +1,7 @@
 import { Resend } from 'resend';
 
 import { emailFrom, resendApiKey } from '../config';
-import type { IEmailService, SendEmailInput } from './types';
+import { EmailRejectedError, type IEmailService, type SendEmailInput } from './types';
 
 export class ResendEmailService implements IEmailService {
     readonly provider = 'resend' as const;
@@ -22,6 +22,10 @@ export class ResendEmailService implements IEmailService {
             html,
         });
         if (error) {
+            const status = error.statusCode;
+            if (status && status >= 400 && status < 500 && status !== 408 && status !== 409) {
+                throw new EmailRejectedError('Resend rejected the message.');
+            }
             throw new Error(`Resend send failed: ${error.message}`);
         }
     }

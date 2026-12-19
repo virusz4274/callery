@@ -320,7 +320,7 @@ Recording activity emails are limited to optional weekly or monthly activity dig
 individual uploads and transcriptions do not send processing emails. New accounts
 start with weekly digests, which can be disabled in Settings.
 Monthly digests cover the previous UTC calendar month. Weekly digests cover the
-seven days ending at the scheduled run time; future-dated recordings are excluded.
+seven days ending Monday at 08:00 UTC. Future-dated recordings are excluded.
 
 If VAPID keys are configured, users can also register browser push notifications.
 Expired browser subscriptions are removed after a permanent provider response;

@@ -192,7 +192,9 @@ async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorker
         }
         case 'digest': {
             const { processActivityDigest } = await import('@/lib/email/digest-worker');
-            return (await processActivityDigest()).more;
+            const result = await processActivityDigest();
+            if (result.failed) logger.warn('[worker] Activity digest delivery failures.', result);
+            return { more: result.more, failed: result.failed > 0 };
         }
     }
 }

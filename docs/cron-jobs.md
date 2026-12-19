@@ -10,12 +10,15 @@ Each endpoint is a `GET` handler requiring `Authorization: Bearer <CRON_SECRET>`
 | `/api/cron/process-ingestion` | Every 5 minutes | Recover uploads, process persisted transcription work, retry API recording deletion and object cleanup, and deliver outbound recording events |
 | `/api/cron/process-support` | Every 5 minutes | Recover queued email delivery when support intake is enabled |
 | `/api/cron/cleanup-recordings` | Daily at 03:00 | Apply recording retention and retry expired account cleanup |
-| `/api/cron/digest` | Daily at 08:00 | Send eligible weekly/monthly digests when email is configured |
+| `/api/cron/digest` | Every 10 minutes from 08:00 through 23:50 | Drain eligible weekly/monthly digests when email is configured |
 
 Digest reporting intervals include their start and exclude their end. Monthly
-digests use the previous UTC calendar month; weekly digests use the seven days
-ending at the captured Monday run time. Both recording totals and top-contact
+digests use the previous UTC calendar month. Weekly digests use the seven days
+ending Monday at 08:00 UTC. Earlier Monday requests defer the weekly send. Both recording totals and top-contact
 statistics apply the same interval and exclude future-dated recordings.
+The Node scheduler continues incomplete batches throughout the day. A `202` with `more`
+means more work remains. Delivery failures return `502` with counts. A confirmed
+rejection can retry once on a later run that day. An uncertain send keeps its claim to prevent duplicates.
 
 Set a random `CRON_SECRET` in the app's runtime configuration. Use the same value in the scheduler's secret store. `EXPORT_JOB_STALE_MINUTES` defaults to 30 and `SOFT_DELETE_RESTORE_DAYS` to 30.
 

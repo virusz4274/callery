@@ -11,7 +11,7 @@ export const maxDuration = 300;
  * GET /api/cron/digest
  *
  * Sends weekly/monthly activity digests to users who opted in
- * (Settings → Notifications). Runs daily via vercel.json; each preference
+ * (Settings → Notifications). Runs in scheduled batches. Each preference
  * resolves to at most one send day. Same CRON_SECRET guard as other jobs.
  */
 export async function GET(request: NextRequest) {
@@ -37,16 +37,21 @@ export async function GET(request: NextRequest) {
         const now = new Date();
         let sent = 0;
         let skipped = 0;
+        let failed = 0, uncertain = 0, retryScheduled = 0;
         let more: boolean;
         do {
             const result = await processActivityDigest(now);
             sent += result.sent;
             skipped += result.skipped;
+            failed += result.failed;
+            uncertain += result.uncertain;
+            retryScheduled += result.retryScheduled;
             more = result.more;
         } while (more && Date.now() - now.valueOf() < 240_000);
 
-        logger.info(`[cron/digest] sent=${sent} skipped=${skipped}`);
-        return NextResponse.json({ success: true, sent, skipped, ...(more ? { more } : {}) });
+        logger.info(`[cron/digest] sent=${sent} skipped=${skipped} failed=${failed} uncertain=${uncertain} retryScheduled=${retryScheduled} more=${more}`);
+        return NextResponse.json({ success: !failed && !more, sent, skipped, ...(failed ? { failed, uncertain, retryScheduled } : {}),
+            ...(more ? { more } : {}) }, { status: failed ? 502 : more ? 202 : 200 });
     } catch (error) {
         logger.error('[cron/digest] failed:', error);
         return NextResponse.json(

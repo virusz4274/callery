@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { NextRequest } from 'next/server';
 
-type FixtureRecording = { authSubject: string; recordedAt: Date; duration: number; contactName: string | null; phoneNumber: string };
-type FixtureUser = { _id: string; authSubject: string; email: string; activityDigestAttemptDay?: string; notificationSettings: { activityDigest: 'weekly' | 'monthly' } };
+type FixtureRecording = { authSubject: string; recordedAt: Date; duration: number; contactId?: string; contactName: string | null; phoneNumber: string };
+type FixtureUser = { _id: string; authSubject: string; email: string; activityDigestAttemptDay?: string; activityDigestRetryAt?: Date; notificationSettings: { activityDigest: 'weekly' | 'monthly' } };
 type DigestMatch = { authSubject: string; recordedAt: { $gte: Date; $lt: Date } };
 type Fixture = {
     recordings: FixtureRecording[];
@@ -12,13 +12,14 @@ type Fixture = {
     matches: DigestMatch[];
     emails: { to: string; subject: string; html: string }[];
     database: unknown;
+    sendError?: Error;
 };
 const key = Symbol.for('vosift.test.digest-boundaries');
 const root = globalThis as typeof globalThis & { [key]: Fixture };
 const prelude = `const state=()=>globalThis[Symbol.for('vosift.test.digest-boundaries')];`;
 const modules: Record<string, string> = {
     '@/lib/mongodb': `export const Collections={RECORDINGS:'recordings',USERS:'users'};export async function getMongoDb(){return state().database;}`,
-    '@/lib/email': `export async function sendNotificationEmail(message){state().emails.push(message);return true;}`,
+    '@/lib/email': `export async function sendNotificationEmail(message){state().emails.push(message);if(state().sendError)throw state().sendError;return true;}`,
     '@/lib/access-control-common': `export function checkUserAccess(){return {allowed:true};}`,
     '@/lib/logger': `export const logger={info(){},error(){}};`,
 };
@@ -29,23 +30,38 @@ const hook = registerHooks({
     },
 });
 const { collectDigestStats, digestWindow } = await import('./notifications');
+const { processActivityDigest } = await import('./digest-worker');
 const { GET } = await import('@/app/api/cron/digest/route');
 after(() => hook.deregister());
+
+type Eligibility = { $or: [unknown, unknown, { activityDigestAttemptDay: string; activityDigestRetryAt: { $lte: Date } }] };
+function eligible(user: FixtureUser, filter: Eligibility) {
+    const retry = filter.$or[2];
+    return !user.activityDigestAttemptDay || user.activityDigestAttemptDay < retry.activityDigestAttemptDay ||
+        (user.activityDigestAttemptDay === retry.activityDigestAttemptDay && user.activityDigestRetryAt && user.activityDigestRetryAt <= retry.activityDigestRetryAt.$lte);
+}
 
 function setup() {
     const fixture: Fixture = {
         recordings: [], users: [], matches: [], emails: [],
         database: { collection(name: string) {
             if (name === 'users') return {
-                find: (filter: { 'notificationSettings.activityDigest': { $in: string[] } }) => ({ sort: () => ({ limit: (limit: number) => ({
-                    toArray: async () => fixture.users.filter(user => !user.activityDigestAttemptDay
+                find: (filter: Eligibility & { 'notificationSettings.activityDigest': { $in: string[] } }) => ({ sort: () => ({ limit: (limit: number) => ({
+                    toArray: async () => fixture.users.filter(user => eligible(user, filter)
                         && filter['notificationSettings.activityDigest'].$in.includes(user.notificationSettings.activityDigest)).slice(0, limit),
                 }) }) }),
-                findOneAndUpdate: async (filter: { _id: string }, update: { $set: { activityDigestAttemptDay: string } }) => {
-                    const user = fixture.users.find(candidate => candidate._id === filter._id && !candidate.activityDigestAttemptDay);
+                findOneAndUpdate: async (filter: Eligibility & { _id: string }, update: { $set: { activityDigestAttemptDay: string } }) => {
+                    const user = fixture.users.find(candidate => candidate._id === filter._id && eligible(candidate, filter));
                     if (!user) return null;
+                    const previous = { ...user };
                     user.activityDigestAttemptDay = update.$set.activityDigestAttemptDay;
-                    return user;
+                    delete user.activityDigestRetryAt;
+                    return previous;
+                },
+                updateOne: async (filter: { _id: string }, update: { $set: { activityDigestRetryAt: Date } }) => {
+                    const user = fixture.users.find(candidate => candidate._id === filter._id)!;
+                    user.activityDigestRetryAt = update.$set.activityDigestRetryAt;
+                    return { matchedCount: 1 };
                 },
             };
             assert.equal(name, 'recordings');
@@ -56,12 +72,16 @@ function setup() {
                     && row.recordedAt >= match.recordedAt.$gte && row.recordedAt < match.recordedAt.$lt);
                 return { async toArray() {
                     if (pipeline[1].$group?._id === null) return rows.length ? [{ recordings: rows.length, seconds: rows.reduce((sum, row) => sum + row.duration, 0) }] : [];
-                    const contacts = new Map<string, number>();
-                    for (const row of rows) {
+                    assert.match(JSON.stringify(pipeline[2].$group?._id), /\$contactId/);
+                    const contacts = new Map<string, { name: string; count: number }>();
+                    for (const row of rows.sort((a, b) => +b.recordedAt - +a.recordedAt)) {
                         const name = row.contactName ?? row.phoneNumber;
-                        contacts.set(name, (contacts.get(name) ?? 0) + 1);
+                        const key = row.contactId ?? (row.phoneNumber || name);
+                        const contact = contacts.get(key) ?? { name, count: 0 };
+                        contact.count++;
+                        contacts.set(key, contact);
                     }
-                    return [...contacts].map(([_id, count]) => ({ _id, count })).sort((a, b) => b.count - a.count).slice(0, 3);
+                    return [...contacts.values()].sort((a, b) => b.count - a.count).slice(0, 3);
                 } };
             } };
         } },
@@ -86,12 +106,13 @@ test('monthly windows cover exactly the previous UTC calendar month across leap 
     }
 });
 
-test('weekly windows preserve Monday eligibility and the rolling seven days ending at the captured run', () => {
+test('weekly windows share an 08:00 UTC Monday cutoff across delayed and early dispatch', () => {
     const now = new Date('2026-11-09T08:12:34.567Z');
     const window = digestWindow('weekly', now)!;
     assert.equal(window.period, 'weekly');
-    assert.equal(window.since.toISOString(), '2026-11-02T08:12:34.567Z');
-    assert.equal(window.until.toISOString(), now.toISOString());
+    assert.equal(window.since.toISOString(), '2026-11-02T08:00:00.000Z');
+    assert.equal(window.until.toISOString(), '2026-11-09T08:00:00.000Z');
+    assert.equal(digestWindow('weekly', new Date('2026-11-09T07:59:59Z')), null);
     assert.notEqual(window.until, now);
     assert.equal(digestWindow('weekly', new Date('2026-11-10T08:00:00.000Z')), null);
     assert.equal(digestWindow('monthly', new Date('2026-11-02T08:00:00.000Z')), null);
@@ -149,4 +170,45 @@ test('digest cron passes the closed monthly period through to totals and contact
     assert.deepEqual(fixture.matches, Array.from({ length: 2 }, () => ({
         authSubject: 'monthly-owner', recordedAt: { $gte: new Date('2028-02-01T00:00:00.000Z'), $lt: new Date('2028-03-01T00:00:00.000Z') },
     })));
+});
+
+test('contact identity keeps namesakes separate and uses a linked caller’s latest name', async () => {
+    const fixture = setup();
+    fixture.recordings = ['a', 'b', 'a'].map((contactId, i) => ({
+        authSubject: 'owner', contactId, contactName: i === 0 ? 'Former' : 'Alex',
+        recordedAt: new Date(i), phoneNumber: '', duration: 60,
+    }));
+    const stats = await collectDigestStats('owner', new Date(0), new Date(3));
+    assert.deepEqual(stats.topContacts, [{ name: 'Alex', count: 2 }, { name: 'Alex', count: 1 }]);
+});
+
+test('confirmed digest rejection retries once while an ambiguous send stays claimed', async () => {
+    const start = new Date('2026-11-09T08:00:00Z');
+    for (const definite of [true, false]) {
+        const f = setup();
+        f.users = [{ _id: '1', authSubject: 'owner', email: 'owner@example.test', notificationSettings: { activityDigest: 'weekly' } }];
+        f.recordings = [{ authSubject: 'owner', recordedAt: new Date(+start - 1), duration: 1, phoneNumber: '', contactName: 'Caller' }];
+        f.sendError = definite ? Object.assign(new Error('Rejected'), { responseCode: 550 }) : new Error('Timeout');
+        const first = await processActivityDigest(start);
+        assert.equal(first.failed, 1);
+        assert.equal(first.skipped, 0);
+        assert.equal(first.retryScheduled, Number(definite));
+        assert.equal(first.uncertain, Number(!definite));
+        await processActivityDigest(start);
+        assert.equal(f.emails.length, 1);
+        await processActivityDigest(new Date(+start + 600_000));
+        await processActivityDigest(new Date(+start + 1200_000));
+        assert.equal(f.emails.length, definite ? 2 : 1);
+    }
+});
+
+test('a later batch continues the same Monday window without repeating delivered mail', async () => {
+    const f = setup();
+    const start = new Date('2026-11-09T08:00:00Z');
+    f.users = ['a', 'b', 'c'].map(id => ({ _id: id, authSubject: id, email: id + '@example.test', notificationSettings: { activityDigest: 'weekly' } }));
+    f.recordings = f.users.map(user => ({ authSubject: user.authSubject, recordedAt: new Date(+start - 1), duration: 1, phoneNumber: '', contactName: 'Caller' }));
+    assert.equal((await processActivityDigest(start, 2)).more, true);
+    assert.equal((await processActivityDigest(new Date(+start + 600_000), 2)).more, false);
+    assert.deepEqual(f.emails.map(message => message.to), f.users.map(user => user.email));
+    assert.ok(f.matches.every(match => +match.recordedAt.$lt === +start));
 });

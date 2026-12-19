@@ -1,22 +1,23 @@
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { User } from '@/lib/db/types';
+import { definiteEmailRejection } from './types';
 import { collectDigestStats, digestWindow, sendDigestEmail } from './notifications';
 
 export async function processActivityDigest(now = new Date(), limit = 20) {
-    const end = new Date(now);
-    end.setUTCHours(8, 0, 0, 0);
-    if (end > now) end.setTime(now.valueOf());
-    const windows = [digestWindow('weekly', end), digestWindow('monthly', end)].filter(window => window !== null);
-    const result = { sent: 0, skipped: 0, more: false };
+    const windows = [digestWindow('weekly', now), digestWindow('monthly', now)].filter(window => window !== null);
+    const result = { sent: 0, skipped: 0, failed: 0, uncertain: 0, retryScheduled: 0, more: false };
     if (!windows.length) return result;
 
     const day = new Date(now).toISOString().slice(0, 10);
-    const users = (await getMongoDb()).collection<User & { activityDigestAttemptDay?: string }>(Collections.USERS);
+    const users = (await getMongoDb()).collection<User & { activityDigestAttemptDay?: string; activityDigestRetryAt?: Date }>(Collections.USERS);
     const eligible = { disabled: { $ne: true }, 'softDelete.isDeleted': { $ne: true }, teamInvitationPending: { $ne: true } };
-    const unattempted = { $or: [{ activityDigestAttemptDay: { $exists: false } }, { activityDigestAttemptDay: { $lt: day } }] };
+    const unattempted = { $or: [
+        { activityDigestAttemptDay: { $exists: false } }, { activityDigestAttemptDay: { $lt: day } },
+        { activityDigestAttemptDay: day, activityDigestRetryAt: { $lte: now } },
+    ] };
     const candidates = await users.find({ ...eligible, ...unattempted,
         'notificationSettings.activityDigest': { $in: windows.map(window => window.period) },
-    }).sort({ _id: 1 }).limit(limit + 1).toArray();
+    }).sort({ activityDigestAttemptDay: 1, _id: 1 }).limit(limit + 1).toArray();
     const deadline = Date.now() + 45_000;
     for (const candidate of candidates.slice(0, limit)) {
         if (Date.now() >= deadline) return { ...result, more: true };
@@ -26,9 +27,25 @@ export async function processActivityDigest(now = new Date(), limit = 20) {
         // SMTP cannot deduplicate an interrupted send. Claim the period before sending so a repeated cron will not deliver twice.
         const user = await users.findOneAndUpdate({ _id: candidate._id, ...eligible, ...unattempted,
             'notificationSettings.activityDigest': window.period,
-        }, { $set: { activityDigestAttemptDay: day } }, { returnDocument: 'before' });
-        if (user && await sendDigestEmail(user, window.period, stats)) result.sent++;
-        else result.skipped++;
+        }, { $set: { activityDigestAttemptDay: day }, $unset: { activityDigestRetryAt: '' } }, { returnDocument: 'before' });
+        if (!user) continue;
+        try {
+            if (await sendDigestEmail(user, window.period, stats)) result.sent++;
+            else result.skipped++;
+        } catch (error) {
+            result.failed++;
+            if (!definiteEmailRejection(error)) {
+                result.uncertain++;
+                continue;
+            }
+            // Allow one delayed retry for a known refusal, preserving the claim for ambiguous sends.
+            const retryAt = new Date(now.getTime() + 10 * 60_000);
+            if (user.activityDigestAttemptDay !== day && retryAt.toISOString().startsWith(day)) {
+                const retry = await users.updateOne({ _id: user._id, activityDigestAttemptDay: day },
+                    { $set: { activityDigestRetryAt: retryAt } });
+                if (retry.matchedCount) result.retryScheduled++;
+            }
+        }
     }
     return { ...result, more: candidates.length > limit };
 }

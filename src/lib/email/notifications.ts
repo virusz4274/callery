@@ -1,7 +1,6 @@
 import { getMongoDb, Collections } from '@/lib/mongodb';
 import { sendNotificationEmail } from '@/lib/email';
 import type { User } from '@/lib/db/types';
-import { logger } from '@/lib/logger';
 import { checkUserAccess } from '@/lib/access-control-common';
 
 function escapeHtml(value: string): string {
@@ -42,13 +41,17 @@ export async function collectDigestStats(authSubject: string, since: Date, until
         .collection(Collections.RECORDINGS)
         .aggregate([
             { $match: match },
+            { $sort: { recordedAt: -1, _id: -1 } },
             {
                 $group: {
-                    _id: { $ifNull: ['$contactName', '$phoneNumber'] },
+                    _id: { $ifNull: ['$contactId', { $cond: [
+                        { $gt: ['$phoneNumber', ''] }, { phone: '$phoneNumber' }, { name: '$contactName' },
+                    ] }] },
+                    name: { $first: { $ifNull: ['$contactName', '$phoneNumber'] } },
                     count: { $sum: 1 },
                 },
             },
-            { $sort: { count: -1 } },
+            { $sort: { count: -1, _id: 1 } },
             { $limit: 3 },
         ])
         .toArray();
@@ -57,7 +60,7 @@ export async function collectDigestStats(authSubject: string, since: Date, until
         recordings: (rows[0]?.recordings as number) ?? 0,
         seconds: Math.round((rows[0]?.seconds as number) ?? 0),
         topContacts: topContacts.map((row) => ({
-            name: String(row._id ?? 'Unknown'),
+            name: String(row.name || 'Unknown'),
             count: row.count as number,
         })),
     };
@@ -65,7 +68,7 @@ export async function collectDigestStats(authSubject: string, since: Date, until
 
 /**
  * Send a weekly/monthly activity digest. Skips users with no activity in the
- * period so quiet accounts don't get empty mail. Never throws.
+ * period. Delivery errors propagate to the worker for retry classification.
  */
 export async function sendDigestEmail(
     user: User,
@@ -74,32 +77,27 @@ export async function sendDigestEmail(
 ): Promise<boolean> {
     if (stats.recordings === 0 || !checkUserAccess(user).allowed) return false;
 
-    try {
-        const minutes = Math.round(stats.seconds / 60);
-        const contacts = stats.topContacts.length
-            ? `<p>Top contacts: ${stats.topContacts.map((c) => `${escapeHtml(c.name)} (${c.count})`).join(', ')}</p>`
-            : '';
-        const label = period === 'weekly' ? 'last 7 days' : 'last month';
+    const minutes = Math.round(stats.seconds / 60);
+    const contacts = stats.topContacts.length
+        ? `<p>Top contacts: ${stats.topContacts.map((c) => `${escapeHtml(c.name)} (${c.count})`).join(', ')}</p>`
+        : '';
+    const label = period === 'weekly' ? 'last 7 days' : 'last month';
 
-        return await sendNotificationEmail({
-            to: user.email,
-            subject: `Callery: your ${period} digest — ${stats.recordings} recordings`,
-            html: [
-                `<p>Your call activity for the ${label}:</p>`,
-                `<p><strong>${stats.recordings}</strong> recordings · <strong>${minutes}</strong> minutes</p>`,
-                contacts,
-                '<p style="color:#888;font-size:12px;">You can change these notifications in Settings → Notifications.</p>',
-            ].join('\n'),
-        });
-    } catch (error) {
-        logger.error('[notifications] digest email failed:', error);
-        return false;
-    }
+    return sendNotificationEmail({
+        to: user.email,
+        subject: `Callery: your ${period} digest — ${stats.recordings} recordings`,
+        html: [
+            `<p>Your call activity for the ${label}:</p>`,
+            `<p><strong>${stats.recordings}</strong> recordings · <strong>${minutes}</strong> minutes</p>`,
+            contacts,
+            '<p style="color:#888;font-size:12px;">You can change these notifications in Settings → Notifications.</p>',
+        ].join('\n'),
+    });
 }
 
 /**
  * Whether a digest is due on `now` (UTC): weekly digests go out on Mondays
- * covering the seven days ending at the captured run time; monthly digests
+ * covering the seven days ending at 08:00 UTC. Monthly digests
  * on the 1st cover the previous calendar month, ending at this month's start.
  * Both intervals include their start and exclude their end.
  */
@@ -107,8 +105,10 @@ export function digestWindow(
     preference: 'off' | 'weekly' | 'monthly',
     now: Date = new Date()
 ): { period: 'weekly' | 'monthly'; since: Date; until: Date } | null {
-    if (preference === 'weekly' && now.getUTCDay() === 1) {
-        return { period: 'weekly', since: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000), until: new Date(now) };
+    if (preference === 'weekly' && now.getUTCDay() === 1 && now.getUTCHours() >= 8) {
+        const until = new Date(now);
+        until.setUTCHours(8, 0, 0, 0);
+        return { period: 'weekly', since: new Date(until.getTime() - 7 * 24 * 60 * 60 * 1000), until };
     }
     if (preference === 'monthly' && now.getUTCDate() === 1) {
         const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
