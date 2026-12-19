@@ -15,7 +15,7 @@ import { logAdminAction } from './audit-log';
 const listSchema = z.object({ page: z.number().int().min(1).max(10000).default(1),
     status: z.enum(['all', 'pending', 'sending', 'sent', 'failed', 'skipped', 'needs_review']).default('all') });
 const retrySchema = z.object({ id: z.string().regex(/^[a-f\d]{24}$/i), generation: z.string().uuid().nullable(),
-    acknowledgeDuplicate: z.boolean() });
+    recipient: z.string().min(1), acknowledgeDuplicate: z.boolean() });
 
 async function authorizeSupport() {
     const admin = await requireCurrentAdmin();
@@ -47,13 +47,16 @@ export async function getSupportMessageDetail(id: string) {
     return { ...supportInboxItem(message), message: message.message, retryRecipient };
 }
 
-export async function retrySupportMessage(input: { id: string; generation: string | null; acknowledgeDuplicate: boolean }) {
+export async function retrySupportMessage(input: { id: string; generation: string | null; recipient: string; acknowledgeDuplicate: boolean }) {
     const admin = await authorizeSupport();
     const parsed = retrySchema.safeParse(input);
     if (!parsed.success) return { success: false as const, error: 'Invalid support delivery request.' };
     let configuration;
     try { configuration = supportDeliveryConfiguration(); } catch { return { success: false as const, error: 'Configure support email before retrying delivery.' }; }
     if (!configuration) return { success: false as const, error: 'Configure support email before retrying delivery.' };
+    if (parsed.data.recipient !== configuration.to) {
+        return { success: false as const, error: 'The recipient changed. Reopen this request and review the new address before retrying.' };
+    }
     try {
         const queued = await retrySupportDelivery(parsed.data, { db: await getMongoDb(), configuration });
         await logAdminAction(admin._id.toString(), 'ASYNC_JOB_RETRY', { kind: 'support_delivery', generation: queued.generation,

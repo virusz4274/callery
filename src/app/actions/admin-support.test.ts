@@ -37,7 +37,7 @@ test('support actions reject non-admin and self-host callers before database wor
         const id = new ObjectId().toString();
         await assert.rejects(actions.getSupportMessages());
         await assert.rejects(actions.getSupportMessageDetail(id));
-        await assert.rejects(actions.retrySupportMessage({ id, generation: null, acknowledgeDuplicate: true }));
+        await assert.rejects(actions.retrySupportMessage({ id, generation: null, recipient: 'inbox@example.test', acknowledgeDuplicate: true }));
         assert.equal(state.db.reads, 0); assert.equal(state.audit.length, 0); assert.equal(state.tasks.length, 0);
     }
 });
@@ -57,11 +57,15 @@ test('inbox paginates without bodies and requires acknowledgement to retry uncer
     assert.equal(detail.message, input.message); assert.equal(detail.duplicateWarning, true);
     const review = await actions.getSupportMessages({ status: 'needs_review' });
     assert.equal(review.total, 1);
-    assert.equal((await actions.retrySupportMessage({ id: detail.id, generation: detail.generation, acknowledgeDuplicate: false })).success, false);
+    const changed = await actions.retrySupportMessage({ id: detail.id, generation: detail.generation, recipient: 'old@example.test', acknowledgeDuplicate: true });
+    assert.equal(changed.success, false);
+    if (!changed.success) assert.match(changed.error, /recipient changed/);
+    assert.equal(state.tasks.length, 0);
+    assert.equal((await actions.retrySupportMessage({ id: detail.id, generation: detail.generation, recipient: detail.retryRecipient!, acknowledgeDuplicate: false })).success, false);
     assert.equal(state.audit.length, 0);
-    assert.equal((await actions.retrySupportMessage({ id: detail.id, generation: detail.generation, acknowledgeDuplicate: true })).success, true);
+    assert.equal((await actions.retrySupportMessage({ id: detail.id, generation: detail.generation, recipient: detail.retryRecipient!, acknowledgeDuplicate: true })).success, true);
     assert.equal(row.deliveryStatus, 'pending'); assert.equal(state.audit.length, 1); assert.equal(state.tasks.length, 1);
     assert.equal(JSON.stringify(state.audit).includes(input.message), false);
-    assert.equal((await actions.retrySupportMessage({ id: detail.id, generation: detail.generation, acknowledgeDuplicate: true })).success, false);
+    assert.equal((await actions.retrySupportMessage({ id: detail.id, generation: detail.generation, recipient: detail.retryRecipient!, acknowledgeDuplicate: true })).success, false);
     assert.equal(state.audit.length, 1);
 });

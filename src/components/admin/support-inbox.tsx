@@ -35,10 +35,10 @@ export function SupportInbox({ data, status }: { data: Data | null; status: stri
         finally { setOpening(null); }
     };
     const queue = async () => {
-        if (!detail) return;
+        if (!detail?.retryRecipient) return;
         setQueueing(true); setDeliveryError(null);
         try {
-            const result = await retrySupportMessage({ id: detail.id, generation: detail.generation, acknowledgeDuplicate: acknowledged });
+            const result = await retrySupportMessage({ id: detail.id, generation: detail.generation, recipient: detail.retryRecipient, acknowledgeDuplicate: acknowledged });
             if (!result.success) { setDeliveryError(result.error); return; }
             setDetail(null); setNotice('Email delivery queued.'); startTransition(() => router.refresh());
         } catch { setDeliveryError('Could not queue delivery. Try again.'); }

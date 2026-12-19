@@ -141,3 +141,18 @@ test('raw errors stay out of the inbox and SMTP failures classify conservatively
     assert.equal(classifySmtpDeliveryError({ responseCode: 550 }).retryable, false);
     assert.equal(classifySmtpDeliveryError({ responseCode: 451 }).retryable, true);
 });
+
+test('later rejections cannot erase uncertainty about an earlier Resend submission', async () => {
+    const f = await fixture(resend);
+    const failures = [new Error('timeout'), new SupportDeliveryError('temporary_rejection', 'not_accepted', true),
+        new SupportDeliveryError('permanent_rejection', 'not_accepted', false)];
+    for (const [index, error] of failures.entries()) {
+        await processSupportMessages(1, { ...f.dependencies, send: async () => { throw error; } });
+        f.advance(SUPPORT_RETRY_DELAYS_MS[index]);
+    }
+    const row = f.state.rows[0];
+    assert.equal(row.deliveryStatus, 'needs_review');
+    assert.equal(supportInboxItem(row).duplicateWarning, true);
+    await assert.rejects(retrySupportDelivery({ id: row._id.toString(), generation: row.delivery!.generation, acknowledgeDuplicate: false },
+        { db: f.state.asDb(), configuration: resend }), /Acknowledge/);
+});

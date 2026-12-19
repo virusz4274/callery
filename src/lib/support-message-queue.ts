@@ -67,11 +67,13 @@ export async function processSupportMessages(limit = 5, dependencies: WorkerDepe
             if (updated.matchedCount) result[status === 'failed' ? 'failed' : 'review']++;
         };
         const abandonedSubmission = message.deliveryStatus === 'sending' && !!delivery.firstSubmittedAt;
+        // A later rejection says nothing about the outcome of a prior submission under this key.
+        const earlierUnknown = abandonedSubmission || message.lastDeliveryError === 'delivery_unknown';
         if (abandonedSubmission && delivery.provider === 'smtp') { await finish('needs_review', 'delivery_unknown'); continue; }
         const deadline = Math.min(delivery.queuedAt.getTime() + SUPPORT_DELIVERY_WINDOW_MS,
             delivery.firstSubmittedAt ? delivery.firstSubmittedAt.getTime() + SUPPORT_DELIVERY_WINDOW_MS : Infinity);
         if (message.deliveryAttempts >= SUPPORT_MAX_ATTEMPTS || clock().getTime() + SUPPORT_SEND_TIMEOUT_MS >= deadline) {
-            await finish(abandonedSubmission || message.lastDeliveryError === 'delivery_unknown' ? 'needs_review' : 'failed', 'delivery_limit_reached'); continue;
+            await finish(earlierUnknown ? 'needs_review' : 'failed', 'delivery_limit_reached'); continue;
         }
         let configuration: ReturnType<typeof supportDeliveryConfiguration>;
         try { configuration = 'configuration' in dependencies ? dependencies.configuration! : supportDeliveryConfiguration(); }
@@ -90,13 +92,15 @@ export async function processSupportMessages(limit = 5, dependencies: WorkerDepe
             if (updated.matchedCount) result.sent++;
         } catch (error) {
             const failure = error instanceof SupportDeliveryError ? error : new SupportDeliveryError('delivery_unknown', 'unknown', delivery.provider === 'resend');
-            if (failure.outcome === 'unknown' && delivery.provider === 'smtp') { await finish('needs_review', 'delivery_unknown'); continue; }
+            const uncertain = earlierUnknown || failure.outcome === 'unknown';
+            const code = uncertain ? 'delivery_unknown' : failure.code;
+            if (uncertain && delivery.provider === 'smtp') { await finish('needs_review', 'delivery_unknown'); continue; }
             const retryAt = new Date(clock().getTime() + (SUPPORT_RETRY_DELAYS_MS[attempt - 1] || 0));
             if (!failure.retryable || attempt >= SUPPORT_MAX_ATTEMPTS || retryAt.getTime() + SUPPORT_SEND_TIMEOUT_MS >= deadline) {
-                await finish(failure.outcome === 'unknown' ? 'needs_review' : 'failed', failure.code); continue;
+                await finish(uncertain ? 'needs_review' : 'failed', code); continue;
             }
             const updated = await messages.updateOne(fence(), { $set: { deliveryStatus: 'pending', nextAttemptAt: retryAt,
-                lastDeliveryError: failure.code }, $unset: { leaseOwner: '', leaseUntil: '' } });
+                lastDeliveryError: code }, $unset: { leaseOwner: '', leaseUntil: '' } });
             if (updated.matchedCount) result.retried++;
         }
     }
