@@ -277,7 +277,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/jso
 List results support `page` (default 1), `limit` (default 20, max 100), `search`,
 `source`, `externalId`, `contactId`, `startDate`, `endDate`, `archiveState=active|archived|all`,
 `isStarred=true|false`, and repeated `tags` parameters. Every requested tag must
-match, ignoring case and surrounding whitespace. Use at most 20 tags of 64
+match, ignoring case and surrounding whitespace. Use at most 50 tags of 64
 characters. Recording lists are newest first and use literal case-insensitive
 keyword matching. The default `archiveState` is `active`. `page` is capped
 at 100000 and `search` at 200 characters. Date-only end bounds include the whole UTC
@@ -346,10 +346,11 @@ in `Callery-Webhook-Id`). Respond with a 2xx status once the event is saved.
 Deliveries may repeat or arrive out of order. Fetch current state before applying
 an event to the external call record.
 
-List endpoints with `GET /api/v1/webhooks`. Inspect the latest 50 attempts with
+List endpoints with `GET /api/v1/webhooks`. Inspect up to 50 deliveries ordered by latest attempt with
 `GET /api/v1/webhooks/{id}/deliveries`. Requeue a retained delivery with
 `POST /api/v1/webhooks/{id}/deliveries/{deliveryId}/replay`. Replays keep the
-event ID, and delivery history is retained for 30 days. Connection errors,
+event ID, cumulative attempt count and last outcome. Replay starts a fresh retry schedule.
+Delivery summaries are retained for 30 days. Connection errors,
 408, 429, and 5xx responses retry with backoff. Remove an endpoint with
 `DELETE /api/v1/webhooks/{id}`.
 
@@ -391,7 +392,11 @@ The start cannot be after the end. It returns
 where applicable `resultLimit` and `fallbackReason`. Each recording has an app
 `url`, summary, and `matches` with text, segment index, transcript revision,
 available timestamps, and a link to that passage. The optional `offset` is a
-zero-based UTF-16 text position within the matching segment.
+zero-based UTF-16 text position within the matching segment. Indexed matches
+include `sources` with each contributing `segmentIndex` and its UTF-16 range
+`from` (inclusive) to `to` (exclusive). A literal match points to the matching
+segment. A paraphrase points to the start of the passage. If a source falls
+outside the returned context, request that segment with its `from` as `offset`.
 
 Search reuses Callery's transcript-passage and keyword retrieval. `coverage`
 reports ready/pending/failed/total transcript indexing; unavailable vectors
@@ -430,7 +435,7 @@ entry is a complete segment.
 
 Pass the returned `nextCursor` as `cursor`, URL-encoded, to continue. Stop when it
 is `null`. A client may provide `revision` to require a particular transcript;
-stale cursors or revisions return `409 transcript_changed`. Restart paging from
+changes to text or speaker labels invalidate the revision. Stale cursors or revisions return `409 transcript_changed`. Restart paging from
 the first page rather than joining text from different transcript versions.
 
 Recording and transcript responses include `speakerNames` keyed by speaker ID

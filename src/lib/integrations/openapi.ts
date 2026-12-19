@@ -11,7 +11,7 @@ export function openApiDocument() {
     const organization = {
         archiveState: { type: 'string', enum: ['active', 'archived', 'all'], default: 'active' },
         isStarred: { type: 'boolean', description: 'Filter starred or unstarred recordings.' },
-        tags: { type: 'array', maxItems: 20, items: { type: 'string', minLength: 1, maxLength: 64 }, description: 'All tags must match, ignoring case and surrounding whitespace. Use repeated tags query parameters for GET requests.' },
+        tags: { type: 'array', maxItems: 50, items: { type: 'string', minLength: 1, maxLength: 64 }, description: 'All tags must match, ignoring case and surrounding whitespace. Use repeated tags query parameters for GET requests.' },
     };
     const transcriptMetadata = {
         speakerNames: { type: 'object', additionalProperties: { type: 'string' }, description: 'User-assigned names keyed by diarized speaker ID; never inferred from name mentions.' },
@@ -121,6 +121,8 @@ export function openApiDocument() {
             } },
             SearchEvidence: { type: 'object', required: ['text', 'segmentIndex', 'transcriptRevision', 'url'], properties: {
                 text: { type: 'string' }, segmentIndex: { type: 'integer' }, transcriptRevision: { type: 'string', description: 'Expected revision for indexed evidence. Omit the context revision parameter when this value is empty.' },
+                sources: { type: 'array', items: { type: 'object', required: ['segmentIndex', 'from', 'to'],
+                    properties: { segmentIndex: nonnegativeInteger, from: nonnegativeInteger, to: nonnegativeInteger } } },
                 offset: { ...nonnegativeInteger, description: 'UTF-16 position of the match within the anchor segment.' },
                 start: { type: 'number' }, end: { type: 'number' }, url: { type: 'string', format: 'uri' },
             } },

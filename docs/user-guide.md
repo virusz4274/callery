@@ -104,17 +104,20 @@ Files larger than the transcription limit still upload and remain playable.
 The main recording list starts in **Active**. Choose **Archived** to recover
 archived entries or **All** to browse both. Use **Starred only** and **Match all
 tags** alongside contact/date filters in text and AI search. Saved views remember
-these filters. Desktop and mobile action menus provide Star and Archive; open a
+these filters for the signed-in account in this browser. The displayed date and
+date filters use the browser's local calendar, including daylight saving changes.
+Desktop and mobile action menus provide Star and Archive; open a
 recording for tags and Unarchive. Archiving does not delete audio, change retention,
 or revoke an existing share link.
 
 Uploaders can organize their own recordings; company administrators can organize
 the company archive. Tags are trimmed and deduplicated without case distinctions,
-with up to 20 tags of 64 characters each.
+with up to 50 tags of 64 characters each. In Edit tags, enter one tag per line.
 
 In **AI search**, **Index saved transcripts** makes older transcripts searchable
-by meaning without transcribing their audio again. Contact/date filters apply.
-Each confirmed request queues up to 100 recordings; use the queue status and
+by meaning without transcribing their audio again. Contact, date, archive, star
+and tag filters apply. The search phrase does not limit indexing.
+Each request queues up to the confirmed count, at most 100. Check the queue and
 repeat for the remaining library. Indexing uses the configured embedding provider,
 so provider charges may apply. Saved embedding responses are reused on retry;
 uncertain provider outcomes require administrator review. This also rebuilds

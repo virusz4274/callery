@@ -12,6 +12,8 @@ export interface SemanticSearchInput {
 }
 
 export interface SemanticSearchMatch {
+    /** Each underlying segment span, so a reader can follow the entire passage. */
+    sources?: PassageSource[];
     text: string;
     segmentIndex: number;
     /** UTF-16 offset of the match within the starting segment. */

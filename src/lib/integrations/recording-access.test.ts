@@ -150,3 +150,15 @@ test('context prioritizes a Unicode-safe anchor and budgets room for neighbors',
     assert.equal(complete.truncated, false);
     assert.equal(complete.segments[0].text, template.text);
 });
+
+test('a name-only correction invalidates paged and contextual reading without changing transcript text', () => {
+    const recording = row();
+    recording.fullTranscript!.push({ ...recording.fullTranscript![0] });
+    const first = transcriptPage(recording, { limit: 1 });
+    recording.speakerNames = { 'speaker-1': 'Erin' };
+    recording.transcriptEdit = { version: 1, updatedAt: new Date(), updatedBy: 'owner' };
+    const changed = (error: unknown) => error instanceof ApiError && error.code === 'transcript_changed';
+    assert.throws(() => transcriptPage(recording, { cursor: first.nextCursor }), changed);
+    assert.throws(() => transcriptContext(recording, { segmentIndex: 0, revision: first.revision }), changed);
+    assert.equal(transcriptPage(recording, {}).segments[0].speakerLabel, 'Erin');
+});

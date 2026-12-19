@@ -35,8 +35,15 @@ export const MAX_TRANSCRIPT_CHARACTERS = 16_000;
 const CONTEXT_CHARACTERS = 8_000;
 const CONTEXT_NEIGHBORS = 3;
 
-export function evidenceResponse(id: string, match: SemanticSearchMatch) {
+// Reader revisions include label edits. Paid indexes depend only on transcript content.
+function readerRevision(content: string, version = 0) {
+    return content && version ? `${content}.${version}` : content;
+}
+
+export function evidenceResponse(id: string, match: SemanticSearchMatch, version?: number) {
+    match = { ...match, transcriptRevision: readerRevision(match.transcriptRevision, version) };
     return { text: match.text, segmentIndex: match.segmentIndex, transcriptRevision: match.transcriptRevision,
+        ...(match.sources ? { sources: match.sources } : {}),
         ...(match.offset !== undefined ? { offset: match.offset } : {}),
         ...(match.start !== undefined ? { start: match.start } : {}), ...(match.end !== undefined ? { end: match.end } : {}),
         url: recordingAppUrl(id, match) };
@@ -49,7 +56,7 @@ export async function searchAccessibleRecordings(actor: ApiActor, raw: unknown) 
     if (!parsed.success) throw new ApiError(400, 'invalid_query', 'Enter a query of 1–2000 characters and valid contact/date/page filters.');
     const result = await retrieveRecordings(actor.principal.owner, parsed.data);
     return { recordings: result.results.map(recording => ({ ...recordingResponse(recording), summary: currentSummary(recording) ?? null,
-        matches: (result.matches[recording._id.toString()] || []).map(match => evidenceResponse(recording._id.toString(), match)) })),
+        matches: (result.matches[recording._id.toString()] || []).map(match => evidenceResponse(recording._id.toString(), match, recording.transcriptEdit?.version)) })),
         page: parsed.data.page, pageSize: parsed.data.pageSize, totalCount: result.totalCount, hasMore: result.hasMore,
         mode: result.mode, coverage: result.coverage,
         ...(result.resultLimit !== undefined ? { resultLimit: result.resultLimit } : {}),
@@ -60,7 +67,7 @@ function transcriptReader(recording: Recording) {
     const segments = recording.fullTranscript || [];
     const recordingId = recording._id.toString();
     const speakers = Array.from(new Set(segments.map(segment => segment.speakerId).filter(Boolean)));
-    const revision = transcriptRevision(segments);
+    const revision = readerRevision(transcriptRevision(segments), recording.transcriptEdit?.version);
     return { recordingId, segments, revision, readSegment(segmentIndex: number, from: number, to: number) {
         const source = segments[segmentIndex];
         return { segmentIndex, from, to, text: source.text.slice(from, to), speakerId: source.speakerId,

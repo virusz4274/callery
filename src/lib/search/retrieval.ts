@@ -22,6 +22,8 @@ export interface RetrievalResult {
 const RANKING_WINDOW = 200;
 const RECORDING_PROJECTION = { _id: 1, authSubject: 1, contactId: 1, contactName: 1, phoneNumber: 1, r2Key: 1,
     fileName: 1, standardizedDisplayName: 1, fileSize: 1, mimeType: 1, duration: 1, recordedAt: 1, createdAt: 1, updatedAt: 1,
+    'integration.source': 1, 'integration.externalId': 1, 'integration.metadata': 1,
+    processingStatus: 1, transcriptionEnrichmentPending: 1, transcriptionQueuedJobId: 1,
     transcriptionStatus: 1, summary: 1, tags: 1, isStarred: 1, isArchived: 1, searchIndex: 1, derivedContentStale: 1, speakerNames: 1, transcriptEdit: 1,
     'fullTranscript.text': 1, 'fullTranscript.start': 1, 'fullTranscript.end': 1, 'fullTranscript.speakerId': 1 };
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -75,6 +77,23 @@ function sourceMatch(recording: Recording, expressions: RegExp[]): SemanticSearc
     return [];
 }
 
+function passageMatch(recording: Recording, passage: RecordingPassage, expressions: RegExp[]): SemanticSearchMatch {
+    const { sources, text, transcriptRevision } = passage;
+    // Search each original span, not the concatenated passage. A literal
+    // mention can be many speakers away from the start of the vector hit.
+    for (const expression of expressions) {
+        for (const { segmentIndex, from, to } of sources) {
+            const segment = recording.fullTranscript?.[segmentIndex];
+            if (!segment) continue;
+            const hit = expression.exec(segment.text.slice(from, to));
+            if (hit) return { text, sources, transcriptRevision, segmentIndex, offset: from + hit.index,
+                start: segment.start, end: segment.end };
+        }
+    }
+    return { text, sources, transcriptRevision, segmentIndex: sources[0].segmentIndex, offset: sources[0].from,
+        start: passage.start, end: passage.end };
+}
+
 export async function retrieveRecordings(owner: string, input: SemanticSearchInput): Promise<RetrievalResult> {
     const db = await getMongoDb(), filter = recordingSearchFilter(owner, input);
     const page = Math.max(1, Math.min(100_000, Math.floor(input.page ?? 1))), pageSize = Math.max(1, Math.min(50, Math.floor(input.pageSize ?? 10)));
@@ -103,7 +122,7 @@ export async function retrieveRecordings(owner: string, input: SemanticSearchInp
             if (input.archiveState !== 'all') vectorFilter.isArchived = input.archiveState === 'archived';
             if (input.isStarred !== undefined) vectorFilter.isStarred = input.isStarred;
             if (input.tags?.length) vectorFilter.$and = input.tags.map(tag => ({ normalizedTags: tag.trim().toLocaleLowerCase('en-US') }));
-            if (input.contactId) vectorFilter.contactId = input.contactId;
+            if (input.contactId) vectorFilter.contactId = input.contactId.toLowerCase();
             if (filter.recordedAt) vectorFilter.recordedAt = filter.recordedAt;
             [lexical, vectorPassages] = await Promise.all([
                 recordings.find(lexicalFilter, { projection: RECORDING_PROJECTION }).sort({ recordedAt: -1, _id: -1 }).limit(RANKING_WINDOW).toArray(),
@@ -149,8 +168,7 @@ export async function retrieveRecordings(owner: string, input: SemanticSearchInp
     const matches: Record<string, SemanticSearchMatch[]> = {};
     for (const recording of selected) {
         const id = recording._id.toString();
-        matches[id] = vectorPassages.filter(passage => passage.recordingId === id).slice(0, 3).map(passage => ({ text: passage.text, segmentIndex: passage.sources[0].segmentIndex, offset: passage.sources[0].from,
-            transcriptRevision: passage.transcriptRevision, ...(passage.start !== undefined ? { start: passage.start } : {}), ...(passage.end !== undefined ? { end: passage.end } : {}) }));
+        matches[id] = vectorPassages.filter(passage => passage.recordingId === id).slice(0, 3).map(passage => passageMatch(recording, passage, sourceExpressions));
         if (!matches[id].length) matches[id] = sourceMatch(recording, sourceExpressions);
     }
     return { results: await hydrateRecordingContacts(owner, selected), matches, coverage, totalCount: ranking.length,

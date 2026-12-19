@@ -96,7 +96,7 @@ test('semantic passage retrieval returns a detail absent from summaries with sou
     const state = setup(), owned = recording(); state.recordings.push(owned);
     const indexed = passage(owned);
     state.passages.push({ ...indexed, text: indexed.text.slice(4), sources: [{ ...indexed.sources[0], from: 4 }] });
-    const result = await retrieveRecordings('owner', { query: 'When should the parcel arrive?', contactId: owned.contactId!.toString(), startDate: '2026-11-01', endDate: '2026-11-06' });
+    const result = await retrieveRecordings('owner', { query: 'When should the parcel arrive?', contactId: owned.contactId!.toString().toUpperCase(), startDate: '2026-11-01', endDate: '2026-11-06' });
     assert.equal(result.mode, 'vector'); assert.equal(result.results[0]._id.toString(), owned._id.toString());
     assert.equal(result.resultLimit, 200);
     assert.equal(result.matches[owned._id.toString()][0].start, 45);
@@ -213,4 +213,20 @@ test('stale summaries and old vector generations cannot resurrect text removed b
     assert.deepEqual(result.results, []);
     state.ready = false;
     assert.deepEqual((await retrieveRecordings('owner', { query: 'replacement' })).results.map(row => row._id.toString()), [corrected._id.toString()]);
+});
+
+test('late literal evidence selects its own segment and paraphrases retain every source span', async () => {
+    const state = setup();
+    const segments = Array.from({ length: 9 }, (_, i) => ({
+        speakerId: String(i % 2), text: i === 8 ? 'On Wednesday' : 'Hello', start: i * 5, end: i * 5 + 1, words: [],
+    }));
+    const owned = recording('owner', { fullTranscript: segments });
+    state.recordings.push(owned);
+    const sources = segments.map(({ text }, segmentIndex) => ({ segmentIndex, from: 0, to: text.length }));
+    state.passages.push({ ...passage(owned), text: segments.map(s => s.text).join('\n'), sources });
+    const result = await retrieveRecordings('owner', { query: 'Wednesday' });
+    const [match] = result.matches[owned._id.toString()];
+    assert.deepEqual([match.segmentIndex, match.offset, match.start], [8, 3, 40]);
+    const paraphrase = await retrieveRecordings('owner', { query: 'midweek' });
+    assert.deepEqual(paraphrase.matches[owned._id.toString()][0].sources, sources);
 });
