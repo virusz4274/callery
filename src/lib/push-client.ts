@@ -115,22 +115,6 @@ export async function subscribeToPush(vapidPublicKey: string): Promise<PushSubsc
 }
 
 /**
- * Unsubscribe from Web Push notifications.
- */
-export async function unsubscribeFromPush(): Promise<boolean> {
-    if (!isPushSupported()) return false;
-
-    const registration = await ensurePushServiceWorkerRegistration();
-    const subscription = await registration.pushManager.getSubscription();
-
-    if (subscription) {
-        return await subscription.unsubscribe();
-    }
-
-    return false;
-}
-
-/**
  * Get the current push subscription if any.
  */
 export async function getCurrentPushSubscription(): Promise<PushSubscription | null> {
@@ -203,7 +187,7 @@ export async function disconnectPushOnSignOut() {
         const registration = await navigator.serviceWorker.getRegistration('/');
         if (!registration || !isPushServiceWorkerScript(getRegistrationScriptUrl(registration))) return;
         await Promise.allSettled([
-            registration.getNotifications().then(rows => rows.forEach(row => row.close())),
+            registration.getNotifications?.().then(rows => rows.forEach(row => row.close())),
             registration.pushManager.getSubscription().then(async subscription => {
                 if (!subscription) return;
                 await Promise.allSettled([

@@ -220,7 +220,7 @@ their instance-session/mobile-token authentication contracts.
 | `GET` | `/api/stats` | returns the current user's dashboard statistics |
 | `POST` | `/api/transcribe` | persists an authorized manual transcription request |
 | `PUT` | `/api/uploads/content` | streams the bounded upload fallback with a matching upload token and an authenticated instance session or mobile sync token. Browser requests require the configured Origin. Native requests without an Origin require verified bearer authentication. |
-| `POST`, `DELETE` | `/api/notifications/subscribe` | registers or removes a browser push subscription |
+| `POST`, `DELETE` | `/api/notifications/subscribe` | registers, checks or removes a browser push subscription |
 | `POST` | `/api/support` | accepts managed-site support requests; billing-disabled instances return `403` with the GitHub support URL |
 
 ### Transcription Workspace

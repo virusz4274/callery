@@ -36,6 +36,10 @@ Text AI and transcription services report available configuration without making
 paid provider calls. Use the provider dashboards to investigate live quota or
 request failures.
 
+When administrator alerts are enabled for an incident, only active administrators
+receive them. Escalation from degraded to down triggers an immediate alert. Repeated
+reports at the same severity can send a reminder after the cooldown, normally 30 minutes.
+
 ## User Management
 
 Outside company mode, admins can use `/admin/users` to:
@@ -90,7 +94,8 @@ adoption or retention changes.
 allowances, features, and active status. Initialization inserts missing templates
 and preserves configured settings. Choose an active template for new users under
 **Admin → Settings**. To archive the current onboarding template, select a
-different active template first.
+different active template first. Plan keys are permanent so existing assignments
+continue to resolve. Only `free-trial` can use the one-time trial interval.
 
 ## Global Settings
 
@@ -181,7 +186,9 @@ Each announcement supports:
 - start date
 - optional end date
 
-Use them for maintenance windows, product notices, or urgent customer communication.
+Visible workspaces check for changes every 30 seconds and when the tab becomes visible.
+A dismissal applies to the current account and announcement version. Editing an
+announcement makes the revised message visible again.
 
 ## Audit Logs
 

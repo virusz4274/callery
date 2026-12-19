@@ -323,6 +323,8 @@ Monthly digests cover the previous UTC calendar month. Weekly digests cover the
 seven days ending Monday at 08:00 UTC. Future-dated recordings are excluded.
 
 If VAPID keys are configured, users can also register browser push notifications.
+A preview requires a current session for the account that owns the notification.
+Signing out disconnects this browser. Enable alerts again after signing in.
 Expired browser subscriptions are removed after a permanent provider response;
 temporary delivery errors keep the subscription for future notifications.
 Administrator announcements appear separately as workspace notices.

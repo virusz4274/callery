@@ -90,6 +90,7 @@ export function SettingsTabContent({ isMobileDetailView, state }: SettingsTabCon
 
                         {state.activeTab === 'notifications' && (
                             <NotificationsSettings
+                                key={state.user?.id}
                                 settings={state.notificationsState}
                                 onSettingsChange={state.updateNotificationsState}
                                 onSave={state.handleSaveNotifications}
