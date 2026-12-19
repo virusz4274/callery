@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PushDatabase, subscriptionFixture } from '@/test/push-database';
-import { prunePushSubscription, removePushSubscription, savePushSubscription } from './push-subscriptions';
+import { ObjectId } from 'mongodb';
+import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
+import { Collections } from './mongodb';
+import { readPushStatus, prunePushSubscription, removePushSubscription, savePushSubscription } from './push-subscriptions';
 
 test('concurrent registrations retain both devices without reading a stale subscription list', async () => {
     const fixture = new PushDatabase();
@@ -53,4 +56,13 @@ test('subscription writes cannot target another owner or an account whose access
     assert.equal(await savePushSubscription('other-owner', subscriptionFixture('desktop'), fixture.asDb()), false);
     assert.equal(await removePushSubscription('other-owner', subscriptionFixture('phone').endpoint, fixture.asDb()), false);
     assert.equal(fixture.user!.pushSubscriptions!.length, 1);
+});
+
+test('a push preview cannot cross accounts even after the second user registers the same browser', async () => {
+    const db = new MemoryBillingDatabase().asDb(), device = subscriptionFixture('browser');
+    const first = userFixture({ pushSubscriptions: [device] }), second = userFixture({ authSubject: 'other', pushSubscriptions: [device] });
+    const id = new ObjectId();
+    await db.collection(Collections.NOTIFICATIONS).insertOne({ _id: id, userId: first._id, isRead: false, title: 'Ready', message: 'Synthetic call' });
+    assert.equal((await readPushStatus(first, device, db, id.toString())).preview?.body, 'Synthetic call');
+    assert.equal((await readPushStatus(second, device, db, id.toString())).preview, undefined);
 });

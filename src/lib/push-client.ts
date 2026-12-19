@@ -98,8 +98,8 @@ export async function subscribeToPush(vapidPublicKey: string): Promise<PushSubsc
     // Check if already subscribed
     const existingSubscription = await registration.pushManager.getSubscription();
     if (existingSubscription) {
-        console.log('[Push] Already subscribed:', existingSubscription.endpoint);
-        return existingSubscription;
+        if (await subscriptionIsRegistered(existingSubscription)) return existingSubscription;
+        if (!await existingSubscription.unsubscribe()) throw new Error('Could not replace the previous browser subscription.');
     }
 
     // Convert VAPID key to Uint8Array
@@ -111,7 +111,6 @@ export async function subscribeToPush(vapidPublicKey: string): Promise<PushSubsc
         applicationServerKey: applicationServerKey as BufferSource,
     });
 
-    console.log('[Push] Subscribed successfully:', subscription.endpoint);
     return subscription;
 }
 
@@ -179,12 +178,41 @@ export async function saveSubscriptionToServer(subscription: PushSubscription): 
 /**
  * Remove the subscription from our backend API.
  */
-export async function removeSubscriptionFromServer(endpoint: string): Promise<boolean> {
+export async function removeSubscriptionFromServer(endpoint: string, signal?: AbortSignal): Promise<boolean> {
     const response = await fetch('/api/notifications/subscribe', {
-        method: 'DELETE',
+        method: 'DELETE', signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ endpoint }),
     });
 
     return response.ok;
+}
+
+export async function subscriptionIsRegistered(subscription: PushSubscription): Promise<boolean> {
+    const response = await fetch('/api/notifications/subscribe', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: subscription.toJSON() }),
+    });
+    if (!response.ok) throw new Error('Unable to check browser registration.');
+    return (await response.json()).enabled === true;
+}
+
+export async function disconnectPushOnSignOut() {
+    if (!isPushSupported()) return;
+    try {
+        const registration = await navigator.serviceWorker.getRegistration('/');
+        if (!registration || !isPushServiceWorkerScript(getRegistrationScriptUrl(registration))) return;
+        await Promise.allSettled([
+            registration.getNotifications().then(rows => rows.forEach(row => row.close())),
+            registration.pushManager.getSubscription().then(async subscription => {
+                if (!subscription) return;
+                await Promise.allSettled([
+                    subscription.unsubscribe(),
+                    removeSubscriptionFromServer(subscription.endpoint, AbortSignal.timeout(3000)),
+                ]);
+            }),
+        ]);
+    } catch {
+        // A device or network failure must never prevent sign-out.
+    }
 }

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Button, Card } from '@heroui/react';
+import { disconnectPushOnSignOut } from '@/lib/push-client';
 import { authClient } from '@/lib/auth/auth-client';
 
 export function OAuthSignInAgain({ loginUrl }: { loginUrl: string }) {
@@ -10,6 +11,7 @@ export function OAuthSignInAgain({ loginUrl }: { loginUrl: string }) {
     async function signInAgain() {
         setBusy(true); setError('');
         try {
+            await disconnectPushOnSignOut();
             const result = await authClient.signOut();
             if (result.error) throw new Error(result.error.message || 'Unable to start sign-in.');
             window.location.assign(loginUrl);

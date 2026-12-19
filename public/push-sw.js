@@ -1,33 +1,34 @@
-// Custom Service Worker for handling Push Notifications
-// Imported by the Serwist service worker.
-
-self.addEventListener('push', (event) => {
-    console.log('[Service Worker] Push Received.');
-    if (!event.data) return;
-
-    let data = {};
-    try {
-        data = event.data.json();
-    } catch (e) {
-        console.warn('[Service Worker] Push data is not JSON, using text as body.');
-        data = { body: event.data.text() };
-    }
-
-    const title = data.title || 'Callery';
-    const options = {
-        body: data.body || 'New notification',
-        icon: data.icon || '/icons/callery/android-chrome-192x192.png',
-        badge: '/icons/callery/android-chrome-192x192.png',
-        tag: data.tag || 'callery-notification',
-        data: {
-            url: data.url || '/',
-        },
-        vibrate: [200, 100, 200],
-        requireInteraction: true, // Keep notification until user interacts
-    };
-
-    event.waitUntil(self.registration.showNotification(title, options));
+// Imported by Serwist. A subscription alone cannot identify the currently signed-in user.
+self.addEventListener('push', event => {
+    event.waitUntil(showCurrentNotification(event));
 });
+
+async function showCurrentNotification(event) {
+    try {
+        const notificationId = event.data?.json()?.notificationId;
+        if (!notificationId) return;
+        const subscription = await self.registration.pushManager.getSubscription();
+        if (!subscription) return;
+        const response = await fetch('/api/notifications/subscribe', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: subscription.toJSON(), notificationId }),
+        });
+        if (!response.ok) return;
+        const { preview } = await response.json();
+        if (!preview) return;
+        await self.registration.showNotification(preview.title, {
+            body: preview.body,
+            icon: '/icons/callery/android-chrome-192x192.png',
+            badge: '/icons/callery/android-chrome-192x192.png',
+            tag: 'callery-notification',
+            data: { url: preview.url },
+            vibrate: [200, 100, 200],
+            requireInteraction: true,
+        });
+    } catch {
+        // No private previews when the account or delivery cannot be confirmed.
+    }
+}
 
 self.addEventListener('notificationclick', (event) => {
     console.log('[Service Worker] Notification click Received.');

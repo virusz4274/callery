@@ -6,7 +6,7 @@ import {
     requestNotificationPermission,
     saveSubscriptionToServer,
     subscribeToPush,
-    unsubscribeFromPush,
+    subscriptionIsRegistered,
 } from '@/lib/push-client';
 
 export type PushStatus = {
@@ -29,7 +29,7 @@ export async function getPushStatus(): Promise<PushStatus> {
     const subscription = permission === 'granted' ? await getCurrentPushSubscription() : null;
 
     return {
-        isEnabled: Boolean(subscription),
+        isEnabled: subscription ? await subscriptionIsRegistered(subscription) : false,
         isSupported: true,
         permission,
     };
@@ -63,7 +63,7 @@ export async function enablePushNotifications(vapidPublicKey: string) {
 export async function disablePushNotifications() {
     const subscription = await getCurrentPushSubscription();
     if (subscription) {
-        await removeSubscriptionFromServer(subscription.endpoint);
-        await unsubscribeFromPush();
+        if (!await removeSubscriptionFromServer(subscription.endpoint)) throw new Error('Failed to remove subscription.');
+        if (!await subscription.unsubscribe()) throw new Error('Failed to unsubscribe this browser.');
     }
 }

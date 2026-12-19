@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import useSWR from 'swr';
+import { disconnectPushOnSignOut } from '@/lib/push-client';
 import { authClient } from './auth-client';
 import { buildAuthPageHref, resolvePostAuthRedirect } from '@/lib/auth-redirect';
 import type { AppUser, AuthCapabilities, SignUpStatus } from './types';
@@ -71,6 +72,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             throwOnError(result.error, 'Google sign in failed.');
         },
         signOut: async () => {
+            await disconnectPushOnSignOut();
             const result = await authClient.signOut();
             throwOnError(result.error, 'Sign out failed.');
         },

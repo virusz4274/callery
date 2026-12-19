@@ -6,7 +6,7 @@ import { PushSubscriptionEntry } from '@/lib/db/types';
 import { PushSubscribeBodySchema } from '@/lib/schemas';
 import { logger } from '@/lib/logger';
 import { getMongoDb } from '@/lib/mongodb';
-import { removePushSubscription, savePushSubscription } from '@/lib/push-subscriptions';
+import { readPushStatus, removePushSubscription, savePushSubscription } from '@/lib/push-subscriptions';
 
 /**
  * POST /api/notifications/subscribe
@@ -28,6 +28,12 @@ export async function POST(request: NextRequest) {
             userAgent: z.string().max(512).optional(),
         });
         const rawBody = await request.json().catch(() => null);
+        if (rawBody?.status) {
+            const check = z.object({ status: PushSubscribeBodySchema, notificationId: z.string().regex(/^[a-f0-9]{24}$/i).optional() }).safeParse(rawBody);
+            if (!check.success) return NextResponse.json({ error: 'Invalid subscription check' }, { status: 400 });
+            const result = await readPushStatus(user, check.data.status, await getMongoDb(), check.data.notificationId);
+            return NextResponse.json(result, { headers: { 'Cache-Control': 'private, no-store' } });
+        }
         const parsed = SubscribePayload.safeParse(rawBody);
         if (!parsed.success) {
             return NextResponse.json({ error: 'Invalid subscription payload' }, { status: 400 });

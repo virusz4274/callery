@@ -5,6 +5,7 @@ import { logger } from '@/lib/logger';
 let vapidConfigured = false;
 
 export interface WebPushPayload {
+    notificationId?: string;
     title: string;
     body: string;
     icon?: string;

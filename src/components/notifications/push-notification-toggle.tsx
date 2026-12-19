@@ -31,6 +31,7 @@ export function PushNotificationToggle() {
             }
         } catch (error) {
             console.error('[Push Toggle] Error:', error);
+            await refresh();
             toast({ title: 'Could not update browser notifications', description: 'Please try again.', status: 'danger' });
         } finally {
             setIsUpdating(false);

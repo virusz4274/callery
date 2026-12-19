@@ -1,6 +1,8 @@
-import type { Db, ObjectId } from 'mongodb';
+import { type Db, ObjectId } from 'mongodb';
 import { Collections } from '@/lib/mongodb';
-import type { PushSubscriptionEntry, User } from '@/lib/db/types';
+import { checkUserAccess } from '@/lib/access-control-common';
+import { normalizeNotificationLink } from '@/lib/notification-links';
+import type { Notification, PushSubscriptionEntry, User } from '@/lib/db/types';
 
 function activeOwner(authSubject: string) {
     return { authSubject, disabled: { $ne: true }, 'softDelete.isDeleted': { $ne: true }, teamInvitationPending: { $ne: true } };
@@ -36,4 +38,16 @@ export async function prunePushSubscription(userId: ObjectId, subscription: Push
             'keys.p256dh': subscription.keys.p256dh, 'keys.auth': subscription.keys.auth,
         } },
     });
+}
+
+/** A browser subscription can outlive both sign-out and a change of user. */
+export async function readPushStatus(user: User, device: Pick<PushSubscriptionEntry, 'endpoint' | 'keys'>, db: Db, notificationId?: string) {
+    const enabled = checkUserAccess(user).allowed && !!user.pushSubscriptions?.some(row =>
+        row.type === 'web' && row.endpoint === device.endpoint
+        && row.keys.p256dh === device.keys.p256dh && row.keys.auth === device.keys.auth);
+    if (!enabled || !notificationId) return { enabled };
+    const notice = await db.collection<Notification>(Collections.NOTIFICATIONS).findOne({
+        _id: new ObjectId(notificationId), userId: user._id, isRead: false,
+    });
+    return { enabled, preview: notice ? { title: notice.title, body: notice.message, url: normalizeNotificationLink(notice.link) || '/' } : undefined };
 }

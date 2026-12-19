@@ -76,3 +76,17 @@ test('access removed after authentication prevents both subscription writes', as
         assert.deepEqual(fixture.user!.pushSubscriptions!.map(subscription => subscription.endpoint), [subscriptionFixture('phone').endpoint]);
     }
 });
+
+test('status checks require the current account’s endpoint and keys without registering a device', async () => {
+    const { fixture } = setup();
+    const status = subscriptionFixture('phone');
+    const check = async () => (await POST(request('POST', { status }))).json();
+    assert.deepEqual(await check(), { enabled: false });
+    fixture.user!.pushSubscriptions = [subscriptionFixture('phone', 'other')];
+    assert.deepEqual(await check(), { enabled: false });
+    fixture.user!.pushSubscriptions = [status];
+    assert.deepEqual(await check(), { enabled: true });
+    fixture.user!.disabled = true;
+    assert.deepEqual(await check(), { enabled: false });
+    assert.equal(fixture.writes.length, 0);
+});

@@ -44,7 +44,8 @@ export async function createNotification(
     // Browser delivery and expired-device cleanup cannot undo a saved notice.
     try {
         await deliverUserPushNotification(userId, {
-            title, body: message, icon: '/icons/callery/android-chrome-192x192.png', url: normalizedLink || '/',
+            // Old service workers may still display payload fields without checking the signed-in account.
+            title: 'Callery', body: 'Open Callery to see your notifications.', notificationId: notification._id.toHexString(),
         }, db);
     } catch (pushError) {
         logger.error('[Push] Error sending push notifications:', pushError);
