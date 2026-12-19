@@ -260,6 +260,8 @@ test('corrected source gets a fresh selected-step policy without mutating the or
     assert.deepEqual(f.recording!.transcriptionReceipt, receipt);
     assert.ok(f.recording!.aiWorkPlan!.parentReceiptId.startsWith('transcript-refresh-v1:'));
     assert.notEqual(f.recording!.aiWorkPlan!.parentReceiptId, oldPolicy.id);
+    assert.deepEqual(f.recording!.aiWorkPlan!.embeddingPassages, []);
+    assert.deepEqual(f.recording!.aiWorkPlan!.passthroughIndexes, []);
     assert.deepEqual(f.recording!.derivedContentStale, { summary: false, transliteration: true, embedding: true });
     assert.equal(f.recording!.transcriptionStatus, 'completed');
     assert.equal(f.passages.size, 0);

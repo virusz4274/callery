@@ -51,6 +51,17 @@ test('failed in-app insert is recoverable without paying for another provider ca
     assert.equal(f.notifications.length,1);assert.equal(f.pushes,1);
 });
 
+test('a later successful outcome retires an obsolete partial notice without sending it', async () => {
+    const f = setup();
+    f.failBeforeInsert = true;
+    await notifyProcessingOutcome('owner', 'recording', 'partial', 'attempt');
+    f.recording!.pendingProcessingNotice!.retryAt = new Date(0);
+    Object.assign(f.recording!, { transcriptionStatus: 'completed', transcriptionEnrichmentPending: false });
+    await repairProcessingNotices(f.database as Db);
+    assert.equal(f.recording?.pendingProcessingNotice, undefined);
+    assert.equal(f.notifications.length, 0);
+});
+
 test('stale or deleted content never emits a fresh processing notification',async()=>{
     const f=setup();await notifyProcessingOutcome('owner','recording','partial','old-attempt');assert.equal(f.notifications.length,0);
     f.deleted=true;await notifyProcessingOutcome('owner','recording','partial','attempt');assert.equal(f.notifications.length,0);

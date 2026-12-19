@@ -125,6 +125,7 @@ export interface AiWorkPlanInput {
     segments: TranscriptionSegment[]; language: string; parentReceiptId: string; fundingSource: FundingSource;
     aiModels: Record<AiStep, ProcessingAiModel>; service: IAIService; managed: boolean;
     envelope: ProcessingTranscriptEnvelope;
+    steps?: Partial<Record<AiStep, boolean>>;
 }
 
 /** Conservative ASCII expansion plus indexed JSON output overhead. */
@@ -184,12 +185,15 @@ export async function buildAiWorkPlan(input: AiWorkPlanInput): Promise<AiWorkPla
     const sourceParts: { source: string; sourceIndexes: number[] }[] = [];
     let source = '', indexes: number[] = [];
     const flush = () => { if (source.trim()) sourceParts.push({ source, sourceIndexes: indexes }); source = ''; indexes = []; };
-    input.segments.forEach((segment, index) => {
-        for (const part of splitText(segment.text, SUMMARY_SOURCE_BYTES)) {
-            if (bytes(source + '\n' + part) > SUMMARY_SOURCE_BYTES) flush();
-            source += (source ? '\n' : '') + part; indexes.push(index);
-        }
-    }); flush();
+    if (!input.steps || input.steps.summary) {
+        input.segments.forEach((segment, index) => {
+            for (const part of splitText(segment.text, SUMMARY_SOURCE_BYTES)) {
+                if (bytes(source + '\n' + part) > SUMMARY_SOURCE_BYTES) flush();
+                source += (source ? '\n' : '') + part; indexes.push(index);
+            }
+        });
+        flush();
+    }
     if (sourceParts.length > input.envelope.maxSummaryLeaves) {
         // A run of segments just over half a chunk would otherwise consume twice
         // the approved leaf count. Fill the spare space at Unicode boundaries.
@@ -220,11 +224,13 @@ export async function buildAiWorkPlan(input: AiWorkPlanInput): Promise<AiWorkPla
             sourceIndexes: part.sourceIndexes, promptVersion });
         summaryLeaves.push({ ...part, call });
     }
-    const { transliterationChunks, passthroughIndexes } = await planTransliteration(input);
+    const { transliterationChunks, passthroughIndexes } = !input.steps || input.steps.transliteration
+        ? await planTransliteration(input) : { transliterationChunks: [], passthroughIndexes: [] };
     if (transliterationChunks.length > input.envelope.maxTransliterationChunks) throw configurationError('Transliteration coverage exceeds the accepted envelope.', 'transliteration');
     // Pairwise reduction needs at most leaves-1 calls; this is a request limit.
     const maximumReduceCalls = Math.max(0, summaryLeaves.length - 1);
-    const embeddingPassages = await planTranscriptEmbeddings(input.segments, profile, input.service);
+    const embeddingPassages = !input.steps || input.steps.embedding
+        ? await planTranscriptEmbeddings(input.segments, profile, input.service) : [];
     return { version, id: identity, transcriptRevision: revision, parentReceiptId: input.parentReceiptId, fundingSource: input.fundingSource,
         promptVersion, createdAt: new Date().toISOString(), aiModels: structuredClone(input.aiModels),
         summaryLeaves, transliterationChunks, passthroughIndexes, maximumReduceCalls, embeddingProfile: profile, embeddingPassages };

@@ -75,7 +75,7 @@ export async function finishTranscriptionEnrichment(owner: string, recordingId: 
             : policy?.id || `enrichment-v2:${fingerprint({ owner, recordingId, revision, models })}`;
         const service = planningService(getAiService(models.summary.provider as 'gemini' | 'openai_compat'));
         plan = await buildAiWorkPlan({ segments: recording.fullTranscript, language: recording.languageCode || 'unknown', parentReceiptId,
-            fundingSource: policy?.fundingSource || fundingSource, aiModels: models, service, managed,
+            fundingSource: policy?.fundingSource || fundingSource, aiModels: models, service, managed, steps,
             envelope: policy?.transcriptEnvelope || defaultTranscriptEnvelope(recording.duration || 60) });
         await save({ aiWorkPlan: plan, aiWorkCheckpoints: {}, aiPlanningTokenCounts: undefined, transcriptionEnrichmentPending: true });
         for (const key of Object.keys(counts)) delete counts[key];
