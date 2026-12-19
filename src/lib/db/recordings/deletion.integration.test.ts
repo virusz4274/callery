@@ -12,7 +12,8 @@ import { getBillingAccount, ledgerKey } from '@/lib/billing-runtime/account-ledg
 import { userFixture } from '@/test/billing-fixtures';
 import { createTranscriptionReceipt } from '@/lib/billing-runtime/transcription-receipt';
 import type { User } from '../types';
-import { deleteRecording, deleteRecordings } from './write';
+import { deleteSelectedRecording } from '@/lib/integrations/recording-deletions';
+import { ingestionStorage } from '@/lib/integrations/storage';
 
 test('recording deletion preserves current delivery proof and counts each winning deletion once', { skip: !process.env.VOSIFT_TEST_MONGODB_URI }, async t => {
     const savedUri = process.env.MONGODB_URI, savedBilling = process.env.NEXT_PUBLIC_ENABLE_BILLING;
@@ -38,7 +39,7 @@ test('recording deletion preserves current delivery proof and counts each winnin
             baseMinor: terms.price.amountMinor, cycle: { start, end },
         });
         const user = userFixture({ authSubject: 'deletion-owner', planKey: 'standard',
-            storageUsed: 0, totalRecordings: 3, totalDuration: 45, billingSettings: { allowOverage: true }, billingAccount, localBilling: {
+            storageUsed: 3072, totalRecordings: 3, totalDuration: 45, billingSettings: { allowOverage: true }, billingAccount, localBilling: {
                 version: 1, source: 'subscription', contractId: 'deletion-contract', state: 'active',
                 customer, offer, initialPayment: payment, terms,
                 tariffs: terms.tariffs, allowance: terms.allowance, activatedAt: start,
@@ -65,9 +66,13 @@ test('recording deletion preserves current delivery proof and counts each winnin
             { _id: bulkOnly, authSubject: subject, r2Key: 'bulk.wav', contactId: bulkContactId, recordedAt: now, duration: 15, fileSize: 1024 },
             { _id: foreign, authSubject: 'other-owner', r2Key: 'foreign.wav', duration: 15 },
         ]);
-        assert.equal(await deleteRecording(foreign.toHexString(), subject), null);
-        assert.equal((await deleteRecording(single.toHexString(), subject))?.r2Key, 'single.wav');
-        assert.equal(await deleteRecording(single.toHexString(), subject), null);
+        const removed: string[] = [];
+        t.mock.method(ingestionStorage, 'remove', async (key: string) => { removed.push(key); });
+        const erase = (_id: ObjectId, r2Key: string) => deleteSelectedRecording(db, { _id, authSubject: subject, r2Key },
+            { channel: 'browser', actorId: user._id.toString(), actorEmail: user.email });
+        assert.equal(await erase(foreign, 'foreign.wav'), 'absent');
+        assert.equal(await erase(single, 'single.wav'), 'deleted');
+        assert.equal(await erase(single, 'single.wav'), 'absent');
 
         const remove = Collection.prototype.findOneAndDelete;
         let callback: Promise<UpdateResult<Document>> | undefined;
@@ -79,15 +84,17 @@ test('recording deletion preserves current delivery proof and counts each winnin
             }
             return remove.call(this, filter);
         });
-        const [singleResult, bulkResults] = await Promise.all([
-            deleteRecording(concurrent.toHexString(), subject),
-            deleteRecordings([bulkOnly, concurrent, concurrent, foreign].map(id => id.toHexString()), subject),
+        const outcomes = await Promise.all([
+            erase(concurrent, 'concurrent.wav'), erase(bulkOnly, 'bulk.wav'),
+            erase(concurrent, 'concurrent.wav'), erase(foreign, 'foreign.wav'),
         ]);
-        assert.deepEqual([singleResult, ...bulkResults].flatMap(result => result ? [result.r2Key] : []).sort(), ['bulk.wav', 'concurrent.wav']);
+        assert.equal(outcomes.filter(outcome => outcome === 'deleted').length, 2);
+        assert.deepEqual(removed.sort(), ['bulk.wav', 'concurrent.wav', 'single.wav']);
         assert.equal((await callback)?.modifiedCount, 1);
         assert.equal(await recordings.countDocuments({ authSubject: subject }), 0);
         assert.equal(await recordings.countDocuments({ authSubject: 'other-owner' }), 1);
         const afterDelete = (await users.findOne({ _id: user._id }))!;
+        assert.equal(afterDelete.storageUsed, 0);
         assert.equal(afterDelete.totalRecordings, 0);
         assert.equal(afterDelete.totalDuration, 0);
         assert.equal((await contacts.findOne({ _id: contactId }))?.totalRecordings, 0);

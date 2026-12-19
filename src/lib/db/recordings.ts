@@ -13,7 +13,7 @@ export {
     getTotalDurationByUser,
 } from './recordings/read';
 
-export { claimRecordingForTranscription, deleteRecording, deleteRecordings, markTranscriptionUsageReported, updateRecording } from './recordings/write';
+export { claimRecordingForTranscription, markTranscriptionUsageReported, updateRecording } from './recordings/write';
 
 export { getDashboardStats } from './recordings/stats';
 

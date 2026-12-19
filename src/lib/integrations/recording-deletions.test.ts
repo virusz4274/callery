@@ -75,3 +75,26 @@ test('browser and retention deletion respect pending ingestion and the latest re
     assert.equal(remove.mock.callCount(), 1);
     assert.equal(memory.collection(Collections.ADMIN_LOGS).values.length, 1);
 });
+
+test('changing retention to Never stops the next removal while keeping interrupted work recoverable', async t => {
+    const memory = new MemoryBillingDatabase();
+    const db = memory.asDb();
+    const user = userFixture({ storageSettings: { deletionPolicy: '3m' }, totalRecordings: 2 });
+    const users = memory.collection(Collections.USERS);
+    users.values.push({ ...user });
+    const recordings = memory.collection(Collections.RECORDINGS);
+    const rows = ['first', 'second'].map(r2Key => ({
+        _id: new ObjectId(), authSubject: user.authSubject, recordedAt: new Date(0), r2Key,
+    }));
+    recordings.values.push(...rows);
+    const remove = t.mock.method(ingestionStorage, 'remove', async () => {
+        users.values[0].storageSettings = { deletionPolicy: 'never' };
+        throw new Error('Storage timed out');
+    });
+    assert.equal(await deleteSelectedRecording(db, rows[0], { channel: 'retention' }), 'pending');
+    assert.equal(await deleteSelectedRecording(db, rows[1], { channel: 'retention' }), 'skipped');
+    assert.equal(remove.mock.callCount(), 1);
+    assert.ok(await recordings.findOne({ _id: rows[0]._id, 'apiDeletion.storageStartedAt': { $exists: true } }));
+    assert.ok(await recordings.findOne({ _id: rows[1]._id, apiDeletion: { $exists: false } }));
+    assert.equal(memory.user().totalRecordings, 2);
+});

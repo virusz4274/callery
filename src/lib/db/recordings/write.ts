@@ -1,10 +1,7 @@
 import { ObjectId } from 'mongodb';
 import { Collections, getMongoDb } from '@/lib/mongodb';
-import { incrementContactRecordings } from '../contacts';
 import { normalizeContactPhoneNumber } from '../contacts/normalize';
 import type { CreateRecordingInput, Recording, UpdateRecordingInput } from '../types';
-import { updateUserRecordingStats } from '../users';
-import { removeRecordingDerivedData } from '../recording-derived-data';
 import { flushSearchMetadata } from '@/lib/search/passages';
 
 export function buildRecordingWriteData(data: CreateRecordingInput, timestamp: Date): Omit<Recording, '_id'> {
@@ -83,78 +80,6 @@ export async function markTranscriptionUsageReported(
     );
 
     return result.modifiedCount > 0;
-}
-
-/**
- * Delete a recording by ID.
- * Note: This only deletes from MongoDB. R2 deletion should be handled separately.
- */
-export async function deleteRecording(recordingId: string, authSubject: string): Promise<Recording | null> {
-    const db = await getMongoDb();
-    await removeRecordingDerivedData([recordingId], authSubject, db);
-
-    const { deleteRecordingWithBillingProof } = await import('@/lib/billing-runtime/erased-usage-delivery');
-    const result = await deleteRecordingWithBillingProof(db, authSubject, new ObjectId(recordingId));
-    if (result === undefined) throw new Error('The recording changed during deletion. Try again.');
-
-    if (result) {
-        await updateUserRecordingStats(authSubject, {
-            count: -1,
-            duration: -result.duration,
-        });
-
-        if (result.contactId) {
-            await incrementContactRecordings(result.contactId.toString(), authSubject, new Date(), -1);
-        }
-    }
-
-    return result;
-}
-
-/**
- * Delete multiple recordings by IDs.
- * Returns the deleted recordings for R2 cleanup.
- */
-export async function deleteRecordings(recordingIds: string[], authSubject: string): Promise<Recording[]> {
-    const db = await getMongoDb();
-    const objectIds = recordingIds.map((id) => new ObjectId(id));
-
-    const candidates = await db
-        .collection<Recording>(Collections.RECORDINGS)
-        .find({
-            _id: { $in: objectIds },
-            authSubject,
-            apiDeletion: { $exists: false },
-        }, { projection: { _id: 1 } })
-        .toArray();
-
-    await removeRecordingDerivedData(candidates.map(recording => recording._id.toString()), authSubject, db);
-    const { deleteRecordingWithBillingProof } = await import('@/lib/billing-runtime/erased-usage-delivery');
-    const { enqueueRecordingDeletionWebhook } = await import('@/lib/integrations/recording-webhooks');
-    const recordings: Recording[] = [];
-    for (const { _id } of candidates) {
-        // Callers retire storage first. Delivery is gated on removal of the
-        // recording row, so a scheduler restart cannot announce erasure early.
-        await enqueueRecordingDeletionWebhook(db, { owner: authSubject, recordingId: _id.toHexString(), occurredAt: new Date() });
-        const removed = await deleteRecordingWithBillingProof(db, authSubject, _id);
-        if (removed) recordings.push(removed);
-    }
-
-    if (recordings.length > 0) {
-        const totalDuration = recordings.reduce((sum, recording) => sum + recording.duration, 0);
-        await updateUserRecordingStats(authSubject, {
-            count: -recordings.length,
-            duration: -totalDuration,
-        });
-
-        for (const recording of recordings) {
-            if (recording.contactId) {
-                await incrementContactRecordings(recording.contactId.toString(), authSubject, new Date(), -1);
-            }
-        }
-    }
-
-    return recordings;
 }
 
 export async function claimRecordingForTranscription(id: string, subject: string, metadata: UpdateRecordingInput,

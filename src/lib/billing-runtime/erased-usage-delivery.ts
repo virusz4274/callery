@@ -25,10 +25,10 @@ async function removeRecordingWithProof<T>(db: Db, subject: string, id: ObjectId
 
 /** Return the deleted pre-image for media and statistics cleanup, null when
  * already absent, or undefined if concurrent settlement requires a retry. */
-export async function deleteRecordingWithBillingProof(db: Db, subject: string, id: ObjectId, apiDeletionLease?: Date) {
+export async function deleteRecordingWithBillingProof(db: Db, subject: string, id: ObjectId, apiDeletionLease: Date) {
     const recordings = db.collection<Recording>(Collections.RECORDINGS);
     return removeRecordingWithProof(db, subject, id, filter => recordings.findOneAndDelete(filter),
-        apiDeletionLease ? { 'apiDeletion.retryAt': apiDeletionLease } : { apiDeletion: { $exists: false } });
+        { 'apiDeletion.retryAt': apiDeletionLease });
 }
 
 export async function eraseRecordingsWithBillingProof(db: Db, subject: string, ids?: ObjectId[]) {
