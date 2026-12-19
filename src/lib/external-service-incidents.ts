@@ -1,5 +1,6 @@
 import * as Sentry from '@sentry/nextjs';
-import { ObjectId } from 'mongodb';
+import { createHash } from 'node:crypto';
+import { MongoServerError, ObjectId } from 'mongodb';
 import type {
     ExternalServiceIncident,
     ExternalServiceIncidentResponse,
@@ -139,7 +140,8 @@ async function notifyAdminsAboutIncident(incident: ExternalServiceIncident): Pro
     const db = await getMongoDb();
     const admins = await db
         .collection<User>(Collections.USERS)
-        .find({ role: 'admin' }, { projection: { _id: 1, email: 1, firstName: 1, name: 1 } })
+        .find({ role: 'admin', disabled: { $ne: true }, 'softDelete.isDeleted': { $ne: true },
+            teamInvitationPending: { $ne: true } }, { projection: { _id: 1, email: 1, firstName: 1, name: 1 } })
         .toArray();
 
     if (admins.length === 0) {
@@ -224,85 +226,62 @@ export async function reportExternalServiceIncident(
     const incidents = db.collection<ExternalServiceIncident>(Collections.EXTERNAL_SERVICE_INCIDENTS);
     const monitoringEventId = captureIncidentInSentry(provider, service, operation, classification, input.error, input.context);
 
-    const existing = await incidents.findOne({
-        dedupeKey,
-        status: 'open',
-    });
-
-    if (existing) {
-        const nextOccurrenceCount = existing.occurrenceCount + 1;
-        const nextSeverity = shouldEscalateSeverity(classification, nextOccurrenceCount);
-        const shouldNotifyAdmins = Boolean(input.notifyAdmins) && existing.cooldownUntil.getTime() <= now.getTime();
-
-        await incidents.updateOne(
-            { _id: existing._id },
-            {
-                $set: {
-                    provider,
-                    service,
-                    operation,
-                    errorKind: classification.errorKind,
-                    severity: nextSeverity,
-                    retryable: classification.retryable,
-                    httpStatus: classification.httpStatus,
-                    message: classification.message,
-                    lastSeenAt: now,
-                    cooldownUntil: new Date(now.getTime() + cooldownMs),
-                    monitoringEventId,
-                    sampleContext: input.context,
-                    updatedAt: now,
-                },
-                $inc: {
-                    occurrenceCount: 1,
-                },
-                $unset: {
-                    resolvedAt: '',
-                    staleAt: '',
-                },
-            }
-        );
-
-        const updated = await incidents.findOne({ _id: existing._id });
-        if (!updated) {
-            throw new Error('Failed to reload updated external service incident');
-        }
-
-        if (shouldNotifyAdmins) {
-            await notifyAdminsAboutIncident(updated);
-        }
-
-        return toExternalServiceIncidentResponse(updated);
-    }
-
-    const incident: ExternalServiceIncident = {
-        _id: new ObjectId(),
-        provider,
-        service,
-        operation,
-        errorKind: classification.errorKind,
-        severity: classification.severity,
-        status: 'open',
-        retryable: classification.retryable,
-        httpStatus: classification.httpStatus,
-        dedupeKey,
-        message: classification.message,
-        firstSeenAt: now,
-        lastSeenAt: now,
-        occurrenceCount: 1,
-        cooldownUntil: new Date(now.getTime() + cooldownMs),
-        monitoringEventId,
-        sampleContext: input.context,
-        createdAt: now,
-        updatedAt: now,
+    const fields = {
+        provider, service, operation, dedupeKey, errorKind: classification.errorKind,
+        retryable: classification.retryable, httpStatus: classification.httpStatus,
+        message: classification.message, monitoringEventId, sampleContext: input.context,
     };
 
-    await incidents.insertOne(incident);
+    for (;;) {
+        const existing = await incidents.findOne({ dedupeKey, status: 'open' });
+        if (existing) {
+            const severity = shouldEscalateSeverity(classification, existing.occurrenceCount + 1);
+            const escalated = severity === 'down' && existing.severity !== 'down';
+            const notify = input.notifyAdmins && (escalated || existing.cooldownUntil <= now);
+            const lastSeenAt = existing.lastSeenAt > now ? existing.lastSeenAt : now;
+            // Only the writer that claimed this occurrence and cooldown can dispatch the alert.
+            const updated = await incidents.findOneAndUpdate(
+                { _id: existing._id, status: 'open', occurrenceCount: existing.occurrenceCount },
+                {
+                    $set: {
+                        ...fields, severity, lastSeenAt, updatedAt: lastSeenAt,
+                        cooldownUntil: notify ? new Date(+now + cooldownMs) : escalated ? now : existing.cooldownUntil,
+                    },
+                    $inc: { occurrenceCount: 1 },
+                },
+                { returnDocument: 'after' },
+            );
+            if (!updated) continue;
+            if (notify) await notifyAdminsAboutIncident(updated);
+            return toExternalServiceIncidentResponse(updated);
+        }
 
-    if (input.notifyAdmins) {
-        await notifyAdminsAboutIncident(incident);
+        // The built-in unique _id index elects one opener, even on installations with
+        // the original non-unique dedupe index. A resolved incident keeps its identity.
+        const previous = await incidents.findOne({ dedupeKey }, {
+            projection: { _id: 1, createdAt: 1, status: 1 }, sort: { createdAt: -1, _id: -1 },
+        });
+        if (previous?.status === 'open') continue;
+        const generation = previous?._id.toHexString() ?? 'first';
+        const id = createHash('sha256').update(`${dedupeKey}:${generation}`).digest('hex').slice(0, 24);
+        // Keep the generation order deterministic through rapid resolve/reopen cycles.
+        const createdAt = previous && previous.createdAt >= now ? new Date(+previous.createdAt + 1) : now;
+        const incident: ExternalServiceIncident = {
+            ...fields, _id: new ObjectId(id), severity: classification.severity, status: 'open',
+            firstSeenAt: now, lastSeenAt: now, occurrenceCount: 1,
+            cooldownUntil: input.notifyAdmins ? new Date(+now + cooldownMs) : now,
+            createdAt, updatedAt: now,
+        };
+        try {
+            await incidents.insertOne(incident);
+        } catch (error) {
+            if (error instanceof MongoServerError && error.code === 11000
+                && await incidents.findOne({ _id: incident._id, dedupeKey }, { projection: { _id: 1 } })) continue;
+            throw error;
+        }
+        if (input.notifyAdmins) await notifyAdminsAboutIncident(incident);
+        return toExternalServiceIncidentResponse(incident);
     }
-
-    return toExternalServiceIncidentResponse(incident);
 }
 
 export async function resolveExternalServiceIncident(
