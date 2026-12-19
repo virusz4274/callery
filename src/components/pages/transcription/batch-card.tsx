@@ -1,5 +1,8 @@
 'use client';
 
+import { batchApproval } from '@/lib/transcription/batch-types';
+import { isTranscriptionFileSizeAllowed } from '@/lib/transcription-limits';
+
 import { useState } from 'react';
 import Link from 'next/link';
 import { Button, Card, Checkbox, Chip } from '@heroui/react';
@@ -32,10 +35,13 @@ export function TranscriptionBatchCard({ batch, providerName, isPending, onEdit,
         || recording.jobState === 'needs_review' && !recording.processingStatus);
     const enrichmentOnly = unsafeRecordings.length > 0 && unsafeRecordings.every(recording => enrichmentNeedsResume(recording.processingStatus));
     const administratorReview = unsafeRecordings.some(recording => recording.processingStatus
-        && ['contact_admin', 'none'].includes(recording.processingStatus.retryAction || ''));
+        && recording.processingStatus.code !== 'provider_configuration' && ['contact_admin', 'none'].includes(recording.processingStatus.retryAction || ''));
     const operatingUnavailable = unsafeRecordings.some(recording => recording.processingStatus?.code === 'operating_funds_unavailable');
     const hasCode = (code: string) => unsafeRecordings.some(recording => recording.processingStatus?.code === code);
     const count = batch.recordingIds.length;
+    const members = new Set(batch.recordings.map(recording => recording.id));
+    const missing = batch.recordingIds.filter(id => !members.has(id));
+    const oversized = batch.recordings.filter(recording => recording.fileSize !== undefined && !isTranscriptionFileSizeAllowed(recording.fileSize));
     const completed = batch.completedCount ?? 0;
     const percent = count ? Math.min(100, Math.round(completed / count * 100)) : 0;
 
@@ -56,13 +62,19 @@ export function TranscriptionBatchCard({ batch, providerName, isPending, onEdit,
                     <div className="flex flex-wrap gap-2">
                         {batch.status === 'draft' && <>
                             <Button size="sm" variant="secondary" isDisabled={isPending} onPress={onEdit}><Pencil className="size-4" />Edit batch</Button>
-                            <Button size="sm" isDisabled={isPending} onPress={() => void onAction({ action: 'start' })}><Play className="size-4" />Start batch</Button>
+                            <Button size="sm" isDisabled={isPending || !!oversized.length || !!missing.length} onPress={() => void onAction({ action: 'start', ...batchApproval(batch) })}><Play className="size-4" />Start batch</Button>
                             <Button size="sm" variant="ghost" isDisabled={isPending} aria-label={`Remove batch ${batch.name}`} onPress={() => void onAction({ action: 'remove' })}><Trash2 className="size-4" /><span className="sr-only">Remove batch</span></Button>
                         </>}
                         {batch.status === 'running' && <Button size="sm" variant="secondary" isDisabled={isPending} onPress={() => void onAction({ action: 'pause' })}><Pause className="size-4" />Pause batch</Button>}
                         {batch.status === 'paused' && <Button size="sm" isDisabled={isPending} onPress={() => void onAction({ action: 'resume' })}><Play className="size-4" />Resume batch</Button>}
                     </div>
                 </div>
+                {batch.status === 'draft' && oversized.map(recording => <p className="break-all text-sm text-warning" key={recording.id}>Remove {recording.fileName} before starting. It exceeds the 2 GiB transcription limit.</p>)}
+                {missing.length > 0 && batch.status === 'draft' && <p className="text-sm text-warning">Edit the selection to remove deleted recordings.</p>}
+                {['paused', 'needs_review'].includes(batch.status) && <>
+                    {missing.length > 0 && <Button size="sm" variant="secondary" isDisabled={isPending} onPress={() => void onAction({ action: 'exclude_deleted', recordingIds: missing })}>Exclude {missing.length} deleted recordings</Button>}
+                    {batch.requiredPolicy && <Button size="sm" variant="secondary" isDisabled={isPending} onPress={() => void onAction({ action: 'adopt_policy', ...batch.requiredPolicy })}>Use {batch.requiredPolicy.provider} · {batch.requiredPolicy.model} for remaining calls</Button>}
+                </>}
                 {batch.status !== 'draft' && (
                     <div className="space-y-2" aria-live="polite">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">

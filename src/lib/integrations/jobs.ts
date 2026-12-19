@@ -264,14 +264,21 @@ export async function isTranscriptionExecutionAuthorized(owner: string, recordin
             && recording.transcriptRefresh.transcriptRevision === transcriptRevision(recording.fullTranscript);
     }
     if (!recording.bulkImportId) return !job.batchId;
+    if (job.batchId && !recording.transcriptionEnrichmentPending && await batchHasFailures(db, job.batchId)) return false;
     return Boolean(job.batchId && recording.transcriptionBatchId === job.batchId && await db.collection<TranscriptionBatch>('transcription_batches').findOne({
-        _id: job.batchId, owner, status: { $in: recording.transcriptionEnrichmentPending && job.enrichmentContinuation ? ['running', 'paused', 'needs_review'] : ['running', 'paused'] }, recordingIds: recording._id.toString(),
+        _id: job.batchId, owner, status: { $in: recording.transcriptionEnrichmentPending && job.enrichmentContinuation ? ['running', 'paused', 'needs_review'] : ['running'] }, recordingIds: recording._id.toString(),
     }));
 }
 
 async function releaseSlot(db: Db, job: IngestionJob) {
     if (job.attemptId) await releaseProcessingSlot(db, { jobId: job._id, attemptId: job.attemptId });
 
+}
+
+async function batchHasFailures(db: Db, batchId: string) {
+    return Boolean(await db.collection<IngestionJob>(IntegrationCollections.jobs).findOne({
+        batchId, state: { $in: ['failed', 'needs_review'] },
+    }, { projection: { _id: 1 } }));
 }
 
 export async function reconcileTranscriptionBatches(db: Db, batchId?: string) {
@@ -286,7 +293,7 @@ export async function reconcileTranscriptionBatches(db: Db, batchId?: string) {
         if (batch.recordingIds.length && await jobs.countDocuments({ ...filter, state: 'completed' }) === batch.recordingIds.length) {
             await batches.updateOne(fence, { $set: { status: 'completed', updatedAt: now, reconciledAt: now } });
         } else if (batch.status !== 'needs_review' && await jobs.findOne({ ...filter, state: { $in: ['failed', 'needs_review'] } })) {
-            await batches.updateOne(fence, { $set: { status: 'needs_review', updatedAt: now, reconciledAt: now,
+            await batches.updateOne(fence, { $set: { status: 'needs_review', updatedAt: now, reconciledAt: now, pauseRequested: batch.status === 'paused' || Boolean(batch.pauseRequested),
                 error: 'Processing stopped. Review the failed recordings before retrying.' } });
         } else {
             await batches.updateOne(fence, { $set: { reconciledAt: now } });
@@ -366,8 +373,10 @@ export async function queueDeferredTranscriptionCompletion(owner: string, record
         if (!changed.matchedCount) throw new ApiError(409, 'transcription_conflict', 'The saved completion changed. Retry its handoff.');
     }
     if (job.batchId && !await jobs.countDocuments({ owner, batchId: job.batchId, state: { $in: ['failed', 'needs_review'] } })) {
-        await db.collection<TranscriptionBatch>('transcription_batches').updateOne({ _id: job.batchId, owner, status: 'needs_review' }, {
-            $set: { status: 'running', updatedAt: new Date() }, $unset: { error: '' },
+        const batches = db.collection<TranscriptionBatch>('transcription_batches');
+        const batch = await batches.findOne({ _id: job.batchId, owner, status: 'needs_review' });
+        if (batch) await batches.updateOne({ _id: job.batchId, owner, status: 'needs_review', updatedAt: batch.updatedAt }, {
+            $set: { status: batch.pauseRequested ? 'paused' : 'running', updatedAt: new Date() }, $unset: { error: '' },
         });
     }
     await recordings.updateOne({ _id: recording._id, authSubject: owner, ...markerFilter }, { $unset: { transcriptionCompletionPending: '' } });
@@ -609,7 +618,19 @@ async function claimPoolJob(db: Db, deadline: number, retry = 0): Promise<{ job:
             }
             const recording = await db.collection<Recording>(Collections.RECORDINGS).findOne({ _id: new ObjectId(candidate.recordingId), authSubject: owner },
                 { projection: { _id: 1, processingLease: 1, transcriptionEnrichmentPending: 1, duration: 1 } });
-            if (!recording) { await jobs.updateOne({ _id: candidate._id, state: 'pending' }, { $set: { state: 'failed', error: 'Recording unavailable.' } }); continue; }
+            if (!recording) {
+                await jobs.updateOne({ _id: candidate._id, state: 'pending' }, { $set: { state: 'failed', error: 'Recording unavailable.' } });
+                if (candidate.batchId) {
+                    batchStatuses.delete(candidate.batchId);
+                    await reconcileTranscriptionBatches(db, candidate.batchId);
+                }
+                continue;
+            }
+            if (candidate.batchId && !recording.transcriptionEnrichmentPending && await batchHasFailures(db, candidate.batchId)) {
+                batchStatuses.delete(candidate.batchId);
+                await reconcileTranscriptionBatches(db, candidate.batchId);
+                continue;
+            }
             if (pauseNewAudio && candidate.kind !== 'search_index' && !recording.transcriptionEnrichmentPending) continue;
             if (recording.processingLease?.kind === 'edit' && recording.processingLease.until > new Date()) continue;
             if (recording.processingLease?.kind === 'processing' && (recording.processingLease.reviewAt
@@ -636,6 +657,10 @@ async function claimPoolJob(db: Db, deadline: number, retry = 0): Promise<{ job:
                         $set: { state: 'failed', error: error instanceof Error ? error.message : 'Processing unavailable.', processingStatus: status },
                         ...recordingWebhookOutcome(candidate, 'failed'),
                     });
+                    if (candidate.batchId) {
+                        batchStatuses.delete(candidate.batchId);
+                        await reconcileTranscriptionBatches(db, candidate.batchId);
+                    }
                     await clearQueuedRecording(db, candidate, { status, message: error instanceof Error ? error.message : 'Processing unavailable.' });
                     continue;
                 }
@@ -685,8 +710,9 @@ async function runPoolJob(db: Db, claimed: NonNullable<Awaited<ReturnType<typeof
         const user = await db.collection<User>(Collections.USERS).findOne({ authSubject: job.owner });
         const recording = await db.collection<Recording>(Collections.RECORDINGS).findOne({ _id: new ObjectId(job.recordingId), authSubject: job.owner });
         if (!user || user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending || !recording) throw new Error('Account or recording unavailable.');
-        if (job.batchId && !await db.collection<TranscriptionBatch>('transcription_batches').findOne({ _id: job.batchId, owner: job.owner,
-            status: job.enrichmentContinuation && recording.transcriptionEnrichmentPending ? { $in: ['running', 'paused', 'needs_review'] } : 'running' })) {
+        if (job.batchId && ((!recording.transcriptionEnrichmentPending && await batchHasFailures(db, job.batchId))
+            || !await db.collection<TranscriptionBatch>('transcription_batches').findOne({ _id: job.batchId, owner: job.owner,
+            status: job.enrichmentContinuation && recording.transcriptionEnrichmentPending ? { $in: ['running', 'paused', 'needs_review'] } : 'running' }))) {
             await jobs.updateOne({ _id: job._id, attemptId: slot.attemptId }, { $set: { state: 'pending', readyAt: new Date() }, $unset: { leaseOwner: '' } });
             await releaseProcessingSlot(db, execution, true); await releaseRecordingProcessingLease(db, job.owner, job.recordingId, execution); return false;
         }

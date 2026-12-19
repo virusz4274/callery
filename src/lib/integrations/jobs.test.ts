@@ -141,6 +141,7 @@ class MemoryDatabase {
 interface RunnerState {
     database: MemoryDatabase;
     calls: { owner: string; recordingId: string; execution: TranscriptionExecution }[];
+    rejectId?: string;
     complete: boolean;
     continuation?: boolean;
     onRun?: () => Promise<void>;
@@ -160,7 +161,7 @@ const hook = registerHooks({
             url: `data:text/javascript,${encodeURIComponent(`export const IntegrationCollections={jobs:'integration_jobs'}; export async function integrationDb(){return globalThis[Symbol.for('vosift.test.queue-unit')].database.asDb();}`)}`, shortCircuit: true,
         };
         if (context.parentURL?.endsWith('/integrations/jobs.ts') && specifier === '@/lib/transcription/manual') return {
-            url: `data:text/javascript,${encodeURIComponent(`export async function validateTranscriptionRequest(owner,id,options){return {success:true,providerId:options?.provider||'soniox'};} export async function executeTranscription(owner, recordingId, options, execution) {
+            url: `data:text/javascript,${encodeURIComponent(`export async function validateTranscriptionRequest(owner,id,options){if(globalThis[Symbol.for('vosift.test.queue-unit')].rejectId===id)throw new Error('Fixture provider unavailable');return {success:true,providerId:options?.provider||'soniox'};} export async function executeTranscription(owner, recordingId, options, execution) {
                 const state = globalThis[Symbol.for('vosift.test.queue-unit')];
                 state.calls.push({ owner, recordingId, execution });
                 const rows = state.database.collection('recordings').values;
@@ -189,7 +190,7 @@ const hook = registerHooks({
         return nextResolve(specifier, context);
     },
 });
-const { batchJobId, assertQueuedWebhookExecution, dispatchTranscriptionJobs, enqueueSearchIndex, enqueueTranscriptRefresh, enqueueTranscription, isTranscriptionExecutionAuthorized, processTranscriptionJobs, queueDeferredTranscriptionCompletion, requestTranscription, resetBatchJobsForRetry, settleQueuedTranscription } = await import('./jobs');
+const { batchJobId, reconcileTranscriptionBatches, assertQueuedWebhookExecution, dispatchTranscriptionJobs, enqueueSearchIndex, enqueueTranscriptRefresh, enqueueTranscription, isTranscriptionExecutionAuthorized, processTranscriptionJobs, queueDeferredTranscriptionCompletion, requestTranscription, resetBatchJobsForRetry, settleQueuedTranscription } = await import('./jobs');
 const { saveAcceptedTranscriptionResult, updateEnrichmentCheckpoint, updateTranscriptionAttempt } = await import('@/lib/transcription/execution');
 after(() => hook.deregister());
 
@@ -1455,4 +1456,38 @@ test('an async review uses provider capacity only during the wait window and kee
     assert.ok(recording.processingLease?.reviewAt);
     assert.ok(await reserveProcessingSlot(db, request));
     await assertQueuedWebhookExecution('owner', recording._id.toHexString(), { jobId, attemptId }, db);
+});
+
+for (const missing of [false, true]) test('an early batch failure stops the next call, missing=' + missing, async () => {
+    const { state, database, db, recordings } = setup(2);
+    const ids = recordings.map(recording => recording._id.toHexString()), batchId = 'stopped-batch';
+    const batch = { _id: batchId, owner: 'owner', status: 'running', provider: 'soniox', recordingIds: ids, materialized: true };
+    database.collection('transcription_batches').values.push(batch);
+    for (const id of ids) await enqueueTranscription('owner', id, {}, batchJobId(batchId, id), false, db, batchId);
+    database.collection('integration_jobs').values[0].readyAt = new Date(0);
+    if (missing) database.collection('recordings').values.shift();
+    else state.rejectId = ids[0];
+    await processTranscriptionJobs(1, db);
+    assert.equal(batch.status, 'needs_review');
+    assert.equal(state.calls.length, 0);
+    assert.equal(database.collection('integration_jobs').values[1].state, 'pending');
+});
+
+test('a late callback after review leaves a previously paused batch paused', async () => {
+    const { state, database, db, recordings } = setup(2);
+    const ids = recordings.map(r => r._id.toHexString()), batchId = 'paused-late';
+    const batch = { _id: batchId, owner: 'owner', status: 'paused', provider: 'soniox', recordingIds: ids };
+    database.collection('transcription_batches').values.push(batch);
+    for (const id of ids) await enqueueTranscription('owner', id, {}, batchJobId(batchId, id), false, db, batchId);
+    const execution = { jobId: batchJobId(batchId, ids[0]), attemptId: 'late' };
+    Object.assign(database.collection('integration_jobs').values[0], { state: 'needs_review', attemptId: 'late' });
+    await reconcileTranscriptionBatches(db, batchId);
+    assert.equal(batch.status, 'needs_review');
+    Object.assign(recordings[0], { transcriptionStatus: 'pending', transcriptionJobId: execution.jobId, transcriptionAttemptId: 'late',
+        transcriptionResultAttemptId: 'late', fullTranscript: [{ speakerId: 'A', text: 'Fixture', words: [] }],
+        transcriptionEnrichmentPending: true, transcriptionCompletionPending: execution });
+    await queueDeferredTranscriptionCompletion('owner', ids[0], execution, db);
+    await processTranscriptionJobs(5, db);
+    assert.equal(batch.status, 'paused');
+    assert.deepEqual(state.calls.map(call => call.recordingId), [ids[0]]);
 });

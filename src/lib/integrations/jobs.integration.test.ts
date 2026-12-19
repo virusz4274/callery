@@ -1,3 +1,4 @@
+import { batchApproval } from '@/lib/transcription/batch-types';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -152,7 +153,7 @@ test('the durable transcription dispatcher serializes approved work and reconcil
             await updateProcessingLimits(serialLimits, db);
             const approved = await createTranscriptionBatch('batches', { recordingIds: recordings.slice(0, 2).map(recording => recording._id.toHexString()), provider: 'gemini' }, db);
             const later = await createTranscriptionBatch('batches', { recordingIds: [recordings[2]._id.toHexString()], provider: 'gemini' }, db);
-            await updateTranscriptionBatch('batches', approved.id, { action: 'start' }, db);
+            await updateTranscriptionBatch('batches', approved.id, { action: 'start', ...batchApproval(approved) }, db);
             const complete = state.handler;
             state.handler = async (...args) => {
                 await updateTranscriptionBatch('batches', approved.id, { action: 'pause' }, db);
@@ -207,7 +208,7 @@ test('the durable transcription dispatcher serializes approved work and reconcil
             const state = await reset(db);
             const [recording] = await recordingFixture(db, 'uncertain', 1, true);
             const batch = await createTranscriptionBatch('uncertain', { recordingIds: [recording._id.toHexString()], provider: 'gemini' }, db);
-            await updateTranscriptionBatch('uncertain', batch.id, { action: 'start' }, db);
+            await updateTranscriptionBatch('uncertain', batch.id, { action: 'start', ...batchApproval(batch) }, db);
             const jobId = batchJobId(batch.id, recording._id.toHexString());
             await enqueueTranscription('uncertain', recording._id.toHexString(), { provider: 'gemini', model: batch.model }, jobId, false, db, batch.id);
             await db.collection<IngestionJob>('integration_jobs').updateOne({ _id: jobId }, { $set: { state: 'running', attemptId: 'old-attempt', leaseUntil: new Date(0) } });
@@ -228,7 +229,7 @@ test('the durable transcription dispatcher serializes approved work and reconcil
             const state = await reset(db);
             const recordings = await recordingFixture(db, 'retry', 2, true);
             const batch = await createTranscriptionBatch('retry', { recordingIds: recordings.map(recording => recording._id.toHexString()), provider: 'gemini' }, db);
-            await updateTranscriptionBatch('retry', batch.id, { action: 'start' }, db);
+            await updateTranscriptionBatch('retry', batch.id, { action: 'start', ...batchApproval(batch) }, db);
             for (const recording of recordings) {
                 const jobId = batchJobId(batch.id, recording._id.toHexString());
                 await enqueueTranscription('retry', recording._id.toHexString(), { provider: 'gemini', model: batch.model }, jobId, false, db, batch.id);

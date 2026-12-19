@@ -6,6 +6,7 @@ export type BatchStatus = 'draft' | 'running' | 'paused' | 'completed' | 'needs_
 export interface WaitingRecording {
     id: string;
     fileName: string;
+    fileSize?: number;
     displayName: string;
     duration: number;
     recordedAt: string;
@@ -22,7 +23,12 @@ export interface BatchRecording extends WaitingRecording {
     processingProgress?: import('./progress').ProcessingProgress;
 }
 
+export function batchApproval(batch: Pick<BatchResponse, 'provider' | 'model' | 'recordingIds'>) {
+    return { recordingIds: batch.recordingIds, provider: batch.provider, model: batch.model };
+}
+
 export interface BatchResponse {
+    requiredPolicy?: { provider: TranscriptionProviderId; model: string };
     id: string;
     name: string;
     dateKey: string | null;
@@ -69,6 +75,7 @@ export interface TranscriptionBatch extends BatchSelection {
     createdAt: Date;
     updatedAt: Date;
     error?: string;
+    pauseRequested?: boolean;
     materializedCount?: number;
     materializedAt?: Date;
     materialized?: boolean;

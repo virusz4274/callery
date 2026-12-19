@@ -1,3 +1,4 @@
+import { batchApproval } from '@/lib/transcription/batch-types';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -61,7 +62,9 @@ test('persistent transcription batches reserve, recover and pause safely on stan
             let view = await listTranscriptionWorkspace('draft', {}, db);
             assert.deepEqual(view.waiting.map(recording => recording.id), [ids[2]]);
             assert.equal(view.batches[0].name, 'Tomorrow');
+            const original = batchApproval(batch);
             const edited = await updateTranscriptionBatch('draft', batch.id, { action: 'edit', recordingIds: [ids[1], ids[2]], name: 'Next week' }, db);
+            await assert.rejects(updateTranscriptionBatch('draft', batch.id, { action: 'start', ...original }, db), /selection or provider changed/);
             assert.equal(edited.batch?.totalDuration, 123);
             view = await listTranscriptionWorkspace('draft', {}, db);
             assert.deepEqual(view.waiting.map(recording => recording.id), [ids[0]]);
@@ -107,13 +110,27 @@ test('persistent transcription batches reserve, recover and pause safely on stan
             assert.equal(view.waiting.length, 2);
         });
 
+        await t.test('deleting a member during pause allows the remaining selection to resume after review', async () => {
+            const rows = await fixture(db, 'deleted-member', 2);
+            const [removed, retained] = rows.map(row => row._id.toHexString());
+            const batch = await createTranscriptionBatch('deleted-member', { recordingIds: [removed, retained], provider: 'gemini' }, db);
+            await updateTranscriptionBatch('deleted-member', batch.id, { action: 'start', ...batchApproval(batch) }, db);
+            await updateTranscriptionBatch('deleted-member', batch.id, { action: 'pause' }, db);
+            await db.collection('recordings').deleteOne({ _id: rows[0]._id });
+            await assert.rejects(updateTranscriptionBatch('deleted-member', batch.id, { action: 'exclude_deleted', recordingIds: [retained] }, db), /missing recordings changed/);
+            const revised = await updateTranscriptionBatch('deleted-member', batch.id, { action: 'exclude_deleted', recordingIds: [removed] }, db);
+            assert.deepEqual(revised.batch?.recordingIds, [retained]);
+            assert.equal(revised.batch?.status, 'paused');
+            assert.equal((await updateTranscriptionBatch('deleted-member', batch.id, { action: 'resume' }, db)).batch?.status, 'running');
+        });
+
         await t.test('starts are idempotent; pause freezes new work and membership; other drafts remain saved', async () => {
             const recordings = await fixture(db, 'lifecycle', 3);
             const first = await createTranscriptionBatch('lifecycle', { recordingIds: [recordings[0]._id.toHexString()], provider: 'gemini' }, db);
             const later = await createTranscriptionBatch('lifecycle', { recordingIds: [recordings[1]._id.toHexString()], provider: 'gemini' }, db);
-            const started = await updateTranscriptionBatch('lifecycle', first.id, { action: 'start' }, db);
+            const started = await updateTranscriptionBatch('lifecycle', first.id, { action: 'start', ...batchApproval(first) }, db);
             assert.equal(started.batch?.status, 'running');
-            assert.equal((await updateTranscriptionBatch('lifecycle', first.id, { action: 'start' }, db)).batch?.status, 'running');
+            assert.equal((await updateTranscriptionBatch('lifecycle', first.id, { action: 'start', ...batchApproval(first) }, db)).batch?.status, 'running');
             await assert.rejects(updateTranscriptionBatch('lifecycle', first.id, { action: 'edit', recordingIds: [recordings[2]._id.toHexString()] }, db), /frozen/);
             await assert.rejects(updateTranscriptionBatch('lifecycle', first.id, { action: 'remove' }, db), /unstarted/);
             await updateTranscriptionBatch('lifecycle', first.id, { action: 'pause' }, db);
@@ -129,20 +146,20 @@ test('persistent transcription batches reserve, recover and pause safely on stan
             const [recording] = await fixture(db, 'policy', 1);
             const batch = await createTranscriptionBatch('policy', { recordingIds: [recording._id.toHexString()], provider: 'gemini' }, db);
             await db.collection('users').updateOne({ authSubject: 'policy' }, { $set: { disabled: true } });
-            await assert.rejects(updateTranscriptionBatch('policy', batch.id, { action: 'start' }, db), /disabled/);
+            await assert.rejects(updateTranscriptionBatch('policy', batch.id, { action: 'start', ...batchApproval(batch) }, db), /disabled/);
             await db.collection('users').updateOne({ authSubject: 'policy' }, { $set: { disabled: false, transcriptionAllocation: 0 } });
             await db.collection<TranscriptionBatch>('transcription_batches').updateOne({ _id: batch.id }, { $set: { model: MANAGED_TRANSCRIPTION_PROVIDERS.gemini.model } });
             const billing = process.env.NEXT_PUBLIC_ENABLE_BILLING;
             process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
-            try { await assert.rejects(updateTranscriptionBatch('policy', batch.id, { action: 'start' }, db), /transcription quota is exhausted|limit exceeded/i); }
+            try { await assert.rejects(updateTranscriptionBatch('policy', batch.id, { action: 'start', ...batchApproval(batch) }, db), /transcription quota is exhausted|limit exceeded/i); }
             finally { process.env.NEXT_PUBLIC_ENABLE_BILLING = billing; }
             await db.collection('users').updateOne({ authSubject: 'policy' }, { $set: { transcriptionAllocation: 100_000 } });
             await db.collection('recordings').updateOne({ _id: recording._id }, { $set: { duration: 0 } });
             process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
-            try { await assert.rejects(updateTranscriptionBatch('policy', batch.id, { action: 'start' }, db), /duration could not be verified/); }
+            try { await assert.rejects(updateTranscriptionBatch('policy', batch.id, { action: 'start', ...batchApproval(batch) }, db), /duration could not be verified/); }
             finally { process.env.NEXT_PUBLIC_ENABLE_BILLING = billing; }
             await db.collection('system_settings').insertOne({ team: { enabled: true, transcriptionMode: 'off', transcriptionProvider: 'gemini' } });
-            await assert.rejects(updateTranscriptionBatch('policy', batch.id, { action: 'start' }, db), /company/);
+            await assert.rejects(updateTranscriptionBatch('policy', batch.id, { action: 'start', ...batchApproval(batch) }, db), /company/);
             await db.collection('system_settings').deleteMany({});
             assert.equal(await db.collection('integration_jobs').countDocuments({ owner: 'policy' }), 0);
         });
@@ -197,12 +214,12 @@ test('persistent transcription batches reserve, recover and pause safely on stan
                     assert.equal(batch.model, approved.model);
                     const weightedSeconds = 75 * pricing[provider];
                     await db.collection('users').updateOne({ authSubject: owner }, { $set: { transcriptionAllocation: weightedSeconds - 1 } });
-                    await assert.rejects(updateTranscriptionBatch(owner, batch.id, { action: 'start' }, db), /transcription quota is exhausted|limit exceeded/i);
+                    await assert.rejects(updateTranscriptionBatch(owner, batch.id, { action: 'start', ...batchApproval(batch) }, db), /transcription quota is exhausted|limit exceeded/i);
                     await db.collection<TranscriptionBatch>('transcription_batches').updateOne({ _id: batch.id }, { $set: { model: 'old-unpriced-model' } });
-                    await assert.rejects(updateTranscriptionBatch(owner, batch.id, { action: 'start' }, db), /not in the priced managed catalog/);
+                    await assert.rejects(updateTranscriptionBatch(owner, batch.id, { action: 'start', ...batchApproval(batch) }, db), /selection or provider changed/);
                     await db.collection<TranscriptionBatch>('transcription_batches').updateOne({ _id: batch.id }, { $set: { model: approved.model } });
                     await db.collection('users').updateOne({ authSubject: owner }, { $set: { transcriptionAllocation: weightedSeconds } });
-                    assert.equal((await updateTranscriptionBatch(owner, batch.id, { action: 'start' }, db)).batch?.status, 'running');
+                    assert.equal((await updateTranscriptionBatch(owner, batch.id, { action: 'start', ...batchApproval(batch) }, db)).batch?.status, 'running');
                     assert.equal(await db.collection('integration_jobs').countDocuments({ owner }), 0);
                 }
                 assert.deepEqual((await db.collection('system_settings').findOne({}))?.transcriptionMultipliers, { soniox: 0.1, gemini: 0.2, elevenlabs: 0.3, openai_compat: 0.4 });

@@ -38,7 +38,7 @@ const RECORDING_PROGRESS_PROJECTION = {
 } as const;
 const RECORDING_METADATA_PROJECTION = {
     ...RECORDING_PROGRESS_PROJECTION,
-    fileName: 1, standardizedDisplayName: 1, duration: 1, recordedAt: 1,
+    fileName: 1, fileSize: 1, standardizedDisplayName: 1, duration: 1, recordedAt: 1,
     recordingDateKey: 1, bulkImportId: 1,
 } as const;
 const RecordingIdsSchema = z.array(z.string().regex(/^[a-f\d]{24}$/i)).min(1).max(1000)
@@ -50,7 +50,7 @@ const SelectionSchema = z.object({
     model: z.string().trim().min(1).max(120).optional(),
 }).strict();
 const UpdateSchema = z.object({
-    action: z.enum(['edit', 'remove', 'start', 'pause', 'resume', 'retry']),
+    action: z.enum(['edit', 'remove', 'start', 'pause', 'resume', 'retry', 'exclude_deleted', 'adopt_policy']),
     recordingIds: RecordingIdsSchema.optional(),
     name: z.string().trim().min(1).max(120).optional(),
     provider: z.enum(['soniox', 'elevenlabs', 'gemini', 'openai_compat']).optional(),
@@ -114,7 +114,7 @@ function waitingFilter(owner: string): Filter<Recording> {
 
 function metadata(recording: Recording): WaitingRecording {
     return {
-        id: recording._id.toHexString(), fileName: recording.fileName,
+        id: recording._id.toHexString(), fileName: recording.fileName, fileSize: recording.fileSize,
         displayName: recording.standardizedDisplayName || recording.fileName,
         duration: recording.duration, recordedAt: recording.recordedAt.toISOString(),
         dateKey: recording.recordingDateKey ?? null, importId: recording.bulkImportId!,
@@ -155,9 +155,15 @@ async function loadBatchRecordings(db: Db, owner: string, batches: Transcription
 async function batchResponses(db: Db, owner: string, batches: TranscriptionBatch[]): Promise<BatchResponse[]> {
     if (!batches.length) return [];
     const items = await loadBatchRecordings(db, owner, batches, RECORDING_METADATA_PROJECTION);
+    const team = await getTeamSettings(db);
+    const required = team.enabled && team.transcriptionMode !== 'off' ? {
+        provider: team.transcriptionProvider, model: team.transcriptionModel || defaultModel(team.transcriptionProvider),
+    } : undefined;
     return batches.map(batch => {
         const recordings = items(batch).map(({ recording, progress }) => ({ ...metadata(recording), ...progress }));
         return { ...batchProgress(batch, recordings), name: batch.name, dateKey: batch.dateKey, recordingIds: batch.recordingIds,
+            ...(required?.model && (batch.provider !== required.provider || batch.model !== required.model)
+                ? { requiredPolicy: { provider: required.provider, model: required.model } } : {}),
             recordings, provider: batch.provider, ...(batch.model ? { model: batch.model } : {}),
             createdAt: batch.createdAt.toISOString(), totalDuration: batch.totalDuration };
     });
@@ -279,12 +285,12 @@ async function validateStart(db: Db, batch: TranscriptionBatch) {
     const user = await actor(db, batch.owner);
     const [team, settings, recordings, unsafe] = await Promise.all([
         getTeamSettings(db), db.collection<SystemSettings>(Collections.SYSTEM_SETTINGS).findOne({}),
-        db.collection<Recording>(Collections.RECORDINGS).find({ authSubject: batch.owner, transcriptionBatchId: batch._id, _id: { $in: batch.recordingIds.map(id => new ObjectId(id)) } }, { projection: { fileSize: 1, duration: 1, transcriptionStatus: 1, transcriptionEnrichmentPending: 1 } }).toArray(),
+        db.collection<Recording>(Collections.RECORDINGS).find({ authSubject: batch.owner, transcriptionBatchId: batch._id, _id: { $in: batch.recordingIds.map(id => new ObjectId(id)) } }, { projection: { fileName: 1, fileSize: 1, duration: 1, transcriptionStatus: 1, transcriptionEnrichmentPending: 1 } }).toArray(),
         db.collection<BatchJob>(IntegrationCollections.jobs).countDocuments({ owner: batch.owner, batchId: batch._id, state: { $in: ['failed', 'needs_review'] } }),
     ]);
     const needsAudio = recordings.some(recording => recording.transcriptionStatus !== 'completed' && !recording.transcriptionEnrichmentPending);
     if (needsAudio && team.enabled && (team.transcriptionMode === 'off' || batch.provider !== team.transcriptionProvider || batch.model !== (team.transcriptionModel || defaultModel(team.transcriptionProvider)))) {
-        throw new ApiError(403, 'company_policy', 'This batch no longer matches company transcription settings. Edit its provider and model before starting.');
+        throw new ApiError(403, 'company_policy', 'This batch no longer matches company transcription settings. Refresh and approve the current provider and model before starting.');
     }
     if (needsAudio && !TranscriptionFactory.isProviderAvailable(batch.provider)) invalid('Selected transcription provider is not configured.');
     if (recordings.length !== batch.recordingIds.length) conflict('Some recordings in this batch are unavailable.');
@@ -294,7 +300,7 @@ async function validateStart(db: Db, batch: TranscriptionBatch) {
     let billable = 0;
     for (const recording of recordings) {
         if (recording.transcriptionStatus !== 'completed' && !recording.transcriptionEnrichmentPending) {
-            if (!isTranscriptionFileSizeAllowed(recording.fileSize)) invalid(buildTranscriptionFileSizeError(recording.fileSize));
+            if (!isTranscriptionFileSizeAllowed(recording.fileSize)) invalid(recording.fileName + ' — ' + buildTranscriptionFileSizeError(recording.fileSize));
             if (managed) {
                 if (!isKnownAudioDuration(recording.duration)) invalid('A recording duration could not be verified. Re-upload a supported audio file before starting managed transcription.');
                 try { assertManagedTranscriptionLimits(batch.provider, batch.model, recording.duration, recording.fileSize); }
@@ -334,6 +340,53 @@ export async function updateTranscriptionBatch(owner: string, id: string, body: 
         const batches = db.collection<TranscriptionBatch>(BATCHES);
         let batch = await batches.findOne({ _id: id, owner });
         if (!batch) throw new ApiError(404, 'not_found', 'Batch not found.');
+        if (input.action === 'start' && (batch.provider !== input.provider || batch.model !== input.model
+            || batch.recordingIds.length !== input.recordingIds?.length
+            || batch.recordingIds.some((member, index) => member !== input.recordingIds?.[index]))) {
+            conflict('The batch selection or provider changed. Refresh and review it before starting.');
+        }
+        if (input.action === 'exclude_deleted' || input.action === 'adopt_policy') {
+            if (!['paused', 'needs_review'].includes(batch.status)) conflict('Pause the batch before revising unfinished work.');
+            if (batch.materializationLease && batch.materializationLease.until > new Date()) conflict('The batch is still preparing. Retry shortly.');
+            const jobs = db.collection<BatchJob>(IntegrationCollections.jobs);
+            const owned = { owner, batchId: id };
+            if (await jobs.findOne({ ...owned, state: { $in: ['running', 'submitted'] } })) conflict('Wait for submitted calls to finish first.');
+            const fence = { _id: id, owner, status: batch.status, updatedAt: batch.updatedAt };
+            if (input.action === 'exclude_deleted') {
+                const remaining = await db.collection<Recording>(Collections.RECORDINGS).find({
+                    authSubject: owner, _id: { $in: batch.recordingIds.map(value => new ObjectId(value)) },
+                }, { projection: { duration: 1 } }).toArray();
+                const present = new Set(remaining.map(row => row._id.toHexString()));
+                const missing = batch.recordingIds.filter(member => !present.has(member));
+                if (!missing.length || missing.length !== input.recordingIds?.length || missing.some(member => !input.recordingIds?.includes(member))) {
+                    conflict('The missing recordings changed. Refresh and check the batch again.');
+                }
+                const recordingIds = batch.recordingIds.filter(member => present.has(member));
+                const materializedCount = batch.recordingIds.slice(0, batch.materializedCount ?? 0).filter(member => present.has(member)).length;
+                const unsafe = await jobs.countDocuments({ ...owned, recordingId: { $in: recordingIds }, state: { $in: ['failed', 'needs_review'] } });
+                const status = !recordingIds.length ? 'completed' : unsafe ? 'needs_review' : 'paused';
+                const result = await batches.updateOne(fence, { $set: { recordingIds, materializedCount, materialized: materializedCount >= recordingIds.length,
+                    totalDuration: remaining.reduce((sum, row) => sum + row.duration, 0), status, updatedAt: new Date(), pauseRequested: true },
+                    ...(!unsafe ? { $unset: { error: '' as const } } : {}) });
+                if (!result.matchedCount) conflict('The batch changed. Review its remaining calls.');
+                // Preserve the journal without letting a deleted member block remaining work.
+                await jobs.updateMany({ ...owned, recordingId: { $in: missing } }, { $unset: { batchId: '' } });
+            } else {
+                const team = await getTeamSettings(db);
+                const model = team.transcriptionModel || defaultModel(team.transcriptionProvider);
+                if (!team.enabled || team.transcriptionMode === 'off' || team.transcriptionProvider !== input.provider || !model || model !== input.model) {
+                    conflict('The required company provider changed. Refresh and review it again.');
+                }
+                if (!TranscriptionFactory.isProviderAvailable(team.transcriptionProvider)) invalid('Selected transcription provider is not configured.');
+                const result = await batches.updateOne(fence, { $set: { provider: team.transcriptionProvider, model, updatedAt: new Date() } });
+                if (!result.matchedCount) conflict('The batch changed. Review it again.');
+                await jobs.updateMany({ ...owned, state: { $in: ['pending', 'failed', 'needs_review'] } },
+                    { $set: { options: { provider: team.transcriptionProvider, model } } });
+            }
+            const updated = await batches.findOne({ _id: id, owner });
+            if (!updated) conflict('The batch changed. Refresh before continuing.');
+            return { batch: await batchResponse(db, updated) };
+        }
         if (input.action === 'remove') {
             if (batch.status !== 'draft') conflict('Only an unstarted batch can be removed.');
             await batches.updateOne({ _id: id, owner, status: 'draft' }, { $set: { removing: true } });
@@ -347,14 +400,14 @@ export async function updateTranscriptionBatch(owner: string, id: string, body: 
             if (!await completeReservation(db, { ...batch, reservationUpdate: selection })) conflict('Some recordings are unavailable. Refresh and select again.');
         } else if (input.action === 'pause') {
             if (!['running', 'paused'].includes(batch.status)) conflict('Only a running batch can be paused.');
-            await batches.updateOne({ _id: id, owner, status: 'running' }, { $set: { status: 'paused', updatedAt: new Date() } });
+            await batches.updateOne({ _id: id, owner, status: 'running' }, { $set: { status: 'paused', pauseRequested: true, updatedAt: new Date() } });
         } else if (input.action === 'retry') {
             if (batch.status === 'running') return { batch: await batchResponse(db, batch) };
             if (batch.status !== 'needs_review') conflict('This batch has no failed work awaiting review.');
             if (!input.recordingIds) invalid('Select all unfinished recordings to retry.');
             const failures = await db.collection<BatchJob>(IntegrationCollections.jobs).find({ owner, batchId: id,
                 state: { $in: ['failed', 'needs_review'] } }).toArray();
-            if (failures.some(job => job.processingStatus && ['contact_admin', 'none'].includes(job.processingStatus.retryAction || ''))) {
+            if (failures.some(job => job.processingStatus && job.processingStatus.code !== 'provider_configuration' && ['contact_admin', 'none'].includes(job.processingStatus.retryAction || ''))) {
                 conflict('An unfinished processing result needs administrator review before it can resume.');
             }
             if (failures.some(job => job.processingStatus?.providerOutcome === 'unknown'
@@ -364,14 +417,16 @@ export async function updateTranscriptionBatch(owner: string, id: string, body: 
             await validateStart(db, batch);
             const { resetBatchJobsForRetry } = await import('@/lib/integrations/jobs');
             await resetBatchJobsForRetry(owner, id, input.recordingIds, db);
-            await batches.updateOne({ _id: id, owner, status: 'needs_review' }, { $set: { status: 'running', updatedAt: new Date() }, $unset: { error: '' } });
+            await batches.updateOne({ _id: id, owner, status: 'needs_review' }, { $set: { status: batch.pauseRequested ? 'paused' : 'running', updatedAt: new Date() }, $unset: { error: '' } });
         } else {
             if (batch.status === 'completed') return { batch: await batchResponse(db, batch) };
             const allowed = input.action === 'start' ? ['draft', 'running'] : ['paused', 'running'];
             if (!allowed.includes(batch.status)) conflict(input.action === 'start' ? 'Only a saved batch can be started.' : 'Only a paused batch can be resumed.');
             if (batch.status !== 'running') {
                 await validateStart(db, batch);
-                await batches.updateOne({ _id: id, owner, status: batch.status }, { $set: { status: 'running', updatedAt: new Date() }, $unset: { error: '' } });
+                const started = await batches.updateOne({ _id: id, owner, status: batch.status, updatedAt: batch.updatedAt },
+                    { $set: { status: 'running', updatedAt: new Date() }, $unset: { error: '', pauseRequested: '' } });
+                if (!started.matchedCount) conflict('The batch changed. Refresh before starting.');
             }
         }
         batch = await batches.findOne({ _id: id, owner });

@@ -10,7 +10,7 @@ import { useUser } from '@/lib/auth/client';
 export type { BatchResponse as TranscriptionBatch, WaitingRecording as WaitingTranscriptionRecording } from '@/lib/transcription/batch-types';
 
 export type BatchMutation = {
-    action: 'edit' | 'remove' | 'start' | 'pause' | 'resume' | 'retry';
+    action: 'edit' | 'remove' | 'start' | 'pause' | 'resume' | 'retry' | 'exclude_deleted' | 'adopt_policy';
     recordingIds?: string[];
     name?: string;
     provider?: string;

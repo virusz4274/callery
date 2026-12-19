@@ -10,6 +10,8 @@ import { formatAudioDuration, formatRecordingDate } from '@/components/pages/tra
 import { useUser } from '@/lib/auth/client';
 import { authFetchJson } from '@/lib/api-client';
 import { buildLoginRedirectHref } from '@/lib/auth-redirect';
+import { batchApproval } from '@/lib/transcription/batch-types';
+import { isTranscriptionFileSizeAllowed } from '@/lib/transcription-limits';
 import { useToast } from '@/components/toast-provider';
 import { useUserProfile } from '@/hooks/use-user-profile';
 import { mutateTranscriptionBatch, useTranscriptionWorkspace, type BatchMutation, type TranscriptionBatch, type WaitingTranscriptionRecording } from '@/hooks/use-transcription-workspace';
@@ -91,9 +93,10 @@ export function TranscriptionPage() {
             const { batch } = await mutateTranscriptionBatch(id, mutation);
             if (batch && mutation.action !== 'edit') await workspace.applyBatchUpdate(batch);
             else await workspace.mutate();
-            toast({ title: mutation.action === 'remove' ? 'Batch removed. Recordings returned to Waiting.' : mutation.action === 'pause' ? 'Batch paused' : mutation.action === 'resume' || mutation.action === 'retry' || mutation.action === 'start' ? 'Batch started' : 'Batch updated', status: 'success' });
+            toast({ title: batch?.status === 'paused' ? 'Batch paused' : mutation.action === 'remove' ? 'Batch removed. Recordings returned to Waiting.' : mutation.action === 'pause' ? 'Batch paused' : mutation.action === 'resume' || mutation.action === 'retry' || mutation.action === 'start' ? 'Batch started' : 'Batch updated', status: 'success' });
         } catch (cause) {
             setActionError(cause instanceof Error ? cause.message : 'Unable to update this batch.');
+            await workspace.mutate().catch(() => undefined);
         } finally {
             setPending(undefined);
         }
@@ -116,7 +119,10 @@ export function TranscriptionPage() {
             if (!batchId) throw new Error('The batch could not be saved. Refresh and try again.');
             clearEditor();
             setTab('saved');
-            if (start) await mutateTranscriptionBatch(batchId, { action: 'start' });
+            if (start) {
+                if (!result.batch) throw new Error('Reload the saved selection before starting.');
+                await mutateTranscriptionBatch(batchId, { action: 'start', ...batchApproval(result.batch) });
+            }
             toast({ title: start ? 'Batch started' : 'Batch saved for later', status: 'success' });
         } catch (cause) {
             setActionError(cause instanceof Error ? cause.message : 'Unable to save this batch.');
@@ -223,6 +229,7 @@ export function TranscriptionPage() {
                                                 </Checkbox>
                                                 <div className="min-w-0 flex-1">
                                                     <p className="break-words text-sm font-medium">{recording.displayName || recording.fileName}</p>
+                                                    {recording.fileSize !== undefined && !isTranscriptionFileSizeAllowed(recording.fileSize) && <p className="text-xs text-warning">Over the 2 GiB transcription limit. Leave this file out of the batch.</p>}
                                                     {recording.displayName && recording.displayName !== recording.fileName && <p className="break-all text-xs leading-5 text-muted">{recording.fileName}</p>}
                                                 </div>
                                                 <span className="shrink-0 text-xs tabular-nums text-muted">{formatAudioDuration(recording.duration)}</span>
