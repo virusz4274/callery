@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ObjectId } from 'mongodb';
+import { MAX_SEGMENT_CHANGES, segmentIndexFromInput } from './transcript-edit-limits';
 import { prepareTranscriptCorrection, TranscriptCorrectionSchema } from './transcript-corrections';
 import { transcriptRevision } from './transcription/ai-work-plan';
 import { readerTranscript } from './transcript-content';
@@ -76,4 +77,13 @@ test('reset restores word timing even after the user manually typed the original
     const restored = prepareTranscriptCorrection(retyped, reset, 'fixture-owner')!;
     assert.deepEqual(restored.fullTranscript![0].words, original.fullTranscript![0].words);
     assert.equal(restored.fullTranscript![0].source, undefined);
+});
+
+test('editor navigation preserves the last valid segment and the shared save limit includes resets', () => {
+    for (const value of ['', '1.5', '0', '3']) assert.equal(segmentIndexFromInput(value, 2, 1), 1);
+    assert.equal(segmentIndexFromInput('1', 2, 1), 0);
+    const changes = Array.from({ length: MAX_SEGMENT_CHANGES }, (_, index) => ({ index, reset: true }));
+    const base = input(fixture(), []);
+    assert.ok(TranscriptCorrectionSchema.safeParse({ ...base, changes }).success);
+    assert.equal(TranscriptCorrectionSchema.safeParse({ ...base, changes: [...changes, { index: changes.length, text: 'Correction' }] }).success, false);
 });

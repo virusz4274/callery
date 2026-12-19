@@ -1,3 +1,4 @@
+import { MAX_SEGMENT_CHANGES } from './transcript-edit-limits';
 import { z } from 'zod';
 import type { Recording, TranscriptionSegment, UpdateRecordingInput } from './db/types';
 import { assertTranscriptEnvelope, defaultTranscriptEnvelope, transcriptRevision } from './transcription/ai-work-plan';
@@ -6,7 +7,7 @@ const SegmentChange = z.object({ index: z.number().int().min(0), text: z.string(
     .strict().refine(value => (value.text !== undefined) !== (value.reset === true), 'Choose corrected text or reset.');
 export const TranscriptCorrectionSchema = z.object({
     expectedActor: z.string().min(1).max(200), expectedRevision: z.string().regex(/^[a-f\d]{64}$/), expectedVersion: z.number().int().min(0),
-    changes: z.array(SegmentChange).max(100).default([]),
+    changes: z.array(SegmentChange).max(MAX_SEGMENT_CHANGES).default([]),
     speakerNames: z.record(z.string().min(1).max(200), z.string().trim().max(100)).optional(),
 }).strict().refine(value => new Set(value.changes.map(change => change.index)).size === value.changes.length, 'A segment can be changed only once per save.');
 export type TranscriptCorrectionInput = z.input<typeof TranscriptCorrectionSchema>;

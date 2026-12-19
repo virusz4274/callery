@@ -31,7 +31,7 @@ export function SemanticResults({ recordings, matches, onOpen, page, hasMore, pe
                         <span className="mb-1 block text-xs font-medium text-accent">{match.start !== undefined ? `${Math.floor(match.start / 60)}:${String(Math.floor(match.start % 60)).padStart(2, '0')} · Open passage` : 'Open matching passage'}</span>
                         <span className="line-clamp-5 whitespace-pre-wrap break-words text-sm leading-6 text-foreground">{match.text}</span>
                     </button>)}
-                    {!matches[recording.id]?.length && <button type="button" className="min-h-11 text-left text-sm text-muted hover:text-foreground" onClick={() => onOpen(recording)}>{recording.summary || 'Open recording to review this match.'}</button>}
+                    {!matches[recording.id]?.length && <button type="button" className="min-h-11 text-left text-sm text-muted hover:text-foreground" onClick={() => onOpen(recording)}>{recording.derivedContentStale?.summary ? 'Summary out of date. Open the corrected transcript.' : recording.summary || 'Open recording to review this match.'}</button>}
                 </div>
             </li>)}
         </ul>

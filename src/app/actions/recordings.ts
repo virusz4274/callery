@@ -101,7 +101,7 @@ export async function deleteRecordingAction(id: string) {
     }
 }
 
-export async function updateRecordingAction(id: string, data: { isStarred?: boolean; isArchived?: boolean; tags?: string[] }, expectedActor?: string) {
+export async function updateRecordingAction(id: string, data: { isStarred?: boolean; isArchived?: boolean; tags?: string[]; expectedTags?: string[] }, expectedActor?: string) {
     const authSubject = await getAuthSubjectFromSession();
     if (!authSubject) {
         return { success: false, error: 'Unauthorized' };
@@ -120,7 +120,8 @@ export async function updateRecordingAction(id: string, data: { isStarred?: bool
     }
 
     try {
-        const { contactId, ...rest } = dataParse.data;
+        const { contactId, expectedTags, ...rest } = dataParse.data;
+        if (rest.tags && !expectedTags) return { success: false, error: 'Reopen the tag editor to load the current tags.' };
         const updateData: UpdateRecordingInput = {
             ...rest,
             ...(contactId ? { contactId: new ObjectId(contactId) } : {}),
@@ -128,14 +129,15 @@ export async function updateRecordingAction(id: string, data: { isStarred?: bool
 
         const accessible = await getRecordingForActor(idParse.data, authSubject);
         if (!accessible) return { success: false, error: 'Recording not found' };
-        const recording = await updateRecording(idParse.data, accessible.authSubject, updateData);
+        const recording = await updateRecording(idParse.data, accessible.authSubject, updateData, expectedTags);
 
         if (!recording) {
+            if (expectedTags) return { success: false, error: 'Tags changed while you were editing. Copy your draft and reopen the editor to review the latest tags.' };
             return { success: false, error: 'Recording not found' };
         }
 
         revalidateRecordingPages();
-        return { success: true, recording: toRecordingResponse(recording) };
+        return { success: true, recording: toRecordingResponse(recording), searchPending: Boolean(recording.searchMetadataPending) };
     } catch (error) {
         logger.error('Error updating recording:', error);
         return { success: false, error: 'Failed to update recording' };
@@ -145,18 +147,18 @@ export async function updateRecordingAction(id: string, data: { isStarred?: bool
 export async function getRecordingDetailsAction(id: string) {
     const authSubject = await getAuthSubjectFromSession();
     if (!authSubject) {
-        return { error: 'Unauthorized' };
+        return { error: 'Unauthorized', unavailable: true };
     }
 
     const parseResult = RecordingIdSchema.safeParse(id);
     if (!parseResult.success) {
-        return { error: 'Invalid recording ID' };
+        return { error: 'Invalid recording ID', unavailable: true };
     }
 
     try {
         const recording = await getRecordingForActor(parseResult.data, authSubject, 'browser');
         if (!recording) {
-            return { error: 'Recording not found' };
+            return { error: 'Recording not found', unavailable: true };
         }
 
         return { recording: toRecordingResponse(recording) };

@@ -54,7 +54,7 @@ export function SummaryPreview({ recording, density = 'comfortable', canExpand =
 
     return <div ref={root} className="min-w-0">
         <div id={`${id}-content`} role={expanded ? 'region' : undefined} aria-label={expanded ? `Full summary for ${getRecordingCallerLabel(recording)}` : undefined} className="text-sm leading-5 text-foreground">
-            {expanded ? <SummaryContent text={recording.summary!} /> : <p className="recording-preview" data-lines={density === 'dense' ? 2 : 3}>{recordingPreview(recording) || 'No conversation preview yet'}</p>}
+            {expanded ? <SummaryContent text={recording.summary!} stale={Boolean(recording.derivedContentStale?.summary)} /> : <p className="recording-preview" data-lines={density === 'dense' ? 2 : 3}>{recordingPreview(recording) || 'No conversation preview yet'}</p>}
         </div>
         {canExpand && recording.summary?.trim() && <Button ref={trigger} variant="ghost" size="sm" type="button" aria-expanded={expanded} aria-controls={`${id}-content`}
             aria-label={`${expanded ? 'Collapse' : 'Show full'} summary for ${getRecordingCallerLabel(recording)}`}

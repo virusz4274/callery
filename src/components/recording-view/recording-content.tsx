@@ -203,32 +203,29 @@ export function RecordingContent({
 
       {isMobile && mobilePanelActive && <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4" data-testid="recording-subview">{mobilePanel}</div>}
       <div hidden={isMobile && mobilePanelActive} className={`${workspace ? 'min-h-0 flex-1 flex flex-col' : ''} ${isMobile && mobilePanelActive ? '!hidden' : ''}`}>
-        {isMobile && recording.summary ? (
-          <Tabs selectedKey={tab} onSelectionChange={key => changeTab(key as 'transcript' | 'summary')} className="flex min-h-0 flex-1 flex-col">
-            <Tabs.ListContainer className="shrink-0 px-4 py-2">
-              <Tabs.List aria-label="Recording content" className="w-full">
-                <Tabs.Tab id="transcript" className="min-h-11 flex-1">Transcript<Tabs.Indicator /></Tabs.Tab>
-                <Tabs.Tab id="summary" className="min-h-11 flex-1">Summary<Tabs.Indicator /></Tabs.Tab>
-              </Tabs.List>
-            </Tabs.ListContainer>
-            <div ref={contentRef} data-testid="recording-scroll" className={`${workspace ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain' : ''} space-y-4 px-4 py-4`}>
-              <Tabs.Panel id="transcript">{transcriptContent}</Tabs.Panel>
-              <Tabs.Panel id="summary"><SummaryContent text={recording.summary} stale={Boolean(recording.derivedContentStale?.summary)} /></Tabs.Panel>
-            </div>
-          </Tabs>
-        ) : (
+        <Tabs selectedKey={isMobile && recording.summary ? tab : 'transcript'}
+          onSelectionChange={key => changeTab(key as 'transcript' | 'summary')} className="flex min-h-0 flex-1 flex-col">
+          <Tabs.ListContainer className={isMobile && recording.summary ? 'shrink-0 px-4 py-2' : 'hidden'}>
+            <Tabs.List aria-label="Recording content" className="w-full">
+              <Tabs.Tab id="transcript" className="min-h-11 flex-1">Transcript<Tabs.Indicator /></Tabs.Tab>
+              <Tabs.Tab id="summary" className="min-h-11 flex-1">Summary<Tabs.Indicator /></Tabs.Tab>
+            </Tabs.List>
+          </Tabs.ListContainer>
           <div ref={contentRef} data-testid="recording-scroll" className={`${workspace ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain' : ''} space-y-4 px-4 py-4 md:p-0`}>
-            {recording.summary && <Accordion hideSeparator>
-              <Accordion.Item id="summary">
-                <Accordion.Heading><Accordion.Trigger>
-                  <span className="flex items-center gap-2 text-sm font-semibold"><Wand2 className="size-4" />AI Summary</span><Accordion.Indicator />
-                </Accordion.Trigger></Accordion.Heading>
-                <Accordion.Panel><Accordion.Body className="text-sm"><SummaryContent text={recording.summary} stale={Boolean(recording.derivedContentStale?.summary)} /></Accordion.Body></Accordion.Panel>
-              </Accordion.Item>
-            </Accordion>}
-            {transcriptContent}
+            <Tabs.Panel id="transcript" shouldForceMount className={isMobile && recording.summary && tab === 'summary' ? 'hidden' : ''}>
+              {!isMobile && recording.summary && <Accordion hideSeparator>
+                <Accordion.Item id="summary">
+                  <Accordion.Heading><Accordion.Trigger>
+                    <span className="flex items-center gap-2 text-sm font-semibold"><Wand2 className="size-4" />AI Summary</span><Accordion.Indicator />
+                  </Accordion.Trigger></Accordion.Heading>
+                  <Accordion.Panel><Accordion.Body className="text-sm"><SummaryContent text={recording.summary} stale={Boolean(recording.derivedContentStale?.summary)} /></Accordion.Body></Accordion.Panel>
+                </Accordion.Item>
+              </Accordion>}
+              {transcriptContent}
+            </Tabs.Panel>
+            <Tabs.Panel id="summary">{recording.summary && <SummaryContent text={recording.summary} stale={Boolean(recording.derivedContentStale?.summary)} />}</Tabs.Panel>
           </div>
-        )}
+        </Tabs>
       </div>
     </div>
   );

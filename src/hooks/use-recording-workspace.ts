@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import useSWR from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
 import type { Recording } from '@/lib/types';
 import { getRecordingDetailsAction, getRecordingStatusAction } from '@/app/actions/recordings';
 import { useUser } from '@/lib/auth/client';
@@ -11,8 +11,11 @@ import type { TranscriptTarget } from '@/lib/transcript-navigation';
 import { recordingContentChanged, recordingNeedsRefresh } from '@/lib/recording-refresh';
 import { scheduleWorkspaceReturnFocus } from '@/lib/workspace-return-focus';
 
+class UnavailableRecordingError extends Error {}
+
 export function useRecordingWorkspace(recordings: Recording[] = [], enabled = true) {
   const params = useSearchParams();
+  const { mutate: updateCache } = useSWRConfig();
   const { user } = useUser();
   const id = enabled ? params.get('id') : null;
   const [opened, setOpened] = useState<Record<string, Recording>>({});
@@ -68,10 +71,13 @@ export function useRecordingWorkspace(recordings: Recording[] = [], enabled = tr
     id && user ? ['recording-details', user.id, id] : null,
     async () => {
       const result = await getRecordingDetailsAction(id!);
-      if ('error' in result) throw new Error(result.error);
+      if ('error' in result) {
+        if (result.unavailable) throw new UnavailableRecordingError(result.error);
+        throw new Error(result.error);
+      }
       return result.recording as Recording;
     },
-    { shouldRetryOnError: false, fallbackData: seed, revalidateOnMount: true },
+    { shouldRetryOnError: false, fallbackData: seed, revalidateOnMount: true, dedupingInterval: 0 },
   );
   const detail = !seed || data && data.updatedAt >= seed.updatedAt ? data : { ...data, ...seed,
     fullTranscript: seed.fullTranscript ?? data?.fullTranscript,
@@ -94,7 +100,7 @@ export function useRecordingWorkspace(recordings: Recording[] = [], enabled = tr
     id,
     initialTarget: readTranscriptTarget(params),
     autoPlay: Boolean(id && user && autoPlayId === ownerKey(id)),
-    recording,
+    recording: error instanceof UnavailableRecordingError || recording?.id !== id ? undefined : recording,
     error,
     isLoading,
     retry: () => mutate(),
@@ -108,7 +114,10 @@ export function useRecordingWorkspace(recordings: Recording[] = [], enabled = tr
     close: () => { if (id) closeRecordingWorkspace(id); },
     update: async (recording: Recording) => {
       setOpened(current => ({ ...current, [ownerKey(recording.id)]: recording }));
-      await mutate(recording, false);
+      // A bound SWR mutator follows the current route even when this save
+      // started on a different recording. Always target the submitted ID.
+      if (user) await updateCache<Recording>(['recording-details', user.id, recording.id],
+        current => current && current.updatedAt > recording.updatedAt ? current : recording, { revalidate: false });
     },
   };
 }

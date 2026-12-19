@@ -37,6 +37,9 @@ export async function searchRecordingsAction(input: SemanticSearchInput): Promis
         const result = await searchRecordingsByVector(query, uid, page, pageSize, filters);
         return { success: true, ...result, results: result.results.map(recording => {
             const response = toRecordingResponse(recording);
+            // The search projection omits word timing. Only full details
+            // can establish the current transcript revision for a jump.
+            delete response.transcriptRevision;
             delete response.fullTranscript;
             return response;
         }) };

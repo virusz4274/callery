@@ -16,7 +16,7 @@ export function RecordingWorkspace({ workspace, onUpdated }: {
   const { user } = useUser();
   if (!workspace.id) return null;
   if (!workspace.recording) return <WorkspaceFeedback error={workspace.error} onClose={workspace.close} onRetry={() => void workspace.retry()} />;
-  return <RecordingDetailsDialog key={workspace.id} recording={workspace.recording}
+  return <RecordingDetailsDialog key={`${user?.id}:${workspace.id}`} recording={workspace.recording}
     autoPlay={workspace.autoPlay}
     initialTarget={workspace.initialTarget}
     onOpenChange={open => { if (!open) workspace.close(); }}
