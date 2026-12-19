@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ObjectId, type Db, type AnyBulkWriteOperation } from 'mongodb';
 import { S3Client } from '@aws-sdk/client-s3';
 import { parseUploadContactFromFilename } from './utils/filename-parser';
-import { buildFileSystemTree } from './file-system-tree';
+import { listFileFolder } from './db/recordings/file-folders';
 import { createRecordingContactResolver, buildRecordingContactUpdate } from './db/contacts/resolve-recording-contact';
 import { applyCurrentContactNames } from './db/recordings/hydrate-contacts';
 import { reconcileRecordingContacts } from './db/contacts/reconcile';
@@ -72,20 +72,30 @@ test('duplicates and other accounts never create an arbitrary link', () => {
     assert.equal(createRecordingContactResolver('owner', [foreign])(recordingFixture()), null);
 });
 
-test('tree groups by identity, keeps equal-name contacts separate and preserves IDs through rename', () => {
+test('folder pages group by identity, keep equal-name contacts separate and preserve IDs through rename', async () => {
     const contact = contactFixture();
     const second = recordingFixture({ contactId: contact._id, recordedAt: new Date(2026, 5, 27, 13, 11, 55) });
     const first = recordingFixture({ contactId: contact._id });
-    const tree = buildFileSystemTree([first, second]);
-    assert.equal(tree.children?.length, 1);
-    assert.equal(tree.children?.[0].children?.[0].children?.[0].children?.length, 2);
-    const refreshed = applyCurrentContactNames([first, second], [{ ...contact, name: 'Dad' }], 'owner');
-    const renamed = buildFileSystemTree(refreshed);
-    assert.equal(renamed.children?.[0].id, tree.children?.[0].id);
-    assert.equal(renamed.children?.[0].name, 'Dad');
-    assert.equal(buildFileSystemTree([first, recordingFixture({ contactId: new ObjectId() })]).children?.length, 2);
-    assert.equal(buildFileSystemTree([recordingFixture(), recordingFixture({ contactName: '  ACHAN ' })]).children?.length, 1);
-    assert.equal(buildFileSystemTree([recordingFixture({ contactMatchSource: 'phone', contactName: null, phoneNumber: '555-1234' }), recordingFixture({ contactMatchSource: 'phone', contactName: null, phoneNumber: '555 1234' })]).children?.length, 1);
+    const folders = (rows: Recording[], contacts: Contact[] = [], path: string[] = []) => {
+        const db = { collection: (name: string) => name === Collections.CONTACTS ? {
+            find: () => ({ toArray: async () => contacts }),
+        } : {
+            aggregate: () => ({ toArray: async () => rows }),
+            find: () => ({ sort: () => rows }),
+        } } as unknown as Db;
+        return listFileFolder('owner', path, null, 50, db);
+    };
+    const root = await folders([first, second], [contact]);
+    assert.equal(root.items.length, 1);
+    const group = root.items[0].id;
+    const month = await folders([second, first], [contact], [group, '2026', '06']);
+    assert.deepEqual(month.items.map(item => item.recordingId), [String(second._id), String(first._id)]);
+    const renamed = await folders([first, second], [{ ...contact, name: 'Dad' }]);
+    assert.equal(renamed.items[0].id, group);
+    assert.equal(renamed.items[0].name, 'Dad');
+    assert.equal((await folders([first, recordingFixture({ contactId: new ObjectId() })])).items.length, 2);
+    assert.equal((await folders([recordingFixture(), recordingFixture({ contactName: '  ACHAN ' })])).items.length, 1);
+    assert.equal((await folders([recordingFixture({ contactMatchSource: 'phone', contactName: null, phoneNumber: '555-1234' }), recordingFixture({ contactMatchSource: 'phone', contactName: null, phoneNumber: '555 1234' })])).items.length, 1);
     assert.equal(applyCurrentContactNames([first], [{ ...contact, authSubject: 'other', name: 'Wrong' }], 'owner')[0].contactName, first.contactName);
 });
 

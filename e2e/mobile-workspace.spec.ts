@@ -208,7 +208,7 @@ test('the Files browser fetches one folder page at a time', async ({ page }) => 
     id: 'root', name: 'Home', type: 'folder', lastModified, children: [
       { id: 'first', name: 'First folder', type: 'folder', lastModified },
       { id: 'second', name: 'Second folder', type: 'folder', lastModified, children: [
-        { id: 'file-fixture', name: 'Loaded file', type: 'file', lastModified },
+        { id: 'file-fixture', name: 'Loaded file', type: 'file', recordingId: 'fixture', size: '100 B', lastModified },
       ] },
     ],
   }) });

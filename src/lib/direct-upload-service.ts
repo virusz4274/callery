@@ -11,6 +11,7 @@ import { completeUpload, registerMobileUpload, type UploadSession } from '@/lib/
 import { IntegrationCollections, integrationDb } from '@/lib/integrations/database';
 import { consumeRateLimit } from '@/lib/rate-limit';
 import { directUploadLengthsVerified, requireSignedContentLength } from '@/lib/integrations/upload-policy';
+import { credentialSurvivesRevocation } from '@/lib/account-access';
 
 export interface InitDirectUploadInput {
     fileName: string;
@@ -73,7 +74,7 @@ export async function completeDirectUploadForUser(authSubject: string, input: Co
         if (!payload || payload.authSubject !== authSubject) return { success: false, error: 'Invalid, expired, or unauthorized upload token' };
         const user = await findUserByAuthSubject(authSubject);
         if (!user || !checkUserAccess(user).allowed ||
-            (user.accessRevokedAt && (!payload.iat || payload.iat * 1000 <= user.accessRevokedAt.getTime()))) return { success: false, error: 'Upload access was revoked.' };
+            !credentialSurvivesRevocation(payload.iat * 1000, user.accessRevokedAt)) return { success: false, error: 'Upload access was revoked.' };
         const db = await integrationDb();
         let session = await db.collection<UploadSession>(IntegrationCollections.uploads).findOne({
             _id: payload.uploadId, owner: authSubject, integrationId: 'mobile', stagingKey: payload.r2Key,

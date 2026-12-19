@@ -3,7 +3,7 @@ import { ObjectId } from 'mongodb';
 import { getMongoDb, Collections } from '@/lib/mongodb';
 import { Recording } from '@/lib/db/types';
 import { hydrateRecordingContacts } from './recordings/hydrate-contacts';
-import { retrieveRecordings, fuseRecordingRanks, type RankedRecording } from '@/lib/search/retrieval';
+import { retrieveRecordings, type RankedRecording } from '@/lib/search/retrieval';
 import type { SemanticSearchInput } from '@/lib/search/types';
 import type { OrganizationFilters } from '@/lib/recording-metadata';
 import { organizationFilter } from '@/lib/recording-metadata';
@@ -17,12 +17,6 @@ const SEARCH_RESULT_PROJECTION = {
     tags: 1, isStarred: 1, isArchived: 1, searchIndex: 1,
 } as const;
 export type SearchResult = RankedRecording;
-
-export function mergeSearchResults(keywordResults: SearchResult[], vectorResults: SearchResult[]): SearchResult[] {
-    const rows = new Map([...keywordResults, ...vectorResults].map(recording => [recording._id.toString(), recording]));
-    return fuseRecordingRanks(keywordResults.map(row => row._id.toString()), vectorResults.map(row => row._id.toString()))
-        .map(row => ({ ...rows.get(row.id)!, searchScore: row.score }));
-}
 
 export async function searchRecordingsByVector(query: string, authSubject: string, page = 1, pageSize = 10,
     filters: Pick<SemanticSearchInput, 'contactId' | 'startDate' | 'endDate'> & OrganizationFilters = {}) {
@@ -48,7 +42,6 @@ export interface AtlasSearchOptions extends OrganizationFilters {
 
 /** Atlas Search index name for keyword/full-text search (see init.ts). */
 export const RECORDINGS_TEXT_SEARCH_INDEX = 'recordings_text_search';
-export { PASSAGE_VECTOR_INDEX as RECORDINGS_VECTOR_SEARCH_INDEX } from '@/lib/search/passages';
 
 
 export async function searchRecordingsByAtlas(

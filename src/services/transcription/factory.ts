@@ -10,11 +10,11 @@ export interface ProviderConfig {
     defaultMultiplier: number;
     envKey: string;
 }
-export const PROVIDER_CONFIGS: Record<TranscriptionProviderId, ProviderConfig> = {
-    soniox: { id: 'soniox', name: 'Soniox', description: 'Cloud transcription with speaker detection', defaultMultiplier: 1, envKey: 'SONIOX_API_KEY' },
-    elevenlabs: { id: 'elevenlabs', name: 'ElevenLabs', description: 'Cloud transcription with speaker detection', defaultMultiplier: 5, envKey: 'ELEVENLABS_API_KEY' },
-    gemini: { id: 'gemini', name: 'Gemini', description: 'Audio transcription through Gemini', defaultMultiplier: 0.5, envKey: 'GOOGLE_GENERATIVE_AI_API_KEY' },
-    openai_compat: { id: 'openai_compat', name: 'Compatible server', description: 'Use your own Whisper API server', defaultMultiplier: 0.1, envKey: 'TRANSCRIPTION_COMPAT_BASE_URL' },
+const PROVIDER_CONFIGS: Record<TranscriptionProviderId, Omit<ProviderConfig, 'defaultMultiplier'>> = {
+    soniox: { id: 'soniox', name: 'Soniox', description: 'Cloud transcription with speaker detection', envKey: 'SONIOX_API_KEY' },
+    elevenlabs: { id: 'elevenlabs', name: 'ElevenLabs', description: 'Cloud transcription with speaker detection', envKey: 'ELEVENLABS_API_KEY' },
+    gemini: { id: 'gemini', name: 'Gemini', description: 'Audio transcription through Gemini', envKey: 'GOOGLE_GENERATIVE_AI_API_KEY' },
+    openai_compat: { id: 'openai_compat', name: 'Compatible server', description: 'Use your own Whisper API server', envKey: 'TRANSCRIPTION_COMPAT_BASE_URL' },
 };
 export class TranscriptionFactory {
     static getService(provider: TranscriptionProviderId): ITranscriptionService {

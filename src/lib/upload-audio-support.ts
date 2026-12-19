@@ -97,10 +97,6 @@ export function getPreferredUploadMimeType(fileName: string): string | null {
     return extensionToFormat.get(extension)?.preferredMimeType ?? null;
 }
 
-export function isSupportedUploadFileName(fileName: string): boolean {
-    return getPreferredUploadMimeType(fileName) !== null;
-}
-
 export function resolveUploadMimeType(fileName: string, mimeType?: string | null): string | null {
     const normalizedMimeType = normalizeProvidedMimeType(mimeType);
     if (normalizedMimeType && SUPPORTED_UPLOAD_AUDIO_MIME_TYPES.has(normalizedMimeType)) {

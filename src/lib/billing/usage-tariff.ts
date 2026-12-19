@@ -67,14 +67,6 @@ export function assertUsageTariff<T extends UsageTariffSnapshot>(tariff: T): T {
     }
     return tariff;
 }
-export const validateUsageTariff = assertUsageTariff;
-
-export function sameUsageTariffRate(left: UsageTariffSnapshot, right: UsageTariffSnapshot): boolean {
-    return left.currency === right.currency && left.usageTier === right.usageTier && left.kind === right.kind
-        && left.quantityUnit === right.quantityUnit && left.unitPriceAtoms === right.unitPriceAtoms
-        && left.minimumChargeMicros === right.minimumChargeMicros && left.minimumQuantity === right.minimumQuantity;
-}
-
 export function formatUsdAtoms(value: string | bigint): string {
     const atoms = typeof value === 'bigint' ? value : nonnegativeAtoms(value);
     if (atoms < BigInt(0)) throw new Error('Invalid exact USD amount.');

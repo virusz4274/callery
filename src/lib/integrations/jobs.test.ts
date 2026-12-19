@@ -75,6 +75,7 @@ function patch(row: Row, update: Row, inserting = false) {
         const entries = row[field] as unknown[] | undefined ?? [];
         if (!entries.some(entry => JSON.stringify(entry) === JSON.stringify(value))) row[field] = [...entries, copy(value)];
     }
+    for (const [field, value] of Object.entries(update.$inc as Row || {})) row[field] = Number(row[field] || 0) + Number(value);
 }
 class Rows {
     values: Row[] = [];
@@ -152,6 +153,9 @@ const stateKey = Symbol.for('vosift.test.queue-unit');
 const shared = globalThis as typeof globalThis & { [stateKey]: RunnerState };
 const hook = registerHooks({
     resolve(specifier, context, nextResolve) {
+        if (context.parentURL?.endsWith('/transcription/execution.ts') && specifier === '@/lib/mongodb') return {
+            url: `data:text/javascript,${encodeURIComponent(`export const Collections={RECORDINGS:'recordings'}; export async function getMongoDb(){return globalThis[Symbol.for('vosift.test.queue-unit')].database.asDb();}`)}`, shortCircuit: true,
+        };
         if (context.parentURL?.endsWith('/integrations/jobs.ts') && specifier === './database') return {
             url: `data:text/javascript,${encodeURIComponent(`export const IntegrationCollections={jobs:'integration_jobs'}; export async function integrationDb(){return globalThis[Symbol.for('vosift.test.queue-unit')].database.asDb();}`)}`, shortCircuit: true,
         };
@@ -186,6 +190,7 @@ const hook = registerHooks({
     },
 });
 const { batchJobId, assertQueuedWebhookExecution, dispatchTranscriptionJobs, enqueueSearchIndex, enqueueTranscriptRefresh, enqueueTranscription, isTranscriptionExecutionAuthorized, processTranscriptionJobs, queueDeferredTranscriptionCompletion, requestTranscription, resetBatchJobsForRetry, settleQueuedTranscription } = await import('./jobs');
+const { saveAcceptedTranscriptionResult, updateEnrichmentCheckpoint, updateTranscriptionAttempt } = await import('@/lib/transcription/execution');
 after(() => hook.deregister());
 
 function setup(count: number) {
@@ -627,6 +632,95 @@ test('interrupted claimed enrichment publishes terminal status without losing th
     assert.deepEqual(recording.fullTranscript, ['Saved transcript']);
     assert.equal(recording.summary, 'Saved summary');
     assert.equal(state.calls.length, 0);
+});
+
+test('a checkpoint delayed past timeout recovery cannot overwrite the terminal recording status', async () => {
+    const { database, db, recordings } = setup(1);
+    const recording = recordings[0] as Recording;
+    const id = recording._id.toString(), jobId = `manual:${id}`, attemptId = 'late-checkpoint';
+    const until = new Date(Date.now() + 60_000);
+    const slot = processingSlotFixture(database, id, jobId, attemptId, until);
+    await enqueueTranscription('owner', id, {}, jobId, false, db);
+    const job = database.collection('integration_jobs').values[0];
+    Object.assign(job, { state: 'running', attemptId, leaseUntil: until });
+    Object.assign(recording, { transcriptionStatus: 'processing', transcriptionJobId: jobId, transcriptionAttemptId: attemptId,
+        transcriptionEnrichmentPending: true, fullTranscript: [{ speakerId: 'A', text: 'Saved transcript', words: [] }],
+        processingStatus: { stage: 'summary', state: 'running' }, processingLease: { kind: 'processing', token: slot.token, jobId, attemptId, until } });
+    delete recording.transcriptionQueuedJobId;
+    const execution = { jobId, attemptId, slotId: 0 };
+    assert.equal(await updateEnrichmentCheckpoint('owner', id, copy(recording), { summary: 'Saved checkpoint' }, execution), 1);
+    const previous = copy(recording);
+    const rows = database.collection('recordings'), write = rows.updateOne.bind(rows);
+    let recovered = false;
+    rows.updateOne = async (filter, update, options) => {
+        if (update.$inc && !recovered) {
+            recovered = true;
+            slot.until = new Date(0);
+            await processTranscriptionJobs(0, db);
+            assert.equal(recording.transcriptionStatus, 'failed');
+            assert.equal(job.state, 'needs_review');
+        }
+        return write(filter, update, options);
+    };
+    await assert.rejects(updateEnrichmentCheckpoint('owner', id, previous,
+        { summary: 'Delayed summary', processingStatus: { stage: 'summary', state: 'running', providerOutcome: 'responded' } },
+        execution), /newer processing checkpoint or transcript/);
+    assert.equal(recovered, true);
+    assert.equal(recording.transcriptionStatus, 'failed');
+    assert.equal(recording.processingStatus?.state, 'needs_review');
+    assert.equal(recording.summary, 'Saved checkpoint');
+    assert.equal(recording.aiWorkRevision, 1);
+    assert.deepEqual(recording.fullTranscript, previous.fullTranscript);
+});
+
+test('terminal recovery fences ordinary transcription results while allowing deferred acceptance of the exact provider result', async () => {
+    const { database, recordings } = setup(1);
+    const recording = recordings[0] as Recording;
+    const id = recording._id.toString(), jobId = `manual:${id}`, attemptId = 'late-result';
+    const until = new Date(Date.now() + 60_000);
+    const slot = processingSlotFixture(database, id, jobId, attemptId, until);
+    const execution = { jobId, attemptId, slotId: 0 };
+    Object.assign(recording, { transcriptionStatus: 'processing', transcriptionJobId: jobId, transcriptionAttemptId: attemptId,
+        externalTranscriptionId: 'accepted-provider-result', processingLease: { kind: 'processing', token: slot.token, jobId, attemptId, until } });
+    const previous = copy(recording), rows = database.collection('recordings'), write = rows.updateOne.bind(rows);
+    let recovered = false;
+    rows.updateOne = async (filter, update, options) => {
+        if (!recovered) {
+            recovered = true;
+            recording.transcriptionStatus = 'failed';
+            recording.processingStatus = { stage: 'transcription', state: 'needs_review', providerOutcome: 'unknown' };
+            // The journal can be terminal before the recording lease is parked.
+        }
+        return write(filter, update, options);
+    };
+    const fullTranscript = [{ speakerId: 'A', text: 'Exact provider response', words: [] }];
+    const patch = { fullTranscript, transcriptionStatus: 'pending' as const, transcriptionResultAttemptId: attemptId };
+    assert.equal(await saveAcceptedTranscriptionResult('owner', id, previous, execution, patch, false), false);
+    assert.equal(recording.transcriptionStatus, 'failed');
+    assert.equal(recording.fullTranscript, undefined);
+    recording.processingLease!.reviewAt = new Date();
+    assert.equal(await saveAcceptedTranscriptionResult('owner', id, previous, execution, patch, true), true);
+    assert.deepEqual(recording.fullTranscript, fullTranscript);
+    assert.equal(recording.transcriptionStatus, 'pending');
+});
+
+for (const stopped of ['review', 'expired'] as const) test(`a worker cannot update an attempt whose recording lease entered ${stopped} after the slot check`, async () => {
+    const { database, recordings } = setup(1);
+    const recording = recordings[0] as Recording;
+    const id = recording._id.toString(), jobId = `manual:${id}`, attemptId = 'stopped-attempt';
+    const until = new Date(Date.now() + 60_000);
+    const slot = processingSlotFixture(database, id, jobId, attemptId, until);
+    Object.assign(recording, { transcriptionStatus: 'processing', transcriptionJobId: jobId, transcriptionAttemptId: attemptId,
+        processingLease: { kind: 'processing', token: slot.token, jobId, attemptId, until } });
+    const rows = database.collection('recordings'), write = rows.updateOne.bind(rows);
+    rows.updateOne = async (filter, update, options) => {
+        // Simulate a timeout or review transition after assertProcessingLease returns.
+        if (stopped === 'review') recording.processingLease!.reviewAt = new Date();
+        else recording.processingLease!.until = new Date(0);
+        return write(filter, update, options);
+    };
+    await assert.rejects(updateTranscriptionAttempt('owner', id, { jobId, attemptId, slotId: 0 }, { transcriptionError: 'Late worker error' }), /newer transcription attempt/);
+    assert.equal(recording.transcriptionError, undefined);
 });
 
 test('a stale slot cannot fail a newer recording attempt', async () => {

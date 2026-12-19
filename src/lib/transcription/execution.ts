@@ -9,6 +9,13 @@ function recordingPatch(patch: UpdateRecordingInput) {
     return { $set: { ...Object.fromEntries(entries.filter(([, value]) => value !== undefined)), updatedAt: new Date() }, ...(Object.keys(unset).length ? { $unset: unset } : {}) };
 }
 
+function liveRecordingLease(execution: TranscriptionExecution) {
+    if (execution.slotId === undefined) return {};
+    return { 'processingLease.kind': 'processing', 'processingLease.jobId': execution.jobId,
+        'processingLease.attemptId': execution.attemptId, 'processingLease.reviewAt': { $exists: false },
+        'processingLease.until': { $gt: new Date() } };
+}
+
 /** Fence late provider responses and checkpoints after another attempt took over. */
 export async function updateTranscriptionAttempt(owner: string, id: string, execution: TranscriptionExecution, patch: UpdateRecordingInput) {
     const db = await getMongoDb();
@@ -16,7 +23,7 @@ export async function updateTranscriptionAttempt(owner: string, id: string, exec
     const result = await db.collection(Collections.RECORDINGS).updateOne({
         _id: new ObjectId(id), authSubject: owner,
         transcriptionJobId: execution.jobId, transcriptionAttemptId: execution.attemptId,
-        ...(execution.slotId !== undefined ? { 'processingLease.kind': 'processing', 'processingLease.jobId': execution.jobId, 'processingLease.attemptId': execution.attemptId } : {}),
+        ...liveRecordingLease(execution),
     }, recordingPatch(patch));
     if (!result.matchedCount) throw new Error('A newer transcription attempt owns this recording.');
 }
@@ -36,9 +43,7 @@ export async function saveAcceptedTranscriptionResult(owner: string, id: string,
         'transcriptionReceipt.id': receipt?.id ?? { $exists: false },
         ...(stampReady ? { 'transcriptionReceipt.readyAt': { $exists: false } } : {}),
         ...(deferred ? { externalTranscriptionId: previous.externalTranscriptionId ?? { $exists: false } } : {}),
-        ...(!deferred && execution.slotId !== undefined ? {
-            'processingLease.kind': 'processing', 'processingLease.jobId': execution.jobId, 'processingLease.attemptId': execution.attemptId,
-        } : {}),
+        ...(!deferred ? { ...liveRecordingLease(execution), transcriptionStatus: { $in: ['pending', 'processing'] as const } } : {}),
     }, {
         ...recordingPatch(patch),
         ...(stampReady ? { $currentDate: { 'transcriptionReceipt.readyAt': true } } : {}),
@@ -54,8 +59,9 @@ export async function updateEnrichmentCheckpoint(owner: string, id: string, prev
     if (execution) await assertProcessingLease(owner, id, execution, db);
     const result = await db.collection<Recording>(Collections.RECORDINGS).updateOne({
         _id: new ObjectId(id), authSubject: owner,
-        ...(execution && bindTranscriptionAttempt ? { transcriptionJobId: execution.jobId, transcriptionAttemptId: execution.attemptId } : {}),
-        ...(execution?.slotId !== undefined ? { 'processingLease.kind': 'processing', 'processingLease.jobId': execution.jobId, 'processingLease.attemptId': execution.attemptId } : {}),
+        ...(execution && bindTranscriptionAttempt ? { transcriptionJobId: execution.jobId, transcriptionAttemptId: execution.attemptId,
+            transcriptionStatus: { $in: ['pending', 'processing'] as const } } : {}),
+        ...(execution ? liveRecordingLease(execution) : {}),
         ...(previous.aiWorkRevision === undefined ? { aiWorkRevision: { $exists: false } } : { aiWorkRevision: previous.aiWorkRevision }),
         fullTranscript: previous.fullTranscript,
         ...(previous.transcriptionResultAttemptId ? { transcriptionResultAttemptId: previous.transcriptionResultAttemptId } : {}),

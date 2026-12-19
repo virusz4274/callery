@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { AudioTranscriptionConfigMode, type GenerateContentParameters } from '@google/genai';
-import { serverEnv } from '@/lib/config';
+import { geminiModel } from '@/lib/config';
 import { GeminiTranscriptionService, parseNativeGeminiTranscript } from '@/services/transcription/gemini-transcription-service';
 import { getGeminiClient } from './client';
 import { GeminiService } from './gemini-service';
@@ -69,7 +69,7 @@ test('Gemini transcription sends the current env model or per-call override and 
         assert.equal(result.model, expected);
         assert.equal(result.text, 'Hello');
         assert.equal(result.provider, 'gemini');
-        assert.equal(serverEnv.GEMINI_MODEL_TRANSCRIPTION, configured?.trim() || 'gemini-3.8-flash');
+        assert.equal(geminiModel('transcription'), configured?.trim() || 'gemini-3.8-flash');
         await service.deleteTranscript(result.transcriptionId);
     }
     assert.equal(deleteFile.mock.callCount(), cases.length);
@@ -106,9 +106,9 @@ test('Gemini text and embedding requests use independent env settings with suppo
         assert.equal(requests[0].arguments[0].config?.automaticContinuation, false);
         assert.equal(requests[1].arguments[0].config?.automaticContinuation, false);
         assert.equal(embed.mock.calls.at(-1)?.arguments[0]?.model, configured === 'custom' ? 'embedding-model' : 'gemini-embedding-001');
-        assert.equal(serverEnv.GEMINI_MODEL_SUMMARY, requests[0].arguments[0].model);
-        assert.equal(serverEnv.GEMINI_MODEL_TRANSLITERATION, requests[1].arguments[0].model);
-        assert.equal(serverEnv.GEMINI_MODEL_EMBEDDING, embed.mock.calls.at(-1)?.arguments[0]?.model);
+        assert.equal(geminiModel('summary'), requests[0].arguments[0].model);
+        assert.equal(geminiModel('transliteration'), requests[1].arguments[0].model);
+        assert.equal(geminiModel('embedding'), embed.mock.calls.at(-1)?.arguments[0]?.model);
     }
 });
 

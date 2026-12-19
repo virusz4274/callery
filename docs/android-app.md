@@ -9,11 +9,12 @@ maintained native client or replacement release in this branch.
 The web app/PWA and reusable backend endpoints remain active:
 
 - `POST /api/mobile/sync-session`: exchange a Better Auth cookie or bearer session for a limited 24-hour sync token.
-- `POST /api/mobile/direct-upload/init`: validate metadata and return an upload URL/token and required headers; direct-storage uploads and bounded app-streaming uploads share this contract.
+- `POST /api/mobile/direct-upload/init`: validate metadata and return an upload URL/token and required headers. For a presigned storage URL, send the file using the returned headers.
+- `PUT /api/uploads/content`: when initialization returns this relative URL, resolve it against the configured instance URL and send the file with the required `X-Upload-Token` header and an authenticated session. Origin-less native requests require an `Authorization: Bearer` sync token or Better Auth session token. Browser requests may authenticate by cookie and must supply the configured app origin.
 - `POST /api/mobile/direct-upload/complete`: verify the object, create the recording and schedule optional transcription. Repeating completion returns the existing recording.
 
-These mobile upload endpoints accept either the sync token or the instance's
-Better Auth session. Configure the instance URL, log in, then authenticate the
+The direct-upload initialization and completion endpoints accept either the sync
+token or the instance's Better Auth session. Configure the instance URL, log in, then authenticate the
 sync-token request. Upload and sync tokens use separate audiences/signing keys
 and cannot replace each other. Access removal rejects old tokens even after
 access is restored.

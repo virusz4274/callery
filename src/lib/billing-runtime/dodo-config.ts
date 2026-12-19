@@ -9,9 +9,6 @@ import { dodoConnectionRequested, readDodoConnectionSettings, type DodoSettings 
 import { scopedDodoConfiguration } from './provider-resolver';
 import type { BillingCollectionStatus } from './worker-connection';
 
-export { createDodoSettlementAdapter } from './provider-resolver';
-export { getDodoCatalogScope } from './dodo-settings';
-
 type Publication = NonNullable<Awaited<ReturnType<typeof readOfferPublication>>>;
 
 export interface ConfiguredDodoRuntime {

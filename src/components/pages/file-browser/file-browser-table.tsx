@@ -58,7 +58,7 @@ export function FileBrowserTable({ items, breadcrumbItems, onBreadcrumbClick, on
             </Accordion.Item></Accordion>}
             <ul className="divide-y divide-border">
                 {items.map(item => <li key={item.id} className="flex min-w-0 items-start gap-2 py-3">
-                    <div className="min-w-0 flex-1">{openButton(item)}<p className="mt-1 pl-3 text-xs text-muted">{item.type === 'folder' ? 'Folder' : <>{item.size || '—'} · <ClientFormattedDate date={item.lastModified} formatString="MMM d, yyyy · p" /></>}</p></div>
+                    <div className="min-w-0 flex-1">{openButton(item)}<p className="mt-1 pl-3 text-xs text-muted">{item.type === 'folder' ? 'Folder' : <>{item.size} · <ClientFormattedDate date={item.lastModified} formatString="MMM d, yyyy · p" /></>}</p></div>
                     {actions(item)}
                 </li>)}
                 {!items.length && empty && <li className="py-6 text-center text-sm text-muted">{empty}</li>}
@@ -79,7 +79,7 @@ export function FileBrowserTable({ items, breadcrumbItems, onBreadcrumbClick, on
                     {items.map(item => <Table.Row key={item.id} id={item.id} textValue={item.name}>
                         <Table.Cell className="max-w-sm">{openButton(item)}</Table.Cell>
                         <Table.Cell className="capitalize text-muted">{item.type}</Table.Cell>
-                        <Table.Cell className="text-muted">{item.size || '—'}</Table.Cell>
+                        <Table.Cell className="text-muted">{item.type === 'folder' ? '—' : item.size}</Table.Cell>
                         <Table.Cell className="text-muted">{item.type === 'file' ? <ClientFormattedDate date={item.lastModified} formatString="PP · p" /> : '—'}</Table.Cell>
                         <Table.Cell>{actions(item)}</Table.Cell>
                     </Table.Row>)}

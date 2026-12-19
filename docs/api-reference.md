@@ -40,7 +40,6 @@ browser URL and passes that value as `search` to the action.
 
 - `getRecordingsAction`
 - `getRecordingDetailsAction`
-- `getPlaybackUrlAction`
 - `updateRecordingAction`
 - `deleteRecordingAction`
 
@@ -72,7 +71,6 @@ Files:
 - `src/app/actions/search-actions.ts`
 - `src/app/actions/transcription.ts`
 - `src/app/actions/transcription-providers.ts`
-- `src/app/actions/user-settings.ts`
 
 Main actions:
 
@@ -80,7 +78,8 @@ Main actions:
 - `transcribeRecordingAction`
 - `getAvailableProviders`
 - `getProviderMultiplier`
-- `updateTranscriptionSettings`
+
+To update account transcription preferences, use `PATCH /api/user/profile`.
 
 `searchRecordingsAction` accepts `{query, page, pageSize, contactId, startDate,
 endDate}` and returns recording results, per-recording passage matches with source
@@ -214,13 +213,13 @@ their instance-session/mobile-token authentication contracts.
 | `GET` | `/api/contacts/[id]` | returns an owned contact |
 | `POST` | `/api/contacts/sync` | runs a foreground Google Contacts refresh for the current user |
 | `POST` | `/api/contacts/disconnect` | removes the current user's saved Google Contacts connection |
-| `GET` | `/api/filesystem` | returns the storage/file tree for the current user |
+| `GET` | `/api/filesystem` | returns a folder page for the current user. Repeated `folder` parameters select caller, year and month. Omit `folder` for the root. Use `limit` (1–100) and `cursor` for pagination. |
 | `GET` | `/api/recordings` | lists/searches the current user's recordings |
 | `GET` | `/api/recordings/[id]` | returns an owned recording, or company recording when authorized |
 | `GET` | `/api/recordings/[id]/play` | returns a signed playback URL after recording access checks |
 | `GET` | `/api/stats` | returns the current user's dashboard statistics |
 | `POST` | `/api/transcribe` | persists an authorized manual transcription request |
-| `PUT` | `/api/uploads/content` | streams the bounded upload fallback with an instance session, upload token, and allowed Origin |
+| `PUT` | `/api/uploads/content` | streams the bounded upload fallback with a matching upload token and an authenticated instance session or mobile sync token. Browser requests require the configured Origin. Native requests without an Origin require verified bearer authentication. |
 | `POST`, `DELETE` | `/api/notifications/subscribe` | registers or removes a browser push subscription |
 | `POST` | `/api/support` | accepts managed-site support requests; billing-disabled instances return `403` with the GitHub support URL |
 
@@ -278,6 +277,9 @@ Eligible accounts receive a `storageAddons` object from billing status. It inclu
 
 Mobile upload routes accept an instance session or the limited sync token created
 by `/api/mobile/sync-session`. The sync token expires after `24 hours`.
+Upload tokens expire after `2 hours`. Both token types require valid issuance
+and expiration claims. For the bounded upload fallback, see the [mobile upload
+instructions](android-app.md).
 
 ### Webhooks
 

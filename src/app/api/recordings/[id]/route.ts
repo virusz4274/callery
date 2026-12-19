@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
-import { getAuthSubjectFromSession, getUserFromRequest } from '@/lib/auth-utils';
+import { getUserFromRequest } from '@/lib/auth-utils';
 import { getRecordingForActor, playbackUrlLifetime } from '@/lib/team-policy';
 import { toRecordingResponse } from '@/lib/db/converters';
 import { getSignedR2Url } from '@/lib/r2';
@@ -11,11 +11,7 @@ export async function GET(
     request: NextRequest,
     { params }: { params: Promise<{ id: string }> }
 ) {
-    let authSubject = await getUserFromRequest(request);
-    if (!authSubject) {
-        authSubject = await getAuthSubjectFromSession();
-    }
-
+    const authSubject = await getUserFromRequest(request);
     if (!authSubject) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }

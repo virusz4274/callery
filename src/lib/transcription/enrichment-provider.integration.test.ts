@@ -20,7 +20,7 @@ test('real Gemini completes bundled multilingual enrichment without expense fund
 }, async t => {
     const client = new MongoClient(process.env.VOSIFT_TEST_MONGODB_URI!, { serverSelectionTimeoutMS: 15_000 });
     const db = client.db(`vt_realai_${randomUUID().replaceAll('-', '').slice(0, 16)}`);
-    const names = ['NEXT_PUBLIC_ENABLE_BILLING', 'GOOGLE_GENERATIVE_AI_API_KEY', 'AI_PROVIDER', 'GEMINI_MODEL_SUMMARY', 'GEMINI_MODEL_TRANSLITERATION', 'GEMINI_MODEL_EMBEDDING', 'SEARCH_EMBEDDING_DIMENSIONS', 'MANAGED_COST_POLICY_JSON'];
+    const names = ['NEXT_PUBLIC_ENABLE_BILLING', 'GOOGLE_GENERATIVE_AI_API_KEY', 'AI_PROVIDER', 'GEMINI_MODEL_SUMMARY', 'GEMINI_MODEL_TRANSLITERATION', 'GEMINI_MODEL_EMBEDDING', 'SEARCH_EMBEDDING_DIMENSIONS'];
     const previous = names.map(name => [name, process.env[name]] as const);
     const calls: { step: AiStep; inputTokens: number; maxOutputTokens: number; usage?: AiUsage }[] = [];
     const evidence: Record<string, unknown> = { kind: 'isolated_real_provider_acceptance', asrRequests: 0, calls, maximumRunUsd: 0.05,
@@ -31,7 +31,6 @@ test('real Gemini completes bundled multilingual enrichment without expense fund
         await client.connect(); connected = true;
         Object.assign(process.env, { NEXT_PUBLIC_ENABLE_BILLING: 'true', GOOGLE_GENERATIVE_AI_API_KEY: process.env.VOSIFT_TEST_GEMINI_API_KEY!,
             AI_PROVIDER: 'gemini', GEMINI_MODEL_SUMMARY: 'gemini-3.5-flash-lite', GEMINI_MODEL_TRANSLITERATION: 'gemini-3.5-flash-lite', GEMINI_MODEL_EMBEDDING: 'gemini-embedding-001', SEARCH_EMBEDDING_DIMENSIONS: '3072' });
-        delete process.env.MANAGED_COST_POLICY_JSON;
         hook = registerHooks({ resolve(specifier, context, next) {
             if (specifier === '@/lib/mongodb' || specifier === './mongodb' && context.parentURL?.endsWith('/processing-availability.ts')) return {
                 url: `data:text/javascript,${encodeURIComponent(`export const Collections=${JSON.stringify(Collections)};export async function getMongoDb(){const f=globalThis[Symbol.for('vosift.test.real-bundled-enrichment')];if(!f)throw new Error('Disposable provider fixture unavailable');return f.db;}`)}`,

@@ -39,12 +39,18 @@ export function scheduledTasks(now: Date): MaintenanceTask[] {
     return tasks;
 }
 
+function maintenanceTaskEnabled(task: MaintenanceTask): boolean {
+    if (task === 'billing') return billingEnabled();
+    if (task === 'payment-events' || task === 'postpaid-usage') return billingEnabled() && dodoConnectionRequested();
+    return true;
+}
+
 export async function publishScheduledTasks(bindings: CalleryWorkerBindings, scheduledTime: number) {
     const queue = bindings.MAINTENANCE_QUEUE;
     if (!queue) return;
     const tasks = scheduledTasks(new Date(scheduledTime));
-    if (billingEnabled()) tasks.push('postpaid-usage');
-    await Promise.all(tasks.map(task => queue.send({ task })));
+    tasks.push('postpaid-usage');
+    await Promise.all(tasks.filter(maintenanceTaskEnabled).map(task => queue.send({ task })));
 }
 
 export async function consumeWorkerJobs(messages: readonly QueueDelivery[], bindings: CalleryWorkerBindings,
@@ -84,6 +90,7 @@ async function runWorkerJob(job: WorkerJobMessage, bindings: CalleryWorkerBindin
     }
 
     const { task } = job;
+    if (!maintenanceTaskEnabled(task)) return false;
     const db = await getMongoDb();
     const runs = db.collection<{ _id: string }>('worker_task_runs');
     const now = new Date();
@@ -136,7 +143,6 @@ async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorker
             return result.more;
         }
         case 'payment-events': {
-            if (!billingEnabled() || !dodoConnectionRequested()) return false;
             const [{ processPaymentInbox }, { createDodoSettlementAdapter }] = await Promise.all([
                 import('@/lib/billing-runtime/reconciliation'), import('@/lib/billing-runtime/provider-resolver'),
             ]);
@@ -149,7 +155,6 @@ async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorker
             return result.processed + result.retried + result.review >= 10;
         }
         case 'billing': {
-            if (!billingEnabled()) return false;
             const [{ processLocalBillingMaintenance }, { dodoPaymentProvider }, { processArchiveRecovery }] = await Promise.all([
                 import('@/lib/billing-runtime/billing-maintenance'), import('@/lib/billing-runtime/dodo-payment-provider'), import('@/lib/billing-runtime/archive-recovery'),
             ]);
@@ -160,7 +165,6 @@ async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorker
             return false;
         }
         case 'postpaid-usage': {
-            if (!billingEnabled()) return false;
             const { runPostpaidUsageWorker } = await import('@/lib/billing-runtime/postpaid-usage-worker');
             const result = await runPostpaidUsageWorker(await getMongoDb());
             if (result.failed) {

@@ -34,7 +34,7 @@ export const BILLING_INDEX_GROUPS: InitializationIndexGroup[] = [
         { key: { authSubject: 1, acceptedAt: -1, _id: -1 }, partialFilterExpression: { localContractId: { $type: 'string' }, chargedMicros: { $gt: 0 } } },
     ] },
     { collection: 'billing_internal_storage_expenses', indexes: [
-        { key: { subject: 1, month: 1 }, unique: true }, { key: { subject: 1, costBasis: 1, estimateStale: 1 } },
+        { key: { subject: 1, month: 1 }, unique: true },
     ] },
     { collection: 'users', indexes: [
         { key: { ...customerScope, storagePeakPeriodEnd: 1, _id: 1 }, name: 'postpaid_storage_window',

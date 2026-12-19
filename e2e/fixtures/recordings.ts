@@ -23,6 +23,8 @@ export const profile: UserResponse = {
     googleSync: { status: 'completed', hasRefreshToken: false },
 };
 
+export type FileSystemFixtureNode = FileSystemNode & { children?: FileSystemFixtureNode[] };
+
 export const recording: RecordingResponse = {
     id: 'recording-fixture', authSubject: profile.id, contactId: null, contactName: 'Dialog Fixture',
     phoneNumber: '', r2Key: 'fixture.mp3', fileName: 'Dialog fixture recording',
@@ -36,7 +38,7 @@ const providers = ['soniox', 'elevenlabs', 'gemini', 'openai_compat'].map(id => 
     id, name: id, description: 'Fixture provider', multiplier: 1,
 }));
 
-export async function mockRecordings(page: Page, options: { profile?: UserResponse; fileSystem?: () => FileSystemNode; fileSystemPageSize?: number; recording?: RecordingResponse; recordings?: RecordingResponse[]; failRecordings?: () => boolean; semanticSearch?: (query: string, page: number, limit: number) => Promise<SearchResponse> | SearchResponse; url?: string; open?: boolean; unavailable?: boolean; contacts?: ContactResponse[]; failContacts?: () => boolean; failUploads?: boolean | (() => boolean); transcription?: 'complete' | 'fail' } = {}) {
+export async function mockRecordings(page: Page, options: { profile?: UserResponse; fileSystem?: () => FileSystemFixtureNode; fileSystemPageSize?: number; recording?: RecordingResponse; recordings?: RecordingResponse[]; failRecordings?: () => boolean; semanticSearch?: (query: string, page: number, limit: number) => Promise<SearchResponse> | SearchResponse; url?: string; open?: boolean; unavailable?: boolean; contacts?: ContactResponse[]; failContacts?: () => boolean; failUploads?: boolean | (() => boolean); transcription?: 'complete' | 'fail' } = {}) {
     const fixtureRecording = options.recording || recording;
     const actionNames = new Map<string, string>();
     // Isolated production builds expose action names in the server manifest,
@@ -111,8 +113,8 @@ export async function mockRecordings(page: Page, options: { profile?: UserRespon
                 const root = options.fileSystem?.() || { id: 'root', name: 'Home', type: 'folder' as const, lastModified: profile.createdAt,
                     children: [{ id: 'folder', name: 'Archive', type: 'folder' as const, lastModified: profile.createdAt,
                         children: [{ id: 'subfolder', name: '2026', type: 'folder' as const, lastModified: profile.createdAt,
-                            children: [{ id: `file-${fixtureRecording.id}`, name: getRecordingCallerLabel(fixtureRecording), type: 'file' as const, size: '10 MB', lastModified: profile.createdAt }] }] }] };
-                let current: FileSystemNode | undefined = root;
+                            children: [{ id: `file-${fixtureRecording.id}`, name: getRecordingCallerLabel(fixtureRecording), type: 'file' as const, recordingId: fixtureRecording.id, size: '10 MB', lastModified: profile.createdAt }] }] }] };
+                let current: FileSystemFixtureNode | undefined = root;
                 const folders = [{ id: root.id, name: root.name }];
                 for (const segment of url.searchParams.getAll('folder').filter(Boolean)) {
                     current = current?.children?.find(item => item.id === segment);

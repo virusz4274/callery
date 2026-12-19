@@ -167,8 +167,6 @@ export type UpdateSystemSettingsInput = Partial<Omit<SystemSettings, '_id' | 'up
 export type CreateAnnouncementInput = Omit<Announcement, '_id' | 'createdAt' | 'createdBy'>;
 export type UpdateAnnouncementInput = Partial<Omit<Announcement, '_id' | 'createdAt' | 'createdBy'>>;
 
-export type CreateNotificationInput = Omit<Notification, '_id' | 'createdAt'>;
-
 export type CreateExportJobInput = { archiveExpiresAt?: Date } & Omit<ExportJob, 'archiveExpiresAt' | 'generationAttempts' | '_id' | 'createdAt' | 'updatedAt'>;
 
 export interface SystemSettingsResponse {

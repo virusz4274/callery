@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { serverEnv } from '@/lib/config';
-import { getAuthSubjectFromSession, getUserFromRequest } from '@/lib/auth-utils';
-import { isOriginAllowed, consumeRateLimit } from '@/lib/rate-limit';
+import { getMobileSyncUserFromRequest } from '@/lib/auth-utils';
+import { consumeRateLimit } from '@/lib/rate-limit';
 import { verifyUploadSessionToken } from '@/lib/upload-session-token';
 import { IntegrationCollections, integrationDb } from '@/lib/integrations/database';
 import type { UploadSession } from '@/lib/integrations/uploads';
@@ -12,10 +12,15 @@ export const runtime = 'nodejs';
 export const maxDuration = 300;
 
 export async function PUT(request: NextRequest) {
-    if (!request.headers.get('origin') || !isOriginAllowed(request.headers.get('origin'), new URL(serverEnv.NEXT_PUBLIC_APP_URL).origin)) return NextResponse.json({ error: 'Invalid request origin.' }, { status: 403 });
-    const subject = await getAuthSubjectFromSession() || await getUserFromRequest(request);
+    const origin = request.headers.get('origin');
+    if (origin !== null && origin !== new URL(serverEnv.NEXT_PUBLIC_APP_URL).origin) return NextResponse.json({ error: 'Invalid request origin.' }, { status: 403 });
+    const authorization = request.headers.get('authorization');
     const token = await verifyUploadSessionToken(request.headers.get('x-upload-token') || '');
-    if (!subject || !token?.uploadId || token.authSubject !== subject) return NextResponse.json({ error: 'Invalid upload authorization.' }, { status: 401 });
+    if (!token?.uploadId || (origin === null && !authorization?.match(/^Bearer (.+)$/i))) return NextResponse.json({ error: 'Invalid upload authorization.' }, { status: 401 });
+    // An Origin-less native request must prove its identity independently of cookies.
+    const identityHeaders = origin === null ? new Headers({ authorization: authorization ?? '' }) : request.headers;
+    const subject = await getMobileSyncUserFromRequest({ headers: identityHeaders }, token.iat * 1000);
+    if (!subject || token.authSubject !== subject) return NextResponse.json({ error: 'Invalid upload authorization.' }, { status: 401 });
     try {
         const db = await integrationDb();
         if (!(await consumeRateLimit({ key: `upload-stream:${subject}`, limit: 120, windowMs: 60 * 60_000 }, db)).allowed) throw new ApiError(429, 'rate_limited', 'Upload request limit reached.');

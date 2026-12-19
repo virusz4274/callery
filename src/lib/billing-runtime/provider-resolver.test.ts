@@ -4,9 +4,10 @@ import test from 'node:test';
 import { prepareOfferPublication, publishOfferCatalog } from '@/lib/billing/offer-catalog';
 import { externalReference, type ProviderScope } from '@/lib/billing/providers/contract';
 import { contractFixture, MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
-import { assertConfiguredDodoScope, createDodoSettlementAdapter, getDodoCatalogScope, loadConfiguredDodoRuntime } from './dodo-config';
+import { assertConfiguredDodoScope, loadConfiguredDodoRuntime } from './dodo-config';
+import { getDodoCatalogScope } from './dodo-settings';
 import { dodoPaymentConnection } from './dodo-payment-provider';
-import { resolveSettlementAdapter } from './provider-resolver';
+import { createDodoSettlementAdapter, resolveSettlementAdapter } from './provider-resolver';
 
 const appOrigin = 'https://app.getcallery.com';
 const testScope = { provider: 'dodo', merchantAccount: 'fixture-business', environment: 'test' } as const;

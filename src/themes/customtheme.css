@@ -21,8 +21,6 @@
   --color-default-500: var(--muted);
   --color-default-600: var(--neutral-600);
   --color-default-700: var(--neutral-700);
-  --color-default-800: var(--neutral-800);
-  --color-default-900: var(--foreground);
   --text-tiny: 0.75rem;
   --text-small: 0.875rem;
   --text-medium: 1rem;

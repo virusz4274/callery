@@ -9,7 +9,7 @@ import { ProcessingError } from './processing-errors';
 
 type Fixture = { passages: Map<string, RecordingPassage>; recording: Partial<Recording> | null; user: Partial<User>; service: IAIService; budgets: Map<string, ExecutionPolicySnapshot>;
     children: Map<string, { receipt: { id: string; parentReceiptId: string }; outcome?: string }>;
-    calls: string[]; writes: number; settlementFailures: number; budgetDenial?: boolean; operatingError?: Error; saveFailure?: string; policy: Record<string, unknown> };
+    calls: string[]; writes: number; settlementFailures: number; budgetDenial?: boolean; operatingError?: Error; saveFailure?: string };
 const key = Symbol.for('vosift.test.bundle.v1');
 const root = globalThis as typeof globalThis & { [key]: Fixture };
 const hook = registerHooks({ resolve(specifier, context, next) {
@@ -35,15 +35,16 @@ const hook = registerHooks({ resolve(specifier, context, next) {
 const { finishTranscriptionEnrichment } = await import('./enrichment');
 test.after(() => hook.deregister());
 
-const prior = { billing: process.env.NEXT_PUBLIC_ENABLE_BILLING, cost: process.env.MANAGED_COST_POLICY_JSON };
-test.after(() => { for (const [name, value] of [['NEXT_PUBLIC_ENABLE_BILLING', prior.billing], ['MANAGED_COST_POLICY_JSON', prior.cost]]) { if (value === undefined) delete process.env[name!]; else process.env[name!] = value; } });
+const priorBilling = process.env.NEXT_PUBLIC_ENABLE_BILLING;
+test.after(() => {
+    if (priorBilling === undefined) delete process.env.NEXT_PUBLIC_ENABLE_BILLING;
+    else process.env.NEXT_PUBLIC_ENABLE_BILLING = priorBilling;
+});
 function setup(text = 'A fictional demo recording.'): Fixture {
-    const rate = { inputUsdMicrosPerMillionTokens: 300_000, outputUsdMicrosPerMillionTokens: 2_500_000 };
-    const policy = { version: 'bundle-test', expiresAt: '2999-01-01', ai: { 'gemini:test': rate } };
-    process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true'; process.env.MANAGED_COST_POLICY_JSON = JSON.stringify(policy);
+    process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
     const f: Fixture = { passages: new Map(), recording: { duration: 30, fullTranscript: [{ speakerId: 'A', text, words: [{ text, start: 0, end: 30 }] }], languageCode: 'en',
         transcriptionEnrichmentPending: true, transcriptionResultAttemptId: 'original-audio', transcriptionStatus: 'processing' },
-        user: { planKey: 'internal', billingEntitlement: { source: 'admin', grantedAt: new Date() } }, budgets: new Map(), children: new Map(), calls: [], writes: 0, settlementFailures: 0, policy,
+        user: { planKey: 'internal', billingEntitlement: { source: 'admin', grantedAt: new Date() } }, budgets: new Map(), children: new Map(), calls: [], writes: 0, settlementFailures: 0,
         service: { countInputTokens: async (_model, text) => Math.ceil(Buffer.byteLength(text) / 4),
             generateSummary: async (_text, _language, context) => { f.calls.push('summary'); await measured(context); return 'All fictional main points and actions.'; },
             generateTransliteration: async (segments, _language, context) => { f.calls.push('transliteration'); await measured(context); return segments.map(s => ({ ...s, transliteratedText: 'latin' })); },
@@ -115,7 +116,6 @@ test('exactly one extra paid attempt is permitted after known provider rejection
 });
 test('saved customer transcript enriches without historical monetary funding or cost configuration', async () => {
     const f = setup(); f.user = { planKey: 'standard', billingEntitlement: { source: 'subscription', grantedAt: new Date() } };
-    delete process.env.MANAGED_COST_POLICY_JSON;
     const original = structuredClone(f.recording!.fullTranscript);
     await finishTranscriptionEnrichment('owner', 'recording');
     assert.deepEqual(f.calls, ['summary', 'embedding']);
@@ -147,11 +147,17 @@ test('multilingual long segments preserve original timings, words and every sour
     const result = f.recording!.fullTranscript![0]; assert.equal(result.text, original.text); assert.deepEqual(result.words, original.words); assert.equal(result.speakerId, original.speakerId);
     assert.ok(result.transliteratedText!.length > 0);
 });
-test('accepted model and prompt remain frozen after runtime configuration changes', async () => {
+test('accepted model and prompt remain frozen after runtime configuration changes', async t => {
     const f = setup(); f.settlementFailures = 1;
     await assert.rejects(finishTranscriptionEnrichment('owner', 'recording'));
     const original = structuredClone(f.recording!.aiWorkPlan);
-    process.env.MANAGED_COST_POLICY_JSON = '{}';
+    const oldModel = process.env.GEMINI_MODEL_SUMMARY;
+    t.after(() => {
+        if (oldModel === undefined) delete process.env.GEMINI_MODEL_SUMMARY;
+        else process.env.GEMINI_MODEL_SUMMARY = oldModel;
+    });
+    process.env.GEMINI_MODEL_SUMMARY = 'replacement-summary-model';
+    assert.notEqual(original?.aiModels.summary.model, process.env.GEMINI_MODEL_SUMMARY);
     await finishTranscriptionEnrichment('owner', 'recording');
     assert.deepEqual(f.recording!.aiWorkPlan, original);
 });
@@ -168,7 +174,7 @@ test('concurrent resumptions issue only one summary call', async () => {
     assert.equal(f.calls.filter(s => s === 'summary').length, 1);
 });
 test('execution models contain no required monetary rates', async () => {
-    const f = setup(); process.env.MANAGED_COST_POLICY_JSON = '{}';
+    const f = setup();
     await finishTranscriptionEnrichment('owner', 'recording');
     assert.equal('rate' in f.recording!.aiWorkPlan!.aiModels.summary, false);
     assert.ok([...f.budgets.values()].every(policy => !('totalCostMicros' in policy)));

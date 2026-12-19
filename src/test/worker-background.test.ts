@@ -6,7 +6,7 @@ import { externalReference } from '@/lib/billing/providers/contract';
 import { publishRecordingWork } from '@/lib/integrations/dispatch-wake';
 import { createMongoRequestScope } from '@/lib/mongodb';
 import { MemoryBillingDatabase } from '@/test/billing-fixtures';
-import { runWithWorkerBindings, workerBindings, type WorkerJobMessage } from '@/lib/worker-bindings';
+import { runWithWorkerBindings, workerBindings, type MaintenanceTask, type WorkerJobMessage } from '@/lib/worker-bindings';
 
 function processingDb(active: number, occupied: number): Db {
     const coordinator = { _id: 'pool', version: 2, revision: 0, limits: { active, asyncGlobal: 4, asyncPerProvider: 2, asyncPerOwner: 2 },
@@ -34,17 +34,18 @@ async function paymentInboxWorker(t: TestContext) {
     }
     const memory = new MemoryBillingDatabase(), collections: string[] = [];
     await memory.collection('worker_task_runs').insertOne({ _id: 'payment-events' });
+    await memory.collection('worker_task_runs').insertOne({ _id: 'postpaid-usage' });
     const inbox = Object.assign(memory.collection('billing_provider_event_inbox'), { createIndexes: async () => [] });
     const db = { collection(name: string) { collections.push(name); return memory.collection(name); } } as unknown as Db;
     t.mock.method(MongoClient.prototype, 'connect', async function (this: MongoClient) { return this; });
     t.mock.method(MongoClient.prototype, 'db', () => db);
     t.mock.method(MongoClient.prototype, 'close', async () => {});
 
-    async function run() {
+    async function run(task: MaintenanceTask = 'payment-events') {
         const actions: string[] = [];
         const scope = createMongoRequestScope();
         try {
-            await scope.run(() => consumeWorkerJobs([{ body: { task: 'payment-events' },
+            await scope.run(() => consumeWorkerJobs([{ body: { task },
                 ack: () => actions.push('ack'), retry: () => actions.push('retry') }], {}));
         } finally {
             await scope.close();
@@ -54,16 +55,38 @@ async function paymentInboxWorker(t: TestContext) {
     return { run, collections, inbox };
 }
 
-test('native schedule staggers expensive jobs and keeps daily and weekly recovery windows', async () => {
+test('native schedule staggers expensive jobs and keeps daily and weekly recovery windows', async t => {
     const minute = (value: string) => new Date(`2026-11-02T${value}:00Z`);
     assert.deepEqual(scheduledTasks(minute('03:00')), ['ingestion', 'uploads']);
     assert.deepEqual(scheduledTasks(minute('03:01')), ['payment-events']);
     assert.deepEqual(scheduledTasks(minute('03:07')), ['billing', 'retention']);
     assert.deepEqual(scheduledTasks(minute('08:08')), ['support', 'digest']);
 
-    const tasks: unknown[] = [];
-    await publishScheduledTasks({ MAINTENANCE_QUEUE: { send: async job => { tasks.push(job); } } }, minute('03:04').valueOf());
-    assert.deepEqual(tasks, [{ task: 'exports' }]);
+    await paymentInboxWorker(t);
+    async function publish(value: string) {
+        const tasks: string[] = [];
+        await publishScheduledTasks({ MAINTENANCE_QUEUE: { send: async job => { tasks.push(job.task); } } }, minute(value).valueOf());
+        return tasks;
+    }
+
+    process.env.NEXT_PUBLIC_ENABLE_BILLING = 'false';
+    assert.deepEqual(await publish('03:04'), ['exports']);
+    assert.deepEqual(await publish('03:01'), []);
+    assert.deepEqual(await publish('03:07'), ['retention']);
+
+    process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
+    process.env.DODO_PAYMENTS_MODE = 'off';
+    assert.deepEqual(await publish('03:01'), []);
+    assert.deepEqual(await publish('03:07'), ['billing', 'retention']);
+
+    // Collection is paused, but configured settlement and usage reconciliation still run.
+    process.env.DODO_PAYMENTS_MODE = 'test';
+    assert.deepEqual(await publish('03:01'), ['payment-events', 'postpaid-usage']);
+    assert.deepEqual(await publish('03:07'), ['billing', 'retention', 'postpaid-usage']);
+
+    // Invalid Dodo settings still reach the worker to surface the failure and retry.
+    process.env.DODO_PAYMENTS_MODE = '';
+    assert.deepEqual(await publish('03:01'), ['payment-events', 'postpaid-usage']);
 });
 
 test('queue acknowledges saved work and retries a failed invocation or continuation signal', async () => {
@@ -111,19 +134,25 @@ test('the Worker payment inbox processes only its webhook event scope while coll
     assert.deepEqual([...new Set(collections)], ['worker_task_runs', 'billing_provider_event_inbox']);
 });
 
-test('the Worker payment inbox acknowledges disabled billing and retries an invalid Dodo connection', async t => {
+test('the Worker acknowledges disabled tasks without a database lease and retries an invalid Dodo connection', async t => {
     const { run, collections } = await paymentInboxWorker(t);
     const provider = t.mock.method(globalThis, 'fetch', async () => assert.fail('Disabled or invalid Dodo settings cannot reach the provider'));
     process.env.NEXT_PUBLIC_ENABLE_BILLING = 'false';
     process.env.DODO_PAYMENTS_MODE = '';
-    assert.deepEqual(await run(), ['ack']);
+    assert.deepEqual(await run('payment-events'), ['ack']);
+    assert.deepEqual(await run('billing'), ['ack']);
+    assert.deepEqual(await run('postpaid-usage'), ['ack']);
+    assert.deepEqual(collections, []);
 
     process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
     process.env.DODO_PAYMENTS_MODE = 'off';
-    assert.deepEqual(await run(), ['ack']);
+    assert.deepEqual(await run('payment-events'), ['ack']);
+    assert.deepEqual(await run('postpaid-usage'), ['ack']);
+    assert.deepEqual(collections, []);
 
     process.env.DODO_PAYMENTS_MODE = '';
     assert.deepEqual(await run(), ['retry']);
+    assert.deepEqual(await run('postpaid-usage'), ['retry']);
     assert.equal(provider.mock.callCount(), 0);
     assert.deepEqual([...new Set(collections)], ['worker_task_runs']);
 });

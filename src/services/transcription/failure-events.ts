@@ -37,11 +37,3 @@ export function toFailureDetails(
 ): Record<string, unknown> {
     return { ...baseDetails(context), error: errorMessage(error) };
 }
-
-/** Details for TRANSCRIPTION_BLOCKED (quota/policy denied before starting). Pure. */
-export function toBlockedDetails(
-    reason: string,
-    context: TranscriptionFailureContext,
-): Record<string, unknown> {
-    return { ...baseDetails(context), reason };
-}

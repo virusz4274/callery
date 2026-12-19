@@ -1,7 +1,7 @@
 import 'server-only';
 import { transcriptionPricing } from '@/lib/config';
 import { MANAGED_TRANSCRIPTION_PROVIDERS, weightedBlocks, type UsagePricingTier } from './catalog';
-import { formatUsdAtoms, quoteUsageQuantity, validateUsageTariff, type UsageTariffPair } from './usage-tariff';
+import { assertUsageTariff, formatUsdAtoms, quoteUsageQuantity, type UsageTariffPair } from './usage-tariff';
 
 export interface UsagePricePresentation {
     tier: UsagePricingTier;
@@ -23,7 +23,7 @@ export function usagePricePresentation(tier: UsagePricingTier, tariffs?: UsageTa
     if (!tariffs) return result;
     const weights = transcriptionPricing(true);
     try {
-        const audio = validateUsageTariff(tariffs.transcription), storage = validateUsageTariff(tariffs.storage);
+        const audio = assertUsageTariff(tariffs.transcription), storage = assertUsageTariff(tariffs.storage);
         if (audio.kind !== 'transcription' || storage.kind !== 'storage' || audio.usageTier !== tier || storage.usageTier !== tier
             || audio.catalogVersion !== storage.catalogVersion) return result;
         result.providers = Object.keys(MANAGED_TRANSCRIPTION_PROVIDERS).map(id => ({ id,

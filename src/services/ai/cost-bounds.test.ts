@@ -47,10 +47,12 @@ test('actual Gemini and compatible usage keeps cached and thought tokens without
 });
 
 test('managed calls require execution provenance and pinned models without cost tables', t => {
-    const names = ['NEXT_PUBLIC_ENABLE_BILLING', 'MANAGED_COST_POLICY_JSON'];
-    const saved = names.map(name => [name, process.env[name]] as const);
-    process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true'; delete process.env.MANAGED_COST_POLICY_JSON;
-    t.after(() => { for (const [name, value] of saved) { if (value === undefined) delete process.env[name]; else process.env[name] = value; } });
+    const previousBilling = process.env.NEXT_PUBLIC_ENABLE_BILLING;
+    process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
+    t.after(() => {
+        if (previousBilling === undefined) delete process.env.NEXT_PUBLIC_ENABLE_BILLING;
+        else process.env.NEXT_PUBLIC_ENABLE_BILLING = previousBilling;
+    });
     assert.throws(() => assertAiCallAuthorized('gemini', 'configured', 'summary'), /owned execution call/);
     assert.throws(() => assertAiCallAuthorized('gemini', 'configured', 'summary', { authSubject: 'owner' }), /owned execution call/);
     const context = { authSubject: 'owner', reservationId: 'execution-call', fundingSource: 'customer' as const, onUsage: async () => {} };

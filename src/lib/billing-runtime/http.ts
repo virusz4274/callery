@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { serverEnv as env } from '@/lib/config';
+import { billingEnabled, serverEnv } from '@/lib/config';
 import { getAuthSubjectFromSession, getUserFromRequest } from '@/lib/auth-utils';
 import { findUserByAuthSubject } from '@/lib/db/users';
 import { isOriginAllowed } from '@/lib/rate-limit';
@@ -13,9 +13,9 @@ class BillingRequestError extends Error {
 }
 
 export async function requireBillingUser(req: NextRequest, mutation = true) {
-    if (!env.NEXT_PUBLIC_ENABLE_BILLING) throw new BillingRequestError('Billing is disabled on this instance.', 403);
+    if (!billingEnabled()) throw new BillingRequestError('Billing is disabled on this instance.', 403);
     const origin = req.headers.get('origin');
-    if (mutation && (!origin || !isOriginAllowed(origin, new URL(env.NEXT_PUBLIC_APP_URL).origin))) {
+    if (mutation && (!origin || !isOriginAllowed(origin, new URL(serverEnv.NEXT_PUBLIC_APP_URL).origin))) {
         throw new BillingRequestError('Invalid request origin.', 403);
     }
     const subject = await getAuthSubjectFromSession() || await getUserFromRequest(req);

@@ -1,4 +1,4 @@
-import { transcriptionMultiplier, transcriptionProvider, type TranscriptionProvider } from '@/lib/config';
+import { transcriptionProvider, type TranscriptionProvider } from '@/lib/config';
 import { ElevenLabsService } from './elevenlabs-service';
 import { GeminiTranscriptionService } from './gemini-transcription-service';
 import { OpenAiCompatTranscriptionService } from './openai-compat-service';
@@ -49,5 +49,4 @@ export function getTranscriptionService(user?: ProviderOverride | null): {
     return { service: services[provider] as ITranscriptionService, provider };
 }
 
-export { transcriptionMultiplier };
 export type { TranscriptionProvider };

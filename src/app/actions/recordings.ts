@@ -5,15 +5,13 @@ import { logger } from '@/lib/logger';
 import { ObjectId } from 'mongodb';
 import { getAuthSubjectFromSession } from '@/lib/auth-utils';
 import { getOwnedRecordingStatuses, getRecordingsForList, countRecordingsByUser, updateRecording } from '@/lib/db/recordings';
-import { getSignedR2Url } from '@/lib/r2';
-import { getRecordingForActor, getRecordingPlaybackForActor, getRecordingStatusForActor } from '@/lib/team-policy';
+import { getRecordingForActor, getRecordingStatusForActor } from '@/lib/team-policy';
 import { deleteRecordings } from './delete-recordings';
 import { toRecordingListResponse, toRecordingResponse } from '@/lib/db/converters';
 import { isAtlasUnavailableError, searchRecordingsByAtlas } from '@/lib/db/search';
 import { revalidatePath } from 'next/cache';
 import { GetRecordingsOptionsSchema, RecordingIdSchema, UpdateRecordingSchema, GetRecordingsOptionsInput } from '@/lib/schemas';
 import type { UpdateRecordingInput } from '@/lib/db/types';
-import { recordCompanyArchiveAccess } from '@/lib/company-archive-audit';
 
 // Re-export specific input type if needed by client, or just use the schema inferred type
 export type GetRecordingsOptions = GetRecordingsOptionsInput;
@@ -141,34 +139,6 @@ export async function updateRecordingAction(id: string, data: { isStarred?: bool
     } catch (error) {
         logger.error('Error updating recording:', error);
         return { success: false, error: 'Failed to update recording' };
-    }
-}
-
-export async function getPlaybackUrlAction(id: string) {
-    const authSubject = await getAuthSubjectFromSession();
-    if (!authSubject) {
-        return { error: 'Unauthorized' };
-    }
-
-    const parseResult = RecordingIdSchema.safeParse(id);
-    if (!parseResult.success) {
-        return { error: 'Invalid recording ID' };
-    }
-
-    try {
-        const recording = await getRecordingPlaybackForActor(parseResult.data, authSubject);
-        if (!recording) {
-            return { error: 'Recording not found' };
-        }
-
-        const playbackUrl = await getSignedR2Url(recording.r2Key, recording.lifetime);
-        if (recording.companyAdmin) {
-            await recordCompanyArchiveAccess(recording.companyAdmin, recording.authSubject, 'COMPANY_RECORDING_AUDIO_LINK', parseResult.data, { channel: 'browser' });
-        }
-        return { playbackUrl };
-    } catch (error) {
-        logger.error('Error generating playback URL:', error);
-        return { error: 'Failed to generate playback URL' };
     }
 }
 

@@ -74,7 +74,7 @@ test('required-option and unsafe financial TTL conflicts stop before any writes'
 test('financial collections outside the required manifest receive read-only TTL inspection', async () => {
     const database = new IndexDatabase();
     const unsafe = { key: { expiresAt: 1 }, name: 'unsafe_budget_ttl', expireAfterSeconds: 0 };
-    const custom = { key: { costPolicyVersion: 1 }, name: 'operator_lookup' };
+    const custom = { key: { operator: 1 }, name: 'operator_lookup' };
     database.indexes.set('billing_operator_budget', [unsafe, custom]);
     const inspection = await inspectInitializationIndexes(database.asDb(), Collections);
     assert.ok(inspection.conflicts.some(conflict => conflict.collection === 'billing_operator_budget' && conflict.name === unsafe.name));
@@ -167,6 +167,7 @@ test('processing and Internal expense indexes preserve unresolved records withou
         assert.ok(indexes.every(index => index.expireAfterSeconds === undefined), name);
     }
     const storage = database.indexes.get('billing_internal_storage_expenses')!;
+    assert.equal(storage.length, 1);
     assert.ok(storage.some(index => JSON.stringify(index.key) === JSON.stringify({ subject: 1, month: 1 }) && index.unique === true));
     const unsafe = { key: { observedAt: 1 }, name: 'unsafe_internal_ttl', expireAfterSeconds: 0 };
     database.indexes.set('billing_internal_costs', [unsafe]);

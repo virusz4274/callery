@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { mockRecordings, profile, recording } from './fixtures/recordings';
+import { mockRecordings, profile, recording, type FileSystemFixtureNode } from './fixtures/recordings';
 import type { UserResponse, ContactResponse } from '../src/lib/db/types';
-import type { FileSystemNode } from '../src/lib/types';
 
 test.use({ serviceWorkers: 'block', timezoneId: 'Asia/Kolkata' });
 
@@ -46,12 +45,12 @@ test('contact folder keeps its current year/month open after a rename', async ({
     await page.setViewportSize({ width: 390, height: 844 });
     const caller = { ...recording, contactName: 'achan', recordedAt: '2026-06-27T00:05:08Z' };
     const syncProfile: UserResponse = { ...profile, googleSync: { ...profile.googleSync, status: 'syncing' as const } };
-    const node = (id: string, name: string, children: FileSystemNode[] = []): FileSystemNode => ({
+    const node = (id: string, name: string, children: FileSystemFixtureNode[] = []): FileSystemFixtureNode => ({
         id, name, type: 'folder', lastModified: caller.recordedAt, children,
     });
     const tree = () => node('root', 'Home', [node('folder-contact-fixture', caller.contactName, [node('year', '2026', [node('month', '06', [
-        { id: `file-${caller.id}`, name: caller.contactName, type: 'file', recordingId: caller.id, lastModified: caller.recordedAt },
-        { id: 'file-second', name: caller.contactName, type: 'file', recordingId: 'second', lastModified: '2026-06-27T07:41:55Z' },
+        { id: `file-${caller.id}`, name: caller.contactName, type: 'file', recordingId: caller.id, size: '100 B', lastModified: caller.recordedAt },
+        { id: 'file-second', name: caller.contactName, type: 'file', recordingId: 'second', size: '100 B', lastModified: '2026-06-27T07:41:55Z' },
     ])])])]);
     const unexpected = await mockRecordings(page, { url: '/files', open: false, recording: caller, profile: syncProfile, fileSystem: tree });
     await expect(page.getByRole('button', { name: 'Open achan', exact: true })).toHaveCount(1);

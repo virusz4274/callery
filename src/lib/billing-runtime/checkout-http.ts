@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { getAuthSubjectFromSession, getUserFromRequest } from '@/lib/auth-utils';
 import type { User } from '@/lib/db/types';
 import { findUserByAuthSubject } from '@/lib/db/users';
-import { serverEnv as env } from '@/lib/config';
+import { billingEnabled, serverEnv } from '@/lib/config';
 import { logger } from '@/lib/logger';
 import { getMongoDb } from '@/lib/mongodb';
 import { getPublicAppOrigin } from '@/lib/public-url';
@@ -52,11 +52,11 @@ function resolveSafeReturnUrl(candidate: string | undefined, origin: string, fal
 }
 
 export async function respondToCheckout(req: NextRequest, dispatch: CheckoutDispatch, dependencies = checkoutHttpDependencies) {
-    if (!env.NEXT_PUBLIC_ENABLE_BILLING) return NextResponse.json({ error: 'Billing is disabled on this instance.' }, { status: 403 });
+    if (!billingEnabled()) return NextResponse.json({ error: 'Billing is disabled on this instance.' }, { status: 403 });
 
     try {
         const origin = req.headers.get('origin');
-        if (!origin || !isOriginAllowed(origin, new URL(env.NEXT_PUBLIC_APP_URL).origin)) {
+        if (!origin || !isOriginAllowed(origin, new URL(serverEnv.NEXT_PUBLIC_APP_URL).origin)) {
             return NextResponse.json({ error: 'Invalid request origin.' }, { status: 403 });
         }
         const subject = await dependencies.subject(req);

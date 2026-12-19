@@ -51,23 +51,6 @@ export async function getLatestExportJob(authSubject: string, database?: import(
     return headers[0] || null;
 }
 
-export async function updateExportJob(
-    jobId: string,
-    authSubject: string,
-    updates: Partial<Omit<ExportJob, '_id' | 'authSubject' | 'createdAt'>>
-): Promise<void> {
-    const db = await getMongoDb();
-    await db.collection<ExportJob>(COLLECTIONS.EXPORT_JOBS).updateOne(
-        { _id: new ObjectId(jobId), authSubject },
-        {
-            $set: {
-                ...updates,
-                updatedAt: new Date()
-            }
-        }
-    );
-}
-
 /** A worker checkpoint must never revive an archive revoked by account cleanup. */
 export async function updateActiveExportJob(jobId: string, authSubject: string, updates: Partial<Omit<ExportJob, '_id' | 'authSubject' | 'createdAt'>>, database?: Db, workerToken?: string): Promise<void> {
     const db = database || await getMongoDb();

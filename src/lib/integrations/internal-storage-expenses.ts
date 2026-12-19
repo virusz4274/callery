@@ -6,14 +6,12 @@ import { resolveFundingSource } from '@/lib/billing/funding-source';
 export const INTERNAL_STORAGE_EXPENSES = 'billing_internal_storage_expenses';
 export interface InternalStorageExpense {
     _id: string; subject: string; month: string; revision: number; retainedBytes: number; observedPeakBytes: number;
-    observedAt: Date; firstObservedAt: Date; observationCount: number; costPolicyVersion?: string; estimateStale: boolean;
-    estimatedPeakMonthCostMicros?: number; costBasis: 'estimated_peak_month' | 'unpriced';
+    observedAt: Date; firstObservedAt: Date; observationCount: number;
     /** Actual storage invoices may reconcile separately; observations are not invoices. */
     actualCostMicros?: number; actualEvidenceId?: string;
 }
 
-/** Record physical storage observations without a wallet, cost table or spending cap.
- */
+/** Record physical storage observations for Internal accounts. */
 export async function recordInternalStorageExpense(user: User, db: Db, at = new Date()): Promise<void> {
     if (resolveFundingSource(user, true) !== 'internal' || user.disabled || user.softDelete?.isDeleted) return;
     const bytes = user.storageUsed || 0;
@@ -26,7 +24,7 @@ export async function recordInternalStorageExpense(user: User, db: Db, at = new 
         const peak = Math.max(old?.observedPeakBytes || 0, bytes);
         const row: InternalStorageExpense = { _id: id, subject: user.authSubject, month, revision: (old?.revision || 0) + 1,
             retainedBytes: bytes, observedPeakBytes: peak, observedAt: at, firstObservedAt: old?.firstObservedAt || at,
-            observationCount: (old?.observationCount || 0) + 1, estimateStale: true, costBasis: 'unpriced' };
+            observationCount: (old?.observationCount || 0) + 1 };
         if (!old) {
             try { await rows.insertOne(row); return; }
             catch (error) { if ((error as { code?: number }).code === 11000) continue; throw error; }

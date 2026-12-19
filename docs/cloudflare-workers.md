@@ -83,6 +83,10 @@ Provision the configured queues and their `-dead` queues for the selected
 Worker. Use an [external HTTP scheduler](cron-jobs.md) when the native schedule
 is absent.
 
+Billing maintenance runs when managed billing is enabled. The Worker skips
+payment-event and postpaid-usage tasks when `DODO_PAYMENTS_MODE=off`. Connected
+Dodo deployments continue reconciling existing payments while collection is paused.
+
 The recording consumer ceiling is the deployment's active-job ceiling plus the
 smaller of that ceiling and eight. MongoDB enforces the lower real-time
 admission and provider wait limits configured under [Processing

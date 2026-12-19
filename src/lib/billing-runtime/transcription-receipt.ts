@@ -249,5 +249,3 @@ export async function releaseTranscriptionReservation(subject: string, receipt: 
     }, db);
     await closeExecutionPolicy(subject, receipt.id, db);
 }
-
-export const managedCatalogVersion = MANAGED_USAGE_POLICY_VERSION;

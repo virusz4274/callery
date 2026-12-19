@@ -67,8 +67,7 @@ export function useFileBrowser() {
             return;
         }
 
-        const recordingId = node.recordingId || node.id.replace('file-', '');
-        workspace.openId(recordingId);
+        workspace.openId(node.recordingId);
     };
 
     const handleDeleteClick = (node: FileSystemNode) => {
@@ -76,7 +75,7 @@ export function useFileBrowser() {
             return;
         }
 
-        setRecordingToDelete(node.recordingId || node.id.replace('file-', ''));
+        setRecordingToDelete(node.recordingId);
         setIsDeleteModalOpen(true);
     };
 

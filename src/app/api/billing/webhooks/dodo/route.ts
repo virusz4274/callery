@@ -1,6 +1,6 @@
 import { billingEnabled } from '@/lib/config';
 import { getMongoDb } from '@/lib/mongodb';
-import { createDodoSettlementAdapter } from '@/lib/billing-runtime/dodo-config';
+import { createDodoSettlementAdapter } from '@/lib/billing-runtime/provider-resolver';
 import { dodoConnectionRequested } from '@/lib/billing-runtime/dodo-settings';
 import { acceptProviderEvent } from '@/lib/billing/provider-events';
 import { PaymentProviderError } from '@/lib/billing/providers/contract';

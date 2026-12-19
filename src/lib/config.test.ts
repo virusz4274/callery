@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emailFrom, geminiApiKey, storageConfig, transcriptionMultiplier, transcriptionPricing } from './config';
+import { emailFrom, geminiApiKey, storageConfig, transcriptionPricing } from './config';
 import { isBootstrapAdminEmail } from './admin-bootstrap';
 import { weightedBlocks } from './billing/catalog';
 
@@ -53,13 +53,11 @@ test('transcription pricing accepts JSON with env-escaped quotes without changin
         for (const raw of [json, json.replace(/"/g, '\\"')]) {
             process.env.TRANSCRIPTION_PRICING_JSON = raw;
             assert.deepEqual(transcriptionPricing(), { ...configured, elevenlabs: 5, openai_compat: 0.1 });
-            assert.equal(transcriptionMultiplier('gemini'), 0.25);
-            assert.equal(transcriptionMultiplier('unknown'), 1);
         }
 
         // Already-valid JSON must keep escaped characters in provider names.
         process.env.TRANSCRIPTION_PRICING_JSON = JSON.stringify({ 'custom"provider': 2 });
-        assert.equal(transcriptionMultiplier('custom"provider'), 2);
+        assert.equal(transcriptionPricing()['custom"provider'], 2);
     } finally {
         if (previous === undefined) delete process.env.TRANSCRIPTION_PRICING_JSON;
         else process.env.TRANSCRIPTION_PRICING_JSON = previous;
@@ -104,10 +102,10 @@ async function withConfiguration(values: Record<string, string | undefined>, wor
 test('managed transcription weights use whole weighted blocks and fall back to the managed defaults', async () => {
     await withConfiguration({ NEXT_PUBLIC_ENABLE_BILLING: 'true', TRANSCRIPTION_PRICING_JSON: undefined }, () => {
         assert.deepEqual(transcriptionPricing(), { soniox: 1, gemini: 3, elevenlabs: 2 });
-        assert.equal(weightedBlocks(61, transcriptionMultiplier('elevenlabs')), 10);
+        assert.equal(weightedBlocks(61, transcriptionPricing().elevenlabs), 10);
         process.env.TRANSCRIPTION_PRICING_JSON = '{"elevenlabs":4,"openai_compat":0.1}';
         assert.deepEqual(transcriptionPricing(), { soniox: 1, gemini: 3, elevenlabs: 4 });
-        assert.equal(weightedBlocks(61, transcriptionMultiplier('elevenlabs')), 20);
+        assert.equal(weightedBlocks(61, transcriptionPricing().elevenlabs), 20);
         for (const invalid of [0.5, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER + 1]) {
             process.env.TRANSCRIPTION_PRICING_JSON = JSON.stringify({ elevenlabs: invalid });
             assert.throws(transcriptionPricing, /^Error: Invalid TRANSCRIPTION_PRICING_JSON: multiplier for "elevenlabs" must be a positive whole number/);
@@ -138,13 +136,13 @@ test('server configuration preserves defaults and remains lazy after an override
         SOFT_DELETE_RESTORE_DAYS: undefined, SONIOX_API_BASE_URL: undefined, SONIOX_MODEL_ID: undefined,
         ELEVENLABS_API_BASE_URL: undefined, ELEVENLABS_MODEL_ID: undefined, ELEVENLABS_WEBHOOK_ID: undefined,
     }, async () => {
-        const { serverEnv } = await import('./config');
+        const { serverEnv, billingEnabled } = await import('./config');
         const { publicEnv } = await import('./public-env');
         assert.equal(serverEnv.NODE_ENV, 'development');
         assert.equal(serverEnv.NEXT_PUBLIC_APP_URL, 'http://localhost:9000');
         assert.equal(publicEnv.NEXT_PUBLIC_APP_URL, '', 'Browser configuration preserves its explicit-origin default.');
-        assert.equal(serverEnv.NEXT_PUBLIC_ENABLE_BILLING, false);
-        assert.equal(serverEnv.NEXT_PUBLIC_SHOW_MOBILE_BURGER_MENU, true);
+        assert.equal(billingEnabled(), false);
+        assert.equal(publicEnv.NEXT_PUBLIC_SHOW_MOBILE_BURGER_MENU, true);
         assert.equal(serverEnv.EXPORT_JOB_STALE_MINUTES, 30);
         assert.equal(serverEnv.SOFT_DELETE_RESTORE_DAYS, 30);
         assert.equal(serverEnv.SONIOX_API_BASE_URL, 'https://api.soniox.com/v1');
@@ -157,7 +155,7 @@ test('server configuration preserves defaults and remains lazy after an override
         process.env.EXPORT_JOB_STALE_MINUTES = '45';
         assert.equal(serverEnv.NEXT_PUBLIC_APP_URL, 'https://preserved-origin.invalid');
         assert.equal(publicEnv.NEXT_PUBLIC_APP_URL, serverEnv.NEXT_PUBLIC_APP_URL);
-        assert.equal(serverEnv.NEXT_PUBLIC_ENABLE_BILLING, true);
+        assert.equal(billingEnabled(), true);
         assert.equal(serverEnv.EXPORT_JOB_STALE_MINUTES, 45);
     });
 });

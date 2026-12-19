@@ -212,12 +212,6 @@ export function searchEmbeddingDimensions(provider: AiProvider = aiProvider(), m
     return value;
 }
 
-/** Environment defaults before any self-hosted administrator overrides. */
-export function transcriptionMultiplier(provider: string): number {
-    const pricing = transcriptionPricing();
-    return Object.hasOwn(pricing, provider) ? pricing[provider] : 1;
-}
-
 /** Resolve configured weights for the providers supported by this deployment mode. */
 export function transcriptionPricing(managed = billingEnabled()): Record<string, number> {
     const pricing: Record<string, number> = managed
@@ -288,17 +282,8 @@ export const serverEnv = {
     get R2_ACCESS_KEY_ID() { return process.env.R2_ACCESS_KEY_ID || ''; },
     get R2_SECRET_ACCESS_KEY() { return process.env.R2_SECRET_ACCESS_KEY || ''; },
     get R2_BUCKET_NAME() { return process.env.R2_BUCKET_NAME || ''; },
-    get UPLOAD_SESSION_SECRET() { return process.env.UPLOAD_SESSION_SECRET || ''; },
-    get SHARE_LINK_SECRET() { return process.env.SHARE_LINK_SECRET || ''; },
-    get MOBILE_SYNC_SESSION_SECRET() { return process.env.MOBILE_SYNC_SESSION_SECRET || ''; },
-    get NEXT_PUBLIC_GOOGLE_CLIENT_ID() { return publicEnv.NEXT_PUBLIC_GOOGLE_CLIENT_ID; },
-    get GOOGLE_CLIENT_SECRET() { return process.env.GOOGLE_CLIENT_SECRET || ''; },
     get NEXT_PUBLIC_GOOGLE_REDIRECT_URI() { return publicEnv.NEXT_PUBLIC_GOOGLE_REDIRECT_URI; },
     get GOOGLE_GENERATIVE_AI_API_KEY() { return process.env.GOOGLE_GENERATIVE_AI_API_KEY || ''; },
-    get GEMINI_MODEL_TRANSCRIPTION() { return geminiModel('transcription'); },
-    get GEMINI_MODEL_SUMMARY() { return geminiModel('summary'); },
-    get GEMINI_MODEL_TRANSLITERATION() { return geminiModel('transliteration'); },
-    get GEMINI_MODEL_EMBEDDING() { return geminiModel('embedding'); },
     get SONIOX_API_KEY() { return process.env.SONIOX_API_KEY || ''; },
     get SONIOX_API_BASE_URL() { return process.env.SONIOX_API_BASE_URL || 'https://api.soniox.com/v1'; },
     get SONIOX_MODEL_ID() { return process.env.SONIOX_MODEL_ID?.trim() || 'stt-async-v6'; },
@@ -320,7 +305,5 @@ export const serverEnv = {
     get ELEVENLABS_WEBHOOK_ID() { return process.env.ELEVENLABS_WEBHOOK_ID?.trim() || ''; },
     get SUPPORT_EMAIL() { return process.env.SUPPORT_EMAIL?.trim() || ''; },
     get CRON_SECRET() { return process.env.CRON_SECRET || ''; },
-    get NEXT_PUBLIC_ENABLE_BILLING() { return publicEnv.NEXT_PUBLIC_ENABLE_BILLING; },
-    get NEXT_PUBLIC_SHOW_MOBILE_BURGER_MENU() { return publicEnv.NEXT_PUBLIC_SHOW_MOBILE_BURGER_MENU; },
     get CSP_REPORT_ONLY() { return process.env.CSP_REPORT_ONLY === 'true'; },
 };

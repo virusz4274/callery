@@ -22,13 +22,9 @@ export { type UserResponse as User } from './db/types';
 export type FileSystemNode = {
   id: string;
   name: string;
-  type: 'folder' | 'file';
   lastModified: string;
-  size?: string;
-  children?: FileSystemNode[];
-  /** Set on file nodes: the recording to open on click. */
-  recordingId?: string;
-};
+} & ({ type: 'folder'; size?: never; recordingId?: never } |
+  { type: 'file'; size: string; recordingId: string });
 
 export interface FileSystemFolderPage {
   folders: { id: string; name: string }[];
