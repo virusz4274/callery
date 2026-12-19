@@ -45,6 +45,16 @@ export function originalFileMatches(item: BrowserUploadItem, file: Pick<File, 'n
     return item.fileName === file.name && item.fileSize === file.size && item.lastModified === file.lastModified;
 }
 
+/** Ordinary and held uploads are separate queues. A bulk import retains its
+ * original request and processing hold even when reopened via another URL. */
+export function sameUploadQueue(item: BrowserUploadItem, bulkImportId?: string) {
+    return Boolean(item.bulkImportId) === Boolean(bulkImportId);
+}
+
+export function resumableImport(items: BrowserUploadItem[]) {
+    return items.find(item => item.bulkImportId && !item.isDuplicate && !['success', 'cancelled', 'expired'].includes(item.status))?.bulkImportId;
+}
+
 export const uploadIsActive = (status: BrowserUploadStatus) => status === 'uploading' || status === 'finalizing' || status === 'queued';
 
 /** Treat browser persistence as untrusted input and restore only known metadata. */

@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { useBrowserUploads } from '@/components/uploads/browser-upload-provider';
 import { isSupportedUploadFile, UPLOAD_AUDIO_FORMAT_LABELS } from '@/lib/upload-audio-support';
-import { uploadIsActive } from '@/lib/browser-uploads-contract';
+import { sameUploadQueue, uploadIsActive } from '@/lib/browser-uploads-contract';
 
 type ToastFn = (params: { title: string; description?: string; status: 'success' | 'danger' | 'warning' }) => void;
 
 export function useUploadQueue(toast: ToastFn, options: { bulkImportId?: string } = {}) {
     const { manager, items, ready, recoveryAvailable } = useBrowserUploads();
     const [isDragging, setIsDragging] = useState(false);
-    const uploadItems = items.filter(item => item.bulkImportId === options.bulkImportId);
+    const uploadItems = items.filter(item => sameUploadQueue(item, options.bulkImportId));
     return {
         uploadItems, ready, recoveryAvailable, isDragging, setIsDragging,
         isUploading: uploadItems.some(item => uploadIsActive(item.status)),

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BrowserUploadManager, UploadTransferSlots } from './browser-upload-manager';
-import { decodeUploadQueue, originalFileMatches, type BrowserUploadItem, type BrowserUploadSession } from './browser-uploads-contract';
+import { decodeUploadQueue, originalFileMatches, resumableImport, sameUploadQueue, type BrowserUploadItem, type BrowserUploadSession } from './browser-uploads-contract';
 import { BrowserUploadError, finalizeBrowserUpload, type BrowserUploadApi } from './r2-direct-upload-client';
 import type { UploadQueuePersistence } from './browser-upload-persistence';
 
@@ -185,4 +185,100 @@ test('corrupt browser metadata is ignored and unknown fields never enter the res
     const values = decodeUploadQueue([null, {}, { ...valid, fileSize: -1 }, { ...valid, checksums: [] }, { ...valid, status: 'unknown' }, { ...valid, signedUrl: 'secret-url', file: new Blob(['never restore file bytes']) }]);
     assert.equal(values.length, 1); assert.equal(values[0].progressBytes, 4); assert.equal('signedUrl' in values[0], false); assert.equal('file' in values[0], false);
     assert.deepEqual(decodeUploadQueue('invalid'), []);
+});
+
+test('definite rejection is removable locally, a lost initialization is recovered and cancelled', async () => {
+    for (const rejected of [true, false]) {
+        const server = fixture(), storage = memory();
+        const create = server.api.create, requests: string[] = [];
+        server.api.create = async (item, signal) => {
+            requests.push(item.requestKey);
+            if (rejected) throw new BrowserUploadError('Invalid metadata.', 400, 'invalid_request');
+            const session = await create(item, signal);
+            if (requests.length === 1) throw new BrowserUploadError('Response lost.');
+            return session;
+        };
+        const manager = new BrowserUploadManager(server.api, storage.persistence);
+        await manager.setOwner('owner'); manager.add([sample()]);
+        const { id, requestKey } = manager.getSnapshot().items[0];
+        manager.start([id]);
+        await until(() => manager.getSnapshot().items[0].status === 'error');
+        await manager.remove(id);
+        assert.deepEqual(manager.getSnapshot().items, []);
+        assert.deepEqual(requests, rejected ? [requestKey] : [requestKey, requestKey]);
+        assert.equal(server.cancelCount, rejected ? 0 : 1);
+        manager.add([sample()]);
+        assert.ok(!manager.getSnapshot().items[0].isDuplicate);
+    }
+});
+
+test('two tabs keep both partial sessions and startup events cannot clear or revive saved rows', async () => {
+    const server = fixture(), storage = memory();
+    const a = new BrowserUploadManager(server.api, storage.persistence);
+    const b = new BrowserUploadManager(server.api, storage.persistence);
+    await Promise.all([a.setOwner('owner'), b.setOwner('owner')]);
+    a.add([sample('a.wav', 128)]); b.add([sample('b.wav', 128)]);
+    const first = a.getSnapshot().items[0], second = b.getSnapshot().items[0];
+    a.start([first.id]); b.start([second.id]);
+    await until(() => [a, b].every(manager => manager.getSnapshot().items[0].completedBytes >= 4));
+    a.pause(first.id); b.pause(second.id);
+    await until(() => storage.saved.get('owner')?.filter(item => item.status === 'paused').length === 2);
+    const original = storage.saved.get('owner')!;
+    for (const row of original) {
+        assert.equal(row.sessionId, row.id);
+        assert.ok(row.checksums[1]);
+        assert.ok([first.requestKey, second.requestKey].includes(row.requestKey));
+    }
+    const other = new BrowserUploadManager(server.api, storage.persistence);
+    const loading = other.setOwner('owner');
+    other.setOnline(false); other.setOnline(true);
+    await loading;
+    assert.equal(other.getSnapshot().items.length, 2);
+    await a.remove(first.id);
+    other.pause(first.id);
+    await sleep();
+    assert.deepEqual(storage.saved.get('owner')!.map(item => item.id), [second.id]);
+});
+
+test('ordinary selection restores unstarted and paused bulk items for review without starting transfers', async () => {
+    const server = fixture(), storage = memory(), manager = new BrowserUploadManager(server.api, storage.persistence);
+    const files = [sample('pending.wav'), sample('paused.wav', 128)];
+    await manager.setOwner('owner'); manager.add(files, 'original');
+    const [, paused] = manager.getSnapshot().items;
+    manager.start([paused.id]);
+    await until(() => manager.getSnapshot().items[1].completedBytes > 0);
+    manager.pause(paused.id);
+    await until(() => storage.saved.get('owner')?.[1].status === 'paused');
+    const recovered = new BrowserUploadManager(server.api, storage.persistence);
+    await recovered.setOwner('owner');
+    const restored = recovered.getSnapshot().items;
+    assert.equal(resumableImport(restored), 'original');
+    assert.ok(restored.every(item => sameUploadQueue(item, 'new') && !sameUploadQueue(item)));
+    const sent = server.partCalls.length;
+    recovered.add([...files, sample('new.wav')], 'new');
+    await sleep(25);
+    const rows = recovered.getSnapshot().items;
+    assert.deepEqual(rows.map(item => item.status), ['pending', 'paused', 'pending']);
+    assert.equal(rows[1].requestKey, paused.requestKey);
+    assert.equal(rows[1].bulkImportId, 'original');
+    assert.equal(server.createCount, 1);
+    assert.equal(server.partCalls.length, sent);
+});
+
+test('removing or cancelling an original promotes exactly one duplicate for manual upload', async () => {
+    const server = fixture(), storage = memory(), manager = new BrowserUploadManager(server.api, storage.persistence);
+    await manager.setOwner('owner');
+    manager.add([sample(), sample('call.wav', 24, 2), sample('call.wav', 24, 3)]);
+    const [a, b, c] = manager.getSnapshot().items;
+    await manager.remove(a.id);
+    const [promoted, remaining] = manager.getSnapshot().items;
+    assert.equal(promoted.id, b.id);
+    assert.ok(!promoted.isDuplicate);
+    assert.equal(remaining.duplicateOfId, b.id);
+    await manager.cancel(b.id);
+    assert.equal(server.createCount, 0);
+    manager.start([c.id]);
+    await until(() => manager.getSnapshot().items[1].status === 'success');
+    assert.equal(server.createCount, 1);
+    assert.equal((await server.uploaded.get(c.id)!.get(1)!.bytes())[0], 3);
 });

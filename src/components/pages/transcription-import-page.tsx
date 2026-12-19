@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Alert, Button, Spinner } from '@heroui/react';
+import { useBrowserUploads } from '@/components/uploads/browser-upload-provider';
+import { resumableImport } from '@/lib/browser-uploads-contract';
 import { UploadPage } from '@/components/pages/upload-page';
 import { useUser } from '@/lib/auth/client';
 import { authFetchJson } from '@/lib/api-client';
@@ -11,6 +13,8 @@ import { buildLoginRedirectHref } from '@/lib/auth-redirect';
 export function TranscriptionImportPage({ initialImportId }: { initialImportId?: string }) {
     const { user, isUserLoading } = useUser();
     const router = useRouter();
+    const { owner, ready, items } = useBrowserUploads();
+    const savedImportId = resumableImport(items);
     const [importId, setImportId] = useState(initialImportId);
     const [error, setError] = useState<string>();
     const creation = useRef<Promise<{ importId: string }> | null>(null);
@@ -21,9 +25,9 @@ export function TranscriptionImportPage({ initialImportId }: { initialImportId?:
             router.replace(buildLoginRedirectHref('/transcription/import'));
             return;
         }
-        if (importId) return;
+        if (importId || !ready || owner !== user.id) return;
         let active = true;
-        creation.current ??= authFetchJson<{ importId: string }>('/api/transcription/imports', { method: 'POST' });
+        creation.current ??= savedImportId ? Promise.resolve({ importId: savedImportId }) : authFetchJson<{ importId: string }>('/api/transcription/imports', { method: 'POST' });
         creation.current.then(result => {
             if (!active) return;
             if (!result.importId) throw new Error('Could not prepare your import.');
@@ -33,7 +37,7 @@ export function TranscriptionImportPage({ initialImportId }: { initialImportId?:
             if (active) setError(cause instanceof Error ? cause.message : 'Could not prepare your import.');
         });
         return () => { active = false; };
-    }, [importId, isUserLoading, router, user]);
+    }, [importId, isUserLoading, router, user, owner, ready, savedImportId]);
 
     if (error) return (
         <Alert status="danger">

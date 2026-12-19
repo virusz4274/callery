@@ -66,7 +66,7 @@ export function UploadPage({ bulkImportId }: { bulkImportId?: string }) {
             {!recoveryAvailable && <p role="status" className="rounded-lg border border-warning/30 p-3 text-sm text-warning">Browser storage is unavailable. Keep this tab open until uploads finish; recovery after a reload is unavailable.</p>}
             {bulkImportId && (
                 <div className="rounded-xl border border-accent/20 bg-accent/5 p-4 text-sm leading-6" role="note">
-                    Imported audio stays in Waiting recordings. No AI processing starts until you start a batch. You can return another day.
+                    This queue includes all bulk imports on this browser. Imported audio stays in Waiting recordings. No AI processing starts until you start a batch. You can return another day.
                 </div>
             )}
             {(successCount > 0 || failedCount > 0 || duplicateCount > 0) && (

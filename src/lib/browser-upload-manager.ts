@@ -1,8 +1,8 @@
 'use client';
 
-import { browserFileFingerprint, originalFileMatches, type BrowserUploadItem, type BrowserUploadSession } from './browser-uploads-contract';
+import { browserFileFingerprint, originalFileMatches, sameUploadQueue, type BrowserUploadItem, type BrowserUploadSession } from './browser-uploads-contract';
 import { browserUploadApi, BrowserUploadError, finalizeBrowserUpload, type BrowserUploadApi } from './r2-direct-upload-client';
-import { uploadQueuePersistence, type UploadQueuePersistence } from './browser-upload-persistence';
+import { persistQueueChanges, uploadQueuePersistence, type UploadQueuePersistence } from './browser-upload-persistence';
 
 export class UploadTransferSlots {
     private active = 0;
@@ -33,6 +33,11 @@ export interface UploadQueueSnapshot { owner: string | null; items: BrowserUploa
 const emptySnapshot: UploadQueueSnapshot = { owner: null, items: [], ready: false, recoveryAvailable: true };
 const terminal = (item: BrowserUploadItem) => ['success', 'cancelled', 'expired'].includes(item.status);
 
+const rejectedInitialization = (error: unknown) => error instanceof BrowserUploadError && (
+    [400, 402, 410, 413, 415, 422].includes(error.status) ||
+    ['invalid_request', 'unsupported_file', 'import_not_found', 'storage_quota_exceeded', 'upload_capacity_exceeded'].includes(error.code)
+);
+
 /** One account-bound manager lives above page navigation. File bytes stay in memory. */
 export class BrowserUploadManager {
     private state: UploadQueueSnapshot = emptySnapshot;
@@ -44,6 +49,7 @@ export class BrowserUploadManager {
     private lifecycle = new AbortController();
     private generation = 0;
     private online = true;
+    private saved = new Map<string, BrowserUploadItem>();
     private writes: Promise<void> = Promise.resolve();
     constructor(private readonly api: BrowserUploadApi = browserUploadApi, private readonly persistence: UploadQueuePersistence = uploadQueuePersistence) {}
     subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -54,16 +60,22 @@ export class BrowserUploadManager {
         for (const listener of this.listeners) listener();
     }
     private patch(id: string, patch: Partial<BrowserUploadItem>) {
-        this.emit({ items: this.state.items.map(item => item.id === id ? { ...item, ...patch } : item) });
+        const items = this.state.items.map(item => item.id === id ? { ...item, ...patch } : item);
+        this.emit({ items: patch.status === 'cancelled' || patch.status === 'expired' ? this.promoteDuplicates(items) : items });
     }
     private item(id: string) { return this.state.items.find(item => item.id === id); }
     private persist() {
         const owner = this.state.owner;
-        if (!owner) return Promise.resolve();
+        if (!owner || !this.state.ready) return Promise.resolve();
         const epoch = this.generation;
-        // Explicit projection: no File, Blob, signed URL or credential is persisted.
-        const items = this.state.items.map(item => ({ ...item, progressBytes: item.completedBytes }));
-        this.writes = this.writes.catch(() => {}).then(() => this.persistence.save(owner, items)).catch(() => {
+        const next = new Map(this.state.items.map(item => [item.id, item]));
+        const changed = this.state.items.filter(item => this.saved.get(item.id) !== item)
+            .map(item => ({ ...item, progressBytes: item.completedBytes }));
+        const added = new Set(changed.filter(item => !this.saved.has(item.id)).map(item => item.id));
+        const removed = new Set([...this.saved.keys()].filter(id => !next.has(id)));
+        if (!removed.size && !changed.length) return this.writes;
+        this.saved = next;
+        this.writes = this.writes.then(() => persistQueueChanges(this.persistence, owner, { changed, added, removed })).catch(() => {
             if (epoch === this.generation) this.emit({ recoveryAvailable: false });
         });
         return this.writes;
@@ -73,13 +85,16 @@ export class BrowserUploadManager {
         const epoch = ++this.generation;
         this.lifecycle.abort(); this.lifecycle = new AbortController();
         for (const controller of this.active.values()) controller.abort();
-        this.active.clear(); this.files.clear();
+        this.active.clear(); this.files.clear(); this.saved.clear();
         this.emit({ owner, items: [], ready: !owner, recoveryAvailable: true });
         if (!owner) return;
         try {
+            await this.writes;
             const items = await this.persistence.load(owner);
             if (epoch !== this.generation) return;
-            this.emit({ items: items.map(item => terminal(item) ? item : { ...item, status: 'needs-file', progressBytes: item.completedBytes }), ready: true });
+            const restored = items.map(item => terminal(item) ? item : { ...item, status: 'needs-file' as const, progressBytes: item.completedBytes });
+            this.saved = new Map(restored.map(item => [item.id, item]));
+            this.emit({ items: this.promoteDuplicates(restored), ready: true });
             for (const item of this.state.items) {
                 if (item.sessionId && !terminal(item)) void this.refreshRecovered(item.id, epoch);
             }
@@ -105,18 +120,33 @@ export class BrowserUploadManager {
         }
         await this.persist();
     }
+    private promoteDuplicates(items: BrowserUploadItem[]) {
+        const originals = new Map<string, string>();
+        const group = (item: BrowserUploadItem) => `${item.bulkImportId ? 'bulk' : 'single'}:${item.fingerprint}`;
+        for (const item of items) {
+            if (!item.isDuplicate && item.status !== 'cancelled' && item.status !== 'expired') originals.set(group(item), item.id);
+        }
+        return items.map(item => {
+            if (!item.isDuplicate || terminal(item)) return item;
+            const original = originals.get(group(item));
+            if (original) return item.duplicateOfId === original ? item : { ...item, duplicateOfId: original };
+            originals.set(group(item), item.id);
+            const status = this.files.has(item.id) ? 'pending' as const : 'needs-file' as const;
+            return { ...item, status, error: undefined, duplicateOfId: undefined, isDuplicate: false };
+        });
+    }
     add(files: File[], bulkImportId?: string) {
         if (!this.state.owner || !this.state.ready) return;
         let items = [...this.state.items];
         for (const file of files) {
             const fingerprint = browserFileFingerprint(file);
-            const recover = items.find(item => item.bulkImportId === bulkImportId && item.fingerprint === fingerprint && !terminal(item) && !this.files.has(item.id));
+            const recover = items.find(item => sameUploadQueue(item, bulkImportId) && !item.isDuplicate && item.fingerprint === fingerprint && !terminal(item) && !this.files.has(item.id));
             if (recover && originalFileMatches(recover, file)) {
                 this.files.set(recover.id, file);
-                items = items.map(item => item.id === recover.id ? { ...item, status: 'queued', error: undefined } : item);
+                items = items.map(item => item.id === recover.id ? { ...item, status: item.sessionId || item.initializationStarted ? 'paused' : 'pending', error: undefined } : item);
                 continue;
             }
-            const previous = items.find(item => item.bulkImportId === bulkImportId && item.fingerprint === fingerprint && item.status !== 'cancelled' && item.status !== 'expired');
+            const previous = items.find(item => sameUploadQueue(item, bulkImportId) && !item.isDuplicate && item.fingerprint === fingerprint && item.status !== 'cancelled' && item.status !== 'expired');
             const id = crypto.randomUUID();
             this.files.set(id, file);
             items.push({ id, fileName: file.name, fileSize: file.size, lastModified: file.lastModified, mimeType: file.type, fingerprint,
@@ -131,7 +161,7 @@ export class BrowserUploadManager {
         if (!item || terminal(item)) return;
         if (!originalFileMatches(item, file)) { this.patch(id, { error: 'Choose the original file with the same name, size and modification date.' }); return; }
         this.files.set(id, file);
-        this.patch(id, { status: 'queued', error: undefined }); void this.persist(); this.pump();
+        this.patch(id, { status: item.sessionId || item.initializationStarted ? 'queued' : 'pending', error: undefined }); void this.persist(); this.pump();
     }
     start(ids: string[]) {
         for (const id of ids) {
@@ -172,13 +202,13 @@ export class BrowserUploadManager {
         if (item.status === 'success' || item.status === 'expired' || item.status === 'cancelled') return true;
         if (item.status === 'finalizing') return false;
         const epoch = this.generation;
-        const wasActive = this.active.has(id);
-        this.patch(id, { status: 'cancelled', progressBytes: item.completedBytes }); this.active.get(id)?.abort();
+        this.active.get(id)?.abort();
+        this.patch(id, { status: 'paused', progressBytes: item.completedBytes });
         try {
             // If initialization's response was lost, recover its stable request key
             // before cancelling so reservations cannot silently be left behind.
             let sessionId = item.sessionId;
-            if (!sessionId && (wasActive || item.initializationStarted)) {
+            if (!sessionId && item.initializationStarted) {
                 const recovered = await this.api.create(item, this.lifecycle.signal);
                 if (epoch !== this.generation) return false;
                 if (recovered.state === 'completed') { this.acceptCompleted(id, recovered); await this.persist(); return false; }
@@ -191,9 +221,16 @@ export class BrowserUploadManager {
                 if (session.state === 'completed') { this.acceptCompleted(id, session); return false; }
                 this.patch(id, { sessionId });
             }
-            this.files.delete(id); await this.persist(); return true;
+            this.patch(id, { status: 'cancelled', error: undefined });
+            this.files.delete(id);
+            await this.persist(); return true;
         } catch (error) {
             if (epoch !== this.generation) return false;
+            if (!item.sessionId && rejectedInitialization(error)) {
+                this.patch(id, { status: 'cancelled', error: undefined });
+                this.files.delete(id);
+                await this.persist(); return true;
+            }
             if (item.sessionId && error instanceof BrowserUploadError && error.code === 'upload_busy') {
                 const settled = await this.api.status(item.sessionId, this.lifecycle.signal).catch(() => null);
                 if (epoch !== this.generation) return false;
@@ -206,7 +243,7 @@ export class BrowserUploadManager {
     }
     async remove(id: string) {
         if (!await this.cancel(id)) return;
-        this.files.delete(id); this.emit({ items: this.state.items.filter(item => item.id !== id) }); await this.persist();
+        this.files.delete(id); this.emit({ items: this.promoteDuplicates(this.state.items.filter(item => item.id !== id)) }); await this.persist();
     }
     private pump() {
         if (!this.online || !this.state.owner || !this.state.ready) return;
@@ -297,7 +334,10 @@ export class BrowserUploadManager {
             else this.patch(id, { status: 'error', error: 'Finalization is still in progress. Recheck this upload.' });
         } catch (error) {
             if (signal.aborted || epoch !== this.generation) return;
-            this.patch(id, { status: error instanceof BrowserUploadError && error.status === 410 ? 'expired' : 'error',
+            const rejected = !this.item(id)?.sessionId && rejectedInitialization(error);
+            const invalidAudio = error instanceof BrowserUploadError && ['invalid_audio', 'mime_mismatch', 'size_mismatch'].includes(error.code);
+            this.patch(id, { status: invalidAudio ? 'cancelled' : error instanceof BrowserUploadError && error.status === 410 ? 'expired' : 'error',
+                ...(rejected ? { initializationStarted: false } : {}),
                 error: error instanceof Error ? error.message : 'Upload interrupted. Retry to resume saved parts.',
                 progressBytes: this.item(id)?.completedBytes || 0 });
         } finally {
