@@ -31,7 +31,7 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
     }
     return source ? { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true } : next(specifier, context);
 } });
-const { deleteUserData } = await import('./delete-user-data');
+const { deleteUserData, StalePurgeError } = await import('./delete-user-data');
 hooks.deregister();
 
 function setup(role: 'admin' | 'user' = 'user') {
@@ -203,4 +203,20 @@ for (const opaque of [true, false]) test(`identity deletion accepts ${opaque ? '
     assert.deepEqual(memory.collection('user').values, [{ _id: 'other-fixture-owner' }]);
     assert.equal(memory.collection('account').values.length, 0);
     assert.equal(memory.collection('oauthRefreshToken').values.length, 0);
+});
+
+test('scheduled cleanup skips a restored account or a changed deletion deadline', async () => {
+    const { memory, subject, dependencies, state } = setup();
+    const user = memory.user();
+    const scheduled = { _id: user._id, softDelete: {
+        isDeleted: true, deletedAt: new Date(0), restoreUntil: new Date(1), previousDisabled: false,
+    } };
+    for (const restored of [true, false]) {
+        if (!restored) await memory.asDb().collection('users').updateOne({ _id: user._id }, {
+            $set: { softDelete: { ...scheduled.softDelete, restoreUntil: new Date(Date.now() + 86400000) } },
+        });
+        await assert.rejects(deleteUserData(subject, { ...dependencies, scheduled }), StalePurgeError);
+        assert.equal(state.identityRemovals, 0);
+        assert.equal(memory.collection('recordings').values.length, 1);
+    }
 });

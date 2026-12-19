@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { ObjectId, type Db, type Filter } from 'mongodb';
 import type { User, Recording, ExportJob } from '@/lib/db/types';
+import { removeAccountDerivedData } from '@/lib/db/recording-derived-data';
 import { Collections } from '@/lib/mongodb';
 import { deleteFromR2 } from '@/lib/r2';
 import { removeStoredObjects } from '@/lib/storage-cleanup';
@@ -141,6 +142,7 @@ async function purgeClaimedArchive(db: Db, user: User, owner: string, removeObje
     const failures = await removeStoredObjects([...recordings.map(recording => recording.r2Key), ...exports.flatMap(job => job.parts.map(part => part.key)), ...pendingExportKeys], removeObject);
     if (failures.length) return 'failed';
     if (!await users.findOne(fence(), { projection: { _id: 1 } })) return 'deferred';
+    await removeAccountDerivedData(user.authSubject, db);
     const ids = recordings.map(recording => recording._id);
     if (user.localBilling || recordings.some(recording => recording.transcriptionReceipt)) {
         if (!(await eraseRecordingsWithBillingProof(db, user.authSubject, ids)).complete) return 'failed';

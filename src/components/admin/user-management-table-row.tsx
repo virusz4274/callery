@@ -85,7 +85,7 @@ export function UserManagementTableRow({
                     </dl>
                     {isSoftDeleted ? (
                         <p className="break-words text-xs text-warning">
-                            Restore by {new Date(user.softDelete!.restoreUntil).toLocaleDateString()}
+                            Restore before {new Date(user.softDelete!.restoreUntil).toLocaleString(undefined, { timeZoneName: 'short' })}
                         </p>
                     ) : null}
                 </div>

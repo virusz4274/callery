@@ -155,3 +155,12 @@ test('partial cleanup and restore retries fail closed, including legacy deletion
     member = (await f.memory.asDb().collection<User>('users').findOne({ _id: f.member._id }))!;
     assert.equal(member.disabled, true); assert.equal(member.softDelete, undefined); assert.ok(member.accessRevokedAt);
 });
+
+test('a restore at expiry declines without requesting deletion', async () => {
+    const f = setup();
+    const expired = { isDeleted: true, deletedAt: new Date(0), restoreUntil: new Date(), previousDisabled: false };
+    await f.memory.asDb().collection('users').updateOne({ _id: f.member._id }, { $set: { disabled: true, softDelete: expired } });
+    await assert.rejects(f.run(f.admin, () => restoreUserMutation(f.member._id.toString())), /window has expired/);
+    assert.deepEqual(f.state.logged, []);
+    assert.deepEqual((await f.memory.asDb().collection('users').findOne({ _id: f.member._id }))?.softDelete, expired);
+});

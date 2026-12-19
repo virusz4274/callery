@@ -20,12 +20,13 @@ export interface DeleteUserDataResult {
     recordingsDeleted: number;
     r2Failures: string[];
     cleanupPending: boolean;
+    cleanupFailed?: boolean;
 }
 
 interface CleanupDependencies {
     db: Db;
-    /** Internal admin restore path already holds the deployment access lock. */
-    accessLockHeld?: boolean;
+    /** Scheduled cleanup must still own this exact, expired deletion under the access lock. */
+    scheduled?: Pick<User, '_id' | 'softDelete'>;
     removeObject?: (key: string) => Promise<void>;
     removeIdentity?: (user: User) => Promise<void>;
 }
@@ -42,17 +43,20 @@ async function removeIdentity(db: Db, user: User): Promise<void> {
     await db.collection<{ _id: string | ObjectId }>('user').deleteMany({ _id: { $in: ids } });
 }
 
+export class StalePurgeError extends Error {}
+
 export async function deleteUserData(subject: string, dependencies?: CleanupDependencies): Promise<DeleteUserDataResult> {
     const db = dependencies?.db || await getMongoDb();
     let accepted: DeleteUserDataResult | undefined;
     const work = () => deleteUserDataUnlocked(subject, { ...dependencies, db }, result => { accepted = result; });
     try {
-        return await (dependencies?.accessLockHeld ? work() : withTeamAccessLock(work, db));
+        return await withTeamAccessLock(work, db);
     } catch (error) {
         if (!accepted) throw error;
         // The persistent disable marker is the acceptance boundary. Keep that
         // result even if later cleanup or releasing the access lease fails.
         logger.error('Accepted account closure needs cleanup retry:', error);
+        accepted.cleanupFailed = true;
         return accepted;
     }
 }
@@ -60,7 +64,11 @@ export async function deleteUserData(subject: string, dependencies?: CleanupDepe
 async function deleteUserDataUnlocked(subject: string, dependencies: CleanupDependencies, onAccepted: (result: DeleteUserDataResult) => void): Promise<DeleteUserDataResult> {
     const { db } = dependencies;
     if ((await getTeamSettings(db)).enabled) throw new AccountClosurePolicyError('Company accounts must be disabled without deleting their archive. Contact your administrator.');
-    const user = await db.collection<User>(Collections.USERS).findOne({ authSubject: subject });
+    const expected = dependencies.scheduled;
+    if (expected && (!expected.softDelete?.isDeleted || !(expected.softDelete.restoreUntil <= new Date()))) throw new StalePurgeError();
+    const filter = { authSubject: subject, ...(expected && { _id: expected._id, softDelete: expected.softDelete }) };
+    const user = await db.collection<User>(Collections.USERS).findOne(filter);
+    if (!user && expected) throw new StalePurgeError();
     if (!user) throw new Error('User not found');
     try { await assertNotLastAdmin(user, db); }
     catch (error) {
@@ -74,12 +82,13 @@ async function deleteUserDataUnlocked(subject: string, dependencies: CleanupDepe
         cleanupPending: true,
     };
     const now = new Date();
-    const disabled = await db.collection<User>(Collections.USERS).updateOne({ authSubject: subject }, { $set: {
+    const disabled = await db.collection<User>(Collections.USERS).updateOne(filter, { $set: {
         disabled: true,
         accessRevokedAt: new Date(Math.max(now.getTime(), user.accessRevokedAt?.getTime() ?? 0)),
         softDelete: { isDeleted: true, deletedAt: user.softDelete?.deletedAt || now, restoreUntil: now, previousDisabled: !!user.disabled },
         updatedAt: now,
     } });
+    if (!disabled.matchedCount && expected) throw new StalePurgeError();
     if (!disabled.matchedCount) throw new Error('Account changed before closure. Please try again.');
     onAccepted(result);
     await Promise.all([

@@ -1,6 +1,5 @@
-import type { Db } from 'mongodb';
 import { Collections, getMongoDb } from '@/lib/mongodb';
-import { deleteUserData } from '@/lib/db/delete-user-data';
+import { deleteUserData, StalePurgeError } from '@/lib/db/delete-user-data';
 import type { User } from '../types';
 
 import { serverEnv } from '@/lib/config';
@@ -17,18 +16,9 @@ export function buildRestoreDeadline(now: Date = new Date()): Date {
     return deadline;
 }
 
-export async function hardDeleteUserData(db: Db, user: User, accessLockHeld = false) {
-    const result = await deleteUserData(user.authSubject, { db, accessLockHeld });
-    return { deletedRecordings: result.recordingsDeleted, r2Errors: result.r2Failures.length, completed: !result.cleanupPending };
-}
-
-export async function purgeExpiredSoftDeletedUsers(limit: number = 50): Promise<{
-    scanned: number;
-    purged: number;
-    r2Errors: number;
-    userIds: string[];
-}> {
-    if ((await getTeamSettings()).enabled) return { scanned: 0, purged: 0, r2Errors: 0, userIds: [] };
+export async function purgeExpiredSoftDeletedUsers(limit = 50) {
+    const result = { scanned: 0, purged: 0, failed: 0, deferred: 0, skipped: 0, r2Errors: 0, userIds: [] as string[] };
+    if ((await getTeamSettings()).enabled) return result;
     const db = await getMongoDb();
     const now = new Date();
 
@@ -42,27 +32,24 @@ export async function purgeExpiredSoftDeletedUsers(limit: number = 50): Promise<
         .limit(limit)
         .toArray();
 
-    if (usersToPurge.length === 0) {
-        return { scanned: 0, purged: 0, r2Errors: 0, userIds: [] };
-    }
-
-    let totalR2Errors = 0;
-    const purgedUserIds: string[] = [];
-
     for (const user of usersToPurge) {
+        result.scanned++;
         try {
-            const result = await hardDeleteUserData(db, user);
-            totalR2Errors += result.r2Errors;
-            if (result.completed) purgedUserIds.push(user._id.toString());
+            const cleanup = await deleteUserData(user.authSubject, { db, scheduled: user });
+            result.r2Errors += cleanup.r2Failures.length;
+            if (cleanup.cleanupFailed || cleanup.r2Failures.length) result.failed++;
+            else if (cleanup.cleanupPending) result.deferred++;
+            else {
+                result.purged++;
+                result.userIds.push(user._id.toString());
+            }
         } catch (error) {
-            logger.error(`Account cleanup remains pending for ${user._id.toString()}:`, error);
+            if (error instanceof StalePurgeError) result.skipped++;
+            else {
+                result.failed++;
+                logger.error('Account cleanup needs retry', { userId: user._id.toString() });
+            }
         }
     }
-
-    return {
-        scanned: usersToPurge.length,
-        purged: purgedUserIds.length,
-        r2Errors: totalR2Errors,
-        userIds: purgedUserIds,
-    };
+    return result;
 }

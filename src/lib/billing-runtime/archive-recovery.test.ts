@@ -22,6 +22,9 @@ test('archive purge admits one worker and a stale attempt cannot erase restored 
     try {
         await users.insertOne(user);
         await audio.insertOne({ _id: new ObjectId(), authSubject: user.authSubject, r2Key: 'fixture/old.mp3' });
+        for (const name of ['recording_passages', 'recording_shares']) {
+            await db.collection(name).insertMany([{ owner: user.authSubject }, { owner: 'other' }]);
+        }
         running = deleteRecoveryArchive(db, user, async key => {
             assert.equal(key, 'fixture/old.mp3');
             entered.resolve();
@@ -33,6 +36,10 @@ test('archive purge admits one worker and a stale attempt cannot erase restored 
         assert.equal(await running, 'purged');
         assert.equal(await audio.countDocuments({ authSubject: user.authSubject }), 0);
 
+        for (const name of ['recording_passages', 'recording_shares']) {
+            assert.equal(await db.collection(name).countDocuments({ owner: user.authSubject }), 0);
+            assert.equal(await db.collection(name).countDocuments({ owner: 'other' }), 1);
+        }
         const fresh = new ObjectId();
         await audio.insertOne({ _id: fresh, authSubject: user.authSubject, r2Key: 'fixture/new.mp3' });
         await users.updateOne({ _id: user._id }, { $set: { storageUsed: 300, totalRecordings: 1 }, $unset: { billingRecovery: '' } });

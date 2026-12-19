@@ -3,7 +3,7 @@ import { logAdminAction } from '@/app/actions/audit-log';
 import { parseObjectId, requireCurrentAdmin } from '@/lib/admin-auth';
 import { User } from '@/lib/db/types';
 import { Collections, getMongoDb } from '@/lib/mongodb';
-import { buildRestoreDeadline, hardDeleteUserData } from '@/lib/db/users/soft-delete';
+import { buildRestoreDeadline } from '@/lib/db/users/soft-delete';
 import { revalidateAdminUsers } from './shared';
 import { getTeamSettings, withTeamAccessLock, assertNotLastAdmin, revokeUserSessions } from '@/lib/team-policy';
 
@@ -251,23 +251,8 @@ async function restoreUserUnlocked(userId: string) {
     }
 
     const now = new Date();
-    if (now > user.softDelete.restoreUntil) {
-        // Window expired: hard-delete immediately to keep state consistent.
-        const cleanup = await hardDeleteUserData(db, user, true);
-        if (!cleanup.completed) throw new Error('Cleanup is pending; storage records were retained for retry.');
-        await logAdminAction(
-            admin._id.toString(),
-            'USER_HARD_DELETE',
-            {
-                deletedUserEmail: user.email,
-                deletedUserId: userId,
-                reason: 'Restore window expired',
-            },
-            userId,
-            'USER'
-        );
-        revalidateAdminUsers();
-        throw new Error('Restore window expired; user was permanently deleted');
+    if (now >= user.softDelete.restoreUntil) {
+        throw new Error('The restore window has expired. This account cannot be restored.');
     }
 
     // Fence credentials left by a partial cleanup before restoring access.
@@ -277,8 +262,8 @@ async function restoreUserUnlocked(userId: string) {
     });
     await revokeUserSessions(user.authSubject, db);
 
-    await db.collection<User>(Collections.USERS).updateOne(
-        { _id: userObjectId },
+    const restored = await db.collection<User>(Collections.USERS).updateOne(
+        { _id: userObjectId, softDelete: user.softDelete },
         {
             $set: {
                 disabled: user.softDelete.previousDisabled,
@@ -290,6 +275,7 @@ async function restoreUserUnlocked(userId: string) {
         }
     );
 
+    if (!restored.matchedCount) throw new Error('Account changed during restore. Refresh and try again.');
     await logAdminAction(
         admin._id.toString(),
         'USER_RESTORE',
