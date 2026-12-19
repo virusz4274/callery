@@ -30,6 +30,7 @@ export async function GET(
         }
 
         const { lifetime } = recording;
+        const issuedAt = Date.now();
         const playbackUrl = await getSignedR2Url(recording.r2Key, lifetime);
         if (recording.companyAdmin) {
             await recordCompanyArchiveAccess(recording.companyAdmin, recording.authSubject, 'COMPANY_RECORDING_AUDIO_LINK', id, { channel: 'recording-api' });
@@ -37,7 +38,8 @@ export async function GET(
 
         return NextResponse.json({
             playbackUrl,
-            expiresAt: Date.now() + lifetime * 1000
+            issuedAt,
+            expiresAt: issuedAt + lifetime * 1000
         }, { headers: privatePlaybackHeaders });
     } catch (error) {
         console.error('Error getting playback URL:', error);

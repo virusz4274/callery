@@ -20,7 +20,7 @@ export function useTranscriptPlayback({ recordingId, segments, playbackUrl, owne
 
     const updateTime = useCallback(() => {
         const audio = audioRef.current;
-        if (!audio || sourceChangingRef?.current) return;
+        if (!audio || audio.readyState < 1 || restored.current?.audio !== audio || sourceChangingRef?.current) return;
         setActiveIndex(activeTranscriptSegment(segments, audio.currentTime, audio.duration));
         if (Math.abs(audio.currentTime - lastSaved.current) >= 5) {
             savePlaybackPosition(owner, recordingId, audio.currentTime);
@@ -47,14 +47,14 @@ export function useTranscriptPlayback({ recordingId, segments, playbackUrl, owne
     useEffect(() => {
         const audio = audioRef.current;
         if (!audio) return;
-        const remember = () => { if (!sourceChangingRef?.current) savePlaybackPosition(owner, recordingId, audio.ended ? 0 : audio.currentTime); };
+        const remember = () => { if (audio.readyState >= 1 && restored.current?.audio === audio && restored.current.mediaKey === mediaKey && !sourceChangingRef?.current) savePlaybackPosition(owner, recordingId, audio.ended ? 0 : audio.currentTime); };
         window.addEventListener('pagehide', remember);
         return () => {
             remember();
             audio.pause();
             window.removeEventListener('pagehide', remember);
         };
-    }, [owner, recordingId, hasPlaybackUrl, sourceChangingRef]);
+    }, [owner, recordingId, hasPlaybackUrl, sourceChangingRef, mediaKey]);
     useEffect(() => {
         if (audioRef.current && audioRef.current.readyState >= 1) restore();
     }, [hasPlaybackUrl, restore]);
@@ -62,7 +62,7 @@ export function useTranscriptPlayback({ recordingId, segments, playbackUrl, owne
     return {
         audioRef, activeIndex, needsGesture, restore, updateTime,
         onPlay: () => setNeedsGesture(false),
-        remember: () => { const audio = audioRef.current; if (audio && !sourceChangingRef?.current) savePlaybackPosition(owner, recordingId, audio.ended ? 0 : audio.currentTime); },
+        remember: () => { const audio = audioRef.current; if (audio && audio.readyState >= 1 && restored.current?.audio === audio && restored.current.mediaKey === mediaKey && !sourceChangingRef?.current) savePlaybackPosition(owner, recordingId, audio.ended ? 0 : audio.currentTime); },
         seek: (time: number) => {
             const audio = audioRef.current;
             if (!audio || validPlaybackTime(time) === undefined) return;

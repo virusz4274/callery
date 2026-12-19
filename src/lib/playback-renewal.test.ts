@@ -95,3 +95,30 @@ test('source failures release persistence suspension and cancelled loads cannot 
     cancel(); audio.currentTime = 12; audio.dispatchEvent(new Event('loadedmetadata'));
     assert.equal(audio.currentTime, 12); assert.equal(changing.current, false);
 });
+
+test('a failed source followed by recovery restores the original listening state', () => {
+    const audio = new AudioFixture(), changing = { current: false };
+    const dispose = renewAudioSource(audio, 'failed', changing);
+    audio.dispatchEvent(new Event('error'));
+    dispose();
+    const done = renewAudioSource(audio, 'recovered', changing);
+    audio.dispatchEvent(new Event('loadedmetadata'));
+    assert.deepEqual([audio.currentTime, audio.playbackRate, audio.plays], [42, 1.5, 1]);
+    done();
+});
+
+test('server lifetime survives clock skew and unusably late responses never schedule a reload loop', async () => {
+    for (const skew of [-3600000, 285000, 3600000]) {
+        let now = 4000000 + skew, calls = 0;
+        const start = now;
+        const controller = new PlaybackRenewal(async () => {
+            now += ++calls === 1 ? 1000 : 280000;
+            return { playbackUrl: 'fixture', issuedAt: 4000000, expiresAt: 4300000 };
+        }, () => now);
+        assert.equal((await controller.renew())?.expiresAt, start + 300000);
+        await controller.renew();
+        assert.equal(calls, 1);
+        assert.equal(await controller.renew(true), null);
+        assert.ok(controller.getSnapshot().error);
+    }
+});

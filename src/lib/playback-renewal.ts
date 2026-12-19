@@ -1,4 +1,4 @@
-export interface PlaybackDescriptor { playbackUrl: string; expiresAt: number }
+export interface PlaybackDescriptor { playbackUrl: string; expiresAt: number; issuedAt?: number }
 export interface PlaybackSnapshot { descriptor: PlaybackDescriptor | null; version: number; loading: boolean; error: string | null }
 export const PLAYBACK_RENEWAL_LEAD_MS = 30_000;
 export class PlaybackAccessError extends Error {
@@ -26,9 +26,15 @@ export class PlaybackRenewal {
         const current = this.snapshot.descriptor;
         if (!force && current && current.expiresAt - this.now() > PLAYBACK_RENEWAL_LEAD_MS) return Promise.resolve(current);
         const abort = new AbortController();
+        const startedAt = this.now();
         const promise = Promise.resolve().then(() => this.fetchDescriptor(abort.signal)).then(descriptor => {
             if (abort.signal.aborted) return null;
-            if (!descriptor.playbackUrl || !Number.isFinite(descriptor.expiresAt) || descriptor.expiresAt <= this.now()) throw new Error('Audio access could not be renewed.');
+            // Count the entire round trip against the signed lifetime. A fast
+            // client clock must not make a fresh URL look about to expire.
+            if (descriptor.issuedAt !== undefined) {
+                descriptor = { playbackUrl: descriptor.playbackUrl, expiresAt: startedAt + (descriptor.expiresAt - descriptor.issuedAt) };
+            }
+            if (!descriptor.playbackUrl || !Number.isFinite(descriptor.expiresAt) || descriptor.expiresAt <= this.now() + PLAYBACK_RENEWAL_LEAD_MS) throw new Error('Audio access could not be renewed.');
             this.publish({ descriptor, version: this.snapshot.version + 1, loading: false, error: null });
             return descriptor;
         }).catch(error => {
@@ -60,24 +66,32 @@ export interface PlaybackMedia {
     removeEventListener(type: string, listener: EventListener): void;
 }
 
+// The element is reset by load(). A second signed URL after a failed load
+// must recover the first snapshot, scoped to this exact media element.
+const pendingSource = new WeakMap<PlaybackMedia, { position: number; rate: number; resume: boolean }>();
+
 /** Source changes need an explicit load; preserve listening state through that reset. */
 export function renewAudioSource(audio: PlaybackMedia, url: string, changing: { current: boolean }, options: {
     desiredTime?: () => number | null; onReady?: () => void; onPlayBlocked?: () => void; onError?: () => void;
 } = {}): () => void {
-    const position = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
-    const rate = audio.playbackRate;
-    const resume = !audio.paused && !audio.ended;
+    const saved = pendingSource.get(audio) ?? {
+        position: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+        rate: audio.playbackRate,
+        resume: !audio.paused && !audio.ended,
+    };
+    pendingSource.set(audio, saved);
     let disposed = false;
     changing.current = true;
     const ready: EventListener = () => {
         if (disposed) return;
         audio.removeEventListener('error', failed);
-        const target = options.desiredTime?.() ?? position;
+        pendingSource.delete(audio);
+        const target = options.desiredTime?.() ?? saved.position;
         audio.currentTime = Number.isFinite(audio.duration) ? Math.min(target, audio.duration) : target;
-        audio.playbackRate = rate;
+        audio.playbackRate = saved.rate;
         changing.current = false;
         options.onReady?.();
-        if (resume) void audio.play().catch(() => { if (!disposed) options.onPlayBlocked?.(); });
+        if (saved.resume) void audio.play().catch(() => { if (!disposed) options.onPlayBlocked?.(); });
     };
     const failed: EventListener = () => {
         if (disposed) return;
