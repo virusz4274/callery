@@ -94,8 +94,12 @@ test('eligible terminal work publishes one signed event, retries and replays wit
     const replayed = await replayRecordingWebhookDelivery(account, subscription.id, pending.id, db);
     assert.equal(replayed.event.id, event.id);
     assert.equal(replayed.state, 'pending');
+    assert.equal(replayed.attempts, 2);
+    assert.equal(replayed.lastHttpStatus, 204);
+    assert.ok(replayed.lastAttemptAt);
     await processRecordingWebhooks(db);
     assert.equal(sent.length, 3);
+    assert.equal((await listRecordingWebhookDeliveries(account, subscription.id, db))[0].attempts, 3);
     assert.ok(sent.every(delivery => delivery.body === body));
 });
 

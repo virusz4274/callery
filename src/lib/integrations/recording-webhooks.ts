@@ -39,6 +39,7 @@ interface WebhookDelivery {
     event: RecordingWebhookEvent;
     state: 'pending' | 'delivered' | 'failed';
     attempts: number;
+    attemptsSinceReplay?: number;
     nextAttemptAt: Date;
     createdAt: Date;
     expiresAt: Date;
@@ -151,7 +152,7 @@ export async function listRecordingWebhookDeliveries(actor: ApiActor, webhookId:
     const db = database ?? await integrationDb();
     await activeWebhook(db, actor.principal.owner, webhookId);
     const deliveries = await db.collection<WebhookDelivery>(RECORDING_WEBHOOK_DELIVERIES).find({ webhookId, owner: actor.principal.owner, expiresAt: { $gt: new Date() } })
-        .sort({ createdAt: -1, _id: -1 }).limit(50).toArray();
+        .sort({ lastAttemptAt: -1, createdAt: -1, _id: -1 }).limit(50).toArray();
     return deliveries.map(deliveryResponse);
 }
 
@@ -164,7 +165,7 @@ export async function replayRecordingWebhookDelivery(actor: ApiActor, webhookId:
     const deliveries = db.collection<WebhookDelivery>(RECORDING_WEBHOOK_DELIVERIES);
     const filter = { _id: deliveryId, webhookId, owner: actor.principal.owner, expiresAt: { $gt: now } };
     const replayed = await deliveries.findOneAndUpdate({ ...filter, state: { $in: ['delivered', 'failed'] } }, {
-        $set: { state: 'pending', attempts: 0, nextAttemptAt: now }, $unset: { lease: '', lastHttpStatus: '', lastOutcome: '', lastAttemptAt: '' },
+        $set: { state: 'pending', attemptsSinceReplay: 0, nextAttemptAt: now }, $unset: { lease: '' },
     }, { returnDocument: 'after' });
     if (replayed) return deliveryResponse(replayed);
     const current = await deliveries.findOne(filter);
@@ -243,10 +244,11 @@ export async function processRecordingWebhooks(db: Db) {
                 continue;
             }
             const attempt = await webhookDeliveryAttempt(db, delivery);
-            const delay = attempt.retry ? RETRY_MS[delivery.attempts] : undefined;
+            const previous = delivery.attemptsSinceReplay ?? delivery.attempts;
+            const delay = attempt.retry ? RETRY_MS[previous] : undefined;
             const state = delay ? 'pending' : attempt.code === 'delivered' ? 'delivered' : 'failed';
             await deliveries.updateOne(fence, { $set: {
-                state, lastAttemptAt: now, lastOutcome: attempt.code,
+                state, lastAttemptAt: now, lastOutcome: attempt.code, attemptsSinceReplay: previous + 1,
                 ...(delay ? { nextAttemptAt: new Date(Date.now() + delay) } : {}), ...(attempt.status ? { lastHttpStatus: attempt.status } : {}),
             }, $inc: { attempts: 1 }, $unset: { lease: '', ...(!attempt.status ? { lastHttpStatus: '' } : {}) } });
             result[state === 'pending' ? 'retried' : state]++;
