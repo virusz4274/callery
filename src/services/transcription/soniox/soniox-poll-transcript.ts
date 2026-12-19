@@ -23,13 +23,15 @@ export async function pollCompletedTranscript(
     let resultData: ReturnType<typeof parseSonioxTranscript> | null = null;
     let attempts = 0;
     const maxAttempts = 500;
+    let failures = 0;
+    let delayMs = 2000;
 
     try {
         await new Promise((resolve) => setTimeout(resolve, safeWaitMs));
 
         while (attempts < maxAttempts) {
             if (attempts > 0) {
-                await new Promise((resolve) => setTimeout(resolve, 2000));
+                await new Promise((resolve) => setTimeout(resolve, delayMs));
             }
             attempts++;
 
@@ -41,9 +43,23 @@ export async function pollCompletedTranscript(
 
             if (!pollResponse.ok) {
                 await pollResponse.body?.cancel();
-                logger.warn(`[Soniox] Polling failed: ${pollResponse.status}`);
+                const status = pollResponse.status;
+                const header = pollResponse.headers.get('retry-after');
+                const requested = header && /^\d+$/.test(header) ? Number(header) * 1000 : header ? Date.parse(header) - Date.now() : NaN;
+                const retryable = status === 408 || status === 429 || status >= 500;
+                failures++;
+                // A rejected status read does not establish what happened to the submitted audio.
+                if (!retryable || failures >= 4 || requested > 30_000) {
+                    throw new ProcessingError(`Soniox status check failed (HTTP ${status}). Review the existing submission before retrying.`, {
+                        stage: 'transcription', state: 'needs_review', code: 'provider_status_unavailable',
+                        retryAction: 'review_provider', providerOutcome: 'unknown',
+                    });
+                }
+                delayMs = Math.max(2000 * 2 ** (failures - 1), Number.isFinite(requested) ? requested : 0);
                 continue;
             }
+            failures = 0;
+            delayMs = 2000;
 
             const { status } = JSON.parse(await readBoundedTranscriptionText(pollResponse, 64 * 1024)) as { status: SonioxTranscriptionStatus };
 
@@ -83,7 +99,7 @@ export async function pollCompletedTranscript(
                 await resolveExternalServiceIncident({
                     provider: 'soniox',
                     operation: 'poll_transcript',
-                });
+                }).catch(() => logger.warn('Could not clear the previous transcription incident.'));
                 break;
             }
 

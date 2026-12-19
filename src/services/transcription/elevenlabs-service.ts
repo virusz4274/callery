@@ -80,6 +80,9 @@ export class ElevenLabsService implements ITranscriptionService {
 
             // Map the response
             const segments = this.processWordsIntoSegments(data.words || []);
+            if (!segments.some(segment => segment.text.trim()) && typeof data.text === 'string' && data.text.trim()) {
+                segments.splice(0, segments.length, { speakerId: 'Unknown', text: data.text, words: [] });
+            }
             const language = data.language_code || 'en'; // default if missing
             const transcriptionId = data.transcription_id || `el_${Date.now()}`; // Fallback ID if not returned in sync mode
 
@@ -87,7 +90,7 @@ export class ElevenLabsService implements ITranscriptionService {
             await resolveExternalServiceIncident({
                 provider: this.provider,
                 operation: 'transcribe',
-            });
+            }).catch(() => logger.warn('Could not clear the previous transcription incident.'));
 
             return {
                 text: data.text || segments.map(s => s.text).join(' '),

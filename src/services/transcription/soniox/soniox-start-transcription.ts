@@ -81,7 +81,7 @@ export async function startTranscription(
         await resolveExternalServiceIncident({
             provider: 'soniox',
             operation: 'start_transcription',
-        });
+        }).catch(() => logger.warn('Could not clear the previous transcription incident.'));
 
         return data.id;
     } catch (error) {

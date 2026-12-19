@@ -5,7 +5,7 @@ import test from 'node:test';
 const hook = registerHooks({
     resolve(specifier, context, nextResolve) {
         if (specifier === '@/lib/external-service-incidents' && context.parentURL?.endsWith('/elevenlabs-service.ts')) {
-            return { url: 'data:text/javascript,export async function resolveExternalServiceIncident(){} export async function safelyReportExternalServiceIncident(){}', shortCircuit: true };
+            return { url: 'data:text/javascript,export async function resolveExternalServiceIncident(){throw new Error("incident store unavailable")} export async function safelyReportExternalServiceIncident(){}', shortCircuit: true };
         }
         return nextResolve(specifier, context);
     },
@@ -51,7 +51,9 @@ test('ElevenLabs submits source URLs and targets a configured webhook only for a
     const common = { model_id: model, source_url: audioUrl, diarize: 'true' };
     const webhookMetadata = { recordingId: 'recording-fixture', authSubject: 'owner-fixture', jobId: 'job-fixture', attemptId: 'attempt-fixture' };
 
-    assert.equal((await service.transcribe(audioUrl)).transcriptionId, 'transcript_fixture');
+    const result = await service.transcribe(audioUrl);
+    assert.equal(result.transcriptionId, 'transcript_fixture');
+    assert.deepEqual(result.segments, [{ speakerId: 'Unknown', text: 'Synthetic audio.', words: [] }]);
     const asyncResult = await service.transcribeAsync(audioUrl, { model, webhookMetadata });
     assert.equal(asyncResult.requestId, 'request_fixture');
     assert.equal(asyncResult.transcriptionId, 'transcript_fixture');

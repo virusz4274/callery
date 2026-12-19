@@ -42,7 +42,7 @@ export async function deleteTranscript(config: SonioxConfig, transcriptionId: st
         await resolveExternalServiceIncident({
             provider: 'soniox',
             operation: 'delete_transcript',
-        });
+        }).catch(() => logger.warn('Could not clear the previous transcription incident.'));
     } catch (error) {
         logger.error('[Soniox] Delete Error:', error);
         await safelyReportExternalServiceIncident({
