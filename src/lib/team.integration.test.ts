@@ -268,7 +268,7 @@ test('small team admission, archive permissions, removal, processing and recover
             const storedJob = await db.collection<ExportJob>(Collections.EXPORT_JOBS).findOne({ _id: new ObjectId((result as { jobId: string }).jobId) });
             assert.equal(storedJob?.processedRecordings, 1);
             assert.ok(objects.get(storedJob!.parts[0].key)!.length > 0);
-            assert.equal(emails.filter(email => email.subject.includes('Export is Ready')).at(-1)?.to, admin.email);
+            assert.equal(emails.filter(email => email.subject === 'Your Callery export is ready').at(-1)?.to, admin.email);
             assert.equal(await db.collection(Collections.ADMIN_LOGS).countDocuments({ action: 'COMPANY_EXPORT_LINK', targetId: job.id }), 1);
         });
 

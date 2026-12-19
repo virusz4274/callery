@@ -12,7 +12,7 @@ let assets: Promise<Map<string, string>> | undefined;
 const initialScope: SearchIndexingScope = { contactId: '507f1f77bcf86cd799439011', startDate: '2026-01-01', endDate: '2026-03-31' };
 const changedScope: SearchIndexingScope = { contactId: '507f1f77bcf86cd799439022', startDate: '2026-04-01', endDate: '2026-06-30' };
 const readyStatus = (): SearchIndexingStatus => ({ eligible: 125, queued: 0, running: 0, needsReview: 0, ready: true, message: 'Search is ready.', batchSize: 100 });
-type Call = { owner: string; scope: SearchIndexingScope };
+type Call = { owner: string; scope: SearchIndexingScope; maximum?: number };
 type Result = Record<string, unknown>;
 
 async function fixtureAssets() {
@@ -27,7 +27,7 @@ async function fixtureAssets() {
             auth: `import{createContext,useContext}from'react';export const Identity=createContext(null);export function useUser(){return{user:useContext(Identity)}}`,
             actions: `async function call(operation,scope){const owner=window.indexingOwner||'guest';const response=await fetch('/__indexing/'+operation,{method:'POST',headers:{'Content-Type':'application/json','X-Fixture-Owner':owner},body:JSON.stringify(scope)});const result=await response.json();
                 if(operation==='start'){window.indexingSettledOwners=[...(window.indexingSettledOwners||[]),owner]}if(result.fixtureReject)throw new Error('The previous account request failed.');return result}
-                export function getSearchIndexingStatusAction(scope){return call('status',scope)}export function startSearchIndexingAction(scope){return call('start',scope)}`,
+                export function getSearchIndexingStatusAction(scope){return call('status',scope)}export function startSearchIndexingAction(scope,owner,maximum){return call('start',{scope,owner,maximum})}`,
         };
         const bundle = await esbuild.build({
             stdin: { resolveDir: process.cwd(), sourcefile: 'indexing-fixture.tsx', loader: 'tsx', contents: `
@@ -72,8 +72,10 @@ async function fixture(page: Page, options: {
                 statusCalls.push(call);
                 return route.fulfill({ json: await options.status?.(call) ?? { success: true, status: readyStatus() } });
             }
-            startCalls.push(call);
-            return route.fulfill({ json: await options.start?.(call) ?? { success: true, queued: 2, needsReview: 0, alreadyReady: 0 } });
+            const start = request.postDataJSON() as Call;
+            expect(start.owner).toBe(call.owner);
+            startCalls.push(start);
+            return route.fulfill({ json: await options.start?.(start) ?? { success: true, queued: 2, needsReview: 0, alreadyReady: 0 } });
         }
         if (request.isNavigationRequest() && url.pathname === '/__search-indexing-fixture') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/__indexing-assets/fixture.css"></head><body><div id="root"></div><script type="module" src="/__indexing-assets/fixture.js"></script></body></html>' });
         unexpected.push(url.pathname);
@@ -105,8 +107,8 @@ for (const width of [390, 1280]) {
         await expect.poll(() => calls.statusCalls.at(-1)?.scope).toEqual(changedScope);
         await page.getByRole('button', { name: 'Index next 100 recordings', exact: true }).click();
         await page.getByRole('button', { name: 'Start indexing', exact: true }).click();
-        await expect(page.getByText('2 recordings queued for indexing. 1 need administrator review before retrying.', { exact: true })).toBeVisible();
-        expect(calls.startCalls).toEqual([{ owner: 'owner-a', scope: changedScope }]);
+        await expect(page.getByText('2 recordings queued for indexing. 1 needs administrator review before retrying.', { exact: true })).toBeVisible();
+        expect(calls.startCalls).toEqual([{ owner: 'owner-a', scope: changedScope, maximum: 100 }]);
         await expect(page.getByText(/123 recordings need indexing.*2 waiting, 0 running/)).toBeVisible();
         await expect(page.getByText(/Uncertain provider requests are not repeated automatically/)).toBeVisible();
         status = { ...status, queued: 0, running: 2 };
@@ -155,12 +157,13 @@ for (const width of [390, 1280]) {
         await page.getByRole('button', { name: 'Index next 100 recordings', exact: true }).click();
         await page.getByRole('button', { name: 'Start indexing', exact: true }).click();
         await expect(page.getByRole('alert')).toHaveText('The embedding provider is temporarily unavailable.');
-        expect(calls.startCalls).toEqual([{ owner: 'owner-a', scope: initialScope }]);
+        expect(calls.startCalls).toEqual([{ owner: 'owner-a', scope: initialScope, maximum: 100 }]);
         startFailed = false;
+        await page.getByRole('button', { name: 'Index next 100 recordings', exact: true }).click();
         await page.getByRole('button', { name: 'Start indexing', exact: true }).click();
         await expect(page.getByText('2 recordings queued for indexing.', { exact: true })).toBeVisible();
         await expect(page.getByRole('alert')).toHaveCount(0);
-        expect(calls.startCalls).toEqual([{ owner: 'owner-a', scope: initialScope }, { owner: 'owner-a', scope: initialScope }]);
+        expect(calls.startCalls).toEqual([{ owner: 'owner-a', scope: initialScope, maximum: 100 }, { owner: 'owner-a', scope: initialScope, maximum: 100 }]);
         expect(calls.unexpected).toEqual([]);
     });
 
@@ -208,7 +211,7 @@ for (const width of [390, 1280]) {
         expect(calls.startCalls).toHaveLength(2);
         releaseB();
         await expect(page.getByText('7 recordings queued for indexing.', { exact: true })).toBeVisible();
-        expect(calls.startCalls).toEqual([{ owner: 'owner-a', scope: initialScope }, { owner: 'owner-b', scope: initialScope }]);
+        expect(calls.startCalls).toEqual([{ owner: 'owner-a', scope: initialScope, maximum: 100 }, { owner: 'owner-b', scope: initialScope, maximum: 7 }]);
         expect(calls.unexpected).toEqual([]);
     });
 }

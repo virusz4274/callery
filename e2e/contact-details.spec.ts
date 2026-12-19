@@ -98,7 +98,7 @@ test('first 30 calls are labelled as a partial list and link to the full collect
     const unexpected = await mockRecordings(page, { contacts: [{ ...contact, totalRecordings: 35 }], recordings: history, url: `/contacts/${contact.id}`, open: false });
     await expect(page.getByText('Showing 30 of 35 recordings, newest first.', { exact: true })).toBeVisible();
     await expect(page.getByTestId('contact-call-row')).toHaveCount(30);
-    await expect(page.getByRole('link', { name: 'View all 35 recordings', exact: true })).toHaveAttribute('href', `/recordings?contact=${contact.id}`);
+    await expect(page.getByRole('link', { name: 'View all 35 recordings', exact: true })).toHaveAttribute('href', `/recordings?contact=${contact.id}&archive=all`);
     expect(unexpected).toEqual([]);
 });
 

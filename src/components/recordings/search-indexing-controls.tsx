@@ -31,7 +31,11 @@ export function SearchIndexingControls({ scope, onUpdated }: { scope: SearchInde
         try {
             const result = await startSearchIndexingAction(scope, user.id, confirmation.maximum);
             if (!result.success) update({ pending: false, error: result.error });
-            else update({ pending: false, message: `${result.queued} recordings queued for indexing. ${result.alreadyReady} already indexed. ${result.needsReview} need review.` });
+            else update({ pending: false, message: [
+                `${result.queued} recording${result.queued === 1 ? '' : 's'} queued for indexing.`,
+                result.alreadyReady && `${result.alreadyReady} already indexed.`,
+                result.needsReview && `${result.needsReview} ${result.needsReview === 1 ? 'needs' : 'need'} administrator review before retrying.`,
+            ].filter(Boolean).join(' ') });
             setConfirmation(current => current?.key === key ? undefined : current);
         } catch {
             update({ pending: false, error: 'Could not confirm indexing. Refresh the queue status before retrying.' });

@@ -172,7 +172,7 @@ for (const theme of ['light', 'dark']) {
             await page.getByRole('button', { name: `Show fewer phone numbers for ${name}`, exact: true }).press('Space');
             await expect(page.getByText('+1 202 555 0199', { exact: true })).toBeHidden();
             await expect(open).toHaveAttribute('href', `/contacts/${polishedContacts[0].id}`);
-            await expect(page.getByRole('link', { name: `View recordings for ${name}`, exact: true })).toHaveAttribute('href', `/recordings?contact=${polishedContacts[0].id}`);
+            await expect(page.getByRole('link', { name: `View recordings for ${name}`, exact: true })).toHaveAttribute('href', `/recordings?contact=${polishedContacts[0].id}&archive=all`);
             await expect(page.getByRole('link', { name: 'View recordings for Missing metadata', exact: true })).toHaveCount(0);
             expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
             if (width >= 1024) {

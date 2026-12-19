@@ -119,7 +119,7 @@ async function mockCorrections(page: Page, options: { rejectSave?: boolean } = {
                     recording.updatedAt = '2030-01-01T10:01:00Z';
                     result = { success: true, recording };
                 }
-            } else if (call.name === 'refreshCorrectedTranscriptAction') result = { success: true };
+            } else if (call.name === 'refreshCorrectedTranscriptAction') result = { success: true, message: 'AI refresh queued.' };
             else if (call.name === 'getRecordingDetailsAction') result = { recording };
             else if (call.name === 'updateRecordingAction') {
                 recording = { ...recording, ...call.args[1] as Partial<FixtureRecording> };
@@ -188,6 +188,14 @@ for (const width of [375, 1280]) {
         await page.getByRole('button', { name: 'Edit transcript', exact: true }).click();
         const draft = page.getByRole('textbox', { name: 'Corrected segment text', exact: true });
         await draft.fill('Keep this unpublished synthetic draft.');
+        if (width < 768) {
+            await page.getByRole('tab', { name: 'Summary' }).click();
+            await page.getByRole('tab', { name: 'Transcript' }).click();
+            await expect(draft).toHaveValue('Keep this unpublished synthetic draft.');
+            await page.setViewportSize({ width: 1280, height: 900 });
+            await expect(draft).toHaveValue('Keep this unpublished synthetic draft.');
+            await page.setViewportSize({ width, height: 900 });
+        }
         await page.getByRole('button', { name: 'Save corrections', exact: true }).click();
         await expect(page.getByRole('alert')).toHaveText('This transcript changed. Keep your draft and reload before saving.');
         await expect(draft).toHaveValue('Keep this unpublished synthetic draft.');
