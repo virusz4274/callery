@@ -73,9 +73,17 @@ export async function refreshCorrectedTranscriptAction(id: string, raw: z.input<
         if (recording.transcriptionStatus !== 'completed' || recording.transcriptionEnrichmentPending) throw new Error('Finish or review the current processing job first.');
         const db = await getMongoDb();
         await assertSearchIndexingAccess(recording.authSubject, db);
-        if (input.mode === 'search') await enqueueSearchIndex(recording.authSubject, id, embeddingProfile().id, db);
-        else await enqueueTranscriptRefresh(recording.authSubject, id, input.expectedRevision, { summary: true, transliteration: true, embedding: true }, `correction:${randomUUID()}`);
+        if (input.mode === 'search') {
+            const result = await enqueueSearchIndex(recording.authSubject, id, embeddingProfile().id, db, false, input.expectedRevision);
+            if (result.state === 'needs_review') return { success: false as const, error: 'Search indexing needs administrator review before retrying.' };
+            if (result.state === 'completed') return { success: true as const, message: 'The search index is already current.' };
+        } else {
+            const stale = recording.derivedContentStale;
+            const steps = { summary: !!stale?.summary, transliteration: !!stale?.transliteration, embedding: !!stale?.embedding };
+            if (!Object.values(steps).some(Boolean)) return { success: true as const, message: 'All AI outputs are already current.' };
+            await enqueueTranscriptRefresh(recording.authSubject, id, input.expectedRevision, steps, `correction:${randomUUID()}`);
+        }
         wakeRecordingJobs();
-        return { success: true as const };
+        return { success: true as const, message: 'AI refresh queued.' };
     } catch (error) { return { success: false as const, error: error instanceof z.ZodError ? 'Choose valid refresh options.' : error instanceof Error ? error.message : 'AI refresh could not be queued.' }; }
 }

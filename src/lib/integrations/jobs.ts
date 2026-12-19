@@ -139,12 +139,13 @@ export async function enqueueTranscription(owner: string, recordingId: string, o
 
 /** Explicit search-only work shares the dispatcher, never the ASR journal or
  * recording processing state. A changed transcript receives a new identity. */
-export async function enqueueSearchIndex(owner: string, recordingId: string, profileId: string, database?: Db, acknowledgeProviderOutcome = false) {
+export async function enqueueSearchIndex(owner: string, recordingId: string, profileId: string, database?: Db, acknowledgeProviderOutcome = false, expectedRevision?: string) {
     if (!ObjectId.isValid(recordingId) || !profileId) throw new ApiError(400, 'invalid_search_index_request', 'Choose a recording and an embedding profile.');
     const db = database || await integrationDb();
     const recording = await db.collection<Recording>(Collections.RECORDINGS).findOne({ _id: new ObjectId(recordingId), authSubject: owner });
     if (!recording?.fullTranscript?.length) throw new ApiError(409, 'transcript_required', 'A saved transcript is required to build its search index.');
     const revision = transcriptRevision(recording.fullTranscript);
+    if (expectedRevision && expectedRevision !== revision) throw new ApiError(409, 'transcript_changed', 'The transcript changed. Reload before starting indexing.');
     const id = `search-index:${recordingId}:${profileId}:${revision}`;
     const jobs = db.collection<IngestionJob>(IntegrationCollections.jobs);
     let job: IngestionJob | null;

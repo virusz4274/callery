@@ -6,6 +6,7 @@ import type { Recording } from '@/lib/db/types';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
 
 interface Fixture {
+    searchState?: string; steps?: Record<string, boolean>;
     actor: string | null; recording: Recording; cas: boolean; releaseFails: boolean;
     leases: string[]; releases: string[]; queued: string[]; wakes: (() => Promise<void>)[];
     update: (filter: Record<string, unknown>, update: { $set: Partial<Recording> }) => Promise<Recording | null>;
@@ -25,7 +26,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
         '@/lib/search/passages': 'export async function removePassageGeneration(){}',
         '@/lib/search/reindex': `export async function assertSearchIndexingAccess(owner){${ref}.queued.push('access:'+owner)}`,
         '@/lib/search/profile': `export function embeddingProfile(){return{id:'fixture-profile'}}`,
-        '@/lib/integrations/jobs': `export async function enqueueSearchIndex(owner){${ref}.queued.push('search:'+owner);return{state:'queued'}};export async function enqueueTranscriptRefresh(owner){${ref}.queued.push('refresh:'+owner);return{state:'queued'}};export async function processTranscriptionJobs(){${ref}.queued.push('wake')}`,
+        '@/lib/integrations/jobs': `export async function enqueueSearchIndex(owner){${ref}.queued.push('search:'+owner);return{state:${ref}.searchState||'queued'}};export async function enqueueTranscriptRefresh(owner,id,revision,steps){${ref}.steps=steps;${ref}.queued.push('refresh:'+owner);return{state:'queued'}};export async function processTranscriptionJobs(){${ref}.queued.push('wake')}`,
     };
     return specifier in sources ? { url: `data:text/javascript,${encodeURIComponent(sources[specifier])}`, shortCircuit: true } : next(specifier, context);
 } });
@@ -86,7 +87,15 @@ test('company-admin refresh uses the recording owner and explicit selection; sta
     assert.deepEqual(state.queued, []);
     assert.equal((await refreshCorrectedTranscriptAction(id, { expectedActor: state.actor!, expectedRevision, mode: 'search' })).success, true);
     assert.deepEqual(state.queued, ['access:fixture-owner', 'search:fixture-owner']);
+    state.recording.derivedContentStale = { summary: true, transliteration: true, embedding: false };
     assert.equal((await refreshCorrectedTranscriptAction(id, { expectedActor: state.actor!, expectedRevision, mode: 'all' })).success, true);
     assert.deepEqual(state.queued.slice(-2), ['access:fixture-owner', 'refresh:fixture-owner']);
+    assert.deepEqual(state.steps, state.recording.derivedContentStale);
+    for (const searchState of ['completed', 'needs_review']) {
+        state.searchState = searchState;
+        const result = await refreshCorrectedTranscriptAction(id, { expectedActor: state.actor!, expectedRevision, mode: 'search' });
+        assert.equal(result.success, searchState === 'completed');
+        assert.match(result.success ? result.message : result.error, /current|review/);
+    }
     assert.equal(state.wakes.length, 2);
 });

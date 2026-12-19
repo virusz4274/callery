@@ -28,7 +28,7 @@ export interface SearchCoverage {
     total: number;
 }
 
-export type SearchIndexingScope = Pick<SemanticSearchInput, 'contactId' | 'startDate' | 'endDate'>;
+export type SearchIndexingScope = Omit<SemanticSearchInput, 'query' | 'page' | 'pageSize'>;
 export interface SearchIndexingStatus {
     eligible: number;
     available?: number;

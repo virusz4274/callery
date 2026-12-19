@@ -99,7 +99,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
 } });
 const { getSearchIndexingStatusAction: readStatus, startSearchIndexingAction: startIndexing } = await import('./search-indexing');
 const getSearchIndexingStatusAction = (scope: SearchIndexingScope = {}) => readStatus(scope, 'owner');
-const startSearchIndexingAction = (scope: SearchIndexingScope = {}) => startIndexing(scope, 'owner');
+const startSearchIndexingAction = (scope: SearchIndexingScope = {}) => startIndexing(scope, 'owner', 100);
 hook.deregister();
 
 function setup() {
@@ -251,4 +251,34 @@ test('uncertain and already-completed admission races report their outcomes with
         assert.equal(state.after.length, 0);
         assert.equal(state.wakes, 0);
     }
+});
+
+test('confirmation caps the selected archive after new calls arrive and ignores superseded known failures', async () => {
+    const state = setup(), source = recording({ isArchived: true, isStarred: true,
+        searchIndex: { transcriptRevision: 'new', state: 'pending', profileId: '' } as Recording['searchIndex'] });
+    const scope = { archiveState: 'archived' as const, isStarred: true };
+    state.db.recordings.values.push(source, recording(), recording({ isArchived: true, isStarred: false }));
+    state.db.jobs.values.push({ owner: 'owner', kind: 'search_index', searchProfileId: 'current-profile', state: 'failed',
+        recordingId: String(source._id), searchTranscriptRevision: 'old', processingStatus: { retryAction: 'contact_admin', providerOutcome: 'not_started' } });
+    const result = await getSearchIndexingStatusAction(scope);
+    assert.ok(result.success);
+    assert.equal(result.status.available, 1);
+    assert.equal(result.status.needsReview, 0);
+    state.db.recordings.values.push(recording({ isArchived: true, isStarred: true }));
+    assert.equal((await startIndexing(scope, 'owner')).success, false);
+    assert.equal((await startIndexing(scope, 'owner', 1)).success, true);
+    assert.equal(state.queued.length, 1);
+});
+
+test('a partial admission reports the accepted count and wakes the worker', async () => {
+    const state = setup(), enqueue = state.enqueue;
+    state.db.recordings.values.push(recording(), recording(), recording());
+    state.enqueue = async (...args) => {
+        if (state.queued.length) throw new Error('Fixture interrupted');
+        return enqueue(...args);
+    };
+    const response = await startIndexing({}, 'owner', 3);
+    assert.ok(!response.success);
+    assert.match(response.error, /1 queued.*2 unconfirmed/);
+    assert.equal(state.after.length, 1);
 });
