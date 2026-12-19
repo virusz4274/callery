@@ -64,7 +64,8 @@ export const RecordingsTableMobile = memo(function RecordingsTableMobile({
         try {
             const result = await updateRecordingAction(rec.id, patch, user.id);
             if (!result.success) throw new Error(result.error);
-            await mutate(key => Array.isArray(key) && key[1] === user.id && key[0] === 'semantic-search', invalidateSemanticResult, { revalidate: false });
+            if (result.searchPending) toast({ title: 'Recording saved', description: 'Search filters will update after synchronization.', status: 'warning' });
+            await mutate(key => Array.isArray(key) && key[1] === user.id && key[0] === 'semantic-search', invalidateSemanticResult, { revalidate: false }).catch(() => undefined);
             try { await mutate(key => Array.isArray(key) && key[1] === user.id && ['recordings', 'recording-details'].includes(String(key[0]))); } catch { /* The accepted update remains valid if a list refresh fails. */ }
         } catch { toast({ title: 'Recording not updated', description: 'Try again or reopen the recording.', status: 'danger' }); }
         finally { setPending(null); }

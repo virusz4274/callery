@@ -78,7 +78,7 @@ export async function deleteRecordingApi(recordingId: string): Promise<{ success
  */
 export async function updateRecordingApi(
     recordingId: string,
-    data: { isStarred?: boolean; isArchived?: boolean; tags?: string[] }
+    data: { isStarred?: boolean; isArchived?: boolean; tags?: string[]; expectedTags?: string[] }
 ): Promise<{ success: boolean; error?: string }> {
     return updateRecordingAction(recordingId, data);
 }

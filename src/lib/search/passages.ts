@@ -124,7 +124,7 @@ export async function removeAccountPassages(owner: string, database?: Db): Promi
     await (database ?? await getMongoDb()).collection(PASSAGES_COLLECTION).deleteMany({ owner });
 }
 /** Called from centralized metadata/contact reconciliation writes. Authorization still rechecks recordings on retrieval. */
-export async function syncRecordingPassageMetadata(recording: Pick<Recording, '_id' | 'authSubject' | 'contactId' | 'recordedAt' | 'isArchived'> & Partial<Pick<Recording, 'isStarred' | 'tags'>>, database?: Db): Promise<void> {
+export async function syncRecordingPassageMetadata<T extends Pick<Recording, '_id' | 'authSubject'>>(recording: T, database?: Db): Promise<void> {
     const db = database ?? await getMongoDb();
     const identity = { _id: recording._id, authSubject: recording.authSubject };
     // The supplied snapshot may predate another committed metadata write. Only
@@ -143,4 +143,33 @@ export async function syncRecordingPassageMetadata(recording: Pick<Recording, '_
         }
     }
     throw new Error('The recording search generation changed repeatedly. Retry the metadata update.');
+}
+
+type PendingMetadata = Pick<Recording, '_id' | 'authSubject' | 'searchMetadataPending'>;
+
+/** Never acknowledge a newer write while repairing an older snapshot. */
+export async function flushSearchMetadata(recording: PendingMetadata, db: Db): Promise<void> {
+    const { _id, authSubject, searchMetadataPending } = recording;
+    if (!searchMetadataPending) return;
+    await syncRecordingPassageMetadata(recording, db);
+    await db.collection<Recording>(Collections.RECORDINGS).updateOne({ _id, authSubject, searchMetadataPending },
+        { $unset: { searchMetadataPending: '' } });
+}
+
+export async function repairSearchMetadata(db: Db, limit: number) {
+    const rows = db.collection<Recording>(Collections.RECORDINGS);
+    const pending = await rows.find({ searchMetadataPending: { $exists: true } })
+        .sort({ searchMetadataPending: 1 }).limit(limit + 1)
+        .project<PendingMetadata>({ _id: 1, authSubject: 1, searchMetadataPending: 1 }).toArray();
+    let failed = 0;
+    for (const item of pending.slice(0, limit)) {
+        try { await flushSearchMetadata(item, db); }
+        catch {
+            failed++;
+            // Rotate an unavailable generation behind the rest of the queue.
+            await rows.updateOne({ _id: item._id, authSubject: item.authSubject, searchMetadataPending: item.searchMetadataPending },
+                { $set: { searchMetadataPending: new ObjectId() } });
+        }
+    }
+    return { failed, more: pending.length > limit };
 }

@@ -5,7 +5,7 @@ import { normalizeContactPhoneNumber } from '../contacts/normalize';
 import type { CreateRecordingInput, Recording, UpdateRecordingInput } from '../types';
 import { updateUserRecordingStats } from '../users';
 import { removeRecordingDerivedData } from '../recording-derived-data';
-import { syncRecordingPassageMetadata } from '@/lib/search/passages';
+import { flushSearchMetadata } from '@/lib/search/passages';
 
 export function buildRecordingWriteData(data: CreateRecordingInput, timestamp: Date): Omit<Recording, '_id'> {
     return {
@@ -22,7 +22,8 @@ export function buildRecordingWriteData(data: CreateRecordingInput, timestamp: D
 export async function updateRecording(
     recordingId: string,
     authSubject: string,
-    data: UpdateRecordingInput
+    data: UpdateRecordingInput,
+    expectedTags?: string[],
 ): Promise<Recording | null> {
     const db = await getMongoDb();
     const updateData: Record<string, unknown> = {
@@ -34,14 +35,21 @@ export async function updateRecording(
         updateData.normalizedPhoneNumber = normalizeContactPhoneNumber(data.phoneNumber);
     }
 
+    const affectsSearch = ['contactId', 'recordedAt', 'isArchived', 'isStarred', 'tags'].some(key => Object.hasOwn(data, key));
+    if (affectsSearch) updateData.searchMetadataPending = new ObjectId();
     const updated = await db.collection<Recording>(Collections.RECORDINGS).findOneAndUpdate(
-        { _id: new ObjectId(recordingId), authSubject },
+        { _id: new ObjectId(recordingId), authSubject, ...(expectedTags && { tags: expectedTags }) },
         {
             $set: updateData,
         },
         { returnDocument: 'after' }
     );
-    if (updated && ['contactId', 'recordedAt', 'isArchived', 'isStarred', 'tags'].some(key => Object.hasOwn(data, key))) await syncRecordingPassageMetadata(updated, db);
+    if (updated && affectsSearch) {
+        try {
+            await flushSearchMetadata(updated, db);
+            delete updated.searchMetadataPending;
+        } catch { /* The write succeeded. Maintenance retries the saved marker. */ }
+    }
     return updated;
 }
 

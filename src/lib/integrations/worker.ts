@@ -3,6 +3,7 @@ import type { Db, Filter, Sort } from 'mongodb';
 import { IntegrationCollections, integrationDb } from './database';
 import { cleanupUpload, completeUpload, UPLOAD_MAINTENANCE_RETRY_MS, type UploadSession } from './uploads';
 import { processTranscriptionJobs } from './jobs';
+import { repairSearchMetadata } from '@/lib/search/passages';
 import { processRecordingDeletions } from './recording-deletions';
 
 export async function processUploadMaintenance(limit = 20, database?: Db) {
@@ -61,7 +62,8 @@ export async function processUploadMaintenance(limit = 20, database?: Db) {
         await uploads.deleteOne({ _id: session._id, cleanupPending: false });
     });
     const deletions = await processRecordingDeletions(db, Math.min(5, limit));
-    return { recovered, cleaned, failed: failed + deletions.failed, more: more || deletions.more };
+    const metadata = await repairSearchMetadata(db, Math.min(10, limit));
+    return { recovered, cleaned, failed: failed + deletions.failed + metadata.failed, more: more || deletions.more || metadata.more };
 }
 
 export async function processIngestion(limit = 20, database?: Db) {

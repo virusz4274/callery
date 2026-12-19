@@ -40,8 +40,9 @@ function setup() {
                 }
                 state.afterBulk?.();
             },
-            async updateOne(filter: Row, patch: { $set: Row }) {
+            async updateOne(filter: Row, patch: { $set?: Row; $unset?: Row }) {
                 const row = [...rows.values()].find(row => matches(row, filter)); if (row) Object.assign(row, structuredClone(patch.$set));
+                if (row) for (const field of Object.keys(patch.$unset ?? {})) delete row[field];
                 return { matchedCount: row ? 1 : 0 };
             },
             async updateMany(filter: Row, patch: { $set: Row }) {
@@ -61,7 +62,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
     };
     return next(specifier, context);
 } });
-const { claimPassageAttempt, preparePassageRows, savePassageResponse, savedPassageResponse, publishPassageGeneration, passageId, removeRecordingPassages, syncRecordingPassageMetadata } = await import('./passages');
+const { claimPassageAttempt, preparePassageRows, savePassageResponse, savedPassageResponse, publishPassageGeneration, passageId, removeRecordingPassages, syncRecordingPassageMetadata, flushSearchMetadata } = await import('./passages');
 hook.deregister();
 const id = new ObjectId(), owner = 'owner';
 const profile: EmbeddingProfile = { id: 'profile', provider: 'gemini', model: 'test', dimensions: 2, adapterVersion: 1, chunkerVersion: 1, countBasis: 'utf8_byte_bound' };
@@ -170,4 +171,20 @@ test('metadata sync follows a replacement current generation and never writes an
     assert.deepEqual(rows.get('replacement')!.normalizedTags, ['live tag']);
     assert.equal(rows.get('replacement')!.isStarred, true);
     assert.deepEqual(rows.get('another-owner')!.normalizedTags, ['private-other-tag']);
+});
+
+test('passage repair retains failed and superseding edits until the matching update succeeds', async () => {
+    const state = setup();
+    putRecording(state);
+    const row = state.rows.get('recordings')!.get(id.toString())!;
+    const first = new ObjectId(), second = new ObjectId();
+    row.searchMetadataPending = first;
+    state.beforeUpdateMany = () => { throw new Error('Offline'); };
+    await assert.rejects(flushSearchMetadata({ ...source, searchMetadataPending: first }, state.db), /Offline/);
+    assert.equal(row.searchMetadataPending, first);
+    state.beforeUpdateMany = () => { row.searchMetadataPending = second; };
+    await flushSearchMetadata({ ...source, searchMetadataPending: first }, state.db);
+    assert.equal(row.searchMetadataPending, second);
+    await flushSearchMetadata({ ...source, searchMetadataPending: second }, state.db);
+    assert.equal(row.searchMetadataPending, undefined);
 });

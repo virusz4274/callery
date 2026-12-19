@@ -18,6 +18,7 @@ export const UpdateRecordingSchema = z.object({
     isStarred: z.boolean().optional(),
     isArchived: z.boolean().optional(),
     tags: TagsSchema.optional(),
+    expectedTags: TagsSchema.optional(),
     contactName: z.string().optional(),
     contactId: z.string().optional(),
 });
