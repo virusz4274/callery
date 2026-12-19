@@ -25,6 +25,7 @@ import { assertProcessingLease } from '@/lib/processing-coordinator';
 /** Saved with the recording so erasure and retention also erase request content. */
 export interface SearchIndexWork {
     version: 1;
+    previousGeneration?: string;
     id: string;
     transcriptRevision: string;
     profile: EmbeddingProfile;
@@ -110,7 +111,7 @@ export async function runSearchIndexJob(owner: string, recordingId: string, exec
         // must not reuse a closed policy or deleted passage generation from that
         // earlier cycle; retries reuse this persisted operation identity instead.
         const id = `search-index-v1:${fingerprint({ owner, recordingId, revision, profileId, operation: randomUUID() })}`;
-        work = { version: 1, id, profile: currentProfile, transcriptRevision: revision, fundingSource, createdAt: new Date().toISOString(), checkpoints: {},
+        work = { version: 1, id, previousGeneration: recording.searchIndex?.generation, profile: currentProfile, transcriptRevision: revision, fundingSource, createdAt: new Date().toISOString(), checkpoints: {},
             passages };
         await save({ searchIndexWork: work });
     }
@@ -124,7 +125,7 @@ export async function runSearchIndexJob(owner: string, recordingId: string, exec
             promptVersion: AI_PROMPT_VERSION, plannerVersion: 2, maximumAttempts: 2, acceptedAt: accepted.createdAt,
             transcriptRevision: revision, recordingId }, db);
     }
-    const previousGeneration = recording.searchIndex?.generation;
+    const previousGeneration = accepted.previousGeneration ?? recording.searchIndex?.generation;
     const index = { generation: accepted.id, transcriptRevision: revision, profileId, state: 'indexing' as const,
         totalPassages: accepted.passages.length,
         completedPassages: Object.values(accepted.checkpoints).filter(checkpoint => checkpoint.state === 'completed').length };

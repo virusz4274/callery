@@ -236,12 +236,17 @@ export async function finishTranscriptionEnrichment(owner: string, recordingId: 
     const existingIndex = recording.searchIndex?.generation === acceptedPlan.id ? recording.searchIndex : undefined;
     const searchIndex = { generation: acceptedPlan.id, transcriptRevision: revision, profileId: acceptedPlan.embeddingProfile.id,
         state: 'indexing' as const, totalPassages: acceptedPlan.embeddingPassages.length, completedPassages: existingIndex?.completedPassages ?? 0 };
-    if (!existingIndex?.completedPassages) {
-        await preparePassageRows(owner, recordingId, acceptedPlan.id, revision, acceptedPlan.embeddingProfile,
-            acceptedPlan.embeddingPassages.map(item => item.passage));
-    }
+    stage = 'embedding';
     if (existingIndex?.state !== 'indexing') await save({ searchIndex });
     try {
+        if (!existingIndex?.completedPassages) {
+            try {
+                await preparePassageRows(owner, recordingId, acceptedPlan.id, revision, acceptedPlan.embeddingProfile,
+                    acceptedPlan.embeddingPassages.map(item => item.passage));
+            } catch {
+                throw blocked('The search passages could not be prepared. Reload and resume indexing.', 'embedding', 'search_preparation_failed');
+            }
+        }
         for (const { passage, call } of acceptedPlan.embeddingPassages) {
             const ref = passageRefs.get(call.id)!;
             await run<string>(call, async context => {

@@ -208,6 +208,12 @@ test('long transcripts yield after bounded provider work and resume without repe
     const passages = state.memory.collection('recording_passages').values;
     assert.ok(passages.every(row => row.published === true));
     for (const [passageId, receipt] of firstReceipts) assert.deepEqual(passages.find(row => String(row._id) === passageId)?.response, receipt);
+    state.profile = { ...clone(baseProfile), id: 'new-profile', model: 'alternate-model' };
+    for (let i = 0; i < 5 && await run(state) === 'continue'; i++) {
+        assert.equal(recording(state).searchIndexWork?.previousGeneration, workId);
+    }
+    assert.equal(recording(state).searchIndex?.state, 'ready');
+    assert.ok(state.memory.collection('recording_passages').values.every(row => row.generation !== workId));
     assert.deepEqual(originalData(recording(state)), original);
 });
 

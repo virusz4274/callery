@@ -125,3 +125,13 @@ test('configured compatible models do not require monetary costs or tokenizer at
     assert.equal(processingModels().summary.provider, 'openai_compat');
     assert.equal(processingModels().summary.provider, 'openai_compat');
 });
+
+test('summary packing respects the approved envelope even across half-chunk segment boundaries', async () => {
+    const segments = Array.from({ length: 7 }, (_, index) => ({ text: String(index) + '🎙'.repeat(129), speakerId: 'A', words: [] }));
+    const envelope = defaultTranscriptEnvelope(60);
+    const plan = await buildAiWorkPlan({ segments, language: 'en', parentReceiptId: 'half', fundingSource: 'internal',
+        aiModels: processingModels(), service, managed: false, envelope });
+    assert.ok(plan.summaryLeaves.length <= envelope.maxSummaryLeaves);
+    assert.equal(plan.summaryLeaves.map(leaf => leaf.source).join(''), segments.map(s => s.text).join('\n'));
+    assert.deepEqual([...new Set(plan.summaryLeaves.flatMap(leaf => leaf.sourceIndexes))], segments.map((_, i) => i));
+});

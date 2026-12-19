@@ -190,6 +190,25 @@ export async function buildAiWorkPlan(input: AiWorkPlanInput): Promise<AiWorkPla
             source += (source ? '\n' : '') + part; indexes.push(index);
         }
     }); flush();
+    if (sourceParts.length > input.envelope.maxSummaryLeaves) {
+        // A run of segments just over half a chunk would otherwise consume twice
+        // the approved leaf count. Fill the spare space at Unicode boundaries.
+        sourceParts.length = 0;
+        input.segments.forEach((segment, index) => {
+            let remaining = segment.text;
+            while (remaining) {
+                const prefix = source ? '\n' : '';
+                const part = truncateUtf8(remaining, SUMMARY_SOURCE_BYTES - bytes(source) - prefix.length);
+                if (part) {
+                    source += prefix + part;
+                    indexes.push(index);
+                    remaining = remaining.slice(part.length);
+                }
+                if (remaining) flush();
+            }
+        });
+        flush();
+    }
     if (sourceParts.length > input.envelope.maxSummaryLeaves) throw configurationError('Summary coverage exceeds the accepted envelope.');
     const summaryLeaves: AiWorkPlan['summaryLeaves'] = [];
     for (let i = 0; i < sourceParts.length; i++) {
