@@ -16,6 +16,7 @@ type CurrentPlanCardProps = {
     requiresUsageBillingSetup?: boolean;
     overageThresholdMinor?: number;
     isLifetime?: boolean;
+    ending?: boolean;
     operatorFunded?: boolean;
     needsBillingAttention?: boolean;
     storageUsed: number;
@@ -44,6 +45,7 @@ export function CurrentPlanCard({
     requiresUsageBillingSetup = false,
     overageThresholdMinor,
     isLifetime = false,
+    ending = false,
     operatorFunded = false,
     needsBillingAttention = false,
     storageUsed,
@@ -136,6 +138,7 @@ export function CurrentPlanCard({
                                 <p className="max-w-2xl text-sm leading-6 text-muted">
                                     {isLifetime
                                         ? `Use a saved payment method for storage and transcription. We charge ${usagePayment} each time unpaid usage reaches that amount before tax.`
+                                        : ending ? `After your included allowances, we charge each time unpaid usage reaches ${usagePayment} before tax. The final usage check applies when your subscription ends.`
                                         : `After your included allowances, we charge your saved card each time unpaid usage reaches ${usagePayment} before tax. The remaining balance is added to your monthly payment. Usage already incurred remains payable if you turn this off.`}
                                 </p>
                             </div>

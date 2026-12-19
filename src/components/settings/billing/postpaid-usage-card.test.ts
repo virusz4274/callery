@@ -6,6 +6,8 @@ import { ToastProvider } from '@/components/toast-provider';
 import type { BillingAccountStatus } from '@/lib/billing/public-types';
 import { toUserResponse } from '@/lib/db/converters';
 import { userFixture } from '@/test/billing-fixtures';
+import { BillingHistoryCard } from './billing-history-card';
+import { UsageStorageCard } from '../data-settings/UsageStorageCard';
 import { BillingSettings } from '../billing-settings';
 
 const billing = { collection: 'ready' } satisfies BillingAccountStatus;
@@ -93,4 +95,33 @@ test('paid storage packs show total capacity, the scheduled removal, and the ren
     assert.match(html, /Undo scheduled change/);
     assert.match(html, /\$10\.00 base \+ \$4\.00 Archive \+ \$3\.00 usage before tax/);
     assert.doesNotMatch(html, /Schedule pack|Includes \$4\.00 storage pack/);
+});
+
+test('ending plans show the final waiver rule instead of a subminimum payment estimate', () => {
+    const html = render({ ...billing, subscription: { cancelAtPeriodEnd: true },
+        postpaidOverage: { enabled: true, unpaidMinor: 99, thresholdMinor: 800, nextChargeMinor: 0,
+            nextChargeAt: '2099-02-12T00:00:00.000Z', baseMinor: 0, receipts: [] } });
+    assert.match(html, /Final usage check/);
+    assert.match(html, /Final balances below \$1\.00 are waived/);
+    assert.doesNotMatch(html, /Estimated payment|added to your monthly payment/);
+});
+
+test('an empty payment page with navigation does not claim the entire history is empty', () => {
+    for (const navigation of [{ onNewer() {} }, { onOlder() {} }]) {
+        const html = renderToStaticMarkup(createElement(BillingHistoryCard, { current: { invoices: [], isLoading: false, ...navigation } }));
+        assert.match(html, /No payments on this page/);
+        assert.doesNotMatch(html, /No payments yet/);
+    }
+});
+
+test('retention uses binary storage units for small plans and zero allocations', () => {
+    const profile = toUserResponse(userFixture({ storageUsed: 50 * 1024 ** 2, storageAllocation: 100 * 1024 ** 2 }), 'Trial');
+    const renderStorage = () => renderToStaticMarkup(createElement(UsageStorageCard, {
+        userProfile: profile, deletionPolicy: 'never', onPolicyChange() {},
+    }));
+    assert.match(renderStorage(), /50 MiB \/ 100 MiB/);
+    profile.storageUsed = profile.storageAllocation = 0;
+    const empty = renderStorage();
+    assert.match(empty, /0 B \/ 0 B/);
+    assert.doesNotMatch(empty, /Infinity|NaN/);
 });
