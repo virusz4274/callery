@@ -1,4 +1,5 @@
 import { Button } from '@heroui/react';
+import { contactFilterLabel } from './contact-filter-label';
 import { X } from 'lucide-react';
 import { useContactDetails } from '@/hooks/use-contact-details';
 import { useUser } from '@/lib/auth/client';
@@ -9,7 +10,7 @@ export function ActiveFilters(props: RecordingsToolbarProps) {
     const { data: contact } = useContactDetails(user?.id, props.contactId);
     const chips: Array<{ id: string; label: string; clear: () => void }> = [];
     if (props.search && props.searchMode === 'text') chips.push({ id: 'search', label: `Text: ${props.search}`, clear: () => props.onSearchChange('') });
-    if (props.contactId) chips.push({ id: 'contact', label: contact?.name || contact?.phoneNumbers?.[0] || 'Contact', clear: () => props.onContactChange(undefined) });
+    if (props.contactId) chips.push({ id: 'contact', label: contactFilterLabel(contact), clear: () => props.onContactChange(undefined) });
     if (props.startDate || props.endDate) chips.push({ id: 'date', label: `${props.startDate || 'Any date'} – ${props.endDate || 'Any date'}`, clear: () => props.onDateChange(undefined, undefined) });
     if (props.searchMode === 'text' && (props.sortBy !== 'date' || props.sortOrder !== 'desc')) chips.push({ id: 'sort', label: props.sortBy === 'duration' ? (props.sortOrder === 'desc' ? 'Longest first' : 'Shortest first') : 'Oldest first', clear: () => props.onSortChange('date', 'desc') });
     const removePreset = (kind: 'view' | 'collection') => props.onApplyMobileFilters({

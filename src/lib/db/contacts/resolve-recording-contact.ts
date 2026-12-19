@@ -20,6 +20,7 @@ export function createRecordingContactResolver(authSubject: string, contacts: Co
     const unique = (matches: Contact[] = []) => matches.length === 1 ? matches[0] : null;
     return (recording: Caller): Contact | null => {
         const existing = recording.contactId ? byId.get(recording.contactId.toString()) : undefined;
+        if (recording.contactMatchSource === 'explicit') return existing ?? null;
         const phone = normalizeContactPhoneNumber(recording.phoneNumber);
         // Name matches retain their identity through renames and phone edits.
         if (existing && (recording.contactMatchSource === 'name' || !phone)) return existing;

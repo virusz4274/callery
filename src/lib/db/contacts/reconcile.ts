@@ -1,8 +1,8 @@
-import type { Db, AnyBulkWriteOperation } from 'mongodb';
+import { ObjectId, type Db, type AnyBulkWriteOperation } from 'mongodb';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { Contact, Recording } from '../types';
 import { buildRecordingContactUpdate, createRecordingContactResolver } from './resolve-recording-contact';
-import { syncRecordingPassageMetadata } from '@/lib/search/passages';
+import { flushSearchMetadata } from '@/lib/search/passages';
 
 /** Reconcile stored caller metadata only. No filename reparsing or object-storage operations. */
 export async function reconcileRecordingContacts(
@@ -10,6 +10,7 @@ export async function reconcileRecordingContacts(
     contacts: Contact[],
     previousContacts: Contact[] = [],
     db: Db | undefined = undefined,
+    ensureCurrent?: () => Promise<void>,
 ): Promise<void> {
     const database = db ?? await getMongoDb();
     const collection = database.collection<Recording>(Collections.RECORDINGS);
@@ -17,31 +18,43 @@ export async function reconcileRecordingContacts(
     const previous = new Map(previousContacts.filter(contact => contact.authSubject === authSubject)
         .map(contact => [contact._id.toString(), contact]));
     let writes: AnyBulkWriteOperation<Recording>[] = [];
-    const indexedChanges: Recording['_id'][] = [];
+    let conflicts = false;
     const flush = async () => {
-        if (writes.length) await collection.bulkWrite(writes, { ordered: false });
+        if (!writes.length) return;
+        await ensureCurrent?.();
+        const result = await collection.bulkWrite(writes, { ordered: false });
+        if (result.matchedCount !== writes.length) conflicts = true;
         writes = [];
     };
-    for await (const recording of collection.find({ authSubject })) {
-        const contact = resolve(recording);
-        // Leave unlinked historical metadata alone when it still has no match.
-        if (!contact && !recording.contactId) continue;
-        const lastName = recording.contactId
-            ? previous.get(recording.contactId.toString())?.name ?? recording.contactName : recording.contactName;
-        const update = buildRecordingContactUpdate(recording, contact, lastName);
-        const changed = recording.contactId?.toString() !== update.contactId?.toString() ||
-            recording.contactName !== update.contactName || recording.phoneNumber !== update.phoneNumber ||
-            recording.standardizedDisplayName !== update.standardizedDisplayName;
-        if (!changed) continue;
-        if (recording.searchIndex) indexedChanges.push(recording._id);
-        writes.push({ updateOne: {
-            filter: { _id: recording._id, authSubject, updatedAt: recording.updatedAt },
-            update: { $set: { ...update, updatedAt: new Date() } },
-        } });
-        if (writes.length >= 500) await flush();
+    // A concurrent edit preserves its fields and forces a fresh resolution.
+    for (let attempt = 0; attempt < 3; attempt++) {
+        conflicts = false;
+        for await (const recording of collection.find({ authSubject })) {
+            const contact = resolve(recording);
+            // Leave unlinked historical metadata alone when it still has no match.
+            if (!contact && !recording.contactId) continue;
+            const lastName = recording.contactId
+                ? previous.get(recording.contactId.toString())?.name ?? recording.contactName : recording.contactName;
+            const update = buildRecordingContactUpdate(recording, contact, lastName);
+            const changed = recording.contactId?.toString() !== update.contactId?.toString() ||
+                recording.contactName !== update.contactName || recording.phoneNumber !== update.phoneNumber ||
+                recording.standardizedDisplayName !== update.standardizedDisplayName;
+            if (!changed) continue;
+            writes.push({ updateOne: {
+                filter: { _id: recording._id, authSubject, updatedAt: recording.updatedAt },
+                update: { $set: { ...update, updatedAt: new Date(), ...(recording.searchIndex && { searchMetadataPending: new ObjectId() }) } },
+            } });
+            if (writes.length >= 500) await flush();
+        }
+        await flush();
+        if (!conflicts) break;
     }
-    await flush();
-    if (indexedChanges.length) for await (const recording of collection.find({ authSubject, _id: { $in: indexedChanges } })) await syncRecordingPassageMetadata(recording, database);
+    if (conflicts) throw new Error('Recordings changed during contact sync. Please retry.');
+    // A previous run may have saved the caller but failed to publish its passage metadata.
+    for await (const recording of collection.find({ authSubject, searchMetadataPending: { $exists: true } })) {
+        await ensureCurrent?.();
+        await flushSearchMetadata(recording, database);
+    }
 
     // Include archived calls and reset zero counts, using one aggregation for the account.
     const stats = await collection.aggregate<{ _id: Contact['_id']; count: number; last: Date }>([
@@ -50,6 +63,7 @@ export async function reconcileRecordingContacts(
     ]).toArray();
     const statsById = new Map(stats.map(stat => [stat._id.toString(), stat]));
     const owned = contacts.filter(contact => contact.authSubject === authSubject);
+    await ensureCurrent?.();
     if (owned.length) await database.collection<Contact>(Collections.CONTACTS).bulkWrite(owned.map(contact => {
         const stat = statsById.get(contact._id.toString());
         return { updateOne: {

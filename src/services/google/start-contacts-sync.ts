@@ -14,7 +14,9 @@ import {
 import type { GoogleSyncDuplicatePhoneIssue } from '@/lib/db/types';
 import { logger } from '@/lib/logger';
 
-const GOOGLE_SYNC_STALE_AFTER_MS = 15 * 60 * 1000;
+import { randomUUID } from 'node:crypto';
+import type { Filter } from 'mongodb';
+import { activeAttempt, publicationIdle, GoogleSyncConflictError, GOOGLE_SYNC_STALE_AFTER_MS } from './sync-attempt';
 const STALE_SYNC_ERROR_MESSAGE = 'Previous sync did not finish. Please try again.';
 
 type GoogleCredentialState = {
@@ -46,7 +48,6 @@ type DisconnectGoogleContactsDependencies = {
     readStoredGoogleRefreshToken: typeof readStoredGoogleRefreshToken;
     getOAuth2Client: typeof getOAuth2Client;
     updateGoogleSyncState: typeof updateGoogleSyncState;
-    getMongoDb: typeof getMongoDb;
 };
 
 function parseScopes(scope: string | null | undefined): string[] | undefined {
@@ -65,6 +66,7 @@ function parseScopes(scope: string | null | undefined): string[] | undefined {
 export async function updateGoogleSyncState(
     authSubject: string,
     patch: {
+        attemptId?: string;
         status?: 'not_connected' | 'syncing' | 'completed' | 'failed';
         connectedAt?: Date;
         lastAttemptAt?: Date;
@@ -77,7 +79,8 @@ export async function updateGoogleSyncState(
         duplicatePhoneIssueCount?: number;
         duplicatePhoneIssues?: GoogleSyncDuplicatePhoneIssue[];
         duplicatePhoneIssueDetectedAt?: Date | null;
-    }
+    },
+    guard: Filter<User>
 ) {
     const db = await getMongoDb();
     const setData: Record<string, unknown> = {
@@ -87,6 +90,17 @@ export async function updateGoogleSyncState(
 
     if (patch.status !== undefined) {
         setData['googleSync.status'] = patch.status;
+        if (patch.status === 'syncing') {
+            setData['googleSync.attemptId'] = patch.attemptId;
+        } else {
+            unsetData['googleSync.attemptId'] = '';
+            unsetData['googleSync.publishingUntil'] = '';
+        }
+        if (patch.status === 'not_connected') {
+            for (const field of ['connectedAt', 'lastAttemptAt', 'scopes', 'tokenExpiresAt']) {
+                unsetData[`googleSync.${field}`] = '';
+            }
+        }
     }
     if (patch.connectedAt !== undefined) {
         setData['googleSync.connectedAt'] = patch.connectedAt;
@@ -147,26 +161,30 @@ export async function updateGoogleSyncState(
     }
 
     return db.collection<User>(Collections.USERS).findOneAndUpdate(
-        { authSubject },
+        { ...guard, authSubject },
         updateOperation,
         { returnDocument: 'after' }
     );
 }
 
-export async function prepareGoogleContactsSync(authSubject: string, credentials: GoogleCredentialState) {
+export async function prepareGoogleContactsSync(
+    authSubject: string, credentials: GoogleCredentialState, attemptId: string, expected: User['googleSync'],
+) {
     const now = new Date();
-    const user = await findUserByAuthSubject(authSubject);
-    await updateGoogleSyncState(authSubject, {
-        status: 'syncing',
-        connectedAt: credentials.refreshToken
-            ? user?.googleSync.connectedAt || now
-            : user?.googleSync.connectedAt,
+    const claimed = await updateGoogleSyncState(authSubject, {
+        status: 'syncing', attemptId,
+        connectedAt: credentials.refreshToken ? expected.connectedAt || now : expected.connectedAt,
         lastAttemptAt: now,
         lastError: null,
         refreshToken: credentials.refreshToken,
         scopes: credentials.scopes,
         tokenExpiresAt: typeof credentials.expiryDate === 'number' ? new Date(credentials.expiryDate) : undefined,
+    }, {
+        'googleSync.status': { $ne: 'syncing' },
+        'googleSync.lastAttemptAt': expected.lastAttemptAt ?? { $exists: false },
+        'googleSync.refreshTokenCiphertext': expected.refreshTokenCiphertext ?? { $exists: false },
     });
+    if (!claimed) throw new GoogleSyncConflictError();
 }
 
 export function isGoogleSyncStale(googleSync: User['googleSync']) {
@@ -174,6 +192,7 @@ export function isGoogleSyncStale(googleSync: User['googleSync']) {
         return false;
     }
 
+    if (googleSync.publishingUntil && googleSync.publishingUntil.getTime() > Date.now()) return false;
     return Date.now() - googleSync.lastAttemptAt.getTime() >= GOOGLE_SYNC_STALE_AFTER_MS;
 }
 
@@ -182,19 +201,24 @@ export async function recoverStaleGoogleSync(authSubject: string, googleSync: Us
         return false;
     }
 
-    await updateGoogleSyncState(authSubject, {
+    return Boolean(await updateGoogleSyncState(authSubject, {
         status: 'failed',
         lastError: STALE_SYNC_ERROR_MESSAGE,
-    });
-
-    return true;
+    }, {
+        'googleSync.status': 'syncing',
+        'googleSync.attemptId': googleSync.attemptId ?? { $exists: false },
+        'googleSync.lastAttemptAt': googleSync.lastAttemptAt,
+        ...publicationIdle(),
+    }));
 }
 
 export async function runGoogleContactsSyncWithDependencies(
     authSubject: string,
-    dependencies: RunGoogleContactsSyncDependencies
+    dependencies: RunGoogleContactsSyncDependencies,
+    attemptId: string,
 ) {
     const user = await dependencies.findUserByAuthSubject(authSubject);
+    if (user?.googleSync.status !== 'syncing' || user.googleSync.attemptId !== attemptId) throw new GoogleSyncConflictError();
     const refreshToken = dependencies.readStoredGoogleRefreshToken(user?.googleSync);
     if (!user || !refreshToken) {
         throw new Error('Google account is not connected. Please reconnect first.');
@@ -205,16 +229,15 @@ export async function runGoogleContactsSyncWithDependencies(
         refresh_token: refreshToken,
     });
 
-    const syncResult = await dependencies.syncContactsBackground(authSubject, backgroundClient);
+    const syncResult = await dependencies.syncContactsBackground(authSubject, backgroundClient, attemptId);
     const duplicatePhoneIssueCount = syncResult.duplicatePhoneIssues.length;
     const duplicatePhoneIssueDetectedAt = duplicatePhoneIssueCount > 0 ? new Date() : null;
 
-    await dependencies.updateGoogleSyncState(authSubject, {
+    const updated = await dependencies.updateGoogleSyncState(authSubject, {
         status: 'completed',
         lastSyncedAt: new Date(),
         lastImportedCount: syncResult.importedCount,
         lastError: null,
-        refreshToken,
         scopes: user.googleSync.scopes,
         tokenExpiresAt: typeof backgroundClient.credentials.expiry_date === 'number'
             ? new Date(backgroundClient.credentials.expiry_date)
@@ -222,28 +245,29 @@ export async function runGoogleContactsSyncWithDependencies(
         duplicatePhoneIssueCount,
         duplicatePhoneIssues: syncResult.duplicatePhoneIssues,
         duplicatePhoneIssueDetectedAt,
-    });
+    }, activeAttempt(attemptId));
+    if (!updated) throw new GoogleSyncConflictError();
 
     return syncResult;
 }
 
-export async function runGoogleContactsSync(authSubject: string) {
+export async function runGoogleContactsSync(authSubject: string, attemptId: string) {
     const result = await runGoogleContactsSyncWithDependencies(authSubject, {
         findUserByAuthSubject,
         readStoredGoogleRefreshToken,
         getOAuth2Client,
         syncContactsBackground,
         updateGoogleSyncState,
-    });
+    }, attemptId);
     for (const path of ['/contacts', '/recordings', '/files']) revalidatePath(path);
     return result;
 }
 
-export async function markGoogleContactsSyncFailed(authSubject: string, errorMessage: string) {
+export async function markGoogleContactsSyncFailed(authSubject: string, errorMessage: string, attemptId: string) {
     await updateGoogleSyncState(authSubject, {
         status: 'failed',
         lastError: errorMessage,
-    });
+    }, activeAttempt(attemptId));
 }
 
 export async function disconnectGoogleContactsWithDependencies(
@@ -253,37 +277,23 @@ export async function disconnectGoogleContactsWithDependencies(
     const user = await dependencies.findUserByAuthSubject(authSubject);
     const refreshToken = dependencies.readStoredGoogleRefreshToken(user?.googleSync);
 
-    if (refreshToken) {
-        try {
-            const client = dependencies.getOAuth2Client();
-            await client.revokeToken(refreshToken);
-        } catch (error) {
-            logger.warn('Failed to revoke Google refresh token during disconnect:', error);
-        }
-    }
-
-    await dependencies.updateGoogleSyncState(authSubject, {
+    const disconnected = await dependencies.updateGoogleSyncState(authSubject, {
         status: 'not_connected',
-        connectedAt: undefined,
-        lastAttemptAt: undefined,
         lastError: null,
         refreshToken: null,
-        scopes: undefined,
-        tokenExpiresAt: undefined,
+    }, {
+        'googleSync.refreshTokenCiphertext': user?.googleSync.refreshTokenCiphertext ?? { $exists: false },
+        ...publicationIdle(),
     });
+    if (!disconnected) throw new GoogleSyncConflictError();
 
-    const db = await dependencies.getMongoDb();
-    await db.collection<User>(Collections.USERS).updateOne(
-        { authSubject },
-        {
-            $unset: {
-                'googleSync.connectedAt': '',
-                'googleSync.lastAttemptAt': '',
-                'googleSync.scopes': '',
-                'googleSync.tokenExpiresAt': '',
-            },
+    if (refreshToken) {
+        try {
+            await dependencies.getOAuth2Client().revokeToken(refreshToken);
+        } catch {
+            logger.warn('Failed to revoke Google refresh token during disconnect.');
         }
-    );
+    }
 
     return { success: true };
 }
@@ -294,21 +304,21 @@ export async function disconnectGoogleContacts(authSubject: string) {
         readStoredGoogleRefreshToken,
         getOAuth2Client,
         updateGoogleSyncState,
-        getMongoDb,
     });
 }
 
 export function scheduleGoogleContactsSyncInBackground(
     authSubject: string,
+    attemptId: string,
     dependencies = { after, runGoogleContactsSync, markGoogleContactsSyncFailed }
 ) {
     dependencies.after(async () => {
         try {
-            await dependencies.runGoogleContactsSync(authSubject);
+            await dependencies.runGoogleContactsSync(authSubject, attemptId);
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : 'An unknown error occurred.';
-            logger.error('Error running Google contacts sync in background:', error);
-            await dependencies.markGoogleContactsSyncFailed(authSubject, errorMessage);
+            logger.error('Error running Google contacts sync in background.');
+            await dependencies.markGoogleContactsSyncFailed(authSubject, errorMessage, attemptId);
         }
     });
 }
@@ -347,16 +357,17 @@ export async function startGoogleContactsSyncWithDependencies(
             return { success: false, error: 'Google did not return a refresh token. Please reconnect and grant access again.' };
         }
 
+        const attemptId = randomUUID();
         await dependencies.prepareGoogleContactsSync(userId, {
             refreshToken,
             expiryDate: tokens.expiry_date || undefined,
             scopes,
-        });
-        dependencies.scheduleGoogleContactsSyncInBackground(userId);
+        }, attemptId, user.googleSync);
+        dependencies.scheduleGoogleContactsSyncInBackground(userId, attemptId);
 
         return { success: true, message: 'Sync started in background.' };
     } catch (error) {
-        logger.error('Error initiating Google contacts sync:', error);
+        logger.error('Error initiating Google contacts sync.');
         if (error instanceof Error && error.message === getGoogleTokenEncryptionErrorMessage()) {
             return {
                 success: false,

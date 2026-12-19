@@ -48,6 +48,7 @@ test('directory searches count all matches and multiplier edits preserve setting
             email: '', createdAt: now, updatedAt: now, totalRecordings: 0, lastRecordingAt: null,
         }));
         contacts[0].phoneNumbers = ['+44 (20) 555-1234'];
+        contacts[0].normalizedPhoneNumbers = ['+44205551234'];
         contacts[1].company = 'Acme [R&D]';
         contacts[2].jobTitle = 'Lead Engineer';
         contacts[3].name = 'Regex .* person';
@@ -74,7 +75,7 @@ test('directory searches count all matches and multiplier edits preserve setting
         });
 
         await t.test('literal searches cover phone numbers, companies, job titles and regex punctuation', async () => {
-            for (const search of ['+44 (20)', '[r&d]', 'lead ENGINEER', '.*']) {
+            for (const search of ['+44205551234', '+44 (20)', '[r&d]', 'lead ENGINEER', '.*']) {
                 const matches = await getContactsByUser(authSubject, { search });
                 assert.equal(matches.length, 1, search);
                 assert.equal(await countContactsByUser(authSubject, search), 1, search);

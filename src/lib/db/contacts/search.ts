@@ -9,7 +9,7 @@ export function buildContactSearchFilter(authSubject: string, search?: string): 
     const pattern = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return {
         authSubject,
-        $or: ['name', 'phoneNumbers', 'company', 'jobTitle'].map(field => ({
+        $or: ['name', 'phoneNumbers', 'normalizedPhoneNumbers', 'company', 'jobTitle'].map(field => ({
             [field]: { $regex: pattern, $options: 'i' },
         })),
     };

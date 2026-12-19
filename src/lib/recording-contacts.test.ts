@@ -109,8 +109,11 @@ test('reconciliation updates only caller metadata, preserves malformed history a
     const statsWrites: unknown[] = [];
     const db = { collection(name: string) {
         if (name === Collections.RECORDINGS) return {
-            find(filter: unknown) { assert.deepEqual(filter, { authSubject: 'owner' }); return [linked, malformed]; },
-            async bulkWrite(writes: AnyBulkWriteOperation<Recording>[]) { batches.push(writes); },
+            find(filter: { authSubject: string; searchMetadataPending?: unknown }) {
+                assert.equal(filter.authSubject, 'owner');
+                return filter.searchMetadataPending ? [] : [linked, malformed];
+            },
+            async bulkWrite(writes: AnyBulkWriteOperation<Recording>[]) { batches.push(writes); return { matchedCount: writes.length }; },
             aggregate(pipeline: unknown[]) {
                 assert.deepEqual(pipeline[0], { $match: { authSubject: 'owner', contactId: { $ne: null } } });
                 return { async toArray() { return [{ _id: contact._id, count: 1, last: linked.recordedAt }]; } };
@@ -211,4 +214,61 @@ test('complete contact snapshots reconcile calls and stats in an isolated databa
             else process.env.MONGODB_URI = savedUri;
         }
     }
+});
+
+test('explicit links and explicit unlinking survive number reassignment', () => {
+    const one = contactFixture({ normalizedPhoneNumbers: ['5550100'] });
+    const two = contactFixture({ normalizedPhoneNumbers: ['5550101'] });
+    const resolve = createRecordingContactResolver('owner', [one, two]);
+    const recording = recordingFixture({ contactId: one._id, phoneNumber: '5550101', contactMatchSource: 'explicit' });
+    assert.equal(resolve(recording), one);
+    assert.equal(resolve({ ...recording, contactId: null }), null);
+    assert.equal(resolve({ ...recording, contactMatchSource: 'phone' }), two);
+});
+
+test('reconciliation retries concurrent edits and interrupted metadata writes on an unchanged snapshot', async () => {
+    const contact = contactFixture();
+    const row = recordingFixture({ searchIndex: { generation: 'current' } as never });
+    let writes = 0, attempts = 0;
+    const db = { collection(name: string) {
+        if (name === Collections.RECORDINGS) return {
+            find: (filter: Record<string, unknown>) => filter.searchMetadataPending && !row.searchMetadataPending ? [] : [{ ...row }],
+            findOne: async () => ({ ...row }),
+            async bulkWrite(ops: {updateOne: { filter: Recording; update: { $set: Partial<Recording> } }}[]) {
+                if (!writes++) {
+                    row.isStarred = true;
+                    row.updatedAt = new Date(1000);
+                    return { matchedCount: 0 };
+                }
+                assert.equal(ops[0].updateOne.filter.updatedAt, row.updatedAt);
+                Object.assign(row, ops[0].updateOne.update.$set);
+                return { matchedCount: 1 };
+            },
+            async updateOne(filter: Recording) {
+                assert.equal(filter.searchMetadataPending, row.searchMetadataPending);
+                delete row.searchMetadataPending;
+            },
+            aggregate: () => ({ toArray: async () => [] }),
+        };
+        if (name === Collections.CONTACTS) return { bulkWrite: async () => {} };
+        return { async updateMany(_: unknown, update: { $set: { contactId: string; isStarred: boolean } }) {
+            if (!attempts++) throw new Error('Interrupted write');
+            assert.equal(update.$set.contactId, contact._id.toString());
+            assert.equal(update.$set.isStarred, true);
+        } };
+    } } as unknown as Db;
+    await assert.rejects(reconcileRecordingContacts('owner', [contact], [], db), /Interrupted write/);
+    assert.ok(row.searchMetadataPending);
+    await reconcileRecordingContacts('owner', [contact], [], db);
+    assert.equal(writes, 2);
+    assert.equal(attempts, 2);
+    assert.equal(row.searchMetadataPending, undefined);
+});
+
+test('contact filters distinguish namesakes and search compact numbers literally', async () => {
+    const { contactFilterLabel } = await import('@/components/recordings/toolbar/contact-filter-label');
+    const { buildContactSearchFilter } = await import('./db/contacts/search');
+    const contact = { name: 'Sample', phoneNumbers: ['555-0101'] };
+    assert.notEqual(contactFilterLabel(contact), contactFilterLabel({ ...contact, phoneNumbers: ['555-0102'] }));
+    assert.ok(buildContactSearchFilter('owner', '+15550101').$or?.some(filter => 'normalizedPhoneNumbers' in filter));
 });

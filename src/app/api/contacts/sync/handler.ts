@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { GoogleSyncConflictError } from '@/services/google/sync-attempt';
 import { NextResponse } from 'next/server';
 
 import { getAuthSubjectFromSession } from '@/lib/auth-utils';
@@ -45,18 +47,19 @@ export function createPostContactsSyncHandler(dependencies: ContactsSyncRouteDep
             );
         }
 
-        if (user.googleSync.status === 'syncing') {
-            await dependencies.recoverStaleGoogleSync(authSubject, user.googleSync);
-        }
-
+        const attemptId = randomUUID();
+        let claimed = false;
         try {
+            if (user.googleSync.status === 'syncing' && !await dependencies.recoverStaleGoogleSync(authSubject, user.googleSync)) {
+                throw new GoogleSyncConflictError();
+            }
             await dependencies.prepareGoogleContactsSync(authSubject, {
                 refreshToken,
                 scopes: user.googleSync.scopes,
                 expiryDate: user.googleSync.tokenExpiresAt?.getTime(),
-            });
-
-            const syncResult = await dependencies.runGoogleContactsSync(authSubject);
+            }, attemptId, user.googleSync);
+            claimed = true;
+            const syncResult = await dependencies.runGoogleContactsSync(authSubject, attemptId);
 
             return NextResponse.json({
                 success: true,
@@ -65,7 +68,10 @@ export function createPostContactsSyncHandler(dependencies: ContactsSyncRouteDep
             });
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : 'Failed to sync contacts';
-            await dependencies.markGoogleContactsSyncFailed(authSubject, errorMessage);
+            if (claimed) await dependencies.markGoogleContactsSyncFailed(authSubject, errorMessage, attemptId);
+            if (error instanceof GoogleSyncConflictError) {
+                return NextResponse.json({ success: false, error: errorMessage }, { status: 409 });
+            }
 
             if (error instanceof Error && error.message === getGoogleTokenEncryptionErrorMessage()) {
                 return NextResponse.json(

@@ -114,7 +114,6 @@ test('startGoogleContactsSync recovers stale syncing state before scheduling a n
 test('disconnectGoogleContacts clears stored Google credentials and keeps the disconnect non-blocking when revoke fails', async () => {
     const { disconnectGoogleContactsWithDependencies } = await import('@/services/google/start-contacts-sync');
     const updates: Array<Record<string, unknown>> = [];
-    const unsets: Array<Record<string, unknown>> = [];
 
     const result = await disconnectGoogleContactsWithDependencies('user-1', {
         findUserByAuthSubject: async () => ({
@@ -133,29 +132,16 @@ test('disconnectGoogleContacts clears stored Google credentials and keeps the di
         }) as never,
         updateGoogleSyncState: async (_authSubject, patch) => {
             updates.push(patch as Record<string, unknown>);
-            return null as never;
+            return {} as never;
         },
-        getMongoDb: async () => ({
-            collection: () => ({
-                updateOne: async (_filter: unknown, update: Record<string, unknown>) => {
-                    unsets.push(update);
-                },
-            }),
-        }) as never,
+
     });
 
     assert.deepEqual(result, { success: true });
     assert.equal(updates[0].status, 'not_connected');
     assert.equal(updates[0].refreshToken, null);
     assert.equal(updates[0].lastError, null);
-    assert.deepEqual(unsets[0], {
-        $unset: {
-            'googleSync.connectedAt': '',
-            'googleSync.lastAttemptAt': '',
-            'googleSync.scopes': '',
-            'googleSync.tokenExpiresAt': '',
-        },
-    });
+
 });
 
 test('runGoogleContactsSync updates sync state after a successful import', async () => {
@@ -174,7 +160,7 @@ test('runGoogleContactsSync updates sync state after a successful import', async
         findUserByAuthSubject: async () => ({
             authSubject: 'user-1',
             googleSync: {
-                scopes: ['scope-a'],
+                status: 'syncing', attemptId: 'current', scopes: ['scope-a'],
                 tokenExpiresAt: new Date('2026-03-20T00:00:00.000Z'),
             },
         } as never),
@@ -192,9 +178,9 @@ test('runGoogleContactsSync updates sync state after a successful import', async
         },
         updateGoogleSyncState: async (_authSubject, patch) => {
             updates.push(patch as Record<string, unknown>);
-            return null as never;
+            return {} as never;
         },
-    });
+    }, 'current');
 
     assert.deepEqual(updates[0], {
         credentials: {
@@ -203,6 +189,7 @@ test('runGoogleContactsSync updates sync state after a successful import', async
     });
     assert.equal(updates[1].status, 'completed');
     assert.equal(updates[1].lastImportedCount, 42);
+    assert.equal('refreshToken' in updates[1], false);
     assert.equal(updates[1].lastError, null);
     assert.deepEqual(updates[1].scopes, ['scope-a']);
     assert.equal(updates[1].duplicatePhoneIssueCount, 1);
@@ -219,7 +206,7 @@ test('Contacts registers one deferred callback before starting provider work', a
     const { scheduleGoogleContactsSyncInBackground } = await import('@/services/google/start-contacts-sync');
     const callbacks: Array<() => unknown> = [];
     const calls: string[] = [];
-    scheduleGoogleContactsSyncInBackground('owned-user', {
+    scheduleGoogleContactsSyncInBackground('owned-user', 'attempt', {
         after: task => { assert.equal(typeof task, 'function'); callbacks.push(task as () => unknown); },
         runGoogleContactsSync: async subject => { calls.push(subject); return { importedCount: 0, duplicatePhoneIssues: [] }; },
         markGoogleContactsSyncFailed: async () => { assert.fail('Successful work must not be marked failed.'); },
@@ -234,7 +221,7 @@ test('deferred Contacts errors update the existing recoverable sync state', asyn
     const { scheduleGoogleContactsSyncInBackground } = await import('@/services/google/start-contacts-sync');
     const callbacks: Array<() => unknown> = [];
     const failures: string[][] = [];
-    scheduleGoogleContactsSyncInBackground('owned-user', {
+    scheduleGoogleContactsSyncInBackground('owned-user', 'attempt', {
         after: task => { callbacks.push(task as () => unknown); },
         runGoogleContactsSync: async () => { throw new Error('Fixture provider unavailable'); },
         markGoogleContactsSyncFailed: async (subject, message) => { failures.push([subject, message]); },
@@ -242,4 +229,40 @@ test('deferred Contacts errors update the existing recoverable sync state', asyn
     assert.deepEqual(failures, []);
     await callbacks[0]();
     assert.deepEqual(failures, [['owned-user', 'Fixture provider unavailable']]);
+});
+
+test('replaced sync attempts cannot publish a directory or report a completed import', async () => {
+    const { runGoogleContactsSyncWithDependencies } = await import('./start-contacts-sync');
+    const { claimContactPublication, GoogleSyncConflictError } = await import('./sync-attempt');
+    const db = { collection: () => ({
+        updateOne: async (filter: Record<string, unknown>) => {
+            assert.equal(filter.authSubject, 'owner');
+            assert.equal(filter['googleSync.status'], 'syncing');
+            assert.equal(filter['googleSync.attemptId'], 'old');
+            return { matchedCount: 0 };
+        },
+    }) };
+    await assert.rejects(claimContactPublication(db as never, 'owner', 'old'), GoogleSyncConflictError);
+    await assert.rejects(runGoogleContactsSyncWithDependencies('owner', {
+        findUserByAuthSubject: async () => ({ googleSync: { status: 'syncing', attemptId: 'old' } }) as never,
+        getOAuth2Client: () => ({ setCredentials() {}, credentials: {} }) as never,
+        readStoredGoogleRefreshToken: () => 'fixture',
+        syncContactsBackground: async () => ({ importedCount: 0, duplicatePhoneIssues: [] }),
+        updateGoogleSyncState: async (_, patch, guard) => {
+            assert.equal('refreshToken' in patch, false);
+            assert.equal(guard['googleSync.attemptId'], 'old');
+            return null;
+        },
+    }, 'old'), GoogleSyncConflictError);
+});
+
+test('duplicate warnings count contact IDs and omit address book details from logs', async t => {
+    const { logger } = await import('@/lib/logger');
+    const { logDuplicateNormalizedPhones } = await import('./contacts-sync');
+    const warn = t.mock.method(logger, 'warn', () => {});
+    const contact = { name: 'Sample Caller', phoneNumbers: ['555-0100', '5550100'], googleContactId: 'people/1' };
+    assert.deepEqual(logDuplicateNormalizedPhones([contact]), []);
+    assert.deepEqual(logDuplicateNormalizedPhones([contact, { ...contact, googleContactId: 'people/2' }]),
+        [{ names: ['Sample Caller', 'Sample Caller'], phoneNumber: '5550100' }]);
+    assert.deepEqual(warn.mock.calls.map(call => call.arguments), [['Duplicate phone numbers across Google contacts', { count: 1 }]]);
 });

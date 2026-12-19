@@ -10,7 +10,8 @@ import { reconcileRecordingContacts } from '../reconcile';
  */
 export async function upsertContacts(
     authSubject: string,
-    contacts: UpsertContactInput[]
+    contacts: UpsertContactInput[],
+    ensureCurrent?: () => Promise<void>
 ): Promise<{ created: number; updated: number }> {
     const db = await getMongoDb();
     const collection = db.collection<Contact>(Collections.CONTACTS);
@@ -34,6 +35,7 @@ export async function upsertContacts(
         const normalizedContact = normalizeGoogleContactInput(contact);
         const existingContact = existingByGoogleId.get(contact.googleContactId);
 
+        await ensureCurrent?.();
         if (existingContact) {
             await collection.updateOne(
                 { _id: existingContact._id, authSubject },
@@ -60,14 +62,16 @@ export async function upsertContacts(
 
     const staleContacts = existingContacts.filter((contact) => !syncedGoogleContactIds.has(contact.googleContactId));
     if (staleContacts.length > 0) {
+        await ensureCurrent?.();
         await collection.deleteMany({
             authSubject,
             _id: { $in: staleContacts.map((contact) => contact._id) },
         });
     }
 
-    await reconcileRecordingContacts(authSubject, await collection.find({ authSubject }).toArray(), existingContacts, db);
+    await reconcileRecordingContacts(authSubject, await collection.find({ authSubject }).toArray(), existingContacts, db, ensureCurrent);
 
+    await ensureCurrent?.();
     await setContactCount(
         authSubject,
         await collection.countDocuments({
