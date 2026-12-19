@@ -101,6 +101,7 @@ export type BillingAccountStatus = {
         available: boolean;
         purchase?: Pick<ProviderPurchaseStatus, 'operationId' | 'status'> & { canResume: boolean };
     };
+    subscription?: { paidThrough?: string; cancelAtPeriodEnd?: boolean };
     postpaidOverage?: PostpaidOverageStatus;
     storageAddons?: StorageAddonsStatus;
     processing?: { ready: boolean; code?: string };
