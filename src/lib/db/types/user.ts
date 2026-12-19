@@ -93,6 +93,8 @@ export interface User {
 
     // Google Contacts integration state
     googleSync: {
+        attemptId?: string;
+        publishingUntil?: Date;
         status: 'not_connected' | 'syncing' | 'completed' | 'failed';
         connectedAt?: Date;
         lastAttemptAt?: Date;
