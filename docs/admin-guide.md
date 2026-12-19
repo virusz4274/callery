@@ -26,7 +26,7 @@ The dashboard is the operational overview for the platform. It currently surface
 - total users
 - total recordings
 - total storage used
-- total transcription used
+- weighted transcription counters summed across accounts. Each paid account resets on its own usage schedule.
 - live health for MongoDB and S3 storage, plus configuration status for the selected text AI and available transcription providers
 - open external service incidents
 - orphaned recording cleanup

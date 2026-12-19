@@ -1,5 +1,6 @@
 import { Card, Label, ListBox, Select } from '@heroui/react';
 import { Database, FileAudio2, ShieldEllipsis } from 'lucide-react';
+import { formatBytes } from '../billing/format';
 import type { User } from '@/lib/types';
 
 interface UsageStorageProps {
@@ -49,8 +50,8 @@ export function UsageStorageCard({
     isDisabled,
 }: UsageStorageProps) {
     const storageUsed = userProfile?.storageUsed || 0;
-    const storageAllocation = userProfile?.storageAllocation || 1;
-    const storagePercentage = (storageUsed / storageAllocation) * 100;
+    const storageAllocation = userProfile?.storageAllocation ?? 0;
+    const storagePercentage = storageAllocation > 0 ? (storageUsed / storageAllocation) * 100 : 0;
 
     const lifetime = userProfile?.billingStatus?.entitlement === 'lifetime';
     const unlimited = userProfile?.transcriptionUnlimited === true;
@@ -65,6 +66,9 @@ export function UsageStorageCard({
         <Card className="rounded-2xl border border-border bg-surface shadow-none">
             <Card.Content className="space-y-5 p-5 sm:p-6">
 
+                {!unlimited && !!userProfile?.transcriptionAllowanceReserved && <p className="text-sm text-muted">
+                    Pending jobs reserve {userProfile.transcriptionAllowanceReserved} additional weighted seconds of included time.
+                </p>}
                 <div className="grid gap-4 lg:grid-cols-2">
                     <UsageMeter
                         label="Transcription usage"
@@ -75,7 +79,7 @@ export function UsageStorageCard({
                     />
                     <UsageMeter
                         label="Storage usage"
-                        value={`${(storageUsed / (1024 * 1024 * 1024)).toFixed(2)} GiB / ${(storageAllocation / (1024 * 1024 * 1024)).toFixed(0)} GiB`}
+                        value={lifetime ? formatBytes(storageUsed) : `${formatBytes(storageUsed)} / ${formatBytes(storageAllocation)}`}
                         description="Cloud storage used across your archive."
                         percent={storagePercentage}
                         icon={Database}

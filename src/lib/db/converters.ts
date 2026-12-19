@@ -12,7 +12,7 @@ import type { Recording, RecordingResponse, Contact, ContactResponse, User, User
 import { hasStoredGoogleRefreshToken } from '@/services/google/refresh-token-crypto';
 import { hasBillingIssue, isBillingEnabled, isTrialExpired } from '@/lib/access-control-common';
 import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
-import { getTranscriptionAllowanceUsed, hasUnlimitedTranscription } from '@/lib/transcription/quota-policy';
+import { getTranscriptionAllowanceReserved, getTranscriptionAllowanceUsed, hasUnlimitedTranscription } from '@/lib/transcription/quota-policy';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
 import { readerTranscript } from '@/lib/transcript-content';
 
@@ -162,6 +162,7 @@ export function toUserResponse(user: User, planName: string): UserResponse {
         storageAllocation: user.storageAllocation,
         transcriptionUsed: user.transcriptionUsed,
         transcriptionAllowanceUsed: getTranscriptionAllowanceUsed(user),
+        transcriptionAllowanceReserved: getTranscriptionAllowanceReserved(user),
         transcriptionAllocation: user.transcriptionAllocation,
         transcriptionUnlimited: hasUnlimitedTranscription(user, isBillingEnabled()),
         transcriptionSettings: user.transcriptionSettings,

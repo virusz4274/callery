@@ -31,6 +31,7 @@ test('statement shows delivered usage in integer microdollars', async () => {
     assert.equal(statement.currency, 'USD');
     assert.equal(statement.outstandingMicros, 0);
     assert.equal(statement.reservedMicros, 0);
+    assert.deepEqual(statement.entries.map(row => row.kind === 'transcription' && [row.weightedSeconds, row.includedSeconds]), [[75, 15], [75, 15]]);
     assert.deepEqual(statement.entries.map(({ kind, amountMicros }) => [kind, amountMicros]).sort(), [
         ['transcription', 121], ['transcription', 87],
     ]);

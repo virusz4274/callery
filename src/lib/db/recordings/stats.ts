@@ -6,7 +6,7 @@ import type { DashboardStats } from './types';
 export async function getDashboardStats(authSubject: string): Promise<DashboardStats> {
     const db = await getMongoDb();
     const now = new Date();
-    const oneMonthAgo = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate());
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 
     const user = await findUserByAuthSubject(authSubject);
     const totalRecordings = user?.totalRecordings || 0;
@@ -16,7 +16,7 @@ export async function getDashboardStats(authSubject: string): Promise<DashboardS
         db.collection<Recording>(Collections.RECORDINGS).countDocuments({
             authSubject,
             isArchived: { $ne: true },
-            recordedAt: { $gte: oneMonthAgo },
+            recordedAt: { $gte: monthStart, $lte: now },
         }),
         db.collection<Recording>(Collections.RECORDINGS).countDocuments({
             authSubject,

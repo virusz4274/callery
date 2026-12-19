@@ -22,6 +22,7 @@ type CurrentPlanCardProps = {
     storageAlloc: number;
     storagePercent: number;
     transcribeUsed: number;
+    transcribeReserved?: number;
     transcribeAlloc: number;
     transcriptionUnlimited?: boolean;
     transcribePercent: number;
@@ -49,6 +50,7 @@ export function CurrentPlanCard({
     storageAlloc,
     storagePercent,
     transcribeUsed,
+    transcribeReserved = 0,
     transcribeAlloc,
     transcriptionUnlimited = false,
     transcribePercent,
@@ -115,6 +117,9 @@ export function CurrentPlanCard({
                                 usedLabel={transcriptionUnlimited ? `${formatSeconds(transcribeUsed)} used · Unlimited` : isLifetime ? formatSeconds(transcribeUsed) : `${formatSeconds(transcribeUsed)} / ${formatSeconds(transcribeAlloc)}`}
                                 percent={transcriptionUnlimited ? 0 : transcribePercent}
                             />
+                            {!transcriptionUnlimited && transcribeReserved > 0 && <p className="text-sm text-muted">
+                                Pending jobs reserve another {transcribeReserved} weighted seconds of included time.
+                            </p>}
                         </div>
                     </div>
 

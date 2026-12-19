@@ -37,7 +37,8 @@ export type BillingHistoryResponse = {
 
 export type UsageStatementDetail = { amountMicros: number } & (
     | { kind: 'storage'; periodEnd: string }
-    | { kind: 'transcription' | 'transcription_released'; weightedSeconds: number }
+    | { kind: 'transcription'; weightedSeconds: number; includedSeconds: number }
+    | { kind: 'transcription_released'; weightedSeconds: number }
 );
 
 export type UsageStatementEntry = UsageStatementDetail & { id: string; date: string };

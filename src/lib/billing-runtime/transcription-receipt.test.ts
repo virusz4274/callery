@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { contractFixture, MemoryBillingDatabase, postpaidLedgerFixture, userFixture } from '@/test/billing-fixtures';
+import { checkTranscriptionAccess } from '@/lib/access-control-transcription';
+import { getTranscriptionAllowanceReserved, getTranscriptionAllowanceUsed } from '@/lib/transcription/quota-policy';
+import { finalPostpaidChargeMinor } from '../../../shared/postpaid-terms';
 import type { User } from '@/lib/db/types';
 import { cancelUnsubmittedAudio, createTranscriptionReceipt, erasedUsageDeliveries, releaseTranscriptionReservation,
     settleCanonicalTranscription, settleRemovedRecording } from './transcription-receipt';
@@ -187,4 +190,41 @@ test('a failed callback for a removed recording releases its reservation without
     const ledger = memory.user().billingAccount!;
     assert.equal(ledger.postpaidUsage?.reservedMicros, 0);
     assert.equal(ledger.postpaidUsage?.outstandingMicros, 0);
+});
+
+test('available time excludes active included holds without reporting them as consumed', async t => {
+    useManagedPricing(t);
+    const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 15 } });
+    for (const params of [{ transcriptionAllocation: 15 }, { localBilling: contract, billingAccount: postpaidLedgerFixture(contract) }]) {
+        const { db, memory, create } = fixture(params);
+        const first = await create('first');
+        assert.equal(getTranscriptionAllowanceUsed(memory.user()), 0);
+        assert.equal(getTranscriptionAllowanceReserved(memory.user()), 15);
+        assert.equal(checkTranscriptionAccess(memory.user(), 15).allowed, false);
+        await releaseTranscriptionReservation('owner', first, db);
+        assert.equal(checkTranscriptionAccess(memory.user(), 15).allowed, true);
+    }
+});
+
+test('settlement consumes newly freed included time without taking another reservation', async () => {
+    const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 30 } });
+    const { memory, db, create } = fixture({ localBilling: contract, billingSettings: { allowOverage: true },
+        billingAccount: postpaidLedgerFixture(contract) });
+    const first = await create('first');
+    await create('still-pending');
+    const overage = await createTranscriptionReceipt(memory.user(), 'recording', 'overage', 'soniox', undefined, 30, 500, db);
+    assert.equal(overage.retailMicros, 5000);
+    await releaseTranscriptionReservation('owner', first, db);
+    const delivery = { ...overage, readyAt: new Date() };
+    await settleCanonicalTranscription('owner', delivery, db);
+    await settleCanonicalTranscription('owner', delivery, db);
+    assert.equal(getTranscriptionAllowanceUsed(memory.user()), 15);
+    assert.equal(getTranscriptionAllowanceReserved(memory.user()), 15);
+    assert.equal(memory.user().billingAccount?.postpaidUsage?.reservedMicros, 0);
+    assert.equal(memory.user().billingAccount?.postpaidUsage?.outstandingMicros, 2500);
+});
+
+test('final usage estimate waives only subminimum balances', () => {
+    assert.equal(finalPostpaidChargeMinor(99), 0);
+    assert.equal(finalPostpaidChargeMinor(100), 100);
 });

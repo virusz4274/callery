@@ -1,7 +1,7 @@
-import { postpaidMonthlyMinimumMinor } from '../../../shared/postpaid-terms';
+import { finalPostpaidChargeMinor, postpaidMonthlyMinimumMinor } from '../../../shared/postpaid-terms';
 import { MICROS_PER_CENT } from './catalog';
 import { MAX_PAYMENT_PRINCIPAL_MINOR } from './amounts';
-import { nextPostpaidCycle, POSTPAID_MINIMUM_MINOR, postpaidThresholdMinor, type PostpaidChargeQuote, type PostpaidUsage } from './postpaid-usage';
+import { nextPostpaidCycle, postpaidThresholdMinor, type PostpaidChargeQuote, type PostpaidUsage } from './postpaid-usage';
 
 export type PostpaidCollectionAction = PostpaidChargeQuote | { kind: 'advance'; nextCycle: NonNullable<PostpaidChargeQuote['nextCycle']> }
     | { kind: 'close' } | { kind: 'review' };
@@ -14,7 +14,7 @@ export function nextPostpaidCollection(state: PostpaidUsage, now: Date, closing:
     const { cycle } = state;
     if (closing) {
         if (state.reservedMicros) return;
-        if (usageMinor < POSTPAID_MINIMUM_MINOR) return { kind: 'close' };
+        if (!finalPostpaidChargeMinor(usageMinor)) return { kind: 'close' };
         return { kind: 'final', cycle, baseMinor: 0, usageMinor, amountMinor: usageMinor };
     }
     const thresholdMinor = postpaidThresholdMinor(state.baseMinor === 0);

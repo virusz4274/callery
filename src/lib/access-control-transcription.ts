@@ -2,7 +2,7 @@ import type { User } from './db/types';
 import type { AccessResult } from './access-control-types';
 import { hasBillingIssue, isTrialExpired, isBillingEnabled, checkUserAccess, canUsePaidOverage } from './access-control-common';
 import { isFreeTrialPlanKey } from './plans';
-import { getTranscriptionAllowanceUsed, hasUnlimitedTranscription } from './transcription/quota-policy';
+import { getTranscriptionAllowanceReserved, getTranscriptionAllowanceUsed, hasUnlimitedTranscription } from './transcription/quota-policy';
 
 export function checkTranscriptionAccess(user: User, secondsToAdd: number): AccessResult {
     const account = checkUserAccess(user);
@@ -27,7 +27,7 @@ export function checkTranscriptionAccess(user: User, secondsToAdd: number): Acce
     }
     if (hasUnlimitedTranscription(user, true)) return { allowed: true };
 
-    const currentUsage = getTranscriptionAllowanceUsed(user);
+    const currentUsage = getTranscriptionAllowanceUsed(user) + getTranscriptionAllowanceReserved(user);
     const allocation = user.localBilling?.allowance.transcriptionSeconds ?? user.transcriptionAllocation;
     const newUsage = currentUsage + secondsToAdd;
 

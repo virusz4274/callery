@@ -149,6 +149,7 @@ export interface UserResponse {
     transcriptionUsed: number;
     /** Successful included allowance only; total weighted usage stays separate. */
     transcriptionAllowanceUsed?: number;
+    transcriptionAllowanceReserved?: number;
     transcriptionAllocation: number;
     /** Derived for administrator-funded Internal access; never a metering authority. */
     transcriptionUnlimited?: boolean;

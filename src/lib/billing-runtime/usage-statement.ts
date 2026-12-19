@@ -79,6 +79,7 @@ function transcription(subject: string, key: string, receipt: UsageSettlement) {
     if (!receipt.localContractId) return;
     return statementRow(subject, key, receipt.acceptedAt, {
         kind: 'transcription', amountMicros: receipt.chargedMicros, weightedSeconds: receipt.consumedSeconds,
+        includedSeconds: receipt.includedSeconds,
     });
 }
 

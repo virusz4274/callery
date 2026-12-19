@@ -180,6 +180,7 @@ export function BillingSettings({
                     storageAlloc={storageAlloc}
                     storagePercent={storagePercent}
                     transcribeUsed={transcribeUsed}
+                    transcribeReserved={userProfile?.transcriptionAllowanceReserved}
                     transcribeAlloc={transcribeAlloc}
                     transcriptionUnlimited={userProfile?.transcriptionUnlimited}
                     transcribePercent={transcribePercent}

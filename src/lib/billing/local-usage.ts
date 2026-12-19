@@ -103,11 +103,15 @@ export function ensureLocalPeriod(ledger: LocalUsageLedger, contract: LocalBilli
     };
 }
 
-export function quoteLocalAudioHold(usage: LocalUsage, period: LocalUsagePeriod, consumedSeconds: number) {
-    assertBillingQuantity(consumedSeconds);
-    const reservedSeconds = Object.values(usage.audio).reduce((sum, row) =>
+export function reservedIncludedSeconds(usage: LocalUsage, period: LocalUsagePeriod) {
+    return Object.values(usage.audio).reduce((sum, row) =>
         sum + (row.periodId === period.id && row.state === 'reserved' ? row.includedSeconds : 0), 0);
-    const includedSeconds = Math.min(consumedSeconds, Math.max(0, period.allowance.transcriptionSeconds - period.includedSeconds - reservedSeconds));
+}
+
+export function quoteLocalAudioHold(usage: LocalUsage, period: LocalUsagePeriod, consumedSeconds: number, alreadyHeld = 0) {
+    assertBillingQuantity(consumedSeconds);
+    const available = period.allowance.transcriptionSeconds - period.includedSeconds - reservedIncludedSeconds(usage, period);
+    const includedSeconds = Math.min(consumedSeconds, alreadyHeld + Math.max(0, available));
     const overage = consumedSeconds - includedSeconds;
     const tariff = period.transcription.tariff;
     const quantity = minimumBillableQuantity(tariff, Math.ceil(overage / 15));
@@ -153,18 +157,20 @@ export function settleLocalAudio(ledger: LocalUsageLedger, id: string, periodId:
     const row = usage?.audio[key], period = usage?.periods[periodId];
     if (!row || row.state !== 'reserved' || row.periodId !== periodId || !period) throw new Error('The accepted local audio reservation is unavailable.');
     const bucket = { ...period.transcription };
-    const chargedMicros = accumulateUsageCharge(bucket, bucket.quantity + row.quantity).debitMicros;
+    // Honor every existing hold, but use quota freed by other jobs before charging overage.
+    const { includedSeconds, quantity } = quoteLocalAudioHold(usage!, period, row.consumedSeconds, row.includedSeconds);
+    const chargedMicros = accumulateUsageCharge(bucket, bucket.quantity + quantity).debitMicros;
     if (!deliveredAt) throw new Error('Postpaid transcription requires its durable delivery timestamp.');
     if (row.heldMicros || chargedMicros) {
         updatePostpaidUsage(usageForPeriod(ledger, period), { reserveDelta: -row.heldMicros, accrue: chargedMicros, at: deliveredAt });
     }
     period.transcription = bucket;
-    period.includedSeconds += row.includedSeconds;
+    period.includedSeconds += includedSeconds;
     period.consumedSeconds += row.consumedSeconds;
     delete usage!.audio[key];
     return {
-        periodId, contractId: period.contractId, chargedMicros, consumedSeconds: row.consumedSeconds, includedSeconds: row.includedSeconds,
-        quantity: row.quantity, exactChargeAtoms: quoteUsageQuantity(bucket.tariff, row.quantity).exactAtoms, acceptedAt: row.acceptedAt,
+        periodId, contractId: period.contractId, chargedMicros, consumedSeconds: row.consumedSeconds, includedSeconds,
+        quantity, exactChargeAtoms: quoteUsageQuantity(bucket.tariff, quantity).exactAtoms, acceptedAt: row.acceptedAt,
     };
 }
 

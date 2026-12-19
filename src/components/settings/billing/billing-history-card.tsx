@@ -47,7 +47,7 @@ function BillingHistorySection({ invoices, isLoading, error, onNewer, onOlder, o
                 </div>
             ) : invoices.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-border bg-default-50/70 px-6 py-10 text-center">
-                    <p className="text-sm text-muted">No payments yet</p>
+                    <p className="text-sm text-muted">{onNewer || onOlder ? 'No payments on this page' : 'No payments yet'}</p>
                 </div>
             ) : (
                 <>

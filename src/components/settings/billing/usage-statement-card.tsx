@@ -24,6 +24,7 @@ function StatementEntry({ entry }: { entry: UsageStatementEntry }) {
             <p className="text-sm text-muted">
                 {entry.kind === 'storage' ? <><time dateTime={entry.date}>{windowDate(entry.date)}</time> to <time dateTime={entry.periodEnd}>{windowDate(entry.periodEnd)}</time> (UTC)</> : <time dateTime={entry.date}>{date}</time>}
                 {'weightedSeconds' in entry && ` · ${Math.floor(entry.weightedSeconds / 60)}m ${entry.weightedSeconds % 60}s weighted`}
+                {entry.kind === 'transcription' && ` · ${entry.includedSeconds}s included · ${entry.weightedSeconds - entry.includedSeconds}s overage`}
             </p>
         </div>
         <p className="text-right font-medium tabular-nums">{usd(entry.amountMicros)}</p>

@@ -54,8 +54,8 @@ export function AdminDashboard({ stats, orphanedCount }: AdminDashboardProps) {
         finally { busy.current = false; setPending(false); }
     };
 
-    // Convert bytes to GB
-    const storageInGB = (totalStorageUsed / (1024 * 1024 * 1024)).toFixed(2);
+    // Convert bytes to GiB
+    const storageInGiB = (totalStorageUsed / (1024 * 1024 * 1024)).toFixed(2);
 
     // Convert seconds to Hours:Minutes
     const transcriptionHours = Math.floor(totalTranscriptionUsed / 3600);
@@ -92,14 +92,14 @@ export function AdminDashboard({ stats, orphanedCount }: AdminDashboardProps) {
                 },
                 {
                     label: 'Storage',
-                    value: `${storageInGB} GB`,
-                    helper: 'Cloud storage currently allocated',
+                    value: `${storageInGiB} GiB`,
+                    helper: 'Cloud storage currently used',
                     icon: HardDrive,
                 },
                 {
-                    label: 'Transcription',
+                    label: 'Weighted transcription',
                     value: `${transcriptionHours}h ${transcriptionMinutes}m`,
-                    helper: 'Audio already processed for transcripts',
+                    helper: 'Sum of account counters. Paid counters reset on each account’s renewal schedule.',
                     icon: FileAudio,
                 },
             ]}
