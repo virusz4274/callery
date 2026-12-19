@@ -8,7 +8,7 @@ body{container-type:inline-size}h1{overflow-wrap:anywhere}
 @media(prefers-reduced-motion:reduce){:root{scroll-behavior:auto}.button{transition:none}}
 
 /* Keep the sticky header's navigation reachable on short screens and at large text sizes. */
-@media(max-width:1080px){.mobile-navigation[open] nav{max-height:calc(100vh - 86px);max-height:calc(100dvh - 86px);overflow-y:auto;overscroll-behavior-y:contain}}
+@container (width < 69rem){.mobile-navigation[open] nav{max-height:calc(100vh - 86px);max-height:calc(100dvh - 86px);overflow-y:auto;overscroll-behavior-y:contain}}
 @media(max-width:760px){.mobile-navigation[open] nav{max-height:calc(100vh - 72px);max-height:calc(100dvh - 72px)}}
 
 /* Article introductions share the reading column rather than adding a second page offset. */

@@ -27,6 +27,102 @@ test('representative pages render their content and local resources without erro
     expect(await missing.text()).toContain('That page isn’t here.');
 });
 
+test('homepage sample search finds excerpts locally and recovers from an empty result', async ({ page }) => {
+    await page.goto('/');
+    const search = page.getByRole('searchbox', { name: 'Search three fictional calls' });
+    const result = page.getByRole('status');
+    await expect(search).toHaveValue('delivery');
+    await expect(result.locator('mark:visible')).toHaveText('delivery');
+    await expect(result.getByRole('blockquote')).toContainText('Friday at 10 am');
+    await expect(result.getByRole('img')).toHaveAccessibleName('Excerpt at 2:14 of 8:24');
+
+    const requests: string[] = [];
+    page.on('request', request => {
+        if (['document', 'fetch', 'xhr'].includes(request.resourceType())) requests.push(request.url());
+    });
+    await page.getByRole('button', { name: 'price', exact: true }).press('Enter');
+    await expect(search).toHaveValue('price');
+    await expect(result.locator('mark:visible')).toHaveText('price');
+    await expect(result.getByText('Alex', { exact: true })).toBeVisible();
+    await search.fill("I'LL");
+    await expect(result.locator('mark:visible')).toHaveText('I’ll');
+    await search.fill('maya');
+    await expect(result.locator('mark:visible')).toHaveText('Maya');
+
+    await search.fill('for');
+    const next = page.getByRole('button', { name: 'Next matching call' });
+    await next.press('Space');
+    await expect(result.getByText('Sam', { exact: true })).toBeVisible();
+    await next.press('Enter');
+    await expect(result.getByText('Alex', { exact: true })).toBeVisible();
+
+    await search.fill('<missing>');
+    await search.press('Enter');
+    await expect(result.getByText(/No match/)).toBeVisible();
+    await expect(next).toBeHidden();
+    await page.getByRole('button', { name: 'Clear search' }).click();
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue('');
+    await expect(result.getByText(/No match/)).toBeHidden();
+    await expect(next).toBeVisible();
+    expect(requests).toEqual([]);
+});
+
+test('sample search stays in place as matches change', async ({ page }, testInfo) => {
+    if (testInfo.project.name === 'tablet') await page.setViewportSize({ width: 768, height: 1024 });
+    if (testInfo.project.name === 'mobile') await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/');
+    await page.evaluate(() => document.fonts.ready);
+    if (testInfo.project.name === 'mobile') {
+        await expect(page.getByRole('blockquote')).toBeInViewport({ ratio: 1 });
+    }
+    const search = page.getByRole('searchbox');
+    await search.scrollIntoViewIfNeeded();
+    const box = await search.boundingBox();
+    for (const query of ['no match', 'Monday', 'price']) {
+        await search.fill(query);
+        expect(await search.boundingBox()).toEqual(box);
+    }
+});
+
+test('the header adapts to large text and links to the walkthrough', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    await page.evaluate(() => document.fonts.ready);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+    const toggle = page.locator('.mobile-navigation summary');
+    await toggle.press('Enter');
+    await page.getByRole('link', { name: 'How it works', exact: true }).press('Enter');
+    await expect(page).toHaveURL(/#how-it-works$/);
+    await expect(page.getByRole('heading', { name: 'How Callery works' })).toBeInViewport();
+});
+
+test.describe('without JavaScript', () => {
+    test.use({ javaScriptEnabled: false });
+
+    test('the walkthrough and fictional excerpt remain usable', async ({ page }, testInfo) => {
+        await page.goto('/');
+        await expect(page.getByRole('searchbox')).toHaveCount(0);
+        await expect(page.getByText('Fictional call excerpt')).toBeVisible();
+        await expect(page.getByText(/We moved the delivery/)).toBeVisible();
+
+        const tour = page.getByRole('region', { name: 'How Callery works' });
+        const previews = tour.getByRole('link', { name: /Open full-size screenshot/ });
+        if (testInfo.project.name === 'desktop') {
+            const first = tour.getByRole('radio', { name: 'Upload the original files' });
+            await expect(first).toBeChecked();
+            await expect(previews).toHaveCount(1);
+            await first.press('ArrowDown');
+            await expect(previews).toHaveAccessibleName(/recording library/);
+            await page.keyboard.press('ArrowDown');
+            await expect(previews).toHaveAccessibleName(/timestamped demonstration transcript/);
+        } else {
+            await expect(tour.getByRole('radio')).toHaveCount(0);
+            await expect(previews).toHaveCount(3);
+        }
+    });
+});
+
 test('launch pricing previews the three plans and its FAQ works with the keyboard', async ({ page }) => {
     await page.goto('/pricing');
     await expect(page.getByText('Planned launch pricing', { exact: true })).toBeVisible();

@@ -1,15 +1,15 @@
 ---
 import SiteLayout from '../layouts/SiteLayout.astro';
 import ArchiveDemo from '../components/ArchiveDemo.astro';
-import ProductScreenshot from '../components/ProductScreenshot.astro';
+import ArchiveWorkflow from '../components/ArchiveWorkflow.astro';
 import { appUrl, siteConfig, siteUrl } from '../lib/site';
 const description = 'Archive years of phone call recordings. Keep the original audio, browse by caller and date, and search transcripts by keyword or meaning. Self-host today.';
 const faqs = [
   { question: 'Can I free up phone storage and keep my call recordings?', answer: 'Copy the original recordings from an accessible phone folder and import them into Callery. Check that the imported calls play and that you have a separate, readable backup before deleting the phone copies.' },
-  { question: 'Does Callery record my phone calls?', answer: 'Your phone’s dialer records the calls. In the Callery web app, you manually upload existing recordings. Apps and services can also upload recordings through the API.' },
+  { question: 'Does Callery record my phone calls?', answer: 'Your phone’s dialer records the calls. You upload existing recordings in the Callery web app. Callery doesn’t automatically sync your phone folder. Apps and services can also upload recordings through the API.' },
   { question: 'Which phones and files work?', answer: 'For a bulk phone import, start with files visible in your file manager. Samsung Phone commonly saves them in Internal storage → Recordings → Call. Other dialers may need device-specific setup. Callery accepts MP3, WAV, M4A, MP4, and WebM. Supported files can still upload with unfamiliar filenames. Recognized filenames let Callery fill in the caller and original date automatically.' },
   { question: 'What if my phone currently uses Google Phone?', answer: 'Google Phone’s individual Share workflow is unsupported for the bulk archive. Your phone may have an OEM dialer setup option; check the guide for your exact model and firmware. A dialer change does not migrate existing Google Phone recordings. Callery cannot retrieve private dialer files or reconstruct caller details missing from filenames.' },
-  { question: 'Do I need to transcribe every call?', answer: 'No. You can organize and listen without transcription. Add transcripts when you want to search what was said. Search by discussion needs a configured AI search service and indexed transcripts; timestamped playback depends on the transcript’s timing.' },
+  { question: 'Do I need to transcribe every call?', answer: 'No. You can organize and listen without transcription. Add transcripts when you want to search what was said. Search by meaning requires a configured AI search service and indexed transcripts. Timestamped playback depends on the transcript’s timing.' },
   { question: 'Can I use Callery on my computer?', answer: 'Yes. Callery runs in a browser on Windows, Mac, Linux, or your phone. There is no native desktop installer to download.' },
   { question: 'Can I download my archive later?', answer: 'Yes. Export original audio, available transcripts, and metadata, with a browser viewer for the downloaded archive. Keep an independent backup of your original recordings.' },
   { question: 'Can I sign up for managed Callery?', answer: siteConfig.comingSoon ? 'Managed Callery is launching soon. You can watch the demo, check your phone’s compatibility, or self-host the open-source app today. We are not collecting waitlist emails yet.' : 'Managed Callery is open for signup. Review the current plans and processing options before choosing your account.' },
@@ -34,49 +34,89 @@ const schema = [
     <div class="container hero-grid">
       <div class="hero-copy">
         <h1><span>Archive years of call recordings.</span> <span>Find what was said.</span></h1>
-        <p class="hero-description">Copy saved recordings off your phone and keep the original audio. Search transcripts by keyword or, with AI search set up, by what you discussed.</p>
+        <p class="hero-description">Upload recordings from your phone and keep the original audio. Search transcripts by keyword, or set up AI search to find calls by topic.</p>
         <div class="actions">
-          {!siteConfig.comingSoon && <a class="button" href={appUrl('/signup')}>Organize my recordings</a>}
+          {!siteConfig.comingSoon && <a class="button" href={appUrl('/signup')}>Start my archive</a>}
           <a class:list={['button', 'demo-link', { 'button-secondary': !siteConfig.comingSoon }]} href={siteConfig.demoUrl}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.5"/><path d="m10 8 6 4-6 4V8Z" fill="currentColor"/></svg>
             Watch the demo
           </a>
-          {siteConfig.comingSoon && <a class="button button-secondary" href="/pricing">Plans and availability</a>}
+          {siteConfig.comingSoon && <a class="button button-secondary" href="/phone-compatibility">Check compatibility</a>}
         </div>
-        <p class="hero-note"><a href="/self-host">Free to self-host today</a></p>
+        <p class="hero-note">
+          <a class="text-link" href="/self-host">Self-host for free</a>
+          {siteConfig.comingSoon && <span>Managed hosting launches soon.</span>}
+        </p>
       </div>
       <ArchiveDemo />
     </div>
     <div class="container compatibility-strip">
       <div>
-        <strong>Bring original recording files</strong>
-        <span>Samsung Phone and compatible OEM dialers</span>
+        <strong>Can you copy the files from your phone?</strong>
+        <span>Look for the original recordings in your file manager.</span>
       </div>
-      <span>MP3, WAV, M4A, MP4 and WebM</span>
-      <a class="text-link" href="/phone-compatibility">Check your recording setup</a>
+      <div>
+        <strong>Supported audio formats</strong>
+        <span>MP3, WAV, M4A, MP4 and WebM</span>
+      </div>
+      {siteConfig.comingSoon
+        ? <a class="text-link" href="/guides">Find your recording folder</a>
+        : <a class="text-link" href="/phone-compatibility">Check phone compatibility</a>}
     </div>
   </section>
-  <section class="section container">
-    <div class="section-intro"><h2>A call archive<br />you can search.</h2><p>Find the price you agreed on, a delivery you rescheduled, or a commitment from a conversation months ago.</p></div>
-    <div class="benefits"><article><h3>Browse familiar names and dates</h3><p>Recognized filenames let Callery organize your archive by caller and original call date. Files with unfamiliar names can still be uploaded if the audio format is supported.</p><a class="text-link" href="/phone-compatibility#filename-patterns">Check filename recognition</a></article><article><h3>Search by keyword or meaning</h3><p>Transcribe the calls you want to search. With AI search configured, describe a topic in your own words to find matching passages across indexed transcripts.</p><a class="text-link" href="/search-call-recordings">See how call recording search works</a></article><article><h3>Listen to the original audio</h3><p>Read a transcript or summary, then listen to the original when the details matter. Timed transcripts can take you back to a passage.</p><a class="text-link" href="/docs/user-guide">Explore the recording workspace</a></article></div>
-    <section class="callout split integration-callout" aria-labelledby="integration-title">
-      <h2 id="integration-title">Connect Callery to your CRM or app.</h2>
-      <div>
-        <p>Use the recording API to upload existing calls, retrieve transcripts and summaries, and search conversations from your own tools.</p>
-        <a class="text-link" href="/developers">Explore the recording API</a>
-      </div>
-    </section>
+  <ArchiveWorkflow />
+  <section class="section container split privacy-section">
+    <div>
+      <h2>Where do your calls go?</h2>
+      <p>Callery saves the original audio in the storage your host provides. Transcription and AI features send audio or text to the processing services your host has configured.</p>
+      <p>You can self-host with your own database, audio storage and processing services, including compatible local AI services.</p>
+      <a class="text-link" href="/self-host">Understand self-hosting and processing</a>
+    </div>
+    <div class="archive-export">
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M7 10h9l3 4h10v16H7V10Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M18 3v18m-5-5 5 5 5-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <h3>Take your archive with you</h3>
+      <p>Download a copy of your archive and keep a separate backup of the original files.</p>
+      <ul>
+        <li>Original recording files</li>
+        <li>Available transcripts and metadata</li>
+        <li>A viewer for your browser</li>
+      </ul>
+    </div>
   </section>
-  <section class="product-proof section-tight"><div class="container"><div class="section-intro"><h2>See your calls<br />in Callery.</h2><p>Actual app screens show the upload, browsing, and playback journey. The recordings and people in these examples are fictional.</p></div><div class="screenshot-grid"><ProductScreenshot kind="upload" /><ProductScreenshot kind="library" /><ProductScreenshot kind="transcript" /></div></div></section>
-  <section id="how-it-works" class="section container">
-    <div class="section-intro"><h2>From the recording folder<br />to the conversation.</h2><p>Start with originals you can access. Keep their names intact so Callery can recognize the caller and date.</p></div>
-    <ol class="workflow" role="list"><li><span class="step-number" aria-hidden="true">1</span><h3>Copy the original files</h3><p>Find the recording folder in your phone’s file manager. Copy files together without renaming them, and keep a separate backup.</p><a class="text-link" href="/guides/backup-and-organize-android-call-recordings">Back up your Android call recordings</a></li><li><span class="step-number" aria-hidden="true">2</span><h3>Upload and check names and dates</h3><p>Open your Callery instance in a browser and select or drop a few copied files. Check playback, caller matching, and the original call date before adding the rest.</p><span class="step-detail">Automatic metadata needs recognized filenames.</span></li><li><span class="step-number" aria-hidden="true">3</span><h3>Search what was said</h3><p>Add transcripts to the calls you want to search. Open a matching conversation, read the transcript, and return to the audio.</p><a class="text-link" href="/search-call-recordings">Explore text and discussion search</a></li></ol>
-    <p class="workflow-note">Callery organizes recordings you already have; it does not record calls or automatically sync a phone folder. Transcription is optional for browsing and listening. Google Phone’s individual Share action is not the supported bulk archive workflow; some phones can use an OEM dialer after setup.</p>
+  <section class="guides-section section-tight">
+    <div class="container">
+      <div class="section-intro">
+        <h2>Find the right guide for your phone</h2>
+        <p>Recording options depend on your model, region and calling app. For a bulk import, you need access to the original files with their names intact.</p>
+      </div>
+      <div class="guide-teasers">
+        <a href="/samsung-call-recording-organizer">
+          <h3>Samsung Phone</h3>
+          <p>Check the Recordings/Call folder in My Files and copy your recordings without renaming them.</p>
+          <span class="text-link">Copy Samsung recordings</span>
+        </a>
+        <a href="/call-recording">
+          <h3>Other Android phones</h3>
+          <p>Check the recording options for your Xiaomi, OnePlus, OPPO, realme or Vivo model and software version.</p>
+          <span class="text-link">Browse recording setup guides</span>
+        </a>
+        <a href="/guides/export-google-phone-call-recordings">
+          <h3>Google Phone</h3>
+          <p>Sharing individual calls from Google Phone doesn’t support bulk import. Some phones have another option for future calls.</p>
+          <span class="text-link">Check Google Phone limitations</span>
+        </a>
+      </div>
+    </div>
   </section>
   <section class="container section founder-story" aria-labelledby="founder-story-title"><h2 id="founder-story-title">Built from a real problem.</h2><div><p>I built Callery because important work details and commitments happened on calls and never made it into an email. I kept the recordings because I might need them later.</p><p>After changing phones and moving years of audio to my computer or Google Drive, finding one conversation meant digging through filenames. Callery began as a way to organize those recordings. Transcripts and search made it easier to return to what was said.</p><a class="text-link" href="/guides/backup-and-organize-android-call-recordings">Organize recordings after changing phones</a></div></section>
-  <section class="section container split privacy-section"><div><h2>Personal calls deserve<br />a clear privacy story.</h2><p>Callery stores uploaded recordings in the instance you use. Transcription and AI features send audio or text to the processing services configured for that instance.</p><p>You can self-host with your own database, storage, and processing services, including compatible local AI services. Managed hosting is {siteConfig.comingSoon ? 'launching soon' : 'available'}.</p><a class="text-link" href="/self-host">Understand self-hosting and processing</a></div><div class="archive-export"><svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M7 10h9l3 4h10v16H7V10Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M18 3v18m-5-5 5 5 5-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><h3>Your archive can come with you.</h3><p>Download an organized export, and keep independent backups of the original files.</p><ul><li>Original recording files</li><li>Available transcripts and metadata</li><li>A viewer for your browser</li></ul></div></section>
-  <section class="guides-section section-tight"><div class="container"><div class="section-intro"><h2>Check the dialer.<br />Find the original folder.</h2><p>Samsung and other phones can provide usable original files. Some need their OEM dialer enabled first. Match the guide to your actual model and software, then verify a small import.</p></div><div class="guide-teasers"><a href="/samsung-call-recording-organizer"><h3>Copy your Samsung recordings</h3><p>Find your Recordings/Call folder and keep the original filenames so Callery can recognize the caller and date.</p><span class="text-link">Samsung recording organizer</span></a><a href="/call-recording"><h3>Check an OEM recording setup</h3><p>Compare Xiaomi, OnePlus, OPPO, realme, and Vivo options for your model and firmware, then check the original files and filenames.</p><span class="text-link">Call recording setup guides</span></a><a href="/phone-compatibility"><h3>Check what works before you import</h3><p>See accessible-file workflows, OEM setup options, and current Google Phone limitations.</p><span class="text-link">Check phone compatibility</span></a></div></div></section>
-  <section class="section container faq-section"><div><h2>A few things<br />before you begin.</h2><p><a class="text-link" href="/support">Find help and guides</a></p></div><div class="faq-list">{faqs.map(faq => <details><summary>{faq.question}<span class="faq-indicator" aria-hidden="true"></span></summary><p>{faq.answer}</p></details>)}</div></section>
+  <section class="container split integration-callout" aria-labelledby="integration-title">
+    <h2 id="integration-title">Connect Callery to your CRM or app.</h2>
+    <div>
+      <p>Use the recording API to upload existing calls, retrieve transcripts and summaries, and search conversations from your own tools.</p>
+      <a class="text-link" href="/developers">Explore the recording API</a>
+    </div>
+  </section>
+  <section class="section container faq-section"><div><h2>Common questions</h2><p><a class="text-link" href="/support">Find help and guides</a></p></div><div class="faq-list">{faqs.map(faq => <details><summary>{faq.question}<span class="faq-indicator" aria-hidden="true"></span></summary><p>{faq.answer}</p></details>)}</div></section>
   <section class="closing">
     <div class="container">
       <div>
@@ -84,8 +124,13 @@ const schema = [
         <p>{siteConfig.comingSoon ? 'Managed hosting is launching soon. You can run your own archive today.' : 'Use managed Callery in your browser, or run your own archive.'}</p>
       </div>
       <div class="closing-actions">
-        {siteConfig.comingSoon ? <a class="button" href="/pricing">Plans and availability</a> : <a class="button" href={appUrl('/signup')}>Get started with Callery</a>}
-        <a href="/self-host" class="text-link">Explore self-hosting</a>
+        {siteConfig.comingSoon ? <>
+          <a class="button" href="/self-host">Self-host Callery</a>
+          <a class="text-link" href="/pricing">Plans and availability</a>
+        </> : <>
+          <a class="button" href={appUrl('/signup')}>Get started with Callery</a>
+          <a href="/self-host" class="text-link">Explore self-hosting</a>
+        </>}
       </div>
     </div>
   </section>
@@ -93,14 +138,14 @@ const schema = [
 <style>
 .hero-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
-  gap: clamp(2rem, 4vw, 3.75rem);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr);
+  gap: clamp(2.25rem, 5vw, 5rem);
   align-items: center;
-  padding-block: clamp(3rem, 5.4vw, 5rem) clamp(2.75rem, 5vw, 4.5rem);
+  padding-block: clamp(3rem, 6vw, 6rem);
 }
 
 .hero-copy h1 {
-  font-size: clamp(2.5rem, 4.3vw, 3.875rem);
+  font-size: clamp(2.25rem, 4.5vw, 4rem);
   letter-spacing: -.04em;
   line-height: 1.09;
   margin-bottom: 1.5rem;
@@ -108,14 +153,12 @@ const schema = [
 
 .hero-copy h1 span {
   display: block;
-}
-
-.hero-copy h1 span + span {
-  margin-top: .2em;
+  text-wrap: balance;
 }
 
 .hero-description {
-  max-width: 45ch;
+  max-width: 46ch;
+  text-wrap: pretty;
   margin-bottom: 1.75rem;
   font-size: clamp(1rem, 1.4vw, 1.125rem);
 }
@@ -129,27 +172,31 @@ const schema = [
 }
 
 .hero-note {
-  margin: 1rem 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 .875rem;
+  margin: .625rem 0 0;
   font-size: .875rem;
 }
 
-.hero-grid :global(.archive-demo) {
-  margin: 0;
-}
-
-.hero-grid :global(.archive-demo figcaption) {
-  margin: .75rem 0 0;
-  font-size: .8125rem;
+.hero-note a,
+.compatibility-strip a,
+.closing-actions .text-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
 }
 
 .compatibility-strip {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: .75rem clamp(1.5rem, 4vw, 3rem);
-  padding-block: 1.25rem;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  padding-block: 1.5rem;
   border-block: 1px solid var(--line);
-  font-size: .875rem;
+  font-size: .9375rem;
   color: var(--muted);
 }
 
@@ -160,53 +207,10 @@ const schema = [
   color: var(--ink);
 }
 
-.compatibility-strip > a {
-  margin-left: auto;
-}
-
-.benefits,
-.workflow {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(1.75rem, 4vw, 3rem);
-}
-
-.benefits article,
-.workflow li {
-  border-top: 1px solid var(--line);
-  padding-top: 1.375rem;
-}
-
-.benefits h3,
-.workflow h3,
-.guide-teasers h3 {
-  font-size: clamp(1.25rem, 1.9vw, 1.4375rem);
-  letter-spacing: -.03em;
-  line-height: 1.35;
-  margin-bottom: .75rem;
-}
-
-.benefits h3 {
-  max-width: 24ch;
-}
-
-.benefits p,
-.workflow p,
-.guide-teasers p {
-  margin-bottom: .875rem;
-}
-
-.benefits a,
-.workflow a,
-.workflow-note,
-.step-detail,
-.guide-teasers .text-link {
-  font-size: .875rem;
-}
-
 .integration-callout {
   gap: clamp(1rem, 3vw, 2.5rem);
-  margin-top: clamp(2.5rem, 5vw, 4rem);
+  padding-block: clamp(2.5rem, 5vw, 4rem);
+  border-bottom: 1px solid var(--line);
 }
 
 .integration-callout h2 {
@@ -221,50 +225,24 @@ const schema = [
   margin-bottom: .625rem;
 }
 
-.product-proof,
 .guides-section {
   border-block: 1px solid var(--line);
   background: var(--archive);
 }
 
-.screenshot-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(1.125rem, 2vw, 1.75rem);
+.guides-section h2 {
+  text-wrap: balance;
 }
 
-.screenshot-grid :global(figcaption) {
-  font-size: .875rem;
-  line-height: 1.65;
-  margin-top: .75rem;
+.guide-teasers h3 {
+  font-size: clamp(1.25rem, 1.9vw, 1.4375rem);
+  letter-spacing: -.03em;
+  line-height: 1.35;
+  margin-bottom: .75rem;
 }
 
-.workflow {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.step-number {
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  margin-bottom: 1rem;
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  color: var(--blue);
-  font-size: .875rem;
-  font-weight: 700;
-}
-
-.step-detail {
-  color: var(--muted);
-}
-
-.workflow-note {
-  max-width: 78ch;
-  margin: 1.875rem 0 0;
+.guide-teasers p {
+  margin-bottom: .875rem;
 }
 
 .founder-story,
@@ -347,6 +325,7 @@ const schema = [
 
 .guide-teasers .text-link {
   margin-top: auto;
+  font-size: .875rem;
 }
 
 .guide-teasers > a:hover .text-link {
@@ -427,13 +406,14 @@ const schema = [
   gap: .875rem 1.5rem;
 }
 
-@media (max-width: 950px) {
+@media (max-width: 1000px) {
   .hero-copy .button {
-    padding-inline: 1rem;
+    padding-inline: .625rem;
   }
 
-  .compatibility-strip > a {
-    margin-left: 0;
+  .compatibility-strip {
+    column-gap: 1rem;
+    font-size: .875rem;
   }
 
   .closing-actions {
@@ -442,69 +422,60 @@ const schema = [
   }
 }
 
+@media (max-width: 800px) {
+  .hero-grid {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 1.5rem;
+    padding-block: 2rem 2.5rem;
+  }
+
+  .hero-copy {
+    width: min(100%, 35rem);
+  }
+
+  .hero-copy h1 {
+    font-size: clamp(2rem, 10.25vw, 3.75rem);
+    margin-bottom: 1rem;
+  }
+
+  .hero-description {
+    margin-bottom: 1.125rem;
+  }
+
+  .hero-copy .button {
+    min-height: 3rem;
+    padding-inline: .75rem;
+  }
+
+  .hero-note {
+    margin-top: .25rem;
+  }
+
+  .compatibility-strip {
+    display: grid;
+    justify-content: center;
+    grid-template-columns: minmax(0, 35rem);
+    gap: .75rem;
+  }
+
+  .compatibility-strip a {
+    justify-self: start;
+  }
+}
+
 @media (max-width: 760px) {
-  .hero-grid,
-  .benefits,
-  .workflow,
-  .screenshot-grid,
   .founder-story,
   .guide-teasers,
   .faq-section {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .hero-grid {
-    gap: 1.875rem;
-    padding-top: 2.5rem;
-  }
-
-  .hero-copy h1 {
-    max-width: 18ch;
-    font-size: clamp(2.25rem, 10.25vw, 3.75rem);
-    margin-bottom: 1.125rem;
-  }
-
-  .hero-description {
-    margin-bottom: 1.375rem;
-  }
-
-  .hero-copy .button {
-    min-height: 3rem;
-    padding-inline: clamp(.75rem, 3vw, 1.25rem);
-  }
-
-  .hero-grid :global(.archive-demo) {
-    width: min(100%, 35rem);
-    justify-self: center;
-  }
-
-  .compatibility-strip {
-    display: grid;
-    gap: .5rem;
-  }
-
-  .compatibility-strip > a {
-    width: fit-content;
-    padding-block: .35rem;
-  }
-
-  .workflow li {
-    position: relative;
-    padding-left: 3rem;
-  }
-
-  .step-number {
-    position: absolute;
-    top: 1.375rem;
-    left: 0;
-  }
-
   .founder-story {
     gap: 1.25rem;
   }
 
-  .founder-story h2,
-  .benefits h3 {
+  .founder-story h2 {
     max-width: none;
   }
 
@@ -522,13 +493,20 @@ const schema = [
   }
 }
 
-@media (max-width: 360px) {
-  .hero-copy h1 span {
-    text-wrap: balance;
+@media (max-width: 410px) {
+  .hero-copy .actions {
+    gap: .5rem;
   }
 
   .hero-copy .button {
-    width: 100%;
+    flex-grow: 1;
+    padding-inline: .375rem;
+  }
+
+  .hero-note {
+    font-size: .8125rem;
+    column-gap: .625rem;
   }
 }
+
 </style>

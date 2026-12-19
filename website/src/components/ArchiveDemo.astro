@@ -1,94 +1,404 @@
 ---
-import { Image } from 'astro:assets';
-import brandLogo from '../assets/brand/callery-logo.png';
-const bars = [14, 24, 39, 22, 17, 31, 49, 27, 18, 32, 52, 40, 23, 16, 26, 43, 30, 17, 34, 48, 29, 21, 15, 33, 43, 24, 17, 35, 47, 25, 15, 24, 39, 28, 18, 26];
+// Short fictional excerpts for the website only. No recordings or app connection.
+const calls = [
+  {
+    name: 'Maya', date: 'Nov 8, 2026', at: 134, duration: 504, keyword: 'delivery',
+    excerpt: 'We moved the delivery to Friday at 10 am. I’ll be there to let them in.',
+  },
+  {
+    name: 'Alex', date: 'Nov 7, 2026', at: 429, duration: 726, keyword: 'price',
+    excerpt: 'The price is $480 for both rooms. That includes the paint and supplies.',
+  },
+  {
+    name: 'Sam', date: 'Nov 6, 2026', at: 285, duration: 378, keyword: 'deadline',
+    excerpt: 'We’ve moved the deadline for the proofs to noon on Monday.',
+  },
+];
+const time = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+const heights = [
+  5, 9, 14, 7, 18, 28, 15, 10, 6, 9, 22, 35, 44, 30, 17, 26, 12, 7, 5, 10, 15, 8, 22, 39,
+  25, 16, 32, 49, 37, 26, 13, 20, 7, 5, 12, 14, 6, 9, 23, 37, 17, 28, 19, 10, 5, 8, 15, 7,
+  6, 12, 22, 39, 26, 35, 47, 33, 25, 15, 26, 10, 8, 5, 9, 14, 7, 5, 16, 26, 20, 11, 17, 10,
+  5, 6, 12, 20, 13, 31, 47, 26, 35, 15, 9, 22, 14, 7, 9, 16, 8, 4, 6, 13, 27, 15, 8, 5,
+];
 ---
-<figure class="archive-demo">
-  <div class="file-stack" aria-hidden="true">
-    <div class="folder-tab">Recordings / Call</div>
-    <div class="file-row"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3h7l4 4v14H7zM14 3v5h5M10 12v5m3-7v9m3-6v3" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span>Call Maya_261108_103000.m4a</span><span>8:24</span></div>
-    <div class="file-row"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3h7l4 4v14H7zM14 3v5h5M10 12v5m3-7v9m3-6v3" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span>Call Alex_261107_174500.m4a</span><span>12:06</span></div>
-    <div class="file-row"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3h7l4 4v14H7zM14 3v5h5M10 12v5m3-7v9m3-6v3" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span>Call Maya_261106_091500.m4a</span><span>6:18</span></div>
+<div class="archive-demo">
+  <div class="folder-tab">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M3 10v4m4.5-8v12M12 3v18m4.5-13v8M21 10v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+    <label for="sample-query">Search three fictional calls</label>
+    <span>Fictional call excerpt</span>
   </div>
-  <div class="archive-window" aria-hidden="true">
-    <div class="window-bar"><span><Image src={brandLogo} width={18} height={18} widths={[18, 36, 54]} sizes="18px" format="webp" alt="" loading="eager" decoding="async" />My call archive</span><span class="window-dots"><i></i><i></i><i></i></span></div>
-    <div class="search-field"><svg width="17" height="17" viewBox="0 0 24 24" fill="none"><circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>What time was the delivery?</span><kbd>↵</kbd></div>
-    <div class="archive-body">
-      <div class="contact-list"><p>By contact</p><div class="contact selected"><span class="avatar">M</span><span><strong>Maya</strong><small>2 recordings</small></span><span class="contact-dot"></span></div><div class="contact"><span class="avatar second">A</span><span><strong>Alex</strong><small>1 recording</small></span></div><div class="contact-list-line"></div><span class="contact-hint">Original audio,<br />all in one place.</span></div>
-      <div class="recording-detail"><div class="detail-heading"><div><div class="recording-title">The delivery details</div><p>Maya <span>November 8, 2026</span></p></div><span class="duration">8:24</span></div><div class="summary"><span class="summary-icon">✧</span><p>Delivery is booked for <strong>Friday at 10 am</strong>. Leave the boxes by the front door.</p></div><div class="transcript-line"><span>02:14</span><p>“Friday at ten works. I’ll be there to let them in.”</p></div><div class="wave-player"><span class="play-icon" aria-hidden="true">▶</span><div class="waveform" aria-hidden="true">{bars.map((height, index) => <span style={`height:${height}px`} class:list={{ played: index < 12 }}></span>)}</div><span class="player-time">2:14 / 8:24</span></div></div>
+  <div class="archive-window">
+    <div class="search-controls">
+      <div class="search-field">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="1.8"/>
+          <path d="m16 16 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <input id="sample-query" type="search" value={calls[0].keyword} placeholder="Name or phrase" autocomplete="off" spellcheck="false" />
+        <button type="button" class="clear" aria-label="Clear search">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+      <div class="suggestions">
+        Try
+        {calls.map(call => <button type="button" data-term={call.keyword}>{call.keyword}</button>)}
+      </div>
+    </div>
+    <div class="results">
+      <div class="pagination" hidden>
+        <span></span>
+        <button type="button" aria-label="Next matching call">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="m9 5 7 7-7 7" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+      <div role="status" aria-atomic="true">
+        {calls.map((call, index) => {
+          const position = call.at / call.duration;
+          const bars = heights.map((_, i) => {
+            const height = heights[(i + index * 32) % heights.length];
+            return `M${i * 5 + 2.5} ${(54 - height) / 2}v${height}`;
+          });
+          const split = Math.round(position * bars.length);
+          return (
+            <div class="call" aria-hidden={index > 0}>
+              <div class="caller">
+                <span aria-hidden="true">{call.name[0]}</span>
+                <div><strong>{call.name}</strong>{call.date}</div>
+              </div>
+              <blockquote>“{call.excerpt}”</blockquote>
+              <div class="timeline" role="img" aria-label={`Excerpt at ${time(call.at)} of ${time(call.duration)}`} style={`--position: ${position * 100}%`}>
+                <svg viewBox="0 0 480 54" preserveAspectRatio="none" stroke-width="3" stroke-linecap="round" aria-hidden="true">
+                  <path d={bars.slice(0, split).join('')} stroke="currentColor" />
+                  <path d={bars.slice(split).join('')} stroke="#bbcff2" />
+                </svg>
+                <span aria-hidden="true">0:00</span>
+                <strong>{time(call.at)}</strong>
+                <span>{time(call.duration)}</span>
+              </div>
+            </div>
+          );
+        })}
+        <p class="empty" hidden>No match in these three excerpts. Try “delivery”, “price” or “deadline”.</p>
+      </div>
     </div>
   </div>
-  <figcaption>Fictional example of a call archive organized by contact, with a searchable transcript.</figcaption>
-</figure>
+</div>
+
+<script>
+  const demo = document.querySelector<HTMLElement>('.archive-demo')!;
+  const input = demo.querySelector('input')!;
+  const clear = demo.querySelector<HTMLButtonElement>('.clear')!;
+  const pages = demo.querySelector<HTMLElement>('.pagination')!;
+  const empty = demo.querySelector<HTMLElement>('.empty')!;
+  const normalize = (text: string) => text.toLowerCase().replaceAll('’', "'").replaceAll('\u00a0', ' ');
+  const calls = Array.from(demo.querySelectorAll<HTMLElement>('.call'), element => ({
+    element,
+    fields: Array.from(element.querySelectorAll('.caller strong, blockquote'), field => ({
+      field, text: field.textContent, normalized: normalize(field.textContent),
+    })),
+  }));
+  let matches = calls;
+  let index = 0;
+
+  function showMatch() {
+    empty.hidden = matches.length > 0;
+    pages.hidden = matches.length < 2;
+    pages.querySelector('span')!.textContent = `${index + 1} of ${matches.length}`;
+    calls.forEach(call => { call.element.setAttribute('aria-hidden', String(call !== matches[index])); });
+  }
+
+  function search() {
+    const term = normalize(input.value.trim());
+    clear.hidden = !input.value;
+    index = 0;
+    matches = calls.filter(call => call.fields.some(({ normalized }) => normalized.includes(term)));
+    for (const call of matches) {
+      for (const { field, text, normalized } of call.fields) {
+        let from = 0;
+        field.replaceChildren();
+        while (term) {
+          const start = normalized.indexOf(term, from);
+          if (start < 0) break;
+          const mark = document.createElement('mark');
+          mark.textContent = text.slice(start, start + term.length);
+          field.append(text.slice(from, start), mark);
+          from = start + term.length;
+        }
+        field.append(text.slice(from));
+      }
+    }
+    showMatch();
+  }
+
+  pages.querySelector('button')!.addEventListener('click', () => {
+    index = (index + 1) % matches.length;
+    showMatch();
+  });
+  input.addEventListener('input', search);
+  clear.addEventListener('click', () => {
+    input.value = '';
+    input.focus();
+    search();
+  });
+  demo.querySelectorAll<HTMLButtonElement>('[data-term]').forEach(button => {
+    button.addEventListener('click', () => {
+      input.value = button.dataset.term!;
+      search();
+    });
+  });
+  search();
+</script>
+
 <style>
-.archive-demo{position:relative;margin:0;padding-top:35px;min-width:0}.file-stack{width:81%;margin-left:auto;margin-right:17px;position:relative;padding:26px 16px 14px;border:1px solid #ccdaed;border-radius:0 12px 0 0;background:var(--blue-light);transform:rotate(3deg);transform-origin:bottom right}.folder-tab{position:absolute;top:-25px;left:-1px;border:1px solid #ccdaed;border-bottom:0;background:var(--blue-light);border-radius:10px 10px 0 0;padding:6px 14px;font-size:10px;font-weight:700;color:var(--muted);line-height:1.5}.file-row{display:flex;align-items:center;gap:9px;padding:8px 4px;font-size:9px;color:var(--muted);line-height:1.3}.file-row+ .file-row{border-top:1px solid var(--line)}.file-row svg{width:18px;height:22px;flex-shrink:0;color:var(--blue)}.file-row>span:last-child{margin-left:auto;font-size:8px}.archive-window{position:relative;background:#fff;border:1px solid #d1dceb;border-radius:13px;overflow:hidden;margin-top:-8px;box-shadow:0 22px 48px -24px rgb(21 37 65 / .28)}.window-bar{display:flex;align-items:center;justify-content:space-between;padding:15px 17px;border-bottom:1px solid #e4eaf3;font-size:10px;font-weight:750}.window-bar>span{display:flex;align-items:center;gap:7px}.window-bar img{width:18px;height:18px;object-fit:contain}.window-dots{gap:4px!important}.window-dots i{width:5px;height:5px;border-radius:50%;background:var(--line)}.search-field{margin:16px 18px 0;border:1px solid #ccdaed;display:flex;gap:9px;align-items:center;border-radius:7px;padding:11px 12px;font-size:11px;color:var(--muted);background:#fbfcff}.search-field svg{flex-shrink:0;color:var(--blue)}.search-field kbd{margin-left:auto;font:inherit;color:var(--muted)}.archive-body{display:grid;grid-template-columns:138px 1fr;padding:22px 0 0}.contact-list{padding:0 11px;border-right:1px solid #e4eaf3}.contact-list>p{font-size:9px;padding-left:8px;margin-bottom:13px}.contact{padding:10px 8px;display:flex;gap:7px;align-items:center;margin-bottom:5px}.contact.selected{background:var(--blue-light);border-radius:6px}.avatar{display:grid;place-items:center;flex-shrink:0;width:25px;height:25px;border-radius:50%;background:#d5e1ff;color:var(--blue);font-size:10px;font-weight:700}.avatar.second{background:#e8ecf2;color:var(--muted)}.contact strong{font-size:10px;display:block;line-height:1.4}.contact small{display:block;font-size:7px;color:var(--muted);white-space:nowrap}.contact-dot{width:4px;height:4px;border-radius:50%;background:var(--blue);margin-left:auto}.contact-list-line{width:30px;height:1px;background:var(--line);margin:27px 8px 13px}.contact-hint{font-size:8px;line-height:1.8;display:block;margin-left:8px;color:var(--muted)}.recording-detail{padding:0 20px 16px;min-width:0}.detail-heading{display:flex;align-items:flex-start;gap:10px}.recording-title{font-weight:750;line-height:1.25;font-size:14px;margin:0 0 5px;letter-spacing:-.025em}.detail-heading p{font-size:8px;margin:0}.detail-heading p span{margin-left:9px;color:var(--muted)}.duration{font-size:8px;margin-left:auto;padding-top:3px;color:var(--muted)}.summary{display:flex;align-items:flex-start;gap:8px;border-radius:7px;background:#f2f5fc;padding:13px 12px;margin-top:17px}.summary-icon{color:var(--blue);font-size:20px;line-height:1.3}.summary p{font-size:11px;line-height:1.8;margin:0;color:var(--muted)}.summary strong{color:var(--ink);font-weight:750}.transcript-line{display:flex;align-items:baseline;gap:10px;margin:16px 0}.transcript-line>span{font-size:8px;color:var(--blue)}.transcript-line p{font-size:10px;line-height:1.8;margin:0;color:var(--muted)}.wave-player{border-top:1px solid #e4eaf3;display:flex;align-items:center;gap:10px;padding-top:13px}.play-icon{width:23px;height:23px;border-radius:50%;display:grid;place-items:center;background:var(--blue);color:#fff;font-size:8px;padding-left:1px;flex-shrink:0}.waveform{height:36px;display:flex;align-items:center;gap:2px;flex:1;overflow:hidden}.waveform span{width:2px;max-height:29px;background:#cdd8eb;flex-shrink:0}.waveform span.played{background:var(--blue)}.player-time{font-size:7px;color:var(--muted);white-space:nowrap}.archive-demo figcaption{font-size:9px;color:var(--muted);text-align:right;margin:16px 5px 0}
-.file-row > span:first-of-type {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-@media(max-width:1100px) and (min-width:761px){.archive-body{grid-template-columns:108px 1fr}.contact-list{padding-inline:7px}.contact{padding-inline:5px;gap:5px}.recording-detail{padding-inline:14px}.detail-heading p span{display:block;margin:3px 0 0}.summary p{font-size:10px}.player-time{display:none}}
-@media (max-width: 480px) {
-  .archive-body {
-    grid-template-columns: minmax(0, 1fr);
-    padding-top: .75rem;
+  .archive-demo {
+    --inset: clamp(18px, 2.4vw, 32px);
+    container-type: inline-size;
+    min-width: 0;
+    filter: drop-shadow(0 18px 24px rgb(21 54 110 / .13));
   }
 
-  .contact-list {
+  .folder-tab {
+    position: relative;
+    isolation: isolate;
     display: flex;
-    flex-wrap: wrap;
-    gap: .375rem;
     align-items: center;
-    padding: 0 .875rem .75rem;
-    border-right: 0;
+    gap: 10px;
+    width: fit-content;
+    max-width: calc(100% - 32px);
+    padding: .875rem 16px .875rem var(--inset);
+    border-radius: 16px 10px 0 0;
+    background: var(--blue);
+    color: var(--white);
+    font-size: .9375rem;
+    font-weight: 700;
+    line-height: 1.4;
   }
 
-  .contact-list > p {
-    width: 100%;
+  .folder-tab label { cursor: text; }
+  .folder-tab span { display: none; }
+
+  .folder-tab::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0 -26px 0 auto;
+    width: 40px;
+    border-top-right-radius: 12px;
+    background: var(--blue);
+    transform-origin: bottom;
+    transform: skew(24deg);
+  }
+
+  .archive-window {
+    position: relative;
+    padding: var(--inset);
+    border-radius: 0 16px 16px 16px;
+    background: var(--white);
+  }
+
+  .archive-window::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -1.625rem .75rem 50% 0;
+    border-radius: 0 16px 0 0;
+    background: #bad6ff;
+  }
+
+  .archive-window button {
+    min-height: 2.75rem;
     padding: 0;
-    margin: 0;
-    font-size: .6875rem;
-    font-weight: 650;
+    border: 0;
+    background: none;
+    color: var(--blue);
+    font-weight: 700;
   }
 
-  .contact {
-    gap: .375rem;
-    margin: 0;
-    padding: .375rem .5rem;
+  .archive-window button:hover {
+    color: var(--blue-hover);
   }
 
-  .contact strong { font-size: .75rem; }
-  .contact small { font-size: .625rem; }
-  .contact-dot,
-  .contact-list-line,
-  .contact-hint { display: none; }
-
-  .file-stack {
-    width: 88%;
-    margin-right: .75rem;
-    padding: .625rem .875rem .875rem;
-  }
-
-  .file-row { font-size: .625rem; }
-  .file-row + .file-row { display: none; }
-  .archive-demo figcaption { text-align: start; }
   .search-field {
-    margin-inline: .875rem;
-    font-size: .75rem;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-inline: 16px 4px;
+    border: 1px solid #9bafcc;
+    border-radius: 9px;
+    color: var(--blue);
   }
 
-  .recording-detail {
-    padding: .875rem;
-    border-top: 1px solid var(--line);
+  .search-field:focus-within {
+    outline: 2px solid var(--blue);
+    outline-offset: 1px;
   }
 
-  .recording-title { font-size: .9375rem; }
-  .detail-heading p,
-  .duration,
-  .transcript-line > span,
-  .player-time { font-size: .625rem; }
-  .summary p,
-  .transcript-line p { font-size: .75rem; }
-}
+  .search-field input {
+    min-width: 0;
+    flex: 1;
+    height: 3.125rem;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--ink);
+    caret-color: var(--blue);
+    font-size: 1.0625rem;
+    font-weight: 600;
+  }
+
+  .search-field input::placeholder { color: var(--muted); }
+  .search-field input::-webkit-search-cancel-button { display: none; }
+  .search-field button,
+  .pagination button { width: 44px; }
+  .search-field button { color: var(--muted); }
+  button svg { display: block; margin-inline: auto; }
+
+  .suggestions,
+  .pagination {
+    display: flex;
+    align-items: center;
+    color: var(--muted);
+    font-size: .875rem;
+  }
+
+  .suggestions {
+    flex-wrap: wrap;
+    gap: 0 1.125rem;
+    padding-block: .125rem .5rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .suggestions button {
+    text-decoration: underline;
+    text-underline-offset: .25em;
+    text-decoration-thickness: 1px;
+  }
+
+  .suggestions button:hover { text-decoration-thickness: 2px; }
+  .pagination[hidden] { display: none; }
+  .pagination { position: absolute; inset: 0 -.75rem auto auto; }
+  .results { position: relative; margin-top: 1.25rem; }
+
+  /* Reserve the tallest excerpt so the search field stays put while typing. */
+  [role="status"] { display: grid; }
+  .call, .empty { grid-area: 1 / 1; }
+  .call { display: grid; grid-template-rows: auto 1fr auto; }
+  .call[aria-hidden="true"] { visibility: hidden; }
+
+  .caller {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    color: var(--muted);
+    font-size: .8125rem;
+    line-height: 1.5;
+  }
+
+  .caller > span {
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 50%;
+    background: var(--blue-light);
+    color: var(--blue);
+    font-size: 1.125rem;
+    font-weight: 750;
+  }
+
+  .caller strong {
+    display: block;
+    font-size: 1rem;
+    color: var(--ink);
+  }
+
+  blockquote {
+    margin: 1rem 0 1.5rem;
+    font-size: clamp(1.125rem, 1.65vw, 1.4375rem);
+    font-weight: 550;
+    line-height: 1.5;
+    letter-spacing: -.015em;
+    text-wrap: pretty;
+  }
+
+  .call :global(mark) {
+    background: #cce0ff;
+    color: inherit;
+    border-radius: 4px;
+  }
+
+  .timeline {
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .25rem;
+    color: var(--muted);
+    font-size: .8125rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .timeline svg {
+    width: 100%;
+    height: 3rem;
+    color: var(--blue);
+  }
+
+  .timeline strong { color: var(--blue); }
+  .timeline::before {
+    content: '';
+    position: absolute;
+    left: var(--position);
+    height: 3rem;
+    border-left: 2px solid currentColor;
+    color: var(--blue);
+  }
+
+  @container (min-width: 18rem) {
+    .timeline strong {
+      position: absolute;
+      bottom: 0;
+      left: var(--position);
+      transform: translateX(-50%);
+    }
+  }
+
+  .empty {
+    display: grid;
+    align-items: center;
+    margin: 0;
+    max-width: 38ch;
+    margin-inline: auto;
+    text-align: center;
+  }
+
+  .empty[hidden] { display: none; }
+
+  @media (scripting: none) {
+    .search-controls, .folder-tab label { display: none; }
+    .folder-tab span { display: block; }
+    .results { margin-top: 0; }
+  }
+
+  @media (max-width: 800px) {
+    .archive-demo { width: min(100%, 35rem); }
+    .folder-tab { font-size: .875rem; padding-block: .625rem; }
+    .search-field input { height: 2.875rem; font-size: 1rem; }
+    .results { margin-top: .875rem; }
+    .suggestions { padding-bottom: .125rem; column-gap: .875rem; }
+    blockquote { margin-block: .75rem 1.25rem; }
+  }
+
+  @container (max-width: 16rem) {
+    .folder-tab svg, .search-field > svg, .caller > span { display: none; }
+    .pagination { position: static; justify-content: end; margin-right: -12px; }
+  }
 </style>

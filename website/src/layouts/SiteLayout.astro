@@ -23,10 +23,14 @@ const nodes = [
   ...(Array.isArray(schema) ? schema : [schema]),
 ];
 const navigation = [
-  { href: '/pricing', label: 'Pricing' },
+  { href: '/#how-it-works', label: 'How it works' },
+  { href: '/search-call-recordings', label: 'Search call recordings', mobileOnly: true },
   { href: '/phone-compatibility', label: 'Phone compatibility' },
   { href: '/call-recording', label: 'Call recording setup' },
   { href: '/guides', label: 'Import guides' },
+  { href: '/docs', label: 'Documentation', mobileOnly: true },
+  { href: '/pricing', label: 'Pricing' },
+  { href: '/self-host', label: 'Self-hosting' },
 ];
 ---
 <!doctype html>
@@ -64,16 +68,13 @@ const navigation = [
       <div class="container header-inner">
         <a class="brand" href="/" aria-label="Callery home"><img src="/brand/callery-wordmark.png" width="408" height="111" alt="" decoding="async" /></a>
         <nav class="desktop-navigation" aria-label="Main navigation">
-          {navigation.map(link => <a href={link.href} aria-current={activeNavigation === link.href ? 'page' : undefined}>{link.label}</a>)}
+          {navigation.filter(link => !link.mobileOnly).map(link => <a href={link.href} aria-current={activeNavigation === link.href ? 'page' : undefined}>{link.label}</a>)}
         </nav>
         <div class="header-actions">{siteConfig.comingSoon ? <LaunchStatus small /> : <><a class="login-link" href={appUrl('/login')}>Log in</a><a class="button button-small" href={appUrl('/signup')}>Get started</a></>}</div>
         <details class="mobile-navigation">
           <summary aria-label="Navigation menu"><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span></summary>
           <nav aria-label="Mobile navigation">
             {navigation.map(link => <a href={link.href} aria-current={activeNavigation === link.href ? 'page' : undefined}>{link.label}</a>)}
-            <a href="/search-call-recordings" aria-current={pagePath === '/search-call-recordings' ? 'page' : undefined}>Search call recordings</a>
-            <a href="/docs" aria-current={pagePath === '/docs' ? 'page' : undefined}>Documentation</a>
-            <a href="/self-host" aria-current={pagePath === '/self-host' ? 'page' : undefined}>Self-hosting</a>
             {!siteConfig.comingSoon && <a href={appUrl('/login')}>Log in</a>}
           </nav>
         </details>
@@ -111,6 +112,15 @@ const navigation = [
   </body>
 </html>
 <style>
+.header-inner {
+  container-type: inline-size;
+}
+
+.desktop-navigation {
+  gap: clamp(1rem, 2vw, 2rem);
+  margin-right: 0;
+}
+
 .desktop-navigation a,
 .login-link {
   display: inline-flex;
@@ -145,7 +155,7 @@ const navigation = [
   font-size: .8125rem;
 }
 
-@media (max-width: 1080px) {
+@container (width < 69rem) {
   .desktop-navigation,
   .login-link {
     display: none;
@@ -236,6 +246,10 @@ const navigation = [
 @media (max-width: 360px) {
   .header-inner .brand img {
     width: 6.75rem;
+  }
+
+  .header-actions .button-small {
+    padding-inline: .75rem;
   }
 
   .header-actions :global(.launch-status) {
