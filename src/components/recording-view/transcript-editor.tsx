@@ -24,6 +24,7 @@ export function TranscriptEditor({ recording, actor, onUpdated }: { recording: R
     const [refreshMode, setRefreshMode] = useState<'search' | 'all'>('all');
     const busy = recording.transcriptionStatus !== 'completed' || Boolean(recording.processingStatus?.state === 'running');
     const stale = Object.values(recording.derivedContentStale ?? {}).some(Boolean);
+    const resume = recording.canResumeTranscriptRefresh && recording.transcriptionStatus === 'failed' && Boolean(recording.transcriptRevision);
     const start = async () => {
         setPending(true); setError(''); setMessage('');
         try {
@@ -60,7 +61,7 @@ export function TranscriptEditor({ recording, actor, onUpdated }: { recording: R
     return <div className="mb-4 space-y-3 rounded-lg border border-border bg-background p-3" data-testid="transcript-editor">
         {!base && <div className="flex flex-wrap items-center gap-2">
             <Button variant="ghost" className="min-h-11" isDisabled={pending || busy || !recording.fullTranscript?.length} onPress={() => void start()}><Pencil className="size-4" />Edit transcript</Button>
-            {stale && <Button variant="secondary" className="min-h-11" isDisabled={pending || busy} onPress={() => { setRefresh(!refresh); setError(''); }}><RefreshCw className="size-4" />Refresh AI outputs</Button>}
+            {(stale || resume) && <Button variant="secondary" className="min-h-11" isDisabled={pending || (busy && !resume)} onPress={() => { setRefresh(!refresh); setError(''); }}><RefreshCw className="size-4" />{resume ? 'Resume AI refresh' : 'Refresh AI outputs'}</Button>}
             {busy && <span className="text-sm text-muted">Editing is available when processing finishes.</span>}
         </div>}
         {base && segment && <div className="space-y-4">
@@ -81,12 +82,13 @@ export function TranscriptEditor({ recording, actor, onUpdated }: { recording: R
             <details className="text-sm"><summary className="min-h-11 cursor-pointer py-3">Original text</summary><p className="whitespace-pre-wrap break-words py-2 text-muted">{originals[index] ?? segment.text}</p><Button variant="ghost" className="min-h-11" isDisabled={pending || atLimit} onPress={() => { setDrafts({ ...drafts, [index]: originals[index] ?? segment.text }); setResets([...resets.filter(item => item !== index), index]); }}>Reset segment to original</Button></details>
             <div className="flex flex-wrap gap-2"><Button className="min-h-11" isDisabled={pending || Boolean(changed)} onPress={() => void save()}>Save corrections</Button><Button variant="ghost" className="min-h-11" isDisabled={pending} onPress={() => { setBase(null); setError(''); }}>Close editor</Button><Button variant="ghost" className="min-h-11" onPress={() => void navigator.clipboard.writeText(draftCopy()).catch(() => setError('The clipboard is unavailable. Keep the editor open.'))}>Copy draft</Button></div>
         </div>}
-        {refresh && !base && <div className="space-y-3 border-t border-border pt-3">
+        {refresh && !base && (!busy || resume) && <div className="space-y-3 border-t border-border pt-3">
             <p className="text-sm">Refreshing uses your configured AI providers and can incur processing charges. It uses the saved corrected transcript.</p>
-            <label className="block space-y-1 text-sm"><span>Outputs to refresh</span><select value={refreshMode} onChange={event => setRefreshMode(event.target.value as 'search' | 'all')} className="min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base"><option value="all">All stale AI outputs</option><option value="search">Search indexing only</option></select></label>
+            {resume ? <p className="text-sm">Continue the unfinished steps from the last refresh. The audio will not be transcribed again.</p> :
+                <label className="block space-y-1 text-sm"><span>Outputs to refresh</span><select value={refreshMode} onChange={event => setRefreshMode(event.target.value as 'search' | 'all')} className="min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base"><option value="all">All stale AI outputs</option><option value="search">Search indexing only</option></select></label>}
             <div className="flex gap-2"><Button isDisabled={pending} className="min-h-11" onPress={() => {
                 setPending(true); setError('');
-                void refreshCorrectedTranscriptAction(recording.id, { expectedActor: actor, expectedRevision: recording.transcriptRevision!, mode: refreshMode }).then(async result => {
+                void refreshCorrectedTranscriptAction(recording.id, { expectedActor: actor, expectedRevision: recording.transcriptRevision!, mode: resume ? 'resume' : refreshMode }).then(async result => {
                     if (!result.success) setError(result.error);
                     else { setRefresh(false); setMessage(result.message); await reload(); }
                 }).catch(() => setError('AI refresh could not connect. Try again.')).finally(() => setPending(false));

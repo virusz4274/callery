@@ -1,4 +1,5 @@
 import { processingProgress } from '@/lib/transcription/progress';
+import { enrichmentNeedsResume } from '@/lib/transcription/processing-errors';
 /**
  * @fileoverview Database document to API response converters.
  * 
@@ -82,6 +83,8 @@ export function toRecordingStatusResponse(recording: RecordingListRow) {
     return {
         id: recording._id.toString(),
         updatedAt: recording.updatedAt.toISOString(),
+        canResumeTranscriptRefresh: Boolean(recording.transcriptRefresh?.id && recording.transcriptionEnrichmentPending &&
+            recording.transcriptionStatus === 'failed' && !queued && enrichmentNeedsResume(recording.processingStatus)),
         transcriptionStatus: recording.transcriptionStatus,
         processingStatus,
         processingProgress: processingProgress({ ...recording, processingStatus }),

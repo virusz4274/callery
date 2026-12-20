@@ -84,6 +84,8 @@ export interface TranscriptionBatch extends BatchSelection {
     /** Saved before reserving recordings, allowing standalone MongoDB recovery. */
     reservationUpdate?: BatchSelection;
     reservationReleasePending?: boolean;
+    /** Only an explicitly approved retry may restart a batch after a worker interruption. */
+    retryUpdate?: { token: string; target: 'paused' | 'running'; members: { recordingId: string; attemptId?: string }[] };
     removing?: boolean;
 }
 

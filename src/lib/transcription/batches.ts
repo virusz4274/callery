@@ -6,6 +6,7 @@ import { checkTranscriptionAccess, checkUserAccess } from '@/lib/access-control'
 import { billingEnabled, transcriptionPricing } from '@/lib/config';
 import { effectiveTranscriptionProvider, resolveEffectiveTranscriptionPolicy, type EffectiveTranscriptionPolicy } from '@/lib/transcription-multipliers';
 import { assertManagedTranscriptionLimits, weightedBlocks } from '@/lib/billing/catalog';
+import { heldTranscriptionSeconds } from '@/lib/billing-runtime/transcription-receipt';
 import type { Recording, SystemSettings, User } from '@/lib/db/types';
 import { ApiError } from '@/lib/integrations/contracts';
 import { integrationDb, IntegrationCollections } from '@/lib/integrations/database';
@@ -61,6 +62,7 @@ const UpdateSchema = z.object({
 interface BatchLock { _id: string; token: string; until: Date }
 interface BatchJob {
     _id: string; owner: string; recordingId: string; batchId?: string;
+    attemptId?: string;
     state: NonNullable<BatchRecording['jobState']>;
     error?: string;
     processingStatus?: ProcessingStatus;
@@ -219,20 +221,41 @@ async function completeReservation(db: Db, batch: TranscriptionBatch): Promise<b
     return true;
 }
 
-const repairableDrafts: Filter<TranscriptionBatch> = {
-    status: 'draft', $or: [{ reservationUpdate: { $exists: true } }, { removing: true }, { reservationReleasePending: true }],
+async function completeRetry(db: Db, batch: TranscriptionBatch) {
+    const retry = batch.retryUpdate;
+    if (!retry) return;
+    const batches = db.collection<TranscriptionBatch>(BATCHES);
+    const fence = { _id: batch._id, owner: batch.owner, status: 'needs_review' as const, 'retryUpdate.token': retry.token };
+    const { resetBatchJobsForRetry } = await import('@/lib/integrations/jobs');
+    try {
+        await resetBatchJobsForRetry(batch.owner, batch._id, retry.members.map(member => member.recordingId), db, retry);
+    } catch (error) {
+        // A changed selection needs fresh approval. Transient write failures keep the journal for recovery.
+        if (error instanceof ApiError && error.status === 409) await batches.updateOne(fence, { $unset: { retryUpdate: '' } });
+        throw error;
+    }
+    const changed = await batches.updateOne(fence, { $set: { status: retry.target, updatedAt: new Date() }, $unset: { error: '', retryUpdate: '' } });
+    if (!changed.matchedCount) conflict('The batch changed while retrying. Reload its status.');
+}
+
+const repairableBatches: Filter<TranscriptionBatch> = {
+    $or: [
+        { status: 'draft', $or: [{ reservationUpdate: { $exists: true } }, { removing: true }, { reservationReleasePending: true }] },
+        { status: 'needs_review', retryUpdate: { $exists: true } },
+    ],
 };
 
 async function repairOwner(db: Db, owner: string) {
-    for await (const batch of db.collection<TranscriptionBatch>(BATCHES).find({ ...repairableDrafts, owner })) {
-        await completeReservation(db, batch);
+    for await (const batch of db.collection<TranscriptionBatch>(BATCHES).find({ ...repairableBatches, owner })) {
+        if (batch.retryUpdate) await completeRetry(db, batch);
+        else await completeReservation(db, batch);
     }
 }
 
 /** Called by cron before materialising jobs; reservations never require transactions. */
 export async function repairTranscriptionBatchReservations(database?: Db) {
     const db = database || await integrationDb();
-    const owners = await db.collection<TranscriptionBatch>(BATCHES).distinct('owner', repairableDrafts);
+    const owners = await db.collection<TranscriptionBatch>(BATCHES).distinct('owner', repairableBatches);
     for (const owner of owners) {
         try { await withOwnerLock(db, owner, () => repairOwner(db, owner)); }
         catch (error) { if (!(error instanceof ApiError && error.status === 409)) throw error; }
@@ -283,10 +306,11 @@ async function selectionFor(db: Db, owner: string, input: z.infer<typeof Selecti
 
 async function validateStart(db: Db, batch: TranscriptionBatch) {
     const user = await actor(db, batch.owner);
-    const [team, settings, recordings, unsafe] = await Promise.all([
+    const [team, settings, recordings, jobs] = await Promise.all([
         getTeamSettings(db), db.collection<SystemSettings>(Collections.SYSTEM_SETTINGS).findOne({}),
         db.collection<Recording>(Collections.RECORDINGS).find({ authSubject: batch.owner, transcriptionBatchId: batch._id, _id: { $in: batch.recordingIds.map(id => new ObjectId(id)) } }, { projection: { fileName: 1, fileSize: 1, duration: 1, transcriptionStatus: 1, transcriptionEnrichmentPending: 1 } }).toArray(),
-        db.collection<BatchJob>(IntegrationCollections.jobs).countDocuments({ owner: batch.owner, batchId: batch._id, state: { $in: ['failed', 'needs_review'] } }),
+        db.collection<BatchJob>(IntegrationCollections.jobs).find({ owner: batch.owner, batchId: batch._id, state: { $in: ['failed', 'needs_review', 'running', 'submitted'] } },
+            { projection: { recordingId: 1, state: 1, attemptId: 1 } }).toArray(),
     ]);
     const needsAudio = recordings.some(recording => recording.transcriptionStatus !== 'completed' && !recording.transcriptionEnrichmentPending);
     if (needsAudio && team.enabled && (team.transcriptionMode === 'off' || batch.provider !== team.transcriptionProvider || batch.model !== (team.transcriptionModel || defaultModel(team.transcriptionProvider)))) {
@@ -294,7 +318,8 @@ async function validateStart(db: Db, batch: TranscriptionBatch) {
     }
     if (needsAudio && !TranscriptionFactory.isProviderAvailable(batch.provider)) invalid('Selected transcription provider is not configured.');
     if (recordings.length !== batch.recordingIds.length) conflict('Some recordings in this batch are unavailable.');
-    if (unsafe && batch.status !== 'needs_review') conflict('Review the failed recordings before resuming this batch.');
+    if (batch.status !== 'needs_review' && jobs.some(job => ['failed', 'needs_review'].includes(job.state))) conflict('Review the failed recordings before resuming this batch.');
+    const active = new Map(jobs.filter(job => job.state === 'running' || job.state === 'submitted').map(job => [job.recordingId, job.attemptId]));
     const managed = billingEnabled();
     const multiplier = needsAudio ? selectedProvider(providerPolicy(settings), batch.provider, batch.model).multiplier : 1;
     let billable = 0;
@@ -306,7 +331,9 @@ async function validateStart(db: Db, batch: TranscriptionBatch) {
                 try { assertManagedTranscriptionLimits(batch.provider, batch.model, recording.duration, recording.fileSize); }
                 catch (error) { invalid(error instanceof Error ? error.message : 'This recording is outside managed provider limits.'); }
             }
-            billable += managed ? weightedBlocks(recording.duration, multiplier) * 15
+            const id = recording._id.toHexString(), attemptId = active.get(id);
+            const held = managed && attemptId ? heldTranscriptionSeconds(user, id, attemptId) : 0;
+            billable += managed ? Math.max(0, weightedBlocks(recording.duration, multiplier) * 15 - held)
                 : Math.ceil(calculateBilledDuration(recording.duration) * multiplier);
         }
     }
@@ -407,6 +434,10 @@ export async function updateTranscriptionBatch(owner: string, id: string, body: 
             if (!input.recordingIds) invalid('Select all unfinished recordings to retry.');
             const failures = await db.collection<BatchJob>(IntegrationCollections.jobs).find({ owner, batchId: id,
                 state: { $in: ['failed', 'needs_review'] } }).toArray();
+            const reviewed = new Set(input.recordingIds);
+            if (failures.length !== reviewed.size || failures.some(job => !reviewed.has(job.recordingId))) {
+                conflict('Review all failed or uncertain recordings in this batch before retrying.');
+            }
             if (failures.some(job => job.processingStatus && job.processingStatus.code !== 'provider_configuration' && ['contact_admin', 'none'].includes(job.processingStatus.retryAction || ''))) {
                 conflict('An unfinished processing result needs administrator review before it can resume.');
             }
@@ -415,9 +446,14 @@ export async function updateTranscriptionBatch(owner: string, id: string, body: 
                 invalid('Acknowledge the uncertain provider outcome before retrying.');
             }
             await validateStart(db, batch);
-            const { resetBatchJobsForRetry } = await import('@/lib/integrations/jobs');
-            await resetBatchJobsForRetry(owner, id, input.recordingIds, db);
-            await batches.updateOne({ _id: id, owner, status: 'needs_review' }, { $set: { status: batch.pauseRequested ? 'paused' : 'running', updatedAt: new Date() }, $unset: { error: '' } });
+            const retryUpdate: NonNullable<TranscriptionBatch['retryUpdate']> = {
+                token: randomUUID(), target: batch.pauseRequested ? 'paused' : 'running',
+                members: failures.map(({ recordingId, attemptId }) => ({ recordingId, ...(attemptId ? { attemptId } : {}) })),
+            };
+            const approved = await batches.updateOne({ _id: id, owner, status: 'needs_review', updatedAt: batch.updatedAt, retryUpdate: { $exists: false } },
+                { $set: { retryUpdate, updatedAt: new Date() } });
+            if (!approved.matchedCount) conflict('The batch changed. Refresh before retrying.');
+            await completeRetry(db, { ...batch, retryUpdate });
         } else {
             if (batch.status === 'completed') return { batch: await batchResponse(db, batch) };
             const allowed = input.action === 'start' ? ['draft', 'running'] : ['paused', 'running'];

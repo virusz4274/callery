@@ -9,7 +9,7 @@ interface Fixture {
     searchState?: string; steps?: Record<string, boolean>;
     actor: string | null; recording: Recording; cas: boolean; releaseFails: boolean;
     leases: string[]; releases: string[]; queued: string[]; wakes: (() => Promise<void>)[];
-    update: (filter: Record<string, unknown>, update: { $set: Partial<Recording> }) => Promise<Recording | null>;
+    update: (filter: Record<string, unknown>, update: { $set: Partial<Recording>; $addToSet?: { obsoletePassageGenerations: { $each: string[] } } }) => Promise<Recording | null>;
 }
 const key = Symbol.for('callery.test.correction-actions');
 const world = globalThis as typeof globalThis & { [key]: Fixture };
@@ -23,10 +23,10 @@ const hook = registerHooks({ resolve(specifier, context, next) {
         '@/lib/team-policy': `export async function getRecordingForActor(id,actor){return ${ref}.recording._id.toString()===id&&actor===${ref}.actor?${ref}.recording:null}`,
         '@/lib/mongodb': `export const Collections={RECORDINGS:'recordings'};export async function getMongoDb(){return{collection(){return{findOneAndUpdate:(...args)=>${ref}.update(...args)}}}}`,
         '@/lib/processing-coordinator': `export async function acquireRecordingMutationLease(owner,id,revision){${ref}.leases.push(owner+':'+id+':'+revision);return 'edit-lease'};export async function releaseRecordingMutationLease(owner,id,token){${ref}.releases.push(token);if(${ref}.releaseFails)throw new Error('fixture release interrupted')}`,
-        '@/lib/search/passages': 'export async function removePassageGeneration(){}',
+        '@/lib/search/passages': 'export async function flushSearchMetadata(){throw new Error("Offline")}',
         '@/lib/search/reindex': `export async function assertSearchIndexingAccess(owner){${ref}.queued.push('access:'+owner)}`,
         '@/lib/search/profile': `export function embeddingProfile(){return{id:'fixture-profile'}}`,
-        '@/lib/integrations/jobs': `export async function enqueueSearchIndex(owner){${ref}.queued.push('search:'+owner);return{state:${ref}.searchState||'queued'}};export async function enqueueTranscriptRefresh(owner,id,revision,steps){${ref}.steps=steps;${ref}.queued.push('refresh:'+owner);return{state:'queued'}};export async function processTranscriptionJobs(){${ref}.queued.push('wake')}`,
+        '@/lib/integrations/jobs': `export async function resumeTranscriptRefresh(owner,id,revision){${ref}.queued.push('resume:'+owner+':'+id+':'+revision)};export async function enqueueSearchIndex(owner){${ref}.queued.push('search:'+owner);return{state:${ref}.searchState||'queued'}};export async function enqueueTranscriptRefresh(owner,id,revision,steps){${ref}.steps=steps;${ref}.queued.push('refresh:'+owner);return{state:'queued'}};export async function processTranscriptionJobs(){${ref}.queued.push('wake')}`,
     };
     return specifier in sources ? { url: `data:text/javascript,${encodeURIComponent(sources[specifier])}`, shortCircuit: true } : next(specifier, context);
 } });
@@ -45,6 +45,10 @@ function reset() {
             assert.equal(filter['processingLease.token'], 'edit-lease');
             assert.deepEqual(filter.fullTranscript, recording.fullTranscript);
             if (!world[key].cas) return null;
+            if (update.$addToSet) {
+                assert.equal(filter['searchIndex.generation'], recording.searchIndex?.generation);
+                recording.obsoletePassageGenerations = [...new Set([...(recording.obsoletePassageGenerations ?? []), ...update.$addToSet.obsoletePassageGenerations.$each])];
+            }
             Object.assign(recording, update.$set); return recording;
         } };
     return world[key];
@@ -80,6 +84,17 @@ test('an accepted edit remains accepted when releasing the lease fails', async (
     assert.equal(state.recording.fullTranscript![0].text, 'Fictional Friday.');
 });
 
+test('a correction queues the exact old generation with the edit when immediate removal fails', async () => {
+    const state = reset();
+    state.recording.searchIndex = { generation: 'old', profileId: 'test', transcriptRevision: 'first', totalPassages: 1, completedPassages: 1, state: 'ready' };
+    state.recording.obsoletePassageGenerations = ['earlier'];
+    const result = await saveTranscriptCorrectionsAction(state.recording._id.toString(), input(state));
+    assert.equal(result.success, true);
+    assert.ok(state.recording.searchMetadataPending);
+    assert.deepEqual(state.recording.obsoletePassageGenerations, ['earlier', 'old']);
+    assert.match(state.recording.searchIndex.generation, /^correction:/);
+});
+
 test('company-admin refresh uses the recording owner and explicit selection; stale revisions queue nothing', async () => {
     const state = reset(); state.actor = 'fixture-admin';
     const id = state.recording._id.toString(), expectedRevision = transcriptRevision(state.recording.fullTranscript!);
@@ -98,4 +113,15 @@ test('company-admin refresh uses the recording owner and explicit selection; sta
         assert.match(result.success ? result.message : result.error, /current|review/);
     }
     assert.equal(state.wakes.length, 2);
+});
+
+test('resuming a failed correction uses the existing journal only for the current transcript revision', async () => {
+    const state = reset();
+    const { expectedActor, expectedRevision } = input(state), id = state.recording._id.toHexString();
+    Object.assign(state.recording, { transcriptionStatus: 'failed', transcriptionEnrichmentPending: true, bulkImportId: 'finished' });
+    assert.equal((await refreshCorrectedTranscriptAction(id, { expectedActor, expectedRevision, mode: 'all' })).success, false);
+    assert.equal((await refreshCorrectedTranscriptAction(id, { expectedActor, expectedRevision: '0'.repeat(64), mode: 'resume' })).success, false);
+    assert.equal((await refreshCorrectedTranscriptAction(id, { expectedActor, expectedRevision, mode: 'resume' })).success, true);
+    assert.deepEqual(state.queued, ['access:fixture-owner', `resume:fixture-owner:${id}:${expectedRevision}`]);
+    assert.equal(state.wakes.length, 1);
 });

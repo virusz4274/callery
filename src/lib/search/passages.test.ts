@@ -9,7 +9,7 @@ import type { AiCallCheckpoint, AiPlannedCall } from '@/lib/transcription/ai-wor
 
 const key = Symbol.for('vosift.test.passages');
 type Row = Record<string, unknown>;
-type Store = { rows: Map<string, Map<string, Row>>; afterBulk?: () => void; beforeUpdateMany?: () => void; db: Db };
+type Store = { rows: Map<string, Map<string, Row>>; afterBulk?: () => void; beforeUpdateMany?: (filter: Row) => void; beforeDelete?: () => void; db: Db };
 const world = globalThis as typeof globalThis & { [key]: Store };
 const valueAt = (row: Row, path: string) => path.split('.').reduce<unknown>((value, part) => value && typeof value === 'object' ? (value as Row)[part] : undefined, row);
 function matches(row: Row, filter: Row): boolean {
@@ -21,6 +21,8 @@ function matches(row: Row, filter: Row): boolean {
             const op = wanted as Row;
             if ('$exists' in op) return (value !== undefined) === op.$exists;
             if ('$ne' in op) return value !== op.$ne;
+            if ('$not' in op) return !matches(row, { [path]: op.$not });
+            if ('$gt' in op) return value instanceof Date && value > (op.$gt as Date);
             if ('$in' in op) return (op.$in as unknown[]).includes(value);
             if ('$lt' in op) return typeof value === 'number' && value < Number(op.$lt);
         }
@@ -33,6 +35,13 @@ function setup() {
         if (!state.rows.has(name)) state.rows.set(name, new Map());
         const rows = state.rows.get(name)!;
         return {
+            find(filter: Row) {
+                let items = [...rows.values()].filter(row => matches(row, filter));
+                return {
+                    sort() { return this; }, limit(n: number) { items = items.slice(0, n); return this; },
+                    project() { return this; }, async toArray() { return items.map(row => ({ ...row })); },
+                };
+            },
             async findOne(filter: Row) { const row = [...rows.values()].find(row => matches(row, filter)); return row ? { ...structuredClone(row), _id: row._id, contactId: row.contactId } : null; },
             async bulkWrite(operations: { updateOne: { filter: Row; update: { $setOnInsert: Row } } }[]) {
                 for (const { updateOne } of operations) {
@@ -46,12 +55,12 @@ function setup() {
                 return { matchedCount: row ? 1 : 0 };
             },
             async updateMany(filter: Row, patch: { $set: Row }) {
-                state.beforeUpdateMany?.();
+                state.beforeUpdateMany?.(filter);
                 const selected = [...rows.values()].filter(row => matches(row, filter)); selected.forEach(row => Object.assign(row, structuredClone(patch.$set)));
                 return { matchedCount: selected.length };
             },
             async countDocuments(filter: Row) { return [...rows.values()].filter(row => matches(row, filter)).length; },
-            async deleteMany(filter: Row) { for (const [id, row] of rows) if (matches(row, filter)) rows.delete(id); },
+            async deleteMany(filter: Row) { state.beforeDelete?.(); for (const [id, row] of rows) if (matches(row, filter)) rows.delete(id); },
         };
     } } as unknown as Db;
     world[key] = state; return state;
@@ -62,7 +71,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
     };
     return next(specifier, context);
 } });
-const { claimPassageAttempt, preparePassageRows, savePassageResponse, savedPassageResponse, publishPassageGeneration, passageId, removeRecordingPassages, syncRecordingPassageMetadata, flushSearchMetadata } = await import('./passages');
+const { claimPassageAttempt, preparePassageRows, savePassageResponse, savedPassageResponse, publishPassageGeneration, passageId, removeRecordingPassages, syncRecordingPassageMetadata, flushSearchMetadata, repairSearchMetadata } = await import('./passages');
 hook.deregister();
 const id = new ObjectId(), owner = 'owner';
 const profile: EmbeddingProfile = { id: 'profile', provider: 'gemini', model: 'test', dimensions: 2, adapterVersion: 1, chunkerVersion: 1, countBasis: 'utf8_byte_bound' };
@@ -187,4 +196,44 @@ test('passage repair retains failed and superseding edits until the matching upd
     assert.equal(row.searchMetadataPending, second);
     await flushSearchMetadata({ ...source, searchMetadataPending: second }, state.db);
     assert.equal(row.searchMetadataPending, undefined);
+});
+
+test('failed metadata repairs wait while healthy work progresses, then retry when due', async () => {
+    const state = setup();
+    const rows = Array.from({ length: 7 }, () => ({ ...source, _id: new ObjectId(), searchMetadataPending: new ObjectId(), searchIndex: { generation: 'current' } }));
+    state.rows.set('recordings', new Map(rows.map(row => [row._id.toString(), row])));
+    state.beforeUpdateMany = filter => {
+        if (filter.recordingId !== rows[6]._id.toString()) throw new Error('Offline');
+    };
+    assert.deepEqual(await repairSearchMetadata(state.db, 5), { failed: 5, more: true });
+    assert.deepEqual(await repairSearchMetadata(state.db, 5), { failed: 1, more: false });
+    assert.equal(rows[6].searchMetadataPending, undefined);
+    assert.deepEqual(await repairSearchMetadata(state.db, 5), { failed: 0, more: false });
+    for (const row of rows.slice(0, 6)) {
+        assert.ok(row.searchMetadataPending);
+        Object.assign(row, { searchMetadataRetryAt: new Date(0) });
+    }
+    state.beforeUpdateMany = undefined;
+    assert.deepEqual(await repairSearchMetadata(state.db, 5), { failed: 0, more: true });
+    assert.deepEqual(await repairSearchMetadata(state.db, 5), { failed: 0, more: false });
+    assert.ok(rows.every(row => !row.searchMetadataPending && !Object.hasOwn(row, 'searchMetadataRetryAt')));
+});
+
+test('failed correction cleanup survives reindexing and only removes retired generations', async () => {
+    const state = setup(); putRecording(state);
+    const recording = state.rows.get('recordings')!.get(id.toString())!;
+    const row = { ...source, searchMetadataPending: new ObjectId(), obsoletePassageGenerations: ['old'] };
+    Object.assign(recording, row, { searchIndex: { generation: 'correction:revision' } });
+    const passages = new Map<string, Row>(['old', 'new'].map(generation => [generation, { generation, owner, recordingId: id.toString() }]));
+    passages.set('other', { generation: 'old', owner: 'other', recordingId: id.toString() });
+    state.rows.set('recording_passages', passages);
+    state.beforeDelete = () => { throw new Error('Offline'); };
+    await assert.rejects(flushSearchMetadata(row, state.db), /Offline/);
+    assert.deepEqual(recording.obsoletePassageGenerations, ['old']);
+    state.beforeDelete = undefined;
+    recording.searchIndex = { generation: 'new' };
+    assert.deepEqual(await repairSearchMetadata(state.db, 5), { failed: 0, more: false });
+    assert.equal(recording.searchMetadataPending, undefined);
+    assert.equal(recording.obsoletePassageGenerations, undefined);
+    assert.deepEqual([...passages.keys()], ['new', 'other']);
 });

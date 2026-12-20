@@ -10,7 +10,7 @@ import { getTeamSettings } from '@/lib/team-policy';
 import { IntegrationCollections, integrationDb } from './database';
 import { ApiError, fingerprint } from './contracts';
 import { recordingWebhookOutcome, type RecordingWebhookEvent } from './recording-webhook-events';
-import { processingFailure, type ProcessingStatus } from '@/lib/transcription/processing-errors';
+import { enrichmentNeedsResume, processingFailure, type ProcessingStatus } from '@/lib/transcription/processing-errors';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
 import { asynchronousTranscriptionProvider } from '@/lib/transcription/provider-dispatch';
 import { readProviderCooldowns, recordProviderCooldown } from '@/lib/transcription/provider-cooldowns';
@@ -25,6 +25,7 @@ export interface IngestionJob {
     state: 'pending' | 'running' | 'submitted' | 'completed' | 'failed' | 'needs_review';
     createdAt: Date; leaseUntil: Date; leaseOwner?: string; error?: string;
     batchId?: string; attemptId?: string;
+    batchRetryToken?: string;
     retranscribe?: boolean;
     explicitlyRequested?: boolean;
     startedAt?: Date;
@@ -211,6 +212,27 @@ export async function enqueueTranscriptRefresh(owner: string, recordingId: strin
     } finally { await releaseRecordingMutationLease(owner, recordingId, token, db); }
 }
 
+/** Resume only the saved correction operation. Keep its checkpoints and original audio receipt. */
+export async function resumeTranscriptRefresh(owner: string, recordingId: string, revision: string, db: Db) {
+    const rows = db.collection<Recording>(Collections.RECORDINGS);
+    const recording = await rows.findOne({ _id: new ObjectId(recordingId), authSubject: owner, transcriptionStatus: 'failed',
+        transcriptionEnrichmentPending: true, 'transcriptRefresh.transcriptRevision': revision, transcriptionQueuedJobId: { $exists: false } });
+    if (!recording?.fullTranscript || !recording.transcriptRefresh || transcriptRevision(recording.fullTranscript) !== revision
+        || !enrichmentNeedsResume(recording.processingStatus)) throw new Error('The saved AI refresh changed. Reload the transcript before resuming.');
+    const jobs = db.collection<IngestionJob>(IntegrationCollections.jobs);
+    const id = `transcript-refresh:${recording._id}:${recording.transcriptRefresh.id}`;
+    const job = await jobs.findOne({ _id: id, owner, recordingId, state: 'failed', kind: 'enrichment', batchId: { $exists: false } });
+    if (!job || !enrichmentNeedsResume(job.processingStatus) || job.processingStatus?.providerOutcome === 'unknown'
+        || needsProviderReconciliation(recording, job)) throw new Error('Review the previous AI refresh before resuming.');
+    const pending = await jobs.findOneAndUpdate({ _id: id, owner, state: 'failed',
+        attemptId: job.attemptId ?? { $exists: false } }, {
+        $set: { state: 'pending', readyAt: new Date(), leaseUntil: new Date(0), attemptHistory: archiveAttempt(job) },
+        $unset: { leaseOwner: '', error: '', processingStatus: '', startedAt: '', submittedAt: '' },
+    }, { returnDocument: 'after' });
+    if (!pending) throw new Error('The saved AI refresh changed. Reload the transcript before resuming.');
+    await markQueuedRecording(db, pending);
+}
+
 export async function requestTranscription(owner: string, recording: Recording, options: ManualTranscriptionOptions, allowRetranscription = false) {
     if (recording.bulkImportId) throw new ApiError(409, 'batch_approval_required', 'This recording is waiting in Transcription. Start its batch there.');
     if (recording.transcriptionStatus === 'processing' || (!allowRetranscription && recording.transcriptionStatus === 'completed')) {
@@ -272,7 +294,8 @@ export async function isTranscriptionExecutionAuthorized(owner: string, recordin
         _id: execution.jobId, owner, recordingId: recording._id.toString(), state: 'running', attemptId: execution.attemptId,
     });
     if (!job || !await ownsProcessingSlot(db, execution)) return false;
-    if (job.kind === 'enrichment' && recording.transcriptionEnrichmentPending && recording.transcriptRefresh && recording.fullTranscript && !job.batchId) {
+    if (job.kind === 'enrichment') {
+        if (!recording.transcriptionEnrichmentPending || !recording.transcriptRefresh || !recording.fullTranscript || job.batchId) return false;
         return job._id === `transcript-refresh:${recording._id}:${recording.transcriptRefresh.id}`
             && recording.transcriptRefresh.transcriptRevision === transcriptRevision(recording.fullTranscript);
     }
@@ -388,7 +411,7 @@ export async function queueDeferredTranscriptionCompletion(owner: string, record
     if (job.batchId && !await jobs.countDocuments({ owner, batchId: job.batchId, state: { $in: ['failed', 'needs_review'] } })) {
         const batches = db.collection<TranscriptionBatch>('transcription_batches');
         const batch = await batches.findOne({ _id: job.batchId, owner, status: 'needs_review' });
-        if (batch) await batches.updateOne({ _id: job.batchId, owner, status: 'needs_review', updatedAt: batch.updatedAt }, {
+        if (batch) await batches.updateOne({ _id: job.batchId, owner, status: 'needs_review', updatedAt: batch.updatedAt, retryUpdate: { $exists: false } }, {
             $set: { status: batch.pauseRequested ? 'paused' : 'running', updatedAt: new Date() }, $unset: { error: '' },
         });
     }
@@ -406,13 +429,15 @@ async function repairDeferredTranscriptionCompletions(db: Db) {
     }
 }
 
-export async function resetBatchJobsForRetry(owner: string, batchId: string, recordingIds: string[], database?: Db) {
+export async function resetBatchJobsForRetry(owner: string, batchId: string, recordingIds: string[], database?: Db, retry?: TranscriptionBatch['retryUpdate']) {
     const db = database || await integrationDb();
     const jobs = db.collection<IngestionJob>(IntegrationCollections.jobs);
     const unsafe = await jobs.find({ owner, batchId, state: { $in: ['failed', 'needs_review'] } }).toArray();
     const pending = await jobs.find({ owner, batchId, state: 'pending', recordingId: { $in: recordingIds } }).toArray();
     const reviewed = [...unsafe, ...pending];
-    if (!reviewed.length || reviewed.length !== new Set(recordingIds).size || reviewed.some(job => !recordingIds.includes(job.recordingId))) {
+    if (!reviewed.length || reviewed.length !== new Set(recordingIds).size || reviewed.some(job => !recordingIds.includes(job.recordingId))
+        || pending.some(job => !retry || job.batchRetryToken !== retry.token)
+        || retry && unsafe.some(job => !retry.members.some(member => member.recordingId === job.recordingId && member.attemptId === job.attemptId))) {
         throw new ApiError(409, 'review_all_failures', 'Review all failed or uncertain recordings in this batch before retrying.');
     }
     for (const job of unsafe) {
@@ -422,8 +447,8 @@ export async function resetBatchJobsForRetry(owner: string, batchId: string, rec
             throw new ApiError(409, 'processing_review_required', 'An administrator must confirm the failed provider request before retrying.');
         }
     }
-    const histories = reviewed.map(archiveAttempt);
-    for (const [index, job] of reviewed.entries()) {
+    const histories = unsafe.map(archiveAttempt);
+    for (const [index, job] of unsafe.entries()) {
         await releaseSlot(db, job);
         if (job.attemptId) {
             await settleProviderWait(db, { jobId: job._id, attemptId: job.attemptId });
@@ -431,11 +456,14 @@ export async function resetBatchJobsForRetry(owner: string, batchId: string, rec
         }
         const result = await jobs.updateOne({ _id: job._id, owner, batchId, state: job.state,
             ...(job.attemptId ? { attemptId: job.attemptId } : { attemptId: { $exists: false } }) }, {
-            $set: { state: 'pending', readyAt: new Date(), leaseUntil: new Date(0), attemptHistory: histories[index] },
-            $unset: { attemptId: '', leaseOwner: '', error: '', processingStatus: '' },
+            $set: { state: 'pending', readyAt: new Date(), leaseUntil: new Date(0), attemptHistory: histories[index], ...(retry ? { batchRetryToken: retry.token } : {}) },
+            $unset: { attemptId: '', leaseOwner: '', error: '', processingStatus: '', enrichmentContinuation: '' },
         });
         if (!result.matchedCount) throw new ApiError(409, 'transcription_conflict', 'This processing job changed. Refresh before retrying.');
-        await db.collection<Recording>(Collections.RECORDINGS).updateOne({ _id: new ObjectId(job.recordingId), authSubject: owner, transcriptionBatchId: batchId }, {
+    }
+    for (const job of reviewed) {
+        await db.collection<Recording>(Collections.RECORDINGS).updateOne({ _id: new ObjectId(job.recordingId), authSubject: owner, transcriptionBatchId: batchId,
+            transcriptionStatus: { $nin: ['completed', 'processing'] } }, {
             $set: { transcriptionStatus: 'pending', transcriptionError: '', transcriptionQueuedJobId: job._id, updatedAt: new Date() },
         });
     }
@@ -483,7 +511,10 @@ async function recoverProcessingPool(db: Db) {
             continue;
         }
         const recording = await recordings.findOne({ _id: new ObjectId(job.recordingId), authSubject: job.owner });
-        if (['completed', 'failed'].includes(job.state) && job.processingStatus?.providerOutcome !== 'unknown') {
+        // A checkpointed search slice can stop after publishing the handoff
+        // but before releasing either lease. The journal still owns this exact attempt.
+        if (job.state === 'pending' && job.kind === 'search_index'
+            || ['completed', 'failed'].includes(job.state) && job.processingStatus?.providerOutcome !== 'unknown') {
             await releaseProcessingSlot(db, execution, true);
             await releaseRecordingProcessingLease(db, job.owner, job.recordingId, execution);
             continue;
@@ -732,7 +763,7 @@ async function claimPoolJob(db: Db, deadline: number, retry = 0): Promise<{ job:
                 $set: { state: 'running', attemptId: slot.attemptId, slotId: slot.slotId, startedAt,
                     firstStartedAt: candidate.firstStartedAt ?? candidate.startedAt ?? startedAt,
                     leaseOwner: slot.token, leaseUntil: slot.until },
-                $unset: { nextProviderCheckAt: '' },
+                $unset: { nextProviderCheckAt: '', batchRetryToken: '' },
             }, { returnDocument: 'after' });
             if (job) return { job, slot, options };
             await releaseRecordingProcessingLease(db, owner, candidate.recordingId, execution);
@@ -772,7 +803,7 @@ async function runPoolJob(db: Db, claimed: NonNullable<Awaited<ReturnType<typeof
             if (!job.searchProfileId || !job.searchTranscriptRevision) throw new Error('This search indexing request is incomplete.');
             const { runSearchIndexJob } = await import('@/lib/search/reindex');
             const outcome = await runSearchIndexJob(job.owner, job.recordingId, execution, job.searchProfileId, job.searchTranscriptRevision);
-            await jobs.updateOne({ _id: job._id, attemptId: slot.attemptId, state: 'running' }, { $set: { state: outcome === 'continue' ? 'pending' : 'completed', readyAt: new Date(), leaseUntil: new Date(0) }, $unset: { leaseOwner: '', ...(outcome === 'continue' ? { attemptId: '' } : {}) } });
+            await jobs.updateOne({ _id: job._id, attemptId: slot.attemptId, state: 'running' }, { $set: { state: outcome === 'continue' ? 'pending' : 'completed', readyAt: new Date(), leaseUntil: new Date(0) }, $unset: { leaseOwner: '' } });
             await releaseProcessingSlot(db, execution, true); await releaseRecordingProcessingLease(db, job.owner, job.recordingId, execution); return true;
         }
         if (recording.transcriptionStatus === 'completed' && !job.retranscribe && !recording.transcriptionEnrichmentPending) {

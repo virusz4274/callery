@@ -1,6 +1,6 @@
 const statusFields = {
     _id: 1, updatedAt: 1, transcriptionStatus: 1, transcriptionQueuedJobId: 1,
-    transcriptionEnrichmentPending: 1, processingStatus: 1, summary: 1, searchIndex: 1,
+    transcriptionEnrichmentPending: 1, 'transcriptRefresh.id': 1, processingStatus: 1, summary: 1, searchIndex: 1,
     derivedContentStale: 1, speakerNames: 1, transcriptionProvider: 1, transcriptionModel: 1,
     transcriptionCostMultiplier: 1, languageCode: 1, 'transcriptEdit.version': 1, 'transcriptEdit.updatedAt': 1,
     hasTranscript: { $isArray: '$fullTranscript' },

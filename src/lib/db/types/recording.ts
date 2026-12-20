@@ -38,6 +38,9 @@ export interface Recording {
     retentionRetryAt?: Date;
     /** Compare the token before clearing so another edit cannot lose its retry. */
     searchMetadataPending?: ObjectId;
+    searchMetadataRetryAt?: Date;
+    /** Generations retired by transcript edits, pending removal from the passage index. */
+    obsoletePassageGenerations?: string[];
     processingLease?: { token: string; kind: 'processing' | 'edit'; jobId?: string; attemptId?: string; until: Date; transcriptRevision?: string; reviewAt?: Date };
     speakerNames?: Record<string, string>;
     transcriptEdit?: { version: number; updatedAt: Date; updatedBy: string };
@@ -125,6 +128,7 @@ export type CreateRecordingInput = Omit<Recording, '_id' | 'createdAt' | 'update
 export type UpdateRecordingInput = Partial<Omit<Recording, '_id' | 'authSubject' | 'createdAt'>>;
 
 export interface RecordingResponse {
+    canResumeTranscriptRefresh?: boolean;
     speakerNames?: Record<string, string>;
     transcriptEditVersion?: number;
     transcriptEditedAt?: string;

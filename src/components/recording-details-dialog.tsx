@@ -297,7 +297,7 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
             <Accordion className="mt-1" hideSeparator><Accordion.Item id="filename"><Accordion.Heading><Accordion.Trigger className="min-h-11 text-xs text-muted">Original filename<Accordion.Indicator /></Accordion.Trigger></Accordion.Heading><Accordion.Panel><Accordion.Body className="break-all text-xs text-muted">{currentRecording.fileName}</Accordion.Body></Accordion.Panel></Accordion.Item></Accordion>
           </div>
           <div className="min-h-0 flex-1 md:p-6">
-            {currentRecording.bulkImportId && <p role="status" className="px-4 py-2 text-sm text-muted">
+            {currentRecording.bulkImportId && !currentRecording.canResumeTranscriptRefresh && <p role="status" className="px-4 py-2 text-sm text-muted">
               {currentRecording.transcriptionStatus === 'completed' ? 'Completed bulk imports cannot be transcribed again here.' : 'Manage this bulk import in Transcription.'}
             </p>}
             {staleTarget && <p role="status" className="px-4 py-2 text-sm text-warning">This transcript has changed. Search again to find the updated passage.</p>}
@@ -305,7 +305,7 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
               recording={currentRecording} playbackUrl={null} autoPlay={autoPlay}
               transcriptTools={canEdit && user ? <div className="space-y-3"><RecordingOrganization key={`${user.id}:${currentRecording.id}`} recording={currentRecording} onUpdated={applyUpdated} /><TranscriptEditor key={`editor:${user.id}:${currentRecording.id}`} recording={currentRecording} actor={user.id} onUpdated={applyUpdated} /></div> : undefined}
               playbackOwnerId={user?.id} initialTarget={staleTarget ? undefined : initialTarget}
-              onTranscribe={!currentRecording.bulkImportId && (resumeEnrichment || availableProviders.length > 0) && (!currentRecording.processingProgress?.transcriptAvailable || currentRecording.fullTranscript) &&
+              onTranscribe={!currentRecording.bulkImportId && !currentRecording.canResumeTranscriptRefresh && (resumeEnrichment || availableProviders.length > 0) && (!currentRecording.processingProgress?.transcriptAvailable || currentRecording.fullTranscript) &&
                 (!team || (team.transcriptionMode !== 'off' && recording.authSubject === user?.id)) ? handleRequestTranscribe : undefined}
               isProcessing={isProcessing} activeTranscriptionProvider={activeTranscriptionProvider}
               workspace mobilePanelActive={hasPanel}

@@ -4,7 +4,7 @@ import { getMongoDb } from '@/lib/mongodb';
 import { transcriptionPricing } from '@/lib/config';
 import type { TranscriptionResult } from '@/services/transcription/types';
 import { MANAGED_USAGE_POLICY_VERSION, assertManagedTranscriptionLimits, weightedBlocks, usagePricingTier, type UsagePricingTier } from '@/lib/billing/catalog';
-import { releaseLocalAudio, reserveLocalAudio } from '@/lib/billing/local-usage';
+import { currentLocalUsagePeriod, releaseLocalAudio, reserveLocalAudio } from '@/lib/billing/local-usage';
 import { resolveFundingSource } from '@/lib/billing/funding-source';
 import { buildPreflightExecutionLimits } from '@/lib/transcription/ai-work-plan';
 import { getExecutionPolicy, prepareExecutionPolicy, closeExecutionPolicy, type ExecutionPolicySnapshot } from '@/lib/transcription/execution-policy';
@@ -41,6 +41,19 @@ export interface TranscriptionReceipt {
 interface ProviderAttempt { _id: string; authSubject: string; recordingId: string; provider: string; receipt: TranscriptionReceipt; externalIds?: string[]; createdAt: Date; providerUsage?: TranscriptionResult['usage']; providerUsageCapturedAt?: Date; costVerificationStatus?: string }
 function transcriptionReceiptId(subject: string, recordingId: string, attemptId: string) {
     return `transcription-v2:${subject}:${recordingId}:${attemptId}`;
+}
+
+/** The allowance check already counts these seconds for an in-flight batch member. */
+export function heldTranscriptionSeconds(user: User, recordingId: string, attemptId: string) {
+    const id = transcriptionReceiptId(user.authSubject, recordingId, attemptId), key = ledgerKey(id);
+    const ledger = user.billingAccount;
+    if (user.localBilling) {
+        const hold = ledger?.localUsage?.audio[key];
+        return hold?.id === id && hold.state === 'reserved' && hold.periodId === currentLocalUsagePeriod(ledger, user.localBilling)?.id
+            ? hold.includedSeconds : 0;
+    }
+    const hold = ledger?.includedAudio?.[key];
+    return hold?.id === id && !hold.releasedAt ? hold.consumedSeconds : 0;
 }
 
 /** The dispatcher has fenced this attempt before it could reach the transcription provider. */

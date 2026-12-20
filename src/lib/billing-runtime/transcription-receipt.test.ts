@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { contractFixture, MemoryBillingDatabase, postpaidLedgerFixture, userFixture } from '@/test/billing-fixtures';
+import { AdminUsageEditSchema } from '@/lib/admin-validation';
 import { checkTranscriptionAccess } from '@/lib/access-control-transcription';
 import { getTranscriptionAllowanceReserved, getTranscriptionAllowanceUsed } from '@/lib/transcription/quota-policy';
 import { finalPostpaidChargeMinor } from '../../../shared/postpaid-terms';
 import type { User } from '@/lib/db/types';
-import { cancelUnsubmittedAudio, createTranscriptionReceipt, erasedUsageDeliveries, releaseTranscriptionReservation,
+import { cancelUnsubmittedAudio, createTranscriptionReceipt, erasedUsageDeliveries, heldTranscriptionSeconds, releaseTranscriptionReservation,
     settleCanonicalTranscription, settleRemovedRecording } from './transcription-receipt';
 import { completeLocalUploadUsage, reserveLocalUploadUsage } from './local-usage-ledger';
 import { repairErasedUsageDelivery } from './erased-usage-delivery';
@@ -34,6 +35,18 @@ function useManagedPricing(t: TestContext) {
     process.env.TRANSCRIPTION_PRICING_JSON = '{"elevenlabs":5}';
     return () => { delete process.env.TRANSCRIPTION_PRICING_JSON; };
 }
+
+for (const paid of [false, true]) test(`only the active ${paid ? 'paid' : 'trial'} recording attempt offsets a batch quota check`, async t => {
+    useManagedPricing(t);
+    const contract = contractFixture();
+    const { memory, create, db } = fixture(paid ? { localBilling: contract, billingAccount: postpaidLedgerFixture(contract) } : {});
+    const receipt = await create('first');
+    assert.equal(heldTranscriptionSeconds(memory.user(), 'recording', 'first'), 15);
+    assert.equal(heldTranscriptionSeconds(memory.user(), 'unrelated', 'first'), 0);
+    assert.equal(heldTranscriptionSeconds(memory.user(), 'recording', 'different'), 0);
+    await releaseTranscriptionReservation('owner', receipt, db);
+    assert.equal(heldTranscriptionSeconds(memory.user(), 'recording', 'first'), 0);
+});
 
 test('a managed ElevenLabs receipt keeps its original weight when new receipts switch to 2×', async t => {
     const switchToTwo = useManagedPricing(t);
@@ -227,4 +240,15 @@ test('settlement consumes newly freed included time without taking another reser
 test('final usage estimate waives only subminimum balances', () => {
     assert.equal(finalPostpaidChargeMinor(99), 0);
     assert.equal(finalPostpaidChargeMinor(100), 100);
+});
+
+test('an integer usage correction leaves the next recording settleable exactly once', async () => {
+    const { db, memory, create } = fixture({ transcriptionAllocation: 600, transcriptionUsed: 45 });
+    const edit = AdminUsageEditSchema.parse({ transcriptionUsed: { expected: 45, value: 5 } }).transcriptionUsed!;
+    await db.collection('users').updateOne({ authSubject: 'owner', transcriptionUsed: edit.expected }, { $set: { transcriptionUsed: edit.value } });
+    const receipt = await create('after-admin-edit');
+    await settleCanonicalTranscription('owner', receipt, db);
+    await settleCanonicalTranscription('owner', receipt, db);
+    assert.equal(memory.user().transcriptionUsed, 20);
+    assert.deepEqual(memory.user().billingAccount!.includedAudio, {});
 });

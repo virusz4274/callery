@@ -13,8 +13,8 @@ import { toRecordingResponse } from '@/lib/db/converters';
 import { TranscriptCorrectionSchema, prepareTranscriptCorrection, type TranscriptCorrectionInput } from '@/lib/transcript-corrections';
 import { acquireRecordingMutationLease, releaseRecordingMutationLease } from '@/lib/processing-coordinator';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
-import { removePassageGeneration } from '@/lib/search/passages';
-import { enqueueSearchIndex, enqueueTranscriptRefresh } from '@/lib/integrations/jobs';
+import { flushSearchMetadata } from '@/lib/search/passages';
+import { enqueueSearchIndex, enqueueTranscriptRefresh, resumeTranscriptRefresh } from '@/lib/integrations/jobs';
 import { embeddingProfile } from '@/lib/search/profile';
 import { assertSearchIndexingAccess } from '@/lib/search/reindex';
 import { logger } from '@/lib/logger';
@@ -45,14 +45,24 @@ export async function saveTranscriptCorrectionsAction(id: string, raw: Transcrip
         if (!patch) return { success: true as const, recording: toRecordingResponse(recording) };
         lease = { owner: recording.authSubject, token: await acquireRecordingMutationLease(recording.authSubject, id, input.expectedRevision) };
         const db = await getMongoDb();
+        // Capture both generations of an interrupted rebuild before discarding its work.
+        const obsolete = patch.derivedContentStale
+            ? [recording.searchIndex?.generation, recording.searchIndexWork?.previousGeneration]
+                .filter((generation): generation is string => !!generation && !generation.startsWith('correction:'))
+            : [];
         const updated = await db.collection<Recording>(Collections.RECORDINGS).findOneAndUpdate({
             _id: new ObjectId(id), authSubject: recording.authSubject, 'processingLease.token': lease.token,
+            ...(patch.derivedContentStale && { 'searchIndex.generation': recording.searchIndex?.generation ?? { $exists: false } }),
             fullTranscript: recording.fullTranscript, transcriptEdit: recording.transcriptEdit ?? { $exists: false },
             transcriptionStatus: 'completed', transcriptionEnrichmentPending: { $ne: true }, transcriptionQueuedJobId: { $exists: false },
-        }, { $set: { ...patch, updatedAt: new Date() }, ...(patch.derivedContentStale ? { $unset: { searchIndexWork: '' as const } } : {}) }, { returnDocument: 'after' });
+        }, {
+            $set: { ...patch, updatedAt: new Date(), ...(obsolete.length && { searchMetadataPending: new ObjectId() }) },
+            ...(obsolete.length && { $addToSet: { obsoletePassageGenerations: { $each: obsolete } } }),
+            ...(patch.derivedContentStale && { $unset: { searchIndexWork: '' as const } }),
+        }, { returnDocument: 'after' });
         if (!updated) throw new Error('This transcript changed. Keep your draft and reload before saving.');
-        if (patch.derivedContentStale && recording.searchIndex?.generation) {
-            try { await removePassageGeneration(recording.authSubject, id, recording.searchIndex.generation, db); }
+        if (obsolete.length) {
+            try { await flushSearchMetadata(updated, db); }
             catch { logger.warn('Old transcript passages await cleanup; live revision checks prevent publication.'); }
         }
         revalidatePath('/recordings'); revalidatePath('/files');
@@ -63,17 +73,19 @@ export async function saveTranscriptCorrectionsAction(id: string, raw: Transcrip
 }
 
 const RefreshSchema = z.object({ expectedActor: z.string().min(1), expectedRevision: z.string().regex(/^[a-f\d]{64}$/),
-    mode: z.enum(['search', 'all']) }).strict();
+    mode: z.enum(['search', 'all', 'resume']) }).strict();
 
 export async function refreshCorrectedTranscriptAction(id: string, raw: z.input<typeof RefreshSchema>) {
     try {
         const input = RefreshSchema.parse(raw);
         const { recording } = await editableRecording(id, input.expectedActor);
         if (!recording.fullTranscript?.length || transcriptRevision(recording.fullTranscript) !== input.expectedRevision) throw new Error('The transcript changed. Reload before refreshing AI outputs.');
-        if (recording.transcriptionStatus !== 'completed' || recording.transcriptionEnrichmentPending) throw new Error('Finish or review the current processing job first.');
+        if (input.mode !== 'resume' && (recording.transcriptionStatus !== 'completed' || recording.transcriptionEnrichmentPending)) throw new Error('Finish or review the current processing job first.');
         const db = await getMongoDb();
         await assertSearchIndexingAccess(recording.authSubject, db);
-        if (input.mode === 'search') {
+        if (input.mode === 'resume') {
+            await resumeTranscriptRefresh(recording.authSubject, recording._id.toHexString(), input.expectedRevision, db);
+        } else if (input.mode === 'search') {
             const result = await enqueueSearchIndex(recording.authSubject, id, embeddingProfile().id, db, false, input.expectedRevision);
             if (result.state === 'needs_review') return { success: false as const, error: 'Search indexing needs administrator review before retrying.' };
             if (result.state === 'completed') return { success: true as const, message: 'The search index is already current.' };
@@ -81,7 +93,7 @@ export async function refreshCorrectedTranscriptAction(id: string, raw: z.input<
             const stale = recording.derivedContentStale;
             const steps = { summary: !!stale?.summary, transliteration: !!stale?.transliteration, embedding: !!stale?.embedding };
             if (!Object.values(steps).some(Boolean)) return { success: true as const, message: 'All AI outputs are already current.' };
-            await enqueueTranscriptRefresh(recording.authSubject, id, input.expectedRevision, steps, `correction:${randomUUID()}`);
+            await enqueueTranscriptRefresh(recording.authSubject, recording._id.toHexString(), input.expectedRevision, steps, `correction:${randomUUID()}`);
         }
         wakeRecordingJobs();
         return { success: true as const, message: 'AI refresh queued.' };

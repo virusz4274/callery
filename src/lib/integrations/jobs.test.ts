@@ -190,7 +190,7 @@ const hook = registerHooks({
         return nextResolve(specifier, context);
     },
 });
-const { batchJobId, recordingJobStatus, reconcileTranscriptionBatches, assertQueuedWebhookExecution, dispatchTranscriptionJobs, enqueueSearchIndex, enqueueTranscriptRefresh, enqueueTranscription, isTranscriptionExecutionAuthorized, processTranscriptionJobs, queueDeferredTranscriptionCompletion, requestTranscription, resetBatchJobsForRetry, settleQueuedTranscription } = await import('./jobs');
+const { batchJobId, recordingJobStatus, reconcileTranscriptionBatches, assertQueuedWebhookExecution, dispatchTranscriptionJobs, enqueueSearchIndex, enqueueTranscriptRefresh, resumeTranscriptRefresh, enqueueTranscription, isTranscriptionExecutionAuthorized, processTranscriptionJobs, queueDeferredTranscriptionCompletion, requestTranscription, resetBatchJobsForRetry, settleQueuedTranscription } = await import('./jobs');
 const { saveAcceptedTranscriptionResult, updateEnrichmentCheckpoint, updateTranscriptionAttempt } = await import('@/lib/transcription/execution');
 after(() => hook.deregister());
 
@@ -906,7 +906,7 @@ test('bounded search continuations retain saved work and resume with a fresh att
     const job = database.collection('integration_jobs').values[0];
     const firstAttempt = state.searchCalls[0].execution.attemptId;
     assert.equal(job.state, 'pending');
-    assert.equal(job.attemptId, undefined);
+    assert.equal(job.attemptId, firstAttempt, 'A pending slice retains proof of ownership until its successor claims the recording');
     assert.equal(job.leaseOwner, undefined);
     assert.equal((job.leaseUntil as Date).getTime(), 0);
     assert.equal((database.collection('processing_coordinator').values[0].slots as Row[]).length, 0);
@@ -960,6 +960,42 @@ test('search continuation respects the dispatcher work limit instead of looping 
     assert.equal(new Set(state.searchCalls.map(call => call.execution.attemptId)).size, 3);
     assert.equal(database.collection('integration_jobs').values[0].state, 'pending');
     assert.equal(state.calls.length, 0);
+});
+
+for (const slotReleased of [false, true]) test(`a yielded search resumes after interruption ${slotReleased ? 'after' : 'before'} slot release`, async () => {
+    const { database, state, db, recordings: [row] } = setup(1);
+    savedTranscript(row);
+    const recording = row as Recording, id = recording._id.toHexString();
+    const revision = transcriptRevision(recording.fullTranscript!);
+    const { jobId } = await enqueueSearchIndex('owner', id, 'profile', db);
+    const journal = database.collection('integration_jobs').values[0];
+    let savedLease: Recording['processingLease'];
+    let savedPool: Row = {};
+    let completed = 0;
+    state.onSearchRun = async () => {
+        savedLease = copy(recording.processingLease);
+        savedPool = copy(database.collection('processing_coordinator').values[0]);
+        completed += 20;
+        return 'continue';
+    };
+    await processTranscriptionJobs(1, db);
+    assert.ok(savedLease);
+    assert.equal(journal.attemptId, savedLease.attemptId);
+    recording.processingLease = { ...savedLease, until: new Date(0) };
+    if (!slotReleased) {
+        (savedPool.slots as Row[])[0].until = new Date(0);
+        database.collection('processing_coordinator').values[0] = savedPool;
+    }
+    state.onSearchRun = async () => { assert.equal(completed, 20); completed++; };
+    await processTranscriptionJobs(1, db);
+    await processTranscriptionJobs(1, db);
+    assert.equal(completed, 21);
+    assert.equal(journal._id, jobId);
+    assert.equal(journal.state, 'completed');
+    assert.equal(recording.processingLease, undefined);
+    assert.equal(state.calls.length, 0);
+    const token = await acquireRecordingMutationLease('owner', id, revision, db);
+    await releaseRecordingMutationLease('owner', id, token, db);
 });
 
 test('an uncertain search-only attempt requires acknowledgement and never contaminates transcription retry', async () => {
@@ -1323,6 +1359,44 @@ test('corrected-source enrichment remains authorized after the original bulk imp
     assert.equal(state.calls.length, 1);
 });
 
+test('a failed correction refresh on a finished bulk import resumes the saved operation once', async () => {
+    const { database, state, db, recordings: [row] } = setup(1);
+    savedTranscript(row);
+    const recording = row as Recording, id = recording._id.toHexString();
+    const source = copy(recording.fullTranscript), revision = transcriptRevision(source!);
+    const receipt = { id: 'saved-audio', sourceAttemptId: 'original-asr-attempt' };
+    Object.assign(recording, { bulkImportId: 'bulk', transcriptionBatchId: 'finished', transcriptionReceipt: receipt });
+    const { jobId } = await enqueueTranscriptRefresh('owner', id, revision, { summary: true }, 'corrected', db);
+    const failure = { stage: 'summary', state: 'failed', code: 'provider_quota', retryAction: 'resume_enrichment', providerOutcome: 'responded' } as const;
+    const checkpoints = { summary: { state: 'failed', attempts: 1 } };
+    state.onRun = async () => {
+        Object.assign(recording, { transcriptionStatus: 'failed', processingStatus: failure, aiWorkCheckpoints: checkpoints });
+        throw new ProcessingError('Summary refused', failure);
+    };
+    await processTranscriptionJobs(1, db);
+    const job = database.collection('integration_jobs').values[0];
+    assert.equal(job.state, 'failed');
+    await assert.rejects(requestTranscription('owner', recording, {}), /batch/);
+    await assert.rejects(resumeTranscriptRefresh('owner', id, 'different', db), /changed/);
+    job.state = 'needs_review';
+    await assert.rejects(resumeTranscriptRefresh('owner', id, revision, db), /Review/);
+    job.state = 'failed';
+    await resumeTranscriptRefresh('owner', id, revision, db);
+    await assert.rejects(resumeTranscriptRefresh('owner', id, revision, db));
+    state.onRun = async () => {
+        assert.equal(await isTranscriptionExecutionAuthorized('owner', recording, state.calls[1].execution), true);
+        assert.deepEqual(recording.aiWorkCheckpoints, checkpoints);
+        recording.transcriptionEnrichmentPending = false;
+    };
+    await processTranscriptionJobs(2, db);
+    assert.deepEqual(state.calls.map(call => call.execution.jobId), [jobId, jobId]);
+    assert.equal(job.state, 'completed');
+    assert.deepEqual(recording.transcriptionReceipt, receipt);
+    assert.deepEqual(recording.fullTranscript, source);
+    const token = await acquireRecordingMutationLease('owner', id, revision, db);
+    await releaseRecordingMutationLease('owner', id, token, db);
+});
+
 test('expired recovery cannot release a slot whose worker renewed and marked paid work after the recovery snapshot', async () => {
     const { database, db, recordings } = setup(1), recording = recordings[0] as Recording;
     const id = recording._id.toString(), jobId = `manual:${id}`;
@@ -1356,6 +1430,72 @@ test('recovery claims an expired slot atomically before a worker can activate an
     assert.ok(await claimExpiredProcessingSlot(db, observed));
     assert.equal(await renewProcessingSlot(db, slot, true), false);
     assert.equal((await readProcessingCoordinator(db)).slots[0].state, 'quarantined');
+});
+
+async function twoCallBatch() {
+    const { database, db, recordings } = setup(2);
+    const { userFixture } = await import('@/test/billing-fixtures');
+    Object.assign(database.collection('users').values[0], userFixture({ transcriptionUsed: 0, transcriptionAllocation: 120 }));
+    const id = new ObjectId().toHexString(), ids = recordings.map(recording => recording._id.toHexString());
+    const batch: Row = { _id: id, owner: 'owner', name: 'Two calls', status: 'needs_review', recordingIds: ids,
+        provider: 'soniox', model: 'stt-async-v6', createdAt: new Date(), updatedAt: new Date(), totalDuration: 120 };
+    const batches = database.collection('transcription_batches'), jobs = database.collection('integration_jobs');
+    batches.values.push(batch);
+    for (const [index, recording] of recordings.entries()) {
+        Object.assign(recording, { transcriptionBatchId: id, duration: 60, fileSize: 100, fileName: 'call.wav',
+            bulkImportId: 'import', recordedAt: new Date(), transcriptionStatus: 'failed' });
+        jobs.values.push({ _id: batchJobId(id, ids[index]), batchId: id, owner: 'owner', recordingId: ids[index],
+            state: 'failed', attemptId: 'attempt-' + index, options: {}, createdAt: new Date(), leaseUntil: new Date(0) });
+    }
+    return { db, database, recordings, id, ids, batch, batches, jobs };
+}
+
+for (const pauseRequested of [false, true]) test(`retry repair restores the approved ${pauseRequested ? 'paused' : 'running'} state after the final reset`, async () => {
+    const { repairTranscriptionBatchReservations, updateTranscriptionBatch } = await import('@/lib/transcription/batches');
+    const { db, batch, batches, id, ids, jobs } = await twoCallBatch();
+    batch.pauseRequested = pauseRequested;
+    const untouched: Row = { ...batch, _id: new ObjectId().toHexString() };
+    batches.values.push(untouched);
+    const update = batches.updateOne.bind(batches);
+    batches.updateOne = async (filter, patch, options) => {
+        if (filter['retryUpdate.token']) throw new Error('Interrupted before status update');
+        return update(filter, patch, options);
+    };
+    await assert.rejects(updateTranscriptionBatch('owner', id, { action: 'retry', recordingIds: ids }, db), /Interrupted/);
+    assert.ok(batch.retryUpdate);
+    assert.equal(batch.status, 'needs_review');
+    assert.ok(jobs.values.every(job => job.state === 'pending'));
+    batches.updateOne = update;
+    await repairTranscriptionBatchReservations(db);
+    await repairTranscriptionBatchReservations(db);
+    assert.equal(batch.status, pauseRequested ? 'paused' : 'running');
+    assert.equal(batch.retryUpdate, undefined);
+    assert.equal(untouched.status, 'needs_review');
+    assert.ok(jobs.values.every(job => (job.attemptHistory as Row[]).length === 1));
+});
+
+test('resume counts only additional audio, keeping unrelated or mismatched reservations in the allowance', async t => {
+    const { updateTranscriptionBatch } = await import('@/lib/transcription/batches');
+    const { ledgerKey } = await import('@/lib/billing-runtime/account-ledger');
+    const { db, batch, id, ids, jobs, database, recordings } = await twoCallBatch();
+    const old = process.env.NEXT_PUBLIC_ENABLE_BILLING;
+    process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
+    t.after(() => { if (old === undefined) delete process.env.NEXT_PUBLIC_ENABLE_BILLING; else process.env.NEXT_PUBLIC_ENABLE_BILLING = old; });
+    batch.status = 'paused';
+    jobs.values[0].state = 'submitted';
+    jobs.values[1].state = 'pending';
+    recordings[0].transcriptionStatus = 'processing';
+    recordings[1].transcriptionStatus = 'pending';
+    const active = `transcription-v2:owner:${ids[0]}:attempt-0`;
+    const held: Row = { [ledgerKey(active)]: { id: active, consumedSeconds: 60 }, other: { id: 'unrelated', consumedSeconds: 15 } };
+    database.collection('users').values[0].billingAccount = { version: 2, revision: 1, receipts: {}, includedAudio: held };
+    const resume = () => updateTranscriptionBatch('owner', id, { action: 'resume' }, db);
+    await assert.rejects(resume(), /limit exceeded/);
+    delete held.other;
+    jobs.values[0].attemptId = 'different';
+    await assert.rejects(resume(), /limit exceeded/);
+    jobs.values[0].attemptId = 'attempt-0';
+    assert.equal((await resume()).batch?.status, 'running');
 });
 
 for (const kind of ['synchronous', 'asynchronous'] as const) test(`an explicitly reviewed ${kind} batch retry clears its exact old recording and provider capacity`, async () => {

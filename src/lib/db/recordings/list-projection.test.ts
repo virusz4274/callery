@@ -33,3 +33,17 @@ test('list and status responses preserve transcript availability and preview wit
     assert.equal(recordingContentChanged(detail, { ...status, transcriptionStatus: 'completed', processingStatus: undefined,
         processingProgress: { transcriptAvailable: true, enrichmentState: 'completed' } }), true);
 });
+
+test('polling exposes a resume option only for a failed correction refresh and keeps its operation ID private', () => {
+    const row = {
+        _id: new ObjectId(), updatedAt: new Date(), transcriptionStatus: 'failed', transcriptionEnrichmentPending: true,
+        processingStatus: { stage: 'summary', state: 'failed', retryAction: 'resume_enrichment', providerOutcome: 'responded' },
+    } as Recording;
+    assert.equal(toRecordingStatusResponse(row).canResumeTranscriptRefresh, false);
+    row.transcriptRefresh = { id: 'fixture-correction', transcriptRevision: 'revision', steps: { summary: true } };
+    const status = toRecordingStatusResponse(row);
+    assert.equal(status.canResumeTranscriptRefresh, true);
+    assert.equal('transcriptRefresh' in status, false);
+    assert.equal(RECORDING_STATUS_PROJECTION['transcriptRefresh.id'], 1);
+    assert.equal(toRecordingStatusResponse({ ...row, transcriptionQueuedJobId: 'queued' }).canResumeTranscriptRefresh, false);
+});
