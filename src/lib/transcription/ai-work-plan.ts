@@ -5,7 +5,8 @@ import type { FundingSource } from '@/lib/billing/funding-source';
 import { CURRENT_AI_PLANNER_VERSION, type AiPlannerVersion, type ProcessingAiModel, type ProcessingTranscriptEnvelope } from './processing-policy';
 import { AI_LIMITS, AI_PROMPT_VERSION, buildSummaryPrompt, buildTransliterationPrompt, truncateUtf8 } from '@/services/ai/prompts';
 import type { AiStep, AiUsage, IAIService, PlannedAiRequest } from '@/services/ai/types';
-import { EnrichmentSliceComplete, ProcessingError } from './processing-errors';
+import { EnrichmentSliceComplete, ProcessingError, processingFailure } from './processing-errors';
+import { classifyExternalServiceError } from '@/lib/external-service-incident-classification';
 import { embeddingProfile } from '@/lib/search/profile';
 import { chunkTranscript } from '@/lib/search/chunking';
 import { countEmbeddingPrompt, embeddingPrompt, usesGeminiEmbedding2 } from '@/services/ai/embedding-input';
@@ -100,7 +101,14 @@ export async function planAiCall(input: { id: string; step: AiStep; prompt: stri
         else { inputTokens = bytes(input.prompt); inputCountBasis = 'utf8_byte_bound'; } // Conservative physical token envelope; not financial evidence
     } catch (error) {
         if (error instanceof EnrichmentSliceComplete) throw error;
-        throw configurationError(error instanceof Error ? error.message : 'Input token counting failed.', input.step);
+        const message = error instanceof Error ? error.message : 'Input token counting failed.';
+        const failure = classifyExternalServiceError(error);
+        // Token counting precedes generation, so transient failures can resume
+        // from the saved transcript without spending a generation attempt.
+        if (failure.retryable) {
+            throw new ProcessingError(message, processingFailure(error, input.step, failure.httpStatus ? 'responded' : 'not_started'));
+        }
+        throw configurationError(message, input.step);
     }
     const limit = input.step === 'embedding' ? AI_LIMITS.embeddingInputTokens : AI_LIMITS.inputTokens;
     if (!Number.isSafeInteger(inputTokens) || inputTokens < 0 || inputTokens > limit) throw configurationError('The exact AI request exceeds its supported input token bound.', input.step);

@@ -5,7 +5,7 @@ import type { RecordingPassage } from '@/lib/search/passages';
 import type { Recording, User } from '@/lib/db/types';
 import type { AiStepContext, IAIService } from '@/services/ai/types';
 import type { ExecutionPolicySnapshot } from './execution-policy';
-import { ProcessingError } from './processing-errors';
+import { enrichmentNeedsResume, ProcessingError } from './processing-errors';
 
 type Fixture = { passages: Map<string, RecordingPassage>; recording: Partial<Recording> | null; user: Partial<User>; service: IAIService; budgets: Map<string, ExecutionPolicySnapshot>;
     children: Map<string, { receipt: { id: string; parentReceiptId: string }; outcome?: string }>;
@@ -265,6 +265,30 @@ test('corrected source gets a fresh selected-step policy without mutating the or
     assert.deepEqual(f.recording!.derivedContentStale, { summary: false, transliteration: true, embedding: true });
     assert.equal(f.recording!.transcriptionStatus, 'completed');
     assert.equal(f.passages.size, 0);
+});
+
+test('a corrected bulk summary can resume after transient token counting failures', async () => {
+    const f = setup('A corrected fictional promise.');
+    const transcript = structuredClone(f.recording!.fullTranscript!);
+    const revision = (await import('./ai-work-plan')).transcriptRevision(transcript);
+    f.recording!.bulkImportId = 'bulk';
+    f.recording!.transcriptRefresh = { id: 'explicit-correction', transcriptRevision: revision, steps: { summary: true } };
+    const counter = f.service.countInputTokens!;
+    for (const [failure, code] of [
+        [Object.assign(new Error('Rate limit'), { status: 429 }), 'provider_quota'],
+        [new Error('Network timeout'), 'processing_not_started'],
+    ] as const) {
+        f.service.countInputTokens = async () => { throw failure; };
+        await assert.rejects(finishTranscriptionEnrichment('owner', 'recording'), (error: unknown) =>
+            error instanceof ProcessingError && error.processingStatus.code === code && enrichmentNeedsResume(error.processingStatus));
+    }
+    assert.equal(f.children.size, 0);
+    assert.deepEqual(f.calls, []);
+    f.service.countInputTokens = counter;
+    await finishTranscriptionEnrichment('owner', 'recording');
+    assert.deepEqual(f.calls, ['summary']);
+    assert.deepEqual(f.recording!.fullTranscript, transcript);
+    assert.equal(f.recording!.transcriptionStatus, 'completed');
 });
 
 test('a corrected-source refresh rejects a changed revision before a provider call', async () => {
