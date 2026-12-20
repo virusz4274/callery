@@ -45,6 +45,30 @@ test('concurrent failures open one incident and notify only active administrator
     assert.equal(fixture.db.collection('incidents').values.length, 2);
 });
 
+test('Gemini summaries retain distinct redacted failure types, escalate repeats and resolve on recovery', async () => {
+    setup();
+    const { geminiSummaryIncidents } = await import('@/services/ai/gemini-service');
+    const incidents = fixture.db.collection('incidents');
+    Object.assign(incidents, {
+        async updateMany(filter: Record<string, unknown>, update: Record<string, unknown>) {
+            for (const row of await incidents.find(filter).toArray()) await incidents.updateOne({ _id: row._id }, update);
+        },
+    });
+    for (let i = 0; i < 3; i++) {
+        await geminiSummaryIncidents.report({ status: 503, message: 'Synthetic response' });
+        await geminiSummaryIncidents.report(new Error('Rate limit, synthetic response'));
+    }
+    await geminiSummaryIncidents.report(new Error('Unauthorized, synthetic response'));
+    assert.deepEqual(incidents.values.map(row => [row.errorKind, row.occurrenceCount, row.retryable, row.severity, row.status]), [
+        ['upstream_5xx', 3, true, 'down', 'open'],
+        ['rate_limit', 3, true, 'down', 'open'],
+        ['auth', 1, false, 'down', 'open'],
+    ]);
+    assert.doesNotMatch(JSON.stringify(incidents.values), /synthetic response/i);
+    await geminiSummaryIncidents.resolve();
+    assert.ok(incidents.values.every(row => row.status === 'resolved'));
+});
+
 test('one escalation bypasses cooldown and suppressed occurrences do not postpone the next reminder', async t => {
     const report = setup();
     t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-07T08:00:00Z') });

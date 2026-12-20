@@ -15,10 +15,10 @@ const summaryOperation = { provider: 'gemini', operation: 'generate_summary' };
 export const geminiSummaryIncidents = {
     async report(error: unknown) {
         const { safelyReportExternalServiceIncident } = await import('@/lib/external-service-incidents');
-        const { httpStatus, errorKind } = classifyExternalServiceError(error);
-        // Keep the provider response and source text out of incident notifications.
+        const classification = classifyExternalServiceError(error);
+        // Redact the response without asking the reporter to classify a placeholder message.
         await safelyReportExternalServiceIncident({ ...summaryOperation, service: 'Gemini summaries',
-            error: { status: httpStatus, message: `Gemini summary request failed (${errorKind}).` } });
+            classification: { ...classification, message: `Gemini summary request failed (${classification.errorKind}).` } });
     },
     async resolve() {
         const { resolveExternalServiceIncident } = await import('@/lib/external-service-incidents');

@@ -31,11 +31,13 @@ export type ReportExternalServiceIncidentInput = {
     provider: string;
     service?: string;
     operation: string;
-    error: unknown;
     context?: IncidentContext;
     notifyAdmins?: boolean;
     cooldownMs?: number;
-};
+} & (
+    | { error: unknown; classification?: never }
+    | { classification: IncidentClassification; error?: never }
+);
 
 export type ResolveExternalServiceIncidentInput = {
     provider: string;
@@ -215,7 +217,7 @@ function shouldEscalateSeverity(
 export async function reportExternalServiceIncident(
     input: ReportExternalServiceIncidentInput
 ): Promise<ExternalServiceIncidentResponse> {
-    const classification = classifyExternalServiceError(input.error);
+    const classification = input.classification ?? classifyExternalServiceError(input.error);
     const provider = input.provider;
     const service = input.service || input.provider;
     const operation = input.operation;
