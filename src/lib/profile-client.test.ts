@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { userFixture } from '@/test/billing-fixtures';
+import { toUserResponse } from './db/converters';
+import { processingChanges } from './processing-preferences';
 import { saveUserProfile, userProfileKey } from './profile-client';
 
 test('profile saves keep the PATCH contract and refresh only the accepted user cache', async t => {
@@ -24,6 +27,26 @@ test('failed profile saves preserve the server error and do not revalidate store
 test('successful writes stay successful if a subsequent refresh is unavailable', async t => {
     t.mock.method(globalThis, 'fetch', async () => Response.json({ success: true }));
     await saveUserProfile('owner', { notificationSettings: { activityDigest: 'off' } }, async () => { throw new Error('offline refresh'); });
+});
+
+test('a failed profile refresh cannot turn a subsequent opt-out into an empty patch', async t => {
+    const requests: unknown[] = [];
+    t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(init.body as string));
+        return Response.json({ success: true });
+    });
+    let cached = toUserResponse(userFixture({ transcriptionSettings: { autoTranscribe: false, defaultProvider: 'gemini' } }), 'Trial');
+    for (const autoTranscribe of [true, false]) {
+        const settings = processingChanges(cached.transcriptionSettings, { autoTranscribe, defaultProvider: 'gemini' });
+        await saveUserProfile('owner', { transcriptionSettings: settings }, async (key, update) => {
+            assert.deepEqual(key, userProfileKey('owner'));
+            assert.equal(update?.(undefined), undefined);
+            cached = update!(cached)!;
+            throw new Error('Offline refresh');
+        });
+        assert.deepEqual(cached.transcriptionSettings, { autoTranscribe, defaultProvider: 'gemini' });
+    }
+    assert.deepEqual(requests, [{ transcriptionSettings: { autoTranscribe: true } }, { transcriptionSettings: { autoTranscribe: false } }]);
 });
 
 test('different sections can save concurrently without copying unrelated profile fields', async t => {

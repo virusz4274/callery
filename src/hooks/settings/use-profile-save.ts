@@ -9,7 +9,10 @@ export function useProfileSave(subject: string | undefined) {
     useEffect(() => { currentSubject.current = subject; }, [subject]);
     return useCallback(async (patch: UpdateProfileBody) => {
         if (!subject || currentSubject.current !== subject) throw new Error('Sign in before saving settings.');
-        await saveUserProfile(subject, patch, key => currentSubject.current === subject ? mutate(key) : Promise.resolve());
+        await saveUserProfile(subject, patch, async (key, update) => {
+            if (currentSubject.current !== subject) return;
+            return update ? mutate(key, update) : mutate(key);
+        });
         return currentSubject.current === subject;
     }, [mutate, subject]);
 }
