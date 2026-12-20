@@ -124,7 +124,10 @@ uncertain provider outcomes require administrator review. This also rebuilds
 indexes after an embedding-profile change.
 
 Keyword fallback can paginate the full matching archive. Search by meaning ranks
-up to 200 conversations per query; narrow the contact/date filters when needed.
+up to 200 conversations per query. Narrow the contact or date filters when needed.
+A search that starts in keyword fallback keeps that ordering as you page through
+the results. If search by meaning becomes unavailable partway through, submit
+the query again to start from the first page.
 
 Recording detail state can include:
 
@@ -169,8 +172,10 @@ Saving corrections does not start paid work. Corrected text is immediately used
 by keyword search; summaries and derived search/transliteration output are marked
 stale. **Refresh AI outputs** asks for confirmation before queuing search indexing
 alone or all stale outputs through the configured providers and account limits.
-Refreshing saved text does not transcribe or charge for the audio again. Updated
-speaker names and corrected text appear in viewers, shares, copy/download,
+Refreshing saved text does not transcribe or charge for the audio again. If a
+refresh fails and **Resume AI refresh** appears, use it to continue from the
+saved transcript. This also works on a corrected call from a completed import.
+Updated speaker names and corrected text appear in viewers, shares, copy/download,
 archive exports, and integration reads. Original source text and editor identities
 are available only through authorized editing, never public shares or exports.
 
@@ -233,7 +238,7 @@ Company members cannot permanently delete recordings through this or any other v
 The current settings tabs are:
 
 - `Profile`: name, password changes, and account details
-- `General`: timezone
+- `General` explains how the browser’s timezone determines recording dates and filters.
 - `Sources`: Google Contacts connection state
 - `Processing`: auto-transcription and its default provider
 - `Integrations`: named API tokens and upload/sync client access
@@ -252,7 +257,9 @@ Notable settings behavior:
 In **Settings → Processing**, choose your default from the configured
 transcription providers and save your settings. The choice applies to automatic
 transcription and is the default for manual requests, even when auto-transcription
-is off. Individual recordings and batches can also offer a provider choice.
+is off. If the inherited provider is unavailable, choose an available provider
+or turn off automatic transcription before saving. Individual recordings and
+batches can also offer a provider choice.
 
 In a company archive, **Processing** and **Retention** show the administrator's
 policy instead of personal editing controls. **Integrations** creates scoped API
@@ -296,7 +303,11 @@ Only one pending or processing export job is allowed per user at a time.
 
 One fresh full archive is available per 24 hours. If a storage transfer fails, **Retry export** resumes the same job once without starting a new quota window. Saved archive parts are reused only after verification. Retry is unavailable if the recordings changed, the archive expired, access was removed, or both generation attempts were used; the export panel explains the reason. Individual recording downloads remain available.
 
-Archive parts are retained for seven days after completion. Download links last 15 minutes; reopen the export panel for fresh links.
+Archive parts are retained for seven days after completion. Download links last
+15 minutes. Reopen the export panel for fresh links. If audio is missing, the
+incomplete archive stays available until its original expiry while you rebuild
+it or if the rebuild fails. Outside billing recovery, the panel also offers the
+previous complete archive if it is still available.
 
 Extract every archive part into the same folder, then open `viewer.html`. If the
 browser asks for a directory, select the extracted `Contacts` folder. An export
