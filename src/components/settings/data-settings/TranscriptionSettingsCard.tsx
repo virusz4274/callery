@@ -1,6 +1,7 @@
 import { Card, ListBox, Select, Switch } from '@heroui/react';
 import { AudioLines } from 'lucide-react';
 import type { AvailableProvider } from '@/app/actions/transcription-providers';
+import { selectedProcessingProvider } from '@/lib/processing-preferences';
 import type { TranscriptionProvider } from '@/lib/config';
 
 interface TranscriptionSettingsProps {
@@ -68,7 +69,7 @@ export function TranscriptionSettingsCard({
                                 isDisabled={isDisabled}
                                 aria-label="Default transcription provider"
                                 placeholder="Select a provider"
-                                selectedKey={defaultProvider || providers[0]?.id}
+                                selectedKey={selectedProcessingProvider(providers, defaultProvider) ?? null}
                                 onSelectionChange={(key) => {
                                     if (key) {
                                         onChange({

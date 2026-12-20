@@ -1,5 +1,6 @@
 'use client';
 
+import { Button } from '@heroui/react';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useSettingsPage } from '@/hooks/use-settings-page';
 import { SettingsHeader } from './settings/settings-header';
@@ -13,6 +14,13 @@ export function SettingsPage() {
 
     if (state.isLoading) {
         return <SettingsLoadingState />;
+    }
+
+    if (!state.userProfile) {
+        return <div role="alert" className="space-y-4 p-6">
+            <p>We couldn’t load your settings. Try again before making changes.</p>
+            <Button onPress={() => { void state.retryProfile(); }}>Retry</Button>
+        </div>;
     }
 
     const isDetailView = state.view === 'detail';

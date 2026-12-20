@@ -58,12 +58,7 @@ export function SettingsTabContent({ isMobileDetailView, state }: SettingsTabCon
                         </>)}
 
                         {state.activeTab === 'general' && (
-                            <GeneralSettings
-                                settings={state.generalState}
-                                onSettingsChange={state.updateGeneralState}
-                                onSave={state.handleSaveGeneral}
-                                isSaving={state.isSavingGeneral}
-                            />
+                            <GeneralSettings />
                         )}
 
                         {['sources', 'processing', 'retention', 'export'].includes(state.activeTab) && (

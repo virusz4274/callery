@@ -12,6 +12,7 @@ import { GoogleConnectCard } from './data-settings/GoogleConnectCard';
 import { TranscriptionSettingsCard } from './data-settings/TranscriptionSettingsCard';
 import { UsageStorageCard } from './data-settings/UsageStorageCard';
 import { ExportDataCard } from './data-settings/ExportDataCard';
+import { selectedProcessingProvider } from '@/lib/processing-preferences';
 import { useTeamPolicy } from '@/hooks/use-team-policy';
 
 interface DataSettingsProps {
@@ -62,11 +63,13 @@ export function DataSettings({
     const team = useTeamPolicy();
 
     // Fetch available transcription providers
-    const [providers, setProviders] = useState<AvailableProvider[]>([]);
+    const [providers, setProviders] = useState<AvailableProvider[] | null>(null);
     useEffect(() => {
-        getAvailableProviders().then(setProviders).catch(console.error);
+        getAvailableProviders().then(setProviders).catch(() => setProviders([]));
     }, []);
 
+    const { autoTranscribe, defaultProvider } = settings.transcriptionSettings;
+    const selectedProvider = selectedProcessingProvider(providers ?? [], defaultProvider);
     return (
         <>
             <div className="space-y-6">
@@ -91,7 +94,7 @@ export function DataSettings({
                     <TranscriptionSettingsCard
                         autoTranscribe={settings.transcriptionSettings.autoTranscribe}
                         defaultProvider={settings.transcriptionSettings.defaultProvider}
-                        providers={providers}
+                        providers={providers ?? []}
                         isDisabled={isSaving}
                         onChange={(newSettings) => {
                             onSettingsChange({
@@ -100,8 +103,13 @@ export function DataSettings({
                             });
                         }}
                     />
+                    {!selectedProvider && <p className="mt-3 text-sm text-muted" role="status">
+                        {providers === null ? 'Loading transcription providers…'
+                            : providers.length ? 'The current provider is unavailable. Choose a provider or turn off automatic transcription.'
+                            : 'No providers available. You can still turn off automatic transcription.'}
+                    </p>}
                     <div className="mt-4 flex justify-end">
-                        <Button onPress={onSave} isPending={isSaving} variant="primary">
+                        <Button isDisabled={autoTranscribe && !selectedProvider} onPress={onSave} isPending={isSaving} variant="primary">
                             {isSaving ? <Spinner color="current" size="sm" /> : "Save Settings"}
                         </Button>
                     </div>

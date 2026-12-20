@@ -8,7 +8,7 @@ import { Collections, getMongoDb } from '@/lib/mongodb';
 import { getRequiredSystemSettings } from '@/lib/db/users';
 import { updateSystemSettingsDocument } from '@/lib/db/system-settings';
 import { getTeamSettings, withTeamAccessLock } from '@/lib/team-policy';
-import { shortensTeamRetention, TeamRetentionPolicySchema, TeamSettingsSchema, type TeamRetentionPolicy, type TeamSettings } from '@/lib/team-config';
+import { requireCurrentTeamSettings, shortensTeamRetention, TeamRetentionPolicySchema, TeamSettingsSchema, type TeamRetentionPolicy, type TeamSettings } from '@/lib/team-config';
 import { createTeamRetentionPreview, requireTeamRetentionPreview } from '@/lib/db/recordings/retention-preview';
 import { billingEnabled, emailProvider } from '@/lib/config';
 import { sendNotificationEmail } from '@/lib/email';
@@ -36,11 +36,12 @@ export async function previewTeamRetention(proposedPolicy: TeamRetentionPolicy) 
     return createTeamRetentionPreview(await getMongoDb(), admin.authSubject, current, proposed);
 }
 
-export async function saveTeamSettings(input: TeamSettings, previewToken?: string) {
+export async function saveTeamSettings(input: TeamSettings, expected: TeamSettings, previewToken?: string) {
     const admin = await requireCurrentAdmin();
     const data = TeamSettingsSchema.parse(input);
     return withTeamAccessLock(async () => {
         const current = await getTeamSettings();
+        requireCurrentTeamSettings(current, expected);
         if (current.enabled && !data.enabled) throw new Error('A company archive cannot switch back to personal mode.');
         if (data.enabled && billingEnabled()) throw new Error('Team mode requires a self-host deployment with billing disabled.');
         if (data.enabled && emailProvider() === 'none') throw new Error('Configure SMTP or Resend before enabling team mode.');
@@ -65,7 +66,7 @@ export async function saveTeamSettings(input: TeamSettings, previewToken?: strin
         await updateSystemSettingsDocument({ team: data, ...(data.enabled ? { allowSignups: false } : {}) });
         await logAdminAction(admin._id.toString(), 'SETTINGS_UPDATE', { team: data, ...(retentionImpact ? { retentionImpact } : {}) }, 'system', 'SYSTEM');
         revalidatePath('/', 'layout');
-        return { success: true as const };
+        return { success: true as const, settings: data };
     });
 }
 

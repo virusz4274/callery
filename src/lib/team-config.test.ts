@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_TEAM_SETTINGS, TeamSettingsSchema, canAccessTeamRecording, canDeleteTeamRecording, isInvitationPending, retentionCutoff, shortensTeamRetention } from './team-config';
+import { requireCurrentTeamSettings, DEFAULT_TEAM_SETTINGS, TeamSettingsSchema, canAccessTeamRecording, canDeleteTeamRecording, isInvitationPending, retentionCutoff, shortensTeamRetention } from './team-config';
 
 test('team access grants administrators company visibility while personal admins stay account-scoped', () => {
     const team = { ...DEFAULT_TEAM_SETTINGS, enabled: true, companyName: 'Small team' };
@@ -42,4 +42,12 @@ test('shorter company retention needs a preview and all runners use an elapsed-d
     const now = new Date('2026-05-01T12:30:00-04:00');
     assert.equal(retentionCutoff('3m', now)?.toISOString(), '2026-01-31T16:30:00.000Z');
     assert.equal(retentionCutoff('never', now), null);
+});
+
+test('company edits must start from the latest saved policy', () => {
+    const saved = { ...DEFAULT_TEAM_SETTINGS, enabled: true, companyName: 'Example' };
+    requireCurrentTeamSettings(saved, { ...saved });
+    assert.throws(() => requireCurrentTeamSettings(saved, { ...saved, transcriptionMode: 'automatic' }), /Reload/);
+    assert.throws(() => requireCurrentTeamSettings(saved, { ...saved, transcriptionModel: 'old' }), /Reload/);
+    assert.throws(() => requireCurrentTeamSettings(saved, DEFAULT_TEAM_SETTINGS), /Reload/);
 });

@@ -36,7 +36,7 @@ export function buildSettingsTabs(showBilling: boolean): SettingsTab[] {
         {
             id: 'general',
             label: 'General',
-            description: 'Timezone.',
+            description: 'How recording dates and times are displayed.',
             icon: Settings2,
         },
         {

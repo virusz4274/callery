@@ -95,21 +95,22 @@ test('small team admission, archive permissions, removal, processing and recover
         };
         t.mock.method(getStorageClient(), 'send', sendStorageFixture);
         t.mock.method(getExportStorageClient(), 'send', sendStorageFixture);
-        const team = { ...(await getTeamSettings()), enabled: true, companyName: 'Pilot Company' };
+        const initial = await getTeamSettings();
+        const team = { ...initial, enabled: true, companyName: 'Pilot Company' };
         await t.test('activation validates prerequisites, pending cleanup and one-way setup', async () => {
             process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
-            await assert.rejects(inActionContext(adminToken, () => saveTeamSettings(team)), /billing disabled/);
+            await assert.rejects(inActionContext(adminToken, () => saveTeamSettings(team, initial)), /billing disabled/);
             process.env.NEXT_PUBLIC_ENABLE_BILLING = 'false'; process.env.EMAIL_PROVIDER = 'none';
-            await assert.rejects(inActionContext(adminToken, () => saveTeamSettings(team)), /SMTP or Resend/);
+            await assert.rejects(inActionContext(adminToken, () => saveTeamSettings(team, initial)), /SMTP or Resend/);
             process.env.EMAIL_PROVIDER = 'smtp';
             await db.collection(Collections.USERS).updateOne({ _id: admin._id }, { $set: { softDelete: { isDeleted: true } } });
             // The administrator must remain active for the action, so use a separate deletion marker.
             await db.collection(Collections.USERS).updateOne({ _id: admin._id }, { $unset: { softDelete: '' } });
             const marker = await db.collection(Collections.USERS).insertOne({ authSubject: 'cleanup-marker', email: 'cleanup@example.test', softDelete: { isDeleted: true } });
-            await assert.rejects(inActionContext(adminToken, () => saveTeamSettings(team)), /scheduled for deletion/);
+            await assert.rejects(inActionContext(adminToken, () => saveTeamSettings(team, initial)), /scheduled for deletion/);
             await db.collection(Collections.USERS).deleteOne({ _id: marker.insertedId });
-            await inActionContext(adminToken, () => saveTeamSettings(team));
-            await assert.rejects(inActionContext(adminToken, () => saveTeamSettings({ ...team, enabled: false })), /personal mode/);
+            await inActionContext(adminToken, () => saveTeamSettings(team, initial));
+            await assert.rejects(inActionContext(adminToken, () => saveTeamSettings({ ...team, enabled: false }, team)), /personal mode/);
             assert.equal((await db.collection(Collections.SYSTEM_SETTINGS).findOne({}))?.allowSignups, false);
             await seedSystemSettings(db, Collections);
             assert.equal((await getTeamSettings()).enabled, true);
@@ -211,18 +212,21 @@ test('small team admission, archive permissions, removal, processing and recover
                 }, deleteTranscript: async () => {},
             }));
             const processing = { ...team, transcriptionProvider: 'soniox' as const, transcriptionModel: 'company-model' };
-            await inActionContext(adminToken, () => saveTeamSettings({ ...processing, transcriptionMode: 'manual' }));
+            await inActionContext(adminToken, () => saveTeamSettings({ ...processing, transcriptionMode: 'manual' }, team));
             const tasks: (() => Promise<void>)[] = [];
             const manual = await inActionContext(memberToken, () => startManualTranscription(member.authSubject, recordingId), tasks);
             assert.equal(manual.success, true); assert.equal(tasks.length, 1);
             await tasks[0]();
             await db.collection(Collections.RECORDINGS).updateOne({ _id: recording._id }, { $set: { transcriptionStatus: 'pending' } });
             await db.collection(Collections.USERS).updateOne({ _id: member._id }, { $set: { 'transcriptionSettings.autoTranscribe': false, 'transcriptionSettings.defaultProvider': 'gemini' } });
-            await inActionContext(adminToken, () => saveTeamSettings({ ...processing, transcriptionMode: 'automatic' }));
+            await inActionContext(adminToken, () => saveTeamSettings({ ...processing, transcriptionMode: 'automatic' }, { ...processing, transcriptionMode: 'manual' }));
             await enqueueTranscription(member.authSubject, recordingId, {}, `auto:${recordingId}`, true, db);
             assert.equal(await processTranscriptionJobs(1, db), 1);
             assert.deepEqual(requests, [{ provider: 'soniox', model: 'company-model' }, { provider: 'soniox', model: 'company-model' }]);
-            await inActionContext(adminToken, () => saveTeamSettings(team));
+            const previous = { ...processing, transcriptionMode: 'automatic' as const };
+            await inActionContext(adminToken, () => saveTeamSettings(team, previous));
+            await assert.rejects(inActionContext(adminToken, () => saveTeamSettings({ ...previous, companyName: 'New name' }, previous)), /Company settings changed/);
+            assert.equal((await getTeamSettings()).transcriptionMode, 'off');
         });
 
         await t.test('off/manual policy protects backup and rejects member overrides and public sharing', async () => {
@@ -230,9 +234,9 @@ test('small team admission, archive permissions, removal, processing and recover
             await assert.rejects(updateUserProfile(member.authSubject, { storageSettings: { deletionPolicy: '3m' } }), /administrator/);
             await assert.rejects(updateUserProfile(member.authSubject, { transcriptionSettings: { autoTranscribe: true } }), /administrator/);
             await assert.rejects(inActionContext(adminToken, () => createShareLink(recordingId, '7d')), /Public sharing/);
-            await inActionContext(adminToken, () => saveTeamSettings({ ...team, transcriptionMode: 'manual', transcriptionProvider: 'soniox', transcriptionModel: 'company-model' }));
+            await inActionContext(adminToken, () => saveTeamSettings({ ...team, transcriptionMode: 'manual', transcriptionProvider: 'soniox', transcriptionModel: 'company-model' }, team));
             assert.match((await startManualTranscription(member.authSubject, recordingId, { provider: 'gemini' })).error!, /administrator/);
-            await inActionContext(adminToken, () => saveTeamSettings(team));
+            await inActionContext(adminToken, () => saveTeamSettings(team, { ...team, transcriptionMode: 'manual', transcriptionProvider: 'soniox', transcriptionModel: 'company-model' }));
         });
 
         const syncToken = await createMobileSyncSessionToken(member.authSubject);
@@ -275,12 +279,12 @@ test('small team admission, archive permissions, removal, processing and recover
         await t.test('company retention reaches former employees; restore cannot revive old tokens; last admin stays active', async () => {
             await db.collection<Recording>(Collections.RECORDINGS).updateOne({ _id: new ObjectId(recordingId) }, { $set: { recordedAt: new Date('2020-01-01') } });
             assert.equal((await getExpiredRecordings()).length, 0);
-            await assert.rejects(inActionContext(adminToken, () => saveTeamSettings({ ...team, retentionPolicy: '3m' })), /Review the retention impact/);
+            await assert.rejects(inActionContext(adminToken, () => saveTeamSettings({ ...team, retentionPolicy: '3m' }, team)), /Review the retention impact/);
             const review = await inActionContext(adminToken, () => previewTeamRetention('3m'));
             assert.equal(review.count, 1);
             assert.equal(review.bytes, audio.length);
             assert.equal((await getExpiredRecordings()).length, 0);
-            await inActionContext(adminToken, () => saveTeamSettings({ ...team, retentionPolicy: '3m' }, review.token));
+            await inActionContext(adminToken, () => saveTeamSettings({ ...team, retentionPolicy: '3m' }, team, review.token));
             assert.equal((await getExpiredRecordings())[0].authSubject, member.authSubject);
             await inActionContext(adminToken, () => restoreUserMutation(member._id.toString()));
             assert.equal((await findUserByAuthSubject(member.authSubject))?.disabled, false);

@@ -18,13 +18,13 @@ export function TeamChoice({ label, value, onChange, choices }: { label: string;
 
 export function TeamSettingsForm({ initial, providers }: { initial?: TeamSettings; providers: { id: string; name: string }[] }) {
     const [settings, setSettings] = useState<TeamSettings>({ ...DEFAULT_TEAM_SETTINGS, ...initial });
-    const [savedRetention, setSavedRetention] = useState(settings.retentionPolicy);
+    const [saved, setSaved] = useState(settings);
     const [error, setError] = useState<string | null>(null);
     const [success, setSuccess] = useState(false);
     const [confirmation, setConfirmation] = useState<{ proposed: TeamSettings; preview?: Awaited<ReturnType<typeof previewTeamRetention>> } | null>(null);
     const [pending, startTransition] = useTransition();
     const router = useRouter();
-    const shorten = shortensTeamRetention(settings.enabled ? savedRetention : 'never', settings.retentionPolicy);
+    const shorten = shortensTeamRetention(saved.enabled ? saved.retentionPolicy : 'never', settings.retentionPolicy);
     const set = <K extends keyof TeamSettings>(key: K, value: TeamSettings[K]) => {
         if (pending) return;
         setError(null);
@@ -34,10 +34,10 @@ export function TeamSettingsForm({ initial, providers }: { initial?: TeamSetting
     const save = (proposed: TeamSettings, token?: string) => startTransition(async () => {
         setError(null);
         try {
-            await saveTeamSettings(proposed, token);
+            const result = await saveTeamSettings(proposed, saved, token);
             setConfirmation(null);
-            setSettings(proposed);
-            setSavedRetention(proposed.retentionPolicy);
+            setSettings(result.settings);
+            setSaved(result.settings);
             setSuccess(true);
             router.refresh();
         } catch (error) {

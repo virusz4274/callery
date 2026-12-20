@@ -30,6 +30,12 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
     transcriptionMode: 'off', transcriptionProvider: 'soniox',
 };
 
+export function requireCurrentTeamSettings(current: TeamSettings, expected: TeamSettings) {
+    if (!expected || TeamSettingsSchema.keyof().options.some(key => current[key] !== expected[key])) {
+        throw new Error('Company settings changed. Reload the page before saving.');
+    }
+}
+
 export function canAccessTeamRecording(team: TeamSettings, role: 'user' | 'admin', actor: string, uploader: string): boolean {
     return actor === uploader || (team.enabled && role === 'admin');
 }
