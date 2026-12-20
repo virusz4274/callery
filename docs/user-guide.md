@@ -104,8 +104,10 @@ Files larger than the transcription limit still upload and remain playable.
 The main recording list starts in **Active**. Choose **Archived** to recover
 archived entries or **All** to browse both. Use **Starred only** and **Match all
 tags** alongside contact/date filters in text and AI search. Saved views remember
-these filters for the signed-in account in this browser. The displayed date and
-date filters use the browser's local calendar, including daylight saving changes.
+these filters for the signed-in account in this browser. Changes appear in
+other tabs for that account. Saving an eleventh view replaces the oldest one.
+Recording dates and date filters use the browser's local calendar, including
+daylight saving changes.
 Desktop and mobile action menus provide Star and Archive; open a
 recording for tags and Unarchive. Archiving does not delete audio, change retention,
 or revoke an existing share link.

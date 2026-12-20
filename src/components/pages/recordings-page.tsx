@@ -17,6 +17,7 @@ import { Upload, CheckCircle2, X } from 'lucide-react';
 import { PageHeader } from '@/components/page-header';
 import { buildLoginRedirectHref } from '@/lib/auth-redirect';
 import { useLocalStorage } from '@/hooks/use-local-storage';
+import { useSavedViews } from '@/hooks/use-saved-views';
 import { encodeTags, localDateBounds } from '@/lib/recording-filter-values';
 import { useRecordingsFilters } from '@/hooks/use-recordings-filters';
 import { OrganizationFilters } from '@/components/recordings/organization-filters';
@@ -24,12 +25,8 @@ import { useSemanticSearch } from '@/hooks/use-semantic-search';
 import { SemanticResults } from '@/components/recordings/semantic-results';
 import { SearchIndexingControls } from '@/components/recordings/search-indexing-controls';
 
-const SAVED_VIEWS_STORAGE_KEY = 'callery:recordings:saved-views';
 const CHECKLIST_DISMISSED_STORAGE_KEY = 'callery:recordings:checklist-dismissed';
 const DENSITY_STORAGE_KEY = 'callery:recordings:density';
-
-// Keep the storage subscription stable while the same account is open.
-const EMPTY_SAVED_VIEWS: SavedRecordingsView[] = [];
 
 const SMART_COLLECTIONS: SmartCollection[] = [
     { id: 'recent-week', name: 'Recent week', description: 'Recordings captured in the last 7 days.' },
@@ -82,7 +79,7 @@ function RecordingLibrary() {
         clear: clearSemanticSearch,
     } = useSemanticSearch(limit, scope);
 
-    const [savedViews, setSavedViews] = useLocalStorage<SavedRecordingsView[]>(`${SAVED_VIEWS_STORAGE_KEY}:${user?.id}`, EMPTY_SAVED_VIEWS);
+    const { savedViews, addView, removeView } = useSavedViews(user?.id);
     const [isChecklistDismissed, setIsChecklistDismissed] = useLocalStorage<boolean>(CHECKLIST_DISMISSED_STORAGE_KEY, false);
 
     const [density, setDensity] = useLocalStorage<'comfortable' | 'dense'>(DENSITY_STORAGE_KEY, 'dense');
@@ -123,13 +120,13 @@ function RecordingLibrary() {
     }, [savedViews, updateUrl]);
 
     const deleteSavedView = useCallback((viewId: string) => {
-        setSavedViews(current => current.filter(view => view.id !== viewId));
+        removeView(viewId);
         if (activeViewId === viewId) updateUrl({ view: undefined });
-    }, [activeViewId, setSavedViews, updateUrl]);
+    }, [activeViewId, removeView, updateUrl]);
 
     const saveCurrentView = useCallback((name: string) => {
         const view: SavedRecordingsView = {
-            id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+            id: crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-'),
             name,
             search: search || undefined,
             sortBy,
@@ -142,9 +139,9 @@ function RecordingLibrary() {
             tags,
             needsTranscription: activeSmartCollectionId === 'needs-transcription' || undefined,
         };
-        setSavedViews(current => [view, ...current.filter(item => item.id !== view.id)].slice(0, 10));
+        addView(view);
         updateUrl({ view: view.id });
-    }, [activeSmartCollectionId, contactId, endDate, setSavedViews, search, sortBy, sortOrder, startDate, archiveState, isStarred, tags, updateUrl]);
+    }, [activeSmartCollectionId, addView, contactId, endDate, search, sortBy, sortOrder, startDate, archiveState, isStarred, tags, updateUrl]);
 
     // -- Misc callbacks --
     const dismissChecklist = useCallback(() => setIsChecklistDismissed(true), [setIsChecklistDismissed]);
@@ -292,7 +289,7 @@ function RecordingLibrary() {
                     semanticCoverage={semanticCoverage}
                     semanticResultLimit={semanticResultLimit}
                     savedViews={savedViews}
-                    activeViewId={activeViewId}
+                    activeViewId={savedViews.some(view => view.id === activeViewId) ? activeViewId : undefined}
                     smartCollections={SMART_COLLECTIONS}
                     activeSmartCollectionId={activeSmartCollectionId}
                     onApplySavedView={applySavedView}
