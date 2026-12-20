@@ -165,8 +165,10 @@ panel also shows work awaiting providers and outcomes needing review.
 
 The same panel shows the count and oldest age for queued jobs and pending API
 recording deletions. Each count displays **1,000+** above 1,000. Scheduled jobs
-show the latest successful recording-recovery and retention-cleanup runs. The
-panel marks recovery overdue after 15 minutes and cleanup overdue after 26 hours
+show the latest successful recording recovery and retention cleanup runs. On
+Workers, upload and deletion recovery has its own status because it runs
+separately from recording dispatch. The panel marks recovery overdue after
+15 minutes and retention cleanup overdue after 26 hours
 without a successful run. A newer failed run takes precedence and preserves the
 last success timestamp. These checks report scheduler execution and storage
 errors. Individual recording failures are still visible in the processing queue.

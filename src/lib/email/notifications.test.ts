@@ -212,3 +212,23 @@ test('a later batch continues the same Monday window without repeating delivered
     assert.deepEqual(f.emails.map(message => message.to), f.users.map(user => user.email));
     assert.ok(f.matches.every(match => +match.recordedAt.$lt === +start));
 });
+
+test('the last Monday batch schedules a single in-window wake only for definite refusals', async () => {
+    const now = new Date('2026-11-09T23:08:00Z');
+    for (const definite of [true, false]) {
+        const f = setup();
+        f.users = ['a', 'b'].map(id => ({ _id: id, authSubject: id, email: id + '@example.test', notificationSettings: { activityDigest: 'weekly' } }));
+        f.recordings = f.users.map(user => ({ authSubject: user.authSubject, recordedAt: new Date('2026-11-08'), duration: 1, phoneNumber: '', contactName: 'Caller' }));
+        f.sendError = definite ? Object.assign(new Error('Rejected'), { responseCode: 550 }) : new Error('Timeout');
+        const wakes: number[] = [];
+        const schedule = async (delay: number) => { wakes.push(delay); };
+        const result = await processActivityDigest(now, 20, schedule);
+        assert.equal(result.more, false);
+        assert.equal(result.retryScheduled, definite ? 2 : 0);
+        assert.deepEqual(wakes, definite ? [600] : []);
+        const second = await processActivityDigest(new Date(+now + 600_000), 20, schedule);
+        assert.equal(second.retryScheduled, 0);
+        assert.equal(f.emails.length, definite ? 4 : 2);
+        assert.equal(wakes.length, Number(definite));
+    }
+});

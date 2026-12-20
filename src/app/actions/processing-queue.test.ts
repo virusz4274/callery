@@ -1,6 +1,7 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
+import { runWithWorkerBindings } from '@/lib/worker-bindings';
 import type { ProcessingCoordinator } from '@/lib/processing-coordinator';
 
 type Fixture = { allowed: boolean; coordinator: ProcessingCoordinator; audits: unknown[]; releases: number; tables: Set<string>; wakes: number;
@@ -126,4 +127,18 @@ test('parked review frees the active pool and clears only its saved recording gu
     await reconcileProcessingQueueReview({ jobId: previous.jobId, attemptId: previous.attemptId, verifiedNoDelivery: true });
     assert.equal(fixture.parked.length, 0); assert.equal(fixture.coordinator.slots[0].attemptId, 'current');
     assert.equal(fixture.wakes, 1);
+});
+
+test('Worker upload failures remain visible independently of dispatch success', async () => {
+    const fixture = setup();
+    const now = Date.now();
+    const uploads = { _id: 'uploads', lastSucceededAt: new Date(now - 3000), lastFailedAt: new Date(now - 2000) };
+    fixture.runs = [uploads, { _id: 'ingestion', lastSucceededAt: new Date(now - 1000) }];
+    await runWithWorkerBindings({}, async () => {
+        const status = async () => (await getProcessingQueueStatus()).schedules?.map(row => [row.task, row.state]);
+        assert.deepEqual(await status(), [['ingestion', 'healthy'], ['uploads', 'failed'], ['retention', 'unknown']]);
+        uploads.lastSucceededAt = new Date(now);
+        assert.deepEqual((await status())?.[1], ['uploads', 'healthy']);
+    });
+    assert.equal((await getProcessingQueueStatus()).schedules?.some(row => row.task === 'uploads'), false);
 });

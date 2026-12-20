@@ -31,7 +31,7 @@ interface WorkerMultipartUpload {
 
 export interface CalleryWorkerBindings {
     RECORDING_QUEUE?: WorkerRecordingQueue;
-    MAINTENANCE_QUEUE?: { send(message: WorkerJobMessage): Promise<void> };
+    MAINTENANCE_QUEUE?: { send(message: WorkerJobMessage, options?: { delaySeconds?: number }): Promise<void> };
     MEDIA_BUCKET?: WorkerMediaBucket;
     EXPORT_WORKFLOW?: { create(options?: { id?: string; params?: Record<never, never> }): Promise<unknown> };
 }

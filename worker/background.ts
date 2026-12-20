@@ -140,7 +140,7 @@ async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorker
                 });
             }
             if (result.failed) logger.warn('[worker] Upload maintenance failures.', result);
-            return result.more;
+            return { more: result.more, failed: result.failed > 0 };
         }
         case 'payment-events': {
             const [{ processPaymentInbox }, { createDodoSettlementAdapter }] = await Promise.all([
@@ -192,7 +192,10 @@ async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorker
         }
         case 'digest': {
             const { processActivityDigest } = await import('@/lib/email/digest-worker');
-            const result = await processActivityDigest();
+            const result = await processActivityDigest(new Date(), 20, async delaySeconds => {
+                if (!bindings.MAINTENANCE_QUEUE) throw new Error('Digest retry requires a maintenance queue.');
+                await bindings.MAINTENANCE_QUEUE.send({ task: 'digest' }, { delaySeconds });
+            });
             if (result.failed) logger.warn('[worker] Activity digest delivery failures.', result);
             return { more: result.more, failed: result.failed > 0 };
         }

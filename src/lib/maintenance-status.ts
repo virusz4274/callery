@@ -1,10 +1,12 @@
 import type { Db, Document } from 'mongodb';
+import { workerBindings } from './worker-bindings';
 import { IntegrationCollections } from '@/lib/integrations/database';
 import { logger } from '@/lib/logger';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 
 const schedules = [
     { task: 'ingestion', overdueAfterMs: 15 * 60_000 },
+    { task: 'uploads', overdueAfterMs: 15 * 60_000 },
     { task: 'retention', overdueAfterMs: 26 * 60 * 60_000 },
 ] as const;
 
@@ -25,11 +27,13 @@ export async function recordMaintenanceResult(task: MaintenanceTask, succeeded: 
 }
 
 export async function readMaintenanceStatus(db: Db, now = new Date()) {
-    const runs = await db.collection<Run>('worker_task_runs').find({ _id: { $in: schedules.map(({ task }) => task) } }, {
+    // Node combines dispatch and uploads in the ingestion run. Workers schedule them separately.
+    const active = schedules.filter(({ task }) => task !== 'uploads' || !!workerBindings());
+    const runs = await db.collection<Run>('worker_task_runs').find({ _id: { $in: active.map(({ task }) => task) } }, {
         projection: { _id: 1, lastSucceededAt: 1, lastFailedAt: 1 }, maxTimeMS: 1000,
     }).toArray();
 
-    return schedules.map(({ task, overdueAfterMs }) => {
+    return active.map(({ task, overdueAfterMs }) => {
         const run = runs.find(row => row._id === task);
         const lastSucceededAt = run?.lastSucceededAt ?? null;
         const lastFailedAt = run?.lastFailedAt ?? null;

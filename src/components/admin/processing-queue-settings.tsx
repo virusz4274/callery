@@ -45,7 +45,7 @@ export function ProcessingQueueSettings() {
 
 type ScheduleStatus = Pick<Awaited<ReturnType<typeof getProcessingQueueStatus>>, 'schedules' | 'deletions'>;
 
-const scheduleNames = { ingestion: 'Recording recovery', retention: 'Retention cleanup' };
+const scheduleNames = { ingestion: 'Recording recovery', uploads: 'Upload and deletion recovery', retention: 'Retention cleanup' };
 const scheduleStates = { healthy: 'On schedule', overdue: 'Overdue', failed: 'Latest run had errors', unknown: 'No run recorded' };
 
 function ScheduledJobs({ schedules, deletions }: ScheduleStatus) {
