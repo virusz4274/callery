@@ -23,7 +23,7 @@ const hook = registerHooks({
         return nextResolve(specifier, context);
     },
 });
-const { GeminiService } = await import('./gemini-service');
+const { GeminiService, geminiSummaryIncidents } = await import('./gemini-service');
 const { OpenAiCompatService } = await import('./openai-compat-service');
 hook.deregister();
 
@@ -49,6 +49,7 @@ function fixtureEnv(t: TestContext) {
 
 test('Gemini paid enrichment rethrows provider errors only for strict callers', async t => {
     fixtureEnv(t);
+    t.mock.method(geminiSummaryIncidents, 'report', async () => {});
     const service = new GeminiService();
     const error = new Error('Provider busy; retry after reviewing usage');
     const client = getGeminiClient();
@@ -103,4 +104,21 @@ test('strict callers also reject malformed successful AI responses', async t => 
     await assert.rejects(compat.generateEmbedding('Hello', context), /no numeric vector/);
     assert.equal(await compat.generateTransliteration(segments, 'ml'), segments);
     assert.deepEqual(await compat.generateEmbedding('Hello'), []);
+});
+
+test('Gemini summary outages report each refusal and recovery cannot discard an accepted result', async t => {
+    fixtureEnv(t);
+    const service = new GeminiService();
+    const error = Object.assign(new Error('Provider unavailable'), { status: 503 });
+    const requests = t.mock.method(getGeminiClient().models, 'generateContent', async () => { throw error; });
+    const reports = t.mock.method(geminiSummaryIncidents, 'report', async () => {});
+    const recoveries = t.mock.method(geminiSummaryIncidents, 'resolve', async () => { throw new Error('Incident store unavailable'); });
+    for (let i = 0; i < 3; i++) await assert.rejects(service.generateSummary('Example', 'en', context), e => e === error);
+    assert.equal(reports.mock.callCount(), 3);
+    assert.equal(recoveries.mock.callCount(), 0);
+    requests.mock.restore();
+    t.mock.method(getGeminiClient().models, 'generateContent', async () => ({ text: 'Summary' }));
+    assert.equal(await service.generateSummary('Example', 'en', context), 'Summary');
+    assert.equal(recoveries.mock.callCount(), 1);
+    assert.equal(reports.mock.callCount(), 3);
 });

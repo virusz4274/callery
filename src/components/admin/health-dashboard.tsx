@@ -241,7 +241,7 @@ export function HealthDashboard() {
                             <div>
                                 <h3 className="text-base font-semibold text-foreground">Service incidents</h3>
                                 <p className="text-sm text-muted">
-                                    Deduplicated runtime failures from Gemini, transcription providers, Dodo Payments, and other external services.
+                                    Tracks Gemini summary requests and Soniox and ElevenLabs transcription operations.
                                 </p>
                             </div>
                         </div>
@@ -272,7 +272,7 @@ export function HealthDashboard() {
                 <div className="mt-4 space-y-3">
                     {!checkedAt ? <p className="text-sm text-muted">{loading ? 'Loading incidents…' : 'Retry the health check to load incidents.'}</p> : incidents.length === 0 ? (
                         <div className="rounded-xl border border-success/20 bg-success/5 p-4 text-sm text-success">
-                            No active external-service incidents right now.
+                            No open incidents for the monitored operations.
                         </div>
                     ) : (
                         incidents.map((incident) => (

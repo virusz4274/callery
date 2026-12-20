@@ -6,8 +6,25 @@ import { embeddingPrompt, usesGeminiEmbedding2 } from './embedding-input';
 import { AI_LIMITS, buildSummaryPrompt, buildTransliterationPrompt, mergeTransliteration, truncateUtf8 } from './prompts';
 import { logAiStepFailure } from './failure-events';
 import { logger } from '@/lib/logger';
+import { classifyExternalServiceError } from '@/lib/external-service-incident-classification';
 import { geminiModel } from '@/lib/config';
 import { assertAiCallAuthorized, geminiUsage } from './usage';
+
+const summaryOperation = { provider: 'gemini', operation: 'generate_summary' };
+
+export const geminiSummaryIncidents = {
+    async report(error: unknown) {
+        const { safelyReportExternalServiceIncident } = await import('@/lib/external-service-incidents');
+        const { httpStatus, errorKind } = classifyExternalServiceError(error);
+        // Keep the provider response and source text out of incident notifications.
+        await safelyReportExternalServiceIncident({ ...summaryOperation, service: 'Gemini summaries',
+            error: { status: httpStatus, message: `Gemini summary request failed (${errorKind}).` } });
+    },
+    async resolve() {
+        const { resolveExternalServiceIncident } = await import('@/lib/external-service-incidents');
+        await resolveExternalServiceIncident(summaryOperation);
+    },
+};
 
 function plannedThinking(request: PlannedAiRequest) {
     if (request.thinking === 'off') return { thinkingBudget: 0 };
@@ -133,9 +150,15 @@ export class GeminiService implements IAIService {
                 contents: prompt,
                 config: { maxOutputTokens: planned?.maxOutputTokens ?? AI_LIMITS.summaryOutputTokens, automaticContinuation: false,
                     ...(planned ? { thinkingConfig: plannedThinking(planned) } : {}) },
+            }).catch(async error => {
+                await geminiSummaryIncidents.report(error).catch(() => logger.warn('Could not record the Gemini summary incident.'));
+                throw error;
             });
             await context?.onUsage?.({ ...geminiUsage(model, 'summary', result.usageMetadata, result.responseId), actualModel: result.modelVersion });
             if (context?.throwOnError && (!result.text?.trim() || (planned && result.candidates?.[0]?.finishReason !== 'STOP'))) throw new Error('Summary response was empty, incomplete, or truncated.');
+            if (result.text?.trim()) {
+                await geminiSummaryIncidents.resolve().catch(() => logger.warn('Could not resolve the Gemini summary incident.'));
+            }
             return result.text || '';
         } catch (error) {
             logger.error('Error generating summary:', error);

@@ -4,7 +4,7 @@ import { AudioTranscriptionConfigMode, type GenerateContentParameters } from '@g
 import { geminiModel } from '@/lib/config';
 import { GeminiTranscriptionService, parseNativeGeminiTranscript } from '@/services/transcription/gemini-transcription-service';
 import { getGeminiClient } from './client';
-import { GeminiService } from './gemini-service';
+import { GeminiService, geminiSummaryIncidents } from './gemini-service';
 import { ProcessingError } from '@/lib/transcription/processing-errors';
 
 function isolateGeminiEnv(t: TestContext) {
@@ -76,6 +76,7 @@ test('Gemini transcription sends the current env model or per-call override and 
 });
 
 test('Gemini text and embedding requests use independent env settings with supported defaults', async t => {
+    t.mock.method(geminiSummaryIncidents, 'resolve', async () => {});
     isolateGeminiEnv(t);
     const client = getGeminiClient();
     const generate = t.mock.method(client.models, 'generateContent', async (request: GenerateContentParameters) => ({

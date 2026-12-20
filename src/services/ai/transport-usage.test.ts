@@ -10,11 +10,12 @@ const failureHook = registerHooks({ resolve(specifier, context, next) {
     }
     return next(specifier, context);
 } });
-const { GeminiService } = await import('./gemini-service');
+const { GeminiService, geminiSummaryIncidents } = await import('./gemini-service');
 const { OpenAiCompatService } = await import('./openai-compat-service');
 failureHook.deregister();
 
 test('Gemini records actual usage immediately and applies a hard output cap', async t => {
+    t.mock.method(geminiSummaryIncidents, 'resolve', async () => {});
     const client = getGeminiClient();
     const generate = t.mock.method(client.models, 'generateContent', async () => ({ text: 'Summary', responseId: 'provider-request', modelVersion: 'actual-model',
         usageMetadata: { promptTokenCount: 24, candidatesTokenCount: 8, thoughtsTokenCount: 3, cachedContentTokenCount: 4 } }));
@@ -49,6 +50,7 @@ test('compatible chat requests include the completion cap and preserve measured 
 });
 
 test('planned Gemini requests transmit the pinned model, exact prompt, output and thinking limits', async t => {
+    t.mock.method(geminiSummaryIncidents, 'resolve', async () => {});
     const client = getGeminiClient();
     const count = t.mock.method(client.models, 'countTokens', async () => ({ totalTokens: 27 }));
     const generate = t.mock.method(client.models, 'generateContent', async () => ({ text: 'Complete summary', candidates: [{ finishReason: 'STOP' }],
