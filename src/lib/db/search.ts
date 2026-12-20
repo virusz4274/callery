@@ -19,7 +19,7 @@ const SEARCH_RESULT_PROJECTION = {
 export type SearchResult = RankedRecording;
 
 export async function searchRecordingsByVector(query: string, authSubject: string, page = 1, pageSize = 10,
-    filters: Pick<SemanticSearchInput, 'contactId' | 'startDate' | 'endDate'> & OrganizationFilters = {}) {
+    filters: Pick<SemanticSearchInput, 'contactId' | 'startDate' | 'endDate' | 'expectedMode'> & OrganizationFilters = {}) {
     return retrieveRecordings(authSubject, { query, page, pageSize, ...filters });
 }
 

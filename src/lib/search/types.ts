@@ -6,6 +6,8 @@ export interface SemanticSearchInput {
     query: string;
     page?: number;
     pageSize?: number;
+    /** Keep the first page's ranking when moving through the same search. */
+    expectedMode?: 'vector' | 'fallback';
     contactId?: string;
     startDate?: string;
     endDate?: string;
@@ -30,7 +32,12 @@ export interface SearchCoverage {
     total: number;
 }
 
-export type SearchIndexingScope = Omit<SemanticSearchInput, 'query' | 'page' | 'pageSize'>;
+export class SearchModeChangedError extends Error {
+    constructor() {
+        super('Search by meaning is unavailable. Retry this page or run the search again to start with keyword matches.');
+    }
+}
+export type SearchIndexingScope = Omit<SemanticSearchInput, 'query' | 'page' | 'pageSize' | 'expectedMode'>;
 export interface SearchIndexingStatus {
     eligible: number;
     available?: number;

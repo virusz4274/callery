@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getUserFromRequest } from '@/lib/auth-utils';
 import { getRecordingsForApi, getRecordingsForList, countRecordingsByUser } from '@/lib/db/recordings';
 import { searchRecordingsByAtlas, isAtlasUnavailableError } from '@/lib/db/search';
+import { recordingPhonePattern } from '@/lib/db/recordings/query-utils';
 import { toRecordingListResponse, toRecordingResponse } from '@/lib/db/converters';
 import { OrganizationFilterSchema } from '@/lib/recording-metadata';
 
@@ -93,8 +94,7 @@ export function createGetRecordingsHandler(dependencies: {
             // Phone-like queries skip Atlas (phoneNumber is not in the text
             // index) and go straight to the exact regex path.
             const trimmedSearch = search?.trim();
-            const isPhoneLike = !!trimmedSearch && /^[+\d][\d\s\-().]*$/.test(trimmedSearch);
-            if (trimmedSearch && !isPhoneLike) {
+            if (trimmedSearch && !recordingPhonePattern(trimmedSearch)) {
                 try {
                     const { results, totalCount } = await dependencies.searchRecordingsByAtlas(trimmedSearch, authSubject, options, summary);
                     if (totalCount > 0) {

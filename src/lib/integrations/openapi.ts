@@ -114,6 +114,7 @@ export function openApiDocument() {
                 } },
             } },
             RecordingSearchInput: { type: 'object', additionalProperties: false, required: ['query'], properties: {
+                expectedMode: { type: 'string', enum: ['vector', 'fallback'], description: 'Use the first page’s mode on subsequent pages to preserve the ranking.' },
                 query: { type: 'string', minLength: 1, maxLength: 2000 }, page: { type: 'integer', minimum: 1, maximum: 100000, default: 1 },
                 pageSize: { type: 'integer', minimum: 1, maximum: 50, default: 10 }, contactId: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' },
                 startDate: { type: 'string', format: 'date' }, endDate: { type: 'string', format: 'date', description: 'Inclusive UTC date; must not precede startDate.' },

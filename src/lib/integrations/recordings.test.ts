@@ -68,6 +68,14 @@ test('invalid organization query parameters fail before accessing recordings', a
     assert.equal(state.queries, 0);
 });
 
+test('recordings API includes the normalized phone in formatted and compact number searches', async () => {
+    for (const search of ['+12025550100', '+1 (202) 555-0100']) {
+        await listRecordings(actor, new URLSearchParams({ search }));
+        assert.ok((state.filter.$or as { normalizedPhoneNumber?: { $regex: string } }[])
+            .some(clause => clause.normalizedPhoneNumber?.$regex === '\\+12025550100'));
+    }
+});
+
 test('contact lists combine the linked contact, owner, date, and archive filters', async () => {
     const contactId = new ObjectId();
     await listRecordings(actor, new URLSearchParams({ contactId: contactId.toString(), archiveState: 'all', endDate: '2026-11-01' }));

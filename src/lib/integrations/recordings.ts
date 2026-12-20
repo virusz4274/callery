@@ -1,4 +1,5 @@
 import { RECORDING_LIST_PROJECTION } from '@/lib/db/recordings/list-projection';
+import { recordingPhonePattern } from '@/lib/db/recordings/query-utils';
 import { processingProgress } from '@/lib/transcription/progress';
 import { ObjectId, type Filter } from 'mongodb';
 import { Collections } from '@/lib/mongodb';
@@ -98,7 +99,9 @@ export async function listRecordings(actor: ApiActor, params: URLSearchParams) {
     if (search) {
         if (search.length > 200) throw new ApiError(400, 'invalid_query', 'Search exceeds 200 characters.');
         const expression = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const phone = recordingPhonePattern(search);
         filter.$or = [...['fileName', 'contactName', 'phoneNumber', 'tags', 'fullTranscript.text'].map(field => ({ [field]: { $regex: expression, $options: 'i' } })),
+            ...(phone ? [{ normalizedPhoneNumber: { $regex: phone } }] : []),
             { $and: [{ 'derivedContentStale.summary': { $ne: true } }, { summary: { $regex: expression, $options: 'i' } }] }];
     }
     const collection = (await integrationDb()).collection<Recording>(Collections.RECORDINGS);

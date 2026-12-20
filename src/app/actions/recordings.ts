@@ -9,6 +9,7 @@ import { getRecordingForActor, getRecordingStatusForActor } from '@/lib/team-pol
 import { deleteRecordings } from './delete-recordings';
 import { toRecordingListResponse, toRecordingResponse } from '@/lib/db/converters';
 import { isAtlasUnavailableError, searchRecordingsByAtlas } from '@/lib/db/search';
+import { recordingPhonePattern } from '@/lib/db/recordings/query-utils';
 import { revalidatePath } from 'next/cache';
 import { GetRecordingsOptionsSchema, RecordingIdSchema, UpdateRecordingSchema, GetRecordingsOptionsInput } from '@/lib/schemas';
 import type { UpdateRecordingInput } from '@/lib/db/types';
@@ -42,7 +43,7 @@ export async function getRecordingsAction(options: GetRecordingsOptions = {}) {
 
         const query = { ...validatedOptions, limit, skip };
         const search = validatedOptions.search?.trim();
-        if (search && !/^[+\d][\d\s\-().]*$/.test(search)) {
+        if (search && !recordingPhonePattern(search)) {
             try {
                 const result = await searchRecordingsByAtlas(search, authSubject, query, true);
                 if (result.totalCount) return { recordings: result.results.map(toRecordingListResponse), totalCount: result.totalCount, page, limit };

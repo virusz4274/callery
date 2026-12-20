@@ -5,12 +5,13 @@ import { ObjectId } from 'mongodb';
 import type { Recording } from '@/lib/db/types';
 import type { ApiActor } from './tokens';
 import { ApiError } from './contracts';
+import { SearchModeChangedError } from '@/lib/search/types';
 
-const state = { owner: '', input: undefined as unknown, results: [] as Recording[] };
+const state = { owner: '', input: undefined as unknown, results: [] as Recording[], error: undefined as Error | undefined };
 (globalThis as Record<symbol, unknown>)[Symbol.for('callery.test.integration-search')] = state;
 registerHooks({ resolve(specifier, context, next) {
     if (specifier === '@/lib/search/retrieval' && context.parentURL?.endsWith('/integrations/recording-access.ts')) return {
-        url: 'data:text/javascript,' + encodeURIComponent(`export async function retrieveRecordings(owner,input){const s=globalThis[Symbol.for('callery.test.integration-search')];s.owner=owner;s.input=input;return {results:s.results,matches:Object.fromEntries(s.results.map(r=>[r._id.toString(),[{text:'delivery moved',segmentIndex:2,offset:6,start:12,transcriptRevision:'revision'}]])),coverage:{ready:1,pending:0,failed:0,total:1},totalCount:1,hasMore:false,mode:'vector',resultLimit:200};}`), shortCircuit: true,
+        url: 'data:text/javascript,' + encodeURIComponent(`export async function retrieveRecordings(owner,input){const s=globalThis[Symbol.for('callery.test.integration-search')];s.owner=owner;s.input=input;if(s.error)throw s.error;return {results:s.results,matches:Object.fromEntries(s.results.map(r=>[r._id.toString(),[{text:'delivery moved',segmentIndex:2,offset:6,start:12,transcriptRevision:'revision'}]])),coverage:{ready:1,pending:0,failed:0,total:1},totalCount:1,hasMore:false,mode:'vector',resultLimit:200};}`), shortCircuit: true,
     };
     if (specifier === './database' && context.parentURL?.endsWith('/integrations/recordings.ts')) return {
         url: 'data:text/javascript,' + encodeURIComponent(`export async function integrationDb() {
@@ -41,6 +42,17 @@ test('semantic search validates bounds and filters without accepting an owner ov
     assert.deepEqual(organized.tags, ['sales', 'Review']);
     assert.equal(organized.archiveState, 'archived'); assert.equal(organized.isStarred, false);
     assert.equal(RecordingSearchSchema.safeParse({ query: 'delivery', archiveState: 'invalid' }).success, false);
+    assert.equal(RecordingSearchSchema.safeParse({ query: 'delivery', expectedMode: 'invalid' }).success, false);
+});
+
+test('a requested ranking is forwarded and a mode change returns a restartable conflict', async () => {
+    state.error = new SearchModeChangedError();
+    const input = { query: 'delivery', expectedMode: 'vector', page: 2, pageSize: 10 };
+    try {
+        await assert.rejects(searchAccessibleRecordings(actor, input), (error: unknown) =>
+            error instanceof ApiError && error.status === 409 && error.code === 'search_mode_changed');
+        assert.deepEqual(state.input, input);
+    } finally { state.error = undefined; }
 });
 
 test('reader results preserve corrections and aliases while hiding correction sources and stale summaries', async () => {

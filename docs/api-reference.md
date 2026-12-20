@@ -82,9 +82,11 @@ Main actions:
 To update account transcription preferences, use `PATCH /api/user/profile`.
 
 `searchRecordingsAction` accepts `{query, page, pageSize, contactId, startDate,
-endDate}` and returns recording results, per-recording passage matches with source
+endDate, expectedMode}` and returns recording results, per-recording passage matches with source
 segments/timing/revision, indexing coverage, `hasMore`, and explicit `mode` /
 `fallbackReason`. Ranked totals describe the bounded candidate window.
+When paging, send the first response's `mode` as `expectedMode` to keep the ordering
+consistent. Omit it to start a new search.
 
 ### Contacts And Google Sync
 

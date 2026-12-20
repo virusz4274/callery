@@ -16,7 +16,9 @@ export function SemanticFeedback(props: RecordingsToolbarProps) {
             {props.semanticCoverage.failed > 0 ? ` ${props.semanticCoverage.failed} need processing attention.` : ''}
         </p>}
         {props.semanticResultLimit && <p>Search by meaning ranks up to {props.semanticResultLimit} conversations. Narrow the contact or date filters to search a smaller collection.</p>}
-        {props.semanticSearchMode === 'fallback' && <p role="status">{props.semanticFallbackReason === 'processing_paused'
+        {props.semanticSearchMode === 'fallback' && <p role="status">{props.semanticFallbackReason === 'keyword_pagination'
+            ? 'Continuing with keyword matches in the same order. Run the search again to try search by meaning.'
+            : props.semanticFallbackReason === 'processing_paused'
             ? 'AI processing is temporarily paused. Showing keyword matches from summaries and transcripts.'
             : props.semanticFallbackReason === 'query_too_long'
                 ? 'Use a shorter description for search by meaning. Showing keyword matches for your full query.'

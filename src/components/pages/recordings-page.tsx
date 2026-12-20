@@ -28,7 +28,7 @@ const SAVED_VIEWS_STORAGE_KEY = 'callery:recordings:saved-views';
 const CHECKLIST_DISMISSED_STORAGE_KEY = 'callery:recordings:checklist-dismissed';
 const DENSITY_STORAGE_KEY = 'callery:recordings:density';
 
-// Stable reference so useLocalStorage's dep array doesn't fire on every render
+// Keep the storage subscription stable while the same account is open.
 const EMPTY_SAVED_VIEWS: SavedRecordingsView[] = [];
 
 const SMART_COLLECTIONS: SmartCollection[] = [
@@ -123,9 +123,9 @@ function RecordingLibrary() {
     }, [savedViews, updateUrl]);
 
     const deleteSavedView = useCallback((viewId: string) => {
-        setSavedViews(savedViews.filter((view) => view.id !== viewId));
+        setSavedViews(current => current.filter(view => view.id !== viewId));
         if (activeViewId === viewId) updateUrl({ view: undefined });
-    }, [activeViewId, savedViews, setSavedViews, updateUrl]);
+    }, [activeViewId, setSavedViews, updateUrl]);
 
     const saveCurrentView = useCallback((name: string) => {
         const view: SavedRecordingsView = {
@@ -142,9 +142,9 @@ function RecordingLibrary() {
             tags,
             needsTranscription: activeSmartCollectionId === 'needs-transcription' || undefined,
         };
-        setSavedViews([view, ...savedViews].slice(0, 10));
+        setSavedViews(current => [view, ...current.filter(item => item.id !== view.id)].slice(0, 10));
         updateUrl({ view: view.id });
-    }, [activeSmartCollectionId, contactId, endDate, savedViews, setSavedViews, search, sortBy, sortOrder, startDate, archiveState, isStarred, tags, updateUrl]);
+    }, [activeSmartCollectionId, contactId, endDate, setSavedViews, search, sortBy, sortOrder, startDate, archiveState, isStarred, tags, updateUrl]);
 
     // -- Misc callbacks --
     const dismissChecklist = useCallback(() => setIsChecklistDismissed(true), [setIsChecklistDismissed]);

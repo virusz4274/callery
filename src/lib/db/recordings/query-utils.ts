@@ -1,11 +1,20 @@
 import { ObjectId } from 'mongodb';
 import type { RecordingCountOptions, RecordingQueryOptions } from './types';
 import { organizationFilter } from '@/lib/recording-metadata';
+import { normalizeContactPhoneNumber } from '../contacts/normalize';
 
 type RecordingFilterOptions = RecordingQueryOptions | RecordingCountOptions;
 
 function escapeRegex(input: string): string {
     return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Compare stored phone numbers without turning arbitrary text into a digit search. */
+export function recordingPhonePattern(input: string): string | undefined {
+    const text = input.normalize('NFKC').trim();
+    if (!/^\+?[\d\s().-]+$/.test(text)) return undefined;
+    const phone = normalizeContactPhoneNumber(text);
+    return phone ? escapeRegex(phone) : undefined;
 }
 
 export function normalizeEndDate(value: string): Date | null {
@@ -54,9 +63,11 @@ export function buildRecordingsQuery(
 
     if (options?.search?.trim()) {
         const safePattern = escapeRegex(options.search.trim());
+        const phone = recordingPhonePattern(options.search);
         query.$or = [
             { contactName: { $regex: safePattern, $options: 'i' } },
             { phoneNumber: { $regex: safePattern, $options: 'i' } },
+            ...(phone ? [{ normalizedPhoneNumber: { $regex: phone } }] : []),
             { fileName: { $regex: safePattern, $options: 'i' } },
             { standardizedDisplayName: { $regex: safePattern, $options: 'i' } },
             { tags: { $regex: safePattern, $options: 'i' } },

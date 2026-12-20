@@ -181,6 +181,66 @@ test('rank fusion deduplicates recordings and rewards agreement without treating
     assert.deepEqual(fuseRecordingRanks(['exact', 'both'], ['semantic', 'both', 'both']).map(row => row.id), ['both', 'exact', 'semantic']);
 });
 
+test('pagination pins the first ranking as vector availability changes in either direction', async () => {
+    const state = setup();
+    const rows = Array.from({ length: 11 }, (_, index) => recording('owner', { recordedAt: new Date(11 - index) }));
+    state.recordings.push(...rows);
+    state.passages.push(passage(rows[10]));
+    state.ready = false;
+    const input = { query: 'shipment', pageSize: 10 };
+    const first = await retrieveRecordings('owner', input);
+    assert.equal(first.mode, 'fallback');
+    state.ready = true;
+    const second = await retrieveRecordings('owner', { ...input, expectedMode: first.mode, page: 2 });
+    assert.equal(second.mode, 'fallback');
+    assert.equal(state.embeddingCalls, 0);
+    assert.deepEqual([...first.results, ...second.results].map(row => row._id), rows.map(row => row._id));
+
+    const ranked = await retrieveRecordings('owner', input);
+    assert.equal(ranked.mode, 'vector');
+    assert.equal(ranked.results[0]._id, rows[10]._id);
+    state.ready = false;
+    const next = { ...input, expectedMode: ranked.mode, page: 2 };
+    await assert.rejects(retrieveRecordings('owner', next), /Retry this page/);
+    state.ready = true;
+    const last = await retrieveRecordings('owner', next);
+    assert.equal(last.results[0]._id, rows[9]._id);
+});
+
+test('a late exact identifier retains a passage slot alongside three earlier vector hits', async () => {
+    const state = setup();
+    const fullTranscript = Array.from({ length: 81 }, (_, i) => ({
+        speakerId: 'A', text: i === 80 ? 'Check PO4827' : 'Check the order', words: [], start: i * 3, end: i * 3 + 1,
+    }));
+    const row = recording('owner', { fullTranscript });
+    state.recordings.push(row);
+    for (let i = 0; i < 3; i++) {
+        state.passages.push({ ...passage(row), ordinal: i, sources: [{ segmentIndex: i, from: 0, to: fullTranscript[i].text.length }] });
+    }
+    const result = await retrieveRecordings('owner', { query: 'Check PO4827' });
+    const evidence = result.matches[row._id.toString()];
+    assert.equal(evidence.length, 3);
+    assert.equal(evidence[0].segmentIndex, 80);
+    assert.equal(evidence[0].start, 240);
+    assert.equal(evidence[0].text, 'Check PO4827');
+    assert.equal(evidence.filter(match => match.sources).length, 2);
+});
+
+test('formatted and compact numbers have the same keyword rank and count without matching isolated digits', async () => {
+    const state = setup();
+    const row = recording('owner', { phoneNumber: '+1 (202) 555-0100', normalizedPhoneNumber: '+12025550100' });
+    state.recordings.push(row, recording('owner', { phoneNumber: '+1 (202) 555-0123', normalizedPhoneNumber: '+12025550123' }));
+    for (const ready of [true, false]) {
+        state.ready = ready;
+        for (const query of ['+12025550100', '+1 (202) 555-0100', '(202) 555 0100']) {
+            const result = await retrieveRecordings('owner', { query });
+            assert.equal(result.mode, ready ? 'vector' : 'fallback');
+            assert.equal(result.totalCount, 1);
+            assert.deepEqual(result.results.map(item => item._id), [row._id]);
+        }
+    }
+});
+
 test('archive, star and every literal tag constrain keyword and vector results using the live recording', async () => {
     const state = setup();
     const selected = recording('owner', { isArchived: true, isStarred: true, tags: ['Work', 'Friday'] });

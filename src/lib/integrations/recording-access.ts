@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Recording } from '@/lib/db/types';
-import type { SemanticSearchMatch } from '@/lib/search/types';
+import { SearchModeChangedError, type SemanticSearchMatch } from '@/lib/search/types';
 import { retrieveRecordings } from '@/lib/search/retrieval';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
 import { ApiError } from './contracts';
@@ -13,6 +13,7 @@ import { recordCompanyArchiveAccess } from '@/lib/company-archive-audit';
 
 export const RecordingSearchSchema = OrganizationFilterSchema.extend({
     query: z.string().trim().min(1).max(2000),
+    expectedMode: z.enum(['vector', 'fallback']).optional(),
     page: z.number().int().min(1).max(100_000).default(1),
     pageSize: z.number().int().min(1).max(50).default(10),
     contactId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
@@ -54,7 +55,10 @@ export async function searchAccessibleRecordings(actor: ApiActor, raw: unknown) 
     requireScope(actor, 'recordings:read');
     const parsed = RecordingSearchSchema.safeParse(raw);
     if (!parsed.success) throw new ApiError(400, 'invalid_query', 'Enter a query of 1–2000 characters and valid contact/date/page filters.');
-    const result = await retrieveRecordings(actor.principal.owner, parsed.data);
+    const result = await retrieveRecordings(actor.principal.owner, parsed.data).catch(error => {
+        if (error instanceof SearchModeChangedError) throw new ApiError(409, 'search_mode_changed', error.message);
+        throw error;
+    });
     return { recordings: result.results.map(recording => ({ ...recordingResponse(recording), summary: currentSummary(recording) ?? null,
         matches: (result.matches[recording._id.toString()] || []).map(match => evidenceResponse(recording._id.toString(), match, recording.transcriptEdit?.version)) })),
         page: parsed.data.page, pageSize: parsed.data.pageSize, totalCount: result.totalCount, hasMore: result.hasMore,

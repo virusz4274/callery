@@ -404,6 +404,12 @@ include `sources` with each contributing `segmentIndex` and its UTF-16 range
 segment. A paraphrase points to the start of the passage. If a source falls
 outside the returned context, request that segment with its `from` as `offset`.
 
+To keep the same ranking while paging, send the first page's `mode` as
+`expectedMode` on subsequent requests. A value of `fallback` keeps keyword
+ordering even if vector search recovers. With `vector`, an interruption returns
+HTTP 409 (`search_mode_changed`). Retry the page or restart at page one without
+`expectedMode` to allow keyword fallback.
+
 Search reuses Callery's transcript-passage and keyword retrieval. `coverage`
 reports ready/pending/failed/total transcript indexing; unavailable vectors
 produce explicit keyword fallback. The semantic result window is bounded. Search

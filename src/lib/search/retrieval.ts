@@ -1,17 +1,17 @@
 import { ObjectId, type Filter } from 'mongodb';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { Recording } from '@/lib/db/types';
-import { normalizeEndDate } from '@/lib/db/recordings/query-utils';
+import { normalizeEndDate, recordingPhonePattern } from '@/lib/db/recordings/query-utils';
 import { getSearchEmbedding, type SearchEmbeddingFallback } from '@/services/ai/search-embedding';
 import { hydrateRecordingContacts } from '@/lib/db/recordings/hydrate-contacts';
 import { embeddingProfile } from './profile';
 import { inspectSearchReadiness } from './readiness';
 import { PASSAGES_COLLECTION, PASSAGE_VECTOR_INDEX, type RecordingPassage } from './passages';
-import type { EmbeddingProfile, SearchCoverage, SemanticSearchInput, SemanticSearchMatch } from './types';
+import { SearchModeChangedError, type EmbeddingProfile, type SearchCoverage, type SemanticSearchInput, type SemanticSearchMatch } from './types';
 import { organizationFilter, type OrganizationFilters } from '@/lib/recording-metadata';
 
 export type SemanticSearchMode = 'vector' | 'fallback';
-export type SemanticFallbackReason = SearchEmbeddingFallback | 'vector_unavailable';
+export type SemanticFallbackReason = SearchEmbeddingFallback | 'vector_unavailable' | 'keyword_pagination';
 export type RankedRecording = Recording & { searchScore: number };
 export interface RetrievalResult {
     results: RankedRecording[]; matches: Record<string, SemanticSearchMatch[]>; coverage: SearchCoverage;
@@ -97,13 +97,19 @@ function passageMatch(recording: Recording, passage: RecordingPassage, expressio
 export async function retrieveRecordings(owner: string, input: SemanticSearchInput): Promise<RetrievalResult> {
     const db = await getMongoDb(), filter = recordingSearchFilter(owner, input);
     const page = Math.max(1, Math.min(100_000, Math.floor(input.page ?? 1))), pageSize = Math.max(1, Math.min(50, Math.floor(input.pageSize ?? 10)));
-    const terms = patterns(input.query), fields = ['summary', 'contactName', 'phoneNumber', 'fileName', 'standardizedDisplayName', 'tags', 'fullTranscript.text'];
+    const phone = recordingPhonePattern(input.query);
+    const terms = phone ? [escapeRegex(input.query.trim())] : patterns(input.query);
+    const fields = ['summary', 'contactName', 'phoneNumber', 'fileName', 'standardizedDisplayName', 'tags', 'fullTranscript.text'];
     const sourceExpressions = [terms[0], terms.slice(1).join('|')].filter(Boolean).map(term => new RegExp(term, 'iu'));
-    const lexicalFilter = { ...filter, $or: terms.flatMap(term => fields.map(field => ({ [field]: { $regex: term, $options: 'i' }, ...(field === 'summary' ? { 'derivedContentStale.summary': { $ne: true } } : {}) }))) };
+    const lexicalFilter = { ...filter, $or: [
+        ...terms.flatMap(term => fields.map(field => ({ [field]: { $regex: term, $options: 'i' }, ...(field === 'summary' ? { 'derivedContentStale.summary': { $ne: true } } : {}) }))),
+        ...(phone ? [{ normalizedPhoneNumber: { $regex: phone } }] : []),
+    ] };
     const recordings = db.collection<Recording>(Collections.RECORDINGS);
     let profile: EmbeddingProfile | undefined;
     try { profile = embeddingProfile(); } catch { /* Ordinary keyword retrieval remains available. */ }
     let lexical: Recording[] = [];
+    let lexicalIds: string[] = [];
     const coverageRows = await recordings.aggregate<{ _id: { state: string; profileId: string }; count: number }>([
         { $match: { ...filter, 'fullTranscript.0': { $exists: true } } },
         { $group: { _id: { state: { $ifNull: ['$searchIndex.state', 'pending'] }, profileId: '$searchIndex.profileId' }, count: { $sum: 1 } } },
@@ -112,7 +118,10 @@ export async function retrieveRecordings(owner: string, input: SemanticSearchInp
     for (const row of coverageRows) { coverage.total += row.count; if (row._id.state === 'ready' && row._id.profileId === profile?.id) coverage.ready += row.count; else if (row._id.state === 'failed') coverage.failed += row.count; else coverage.pending += row.count; }
     let mode: SemanticSearchMode = 'vector', fallbackReason: SemanticFallbackReason | undefined;
     let vectorPassages: (RecordingPassage & { searchScore: number })[] = [];
-    try {
+    if (input.expectedMode === 'fallback') {
+        mode = 'fallback';
+        fallbackReason = 'keyword_pagination';
+    } else try {
         if (!profile) throw new Error('Search embedding profile is unavailable.');
         if (!(await inspectSearchReadiness(db)).ready) throw new Error('The passage vector index is unavailable.');
         const generated = await getSearchEmbedding(owner, input.query, profile);
@@ -140,10 +149,14 @@ export async function retrieveRecordings(owner: string, input: SemanticSearchInp
                 const recording = currentById.get(row.recordingId);
                 return recording?.searchIndex?.generation === row.generation && recording.searchIndex.transcriptRevision === row.transcriptRevision;
             });
+            // Keep the database order and exact set of keyword matches, including normalized phones.
+            // Records added for vector hydration alone must not receive a keyword rank.
+            lexicalIds = lexical.map(row => row._id.toString());
             for (const recording of current) if (!lexical.some(item => item._id.equals(recording._id))) lexical.push(recording);
         }
     } catch { mode = 'fallback'; fallbackReason = 'vector_unavailable'; }
     if (mode === 'fallback') {
+        if (input.expectedMode === 'vector') throw new SearchModeChangedError();
         const skip = (page - 1) * pageSize;
         const [rows, totalCount] = await Promise.all([
             recordings.find(lexicalFilter, { projection: RECORDING_PROJECTION }).sort({ recordedAt: -1, _id: -1 }).skip(skip).limit(pageSize).toArray(),
@@ -155,12 +168,6 @@ export async function retrieveRecordings(owner: string, input: SemanticSearchInp
             hasMore: totalCount > skip + rows.length, mode, fallbackReason };
     }
     const vectorIds = vectorPassages.map(passage => passage.recordingId);
-    // Added vector records are kept for hydration only, not given an artificial lexical rank.
-    const lexicalIds = lexical.filter(recording => fields.some(field => {
-        if (field === 'summary' && recording.derivedContentStale?.summary) return false;
-        if (field === 'fullTranscript.text') return recording.fullTranscript?.some(segment => terms.some(term => new RegExp(term, 'iu').test(segment.text)));
-        const value = recording[field as keyof Recording]; return terms.some(term => new RegExp(term, 'iu').test(Array.isArray(value) ? value.join(' ') : String(value ?? '')));
-    })).map(recording => recording._id.toString());
     const ranking = fuseRecordingRanks(lexicalIds, vectorIds).slice(0, RANKING_WINDOW);
     const pageRows = ranking.slice((page - 1) * pageSize, page * pageSize);
     const byId = new Map(lexical.map(recording => [recording._id.toString(), recording]));
@@ -170,6 +177,11 @@ export async function retrieveRecordings(owner: string, input: SemanticSearchInp
         const id = recording._id.toString();
         matches[id] = vectorPassages.filter(passage => passage.recordingId === id).slice(0, 3).map(passage => passageMatch(recording, passage, sourceExpressions));
         if (!matches[id].length) matches[id] = sourceMatch(recording, sourceExpressions);
+        else if (sourceExpressions.length && !matches[id].some(match => sourceExpressions[0].test(match.text))) {
+            // Preserve exact evidence outside the selected vector spans, even on a long call.
+            const [exact] = sourceMatch(recording, [sourceExpressions[0]]);
+            if (exact) matches[id] = [exact, ...matches[id].slice(0, 2)];
+        }
     }
     return { results: await hydrateRecordingContacts(owner, selected), matches, coverage, totalCount: ranking.length,
         hasMore: ranking.length > page * pageSize, mode, resultLimit: RANKING_WINDOW };
