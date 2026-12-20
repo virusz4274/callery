@@ -5,12 +5,13 @@ import { Button, Input, Label, Modal } from '@heroui/react';
 import { useRouter } from 'next/navigation';
 import { updateUserLimits, updateUserUsage } from '@/app/actions/admin';
 import type { UserResponse } from '@/lib/db/types';
-import { AdminLimitsSchema, AdminUsageSchema, numericInput, validationFailure, type AdminFieldErrors } from '@/lib/admin-validation';
+import { AdminLimitsSchema, AdminUsageSchema, usageChanges, numericInput, validationFailure, type AdminFieldErrors } from '@/lib/admin-validation';
 import { useToast } from '@/components/toast-provider';
 import { FieldError, focusInvalid } from './admin-form-errors';
 
 export function AdminQuotaDialog({ user, mode, isOpen, onClose }: { user: UserResponse; mode: 'limits' | 'usage'; isOpen: boolean; onClose: () => void }) {
     const limits = mode === 'limits';
+    const [original] = useState(() => ({ storageUsed: user.storageUsed, transcriptionUsed: user.transcriptionUsed }));
     const [storage, setStorage] = useState(String(limits ? user.storageAllocation / 1024 ** 3 : user.storageUsed));
     const [transcription, setTranscription] = useState(String(limits ? user.transcriptionAllocation / 60 : user.transcriptionUsed));
     const [errors, setErrors] = useState<AdminFieldErrors>({});
@@ -30,11 +31,13 @@ export function AdminQuotaDialog({ user, mode, isOpen, onClose }: { user: UserRe
         const payload = { [storageName]: storageValue, [transcriptionName]: transcriptionValue };
         const validation = (limits ? AdminLimitsSchema : AdminUsageSchema).safeParse(payload);
         if (!validation.success) { setErrors(validationFailure(validation.error).fieldErrors); focusInvalid(form.current); return; }
+        const changes = usageChanges(original, { storageUsed: storageValue, transcriptionUsed: transcriptionValue });
+        if (!limits && !changes.storageUsed && !changes.transcriptionUsed) { onClose(); return; }
         setErrors({}); setError(null); busy.current = true; setPending(true);
         try {
             const result = limits
                 ? await updateUserLimits(user.id, { storageAllocation: storageValue, transcriptionAllocation: transcriptionValue })
-                : await updateUserUsage(user.id, { storageUsed: storageValue, transcriptionUsed: transcriptionValue });
+                : await updateUserUsage(user.id, changes);
             if (result?.fieldErrors) { setErrors(result.fieldErrors); focusInvalid(form.current); return; }
             toast({ title: limits ? 'User limits updated' : 'Usage updated', status: 'success' });
             router.refresh(); onClose();
@@ -54,17 +57,17 @@ export function AdminQuotaDialog({ user, mode, isOpen, onClose }: { user: UserRe
                             <p className="text-sm text-muted">{limits ? 'Override the allocations provided by the current plan.' : 'Adjust consumed usage to credit failed processing or support corrections. Values are stored in bytes and seconds.'}</p>
                             <div className="space-y-2">
                                 <Label htmlFor={storageName}>Storage {limits ? '(GB)' : 'used (bytes)'}</Label>
-                                <Input id={storageName} type="number" min={0} step="any" value={storage} onChange={e => setStorage(e.target.value)} aria-invalid={!!errors[storageName]} aria-describedby={[!limits && `${storageName}-help`, errors[storageName] && `${storageName}-error`].filter(Boolean).join(' ') || undefined} className="min-h-11 w-full" />
+                                <Input id={storageName} type="number" min={0} step={limits ? "any" : 1} value={storage} onChange={e => setStorage(e.target.value)} aria-invalid={!!errors[storageName]} aria-describedby={[!limits && `${storageName}-help`, errors[storageName] && `${storageName}-error`].filter(Boolean).join(' ') || undefined} className="min-h-11 w-full" />
                                 {!limits && <p id={`${storageName}-help`} className="text-xs text-muted">≈ {(numericInput(storage) / 1024 ** 3 || 0).toFixed(4)} GB</p>}
                                 <FieldError errors={errors} name={storageName} />
                             </div>
                             <div className="space-y-2">
                                 <Label htmlFor={transcriptionName}>Transcription {limits ? '(minutes)' : 'used (seconds)'}</Label>
-                                <Input id={transcriptionName} type="number" min={0} step="any" value={transcription} onChange={e => setTranscription(e.target.value)} aria-invalid={!!errors[transcriptionName]} aria-describedby={[!limits && `${transcriptionName}-help`, errors[transcriptionName] && `${transcriptionName}-error`].filter(Boolean).join(' ') || undefined} className="min-h-11 w-full" />
+                                <Input id={transcriptionName} type="number" min={0} step={limits ? "any" : 1} value={transcription} onChange={e => setTranscription(e.target.value)} aria-invalid={!!errors[transcriptionName]} aria-describedby={[!limits && `${transcriptionName}-help`, errors[transcriptionName] && `${transcriptionName}-error`].filter(Boolean).join(' ') || undefined} className="min-h-11 w-full" />
                                 {!limits && <p id={`${transcriptionName}-help`} className="text-xs text-muted">≈ {(numericInput(transcription) / 60 || 0).toFixed(2)} minutes</p>}
                                 <FieldError errors={errors} name={transcriptionName} />
                             </div>
-                            {error && <p role="alert" className="text-sm text-danger">{error} Your changes are retained; try saving again.</p>}
+                            {error && <p role="alert" className="text-sm text-danger">{error}</p>}
                         </form>
                     </Modal.Body>
                     <Modal.Footer className="flex-wrap gap-2 px-5 py-4">

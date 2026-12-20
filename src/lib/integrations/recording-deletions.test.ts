@@ -98,3 +98,25 @@ test('changing retention to Never stops the next removal while keeping interrupt
     assert.ok(await recordings.findOne({ _id: rows[1]._id, apiDeletion: { $exists: false } }));
     assert.equal(memory.user().totalRecordings, 2);
 });
+
+test('an audit outage before the first storage call leaves retention revocable', async t => {
+    const memory = new MemoryBillingDatabase();
+    const db = memory.asDb();
+    const user = userFixture({ storageSettings: { deletionPolicy: '3m' }, totalRecordings: 1, storageUsed: 40 });
+    memory.collection(Collections.USERS).values.push({ ...user });
+    const row = { _id: new ObjectId(), authSubject: user.authSubject, recordedAt: new Date(0), r2Key: 'fixture' };
+    const recordings = memory.collection(Collections.RECORDINGS);
+    recordings.values.push(row);
+    const remove = t.mock.method(ingestionStorage, 'remove', async () => {});
+    const audit = t.mock.method(memory.collection(Collections.ADMIN_LOGS), 'updateOne', async () => { throw new Error('Offline'); });
+    assert.equal(await deleteSelectedRecording(db, row, { channel: 'retention' }), 'pending');
+    audit.mock.restore();
+    assert.ok(await recordings.findOne({ _id: row._id, 'apiDeletion.storageStartedAt': { $exists: false } }));
+    memory.collection(Collections.USERS).values[0].storageSettings = { deletionPolicy: 'never' };
+    await recordings.updateOne({ _id: row._id }, { $set: { 'apiDeletion.retryAt': new Date(0) } });
+    assert.deepEqual(await processRecordingDeletions(db), { deleted: 0, failed: 0, more: false });
+    assert.equal(remove.mock.callCount(), 0);
+    assert.ok(await recordings.findOne({ _id: row._id, apiDeletion: { $exists: false } }));
+    assert.equal(memory.user().storageUsed, 40);
+    assert.equal(memory.user().totalRecordings, 1);
+});

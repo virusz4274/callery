@@ -1,4 +1,4 @@
-import { AdminLimitsSchema, AdminUsageSchema, validationFailure } from '@/lib/admin-validation';
+import { AdminLimitsSchema, AdminUsageEditSchema, type AdminUsageEdit, validationFailure } from '@/lib/admin-validation';
 import { logAdminAction } from '@/app/actions/audit-log';
 import { parseObjectId, requireCurrentAdmin } from '@/lib/admin-auth';
 import { User } from '@/lib/db/types';
@@ -148,42 +148,29 @@ export async function updateUserLimitsMutation(
 
 export async function updateUserUsageMutation(
     userId: string,
-    usage: { storageUsed: number; transcriptionUsed: number }
+    usage: AdminUsageEdit
 ) {
     const admin = await requireCurrentAdmin();
-    const validation = AdminUsageSchema.safeParse(usage);
+    const validation = AdminUsageEditSchema.safeParse(usage);
     if (!validation.success) return validationFailure(validation.error);
 
-
     const db = await getMongoDb();
-    const userObjectId = parseObjectId(userId, 'userId');
+    const { storageUsed, transcriptionUsed } = validation.data;
+    const updated = await db.collection<User>(Collections.USERS).updateOne({
+        _id: parseObjectId(userId, 'userId'), localBilling: { $exists: false },
+        ...(storageUsed && { storageUsed: storageUsed.expected }),
+        ...(transcriptionUsed && { transcriptionUsed: transcriptionUsed.expected }),
+    }, { $set: {
+        ...(storageUsed && { storageUsed: storageUsed.value }),
+        ...(transcriptionUsed && { transcriptionUsed: transcriptionUsed.value }),
+        updatedAt: new Date(),
+    } });
 
-    const oldUser = await db.collection<User>(Collections.USERS).findOne({ _id: userObjectId });
-
-    const updated = await db.collection<User>(Collections.USERS).updateOne(
-        { _id: userObjectId, localBilling: { $exists: false } },
-        {
-            $set: {
-                storageUsed: usage.storageUsed,
-                transcriptionUsed: usage.transcriptionUsed,
-                updatedAt: new Date(),
-            },
-        }
-    );
-
-    if (!updated.matchedCount) throw new Error('Account unavailable or managed by a paid contract. Reload the user list.');
-    await logAdminAction(
-        admin._id.toString(),
-        'USER_USAGE_UPDATE',
-        {
-            oldStorageUsed: oldUser?.storageUsed,
-            newStorageUsed: usage.storageUsed,
-            oldTranscriptionUsed: oldUser?.transcriptionUsed,
-            newTranscriptionUsed: usage.transcriptionUsed,
-        },
-        userId,
-        'USER'
-    );
+    if (!updated.matchedCount) throw new Error('Usage changed, the account is unavailable or a paid contract applies. Reload the user list.');
+    await logAdminAction(admin._id.toString(), 'USER_USAGE_UPDATE', {
+        ...(storageUsed && { oldStorageUsed: storageUsed.expected, newStorageUsed: storageUsed.value }),
+        ...(transcriptionUsed && { oldTranscriptionUsed: transcriptionUsed.expected, newTranscriptionUsed: transcriptionUsed.value }),
+    }, userId, 'USER');
 
     revalidateAdminUsers(userId);
 }

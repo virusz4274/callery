@@ -170,7 +170,7 @@ test('a paid contract blocks direct edits to quotas and usage without a success 
     const id = f.member._id.toString();
     await f.memory.asDb().collection('users').updateOne({ _id: f.member._id }, { $set: { localBilling: contractFixture() } });
     await assert.rejects(f.run(f.admin, () => updateUserLimitsMutation(id, { storageAllocation: 12, transcriptionAllocation: 15 })), /paid contract/);
-    await assert.rejects(f.run(f.admin, () => updateUserUsageMutation(id, { storageUsed: 0, transcriptionUsed: 0 })), /paid contract/);
+    await assert.rejects(f.run(f.admin, () => updateUserUsageMutation(id, { storageUsed: { expected: 1, value: 0 } })), /paid contract/);
     assert.deepEqual(f.state.logged, []);
 });
 
@@ -181,4 +181,24 @@ test('a bootstrap administrator cannot be demoted until the deployment setting i
     process.env.ADMIN_EMAILS = f.admin.email.toUpperCase();
     await assert.rejects(f.run(f.admin, () => updateUserRoleMutation(f.admin._id.toString(), 'user')), /ADMIN_EMAILS/);
     assert.deepEqual(f.state.logged, []);
+});
+
+test('usage changes reject fractions and stale edits and preserve the other live counter', async () => {
+    const f = setup();
+    const id = f.member._id.toString();
+    const users = f.memory.asDb().collection<User>('users');
+    const key = { _id: f.member._id };
+    await users.updateOne(key, { $set: { storageUsed: 60, transcriptionUsed: 20 } });
+    const editTime = (value: number) => f.run(f.admin, () => updateUserUsageMutation(id, { transcriptionUsed: { expected: 20, value } }));
+    assert.equal((await editTime(0.5))?.success, false);
+    assert.equal(f.state.logged.length, 0);
+    await users.updateOne(key, { $inc: { storageUsed: 15 } });
+    await editTime(5);
+    assert.equal((await users.findOne(key))?.storageUsed, 75);
+    await assert.rejects(editTime(10), /Usage changed/);
+    await users.updateOne(key, { $inc: { transcriptionUsed: 15 } });
+    await f.run(f.admin, () => updateUserUsageMutation(id, { storageUsed: { expected: 75, value: 50 } }));
+    assert.equal((await users.findOne(key))?.transcriptionUsed, 20);
+    assert.equal((await users.findOne(key))?.storageUsed, 50);
+    assert.equal(f.state.logged.length, 2);
 });

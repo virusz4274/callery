@@ -95,6 +95,10 @@ export async function processRecordingDeletions(db: Db, limit = 5, selected?: Ob
         const claimed = { _id: recording._id, authSubject: owner, 'apiDeletion.retryAt': until };
         const intent = recording.apiDeletion!;
         try {
+            await db.collection<AdminLog>(Collections.ADMIN_LOGS).updateOne({ _id: intent.auditId }, { $setOnInsert: {
+                adminId: intent.actorId, adminEmail: intent.actorEmail, action: 'RECORDING_DELETE', targetType: 'RECORDING',
+                targetId: id, details: { channel: intent.channel ?? 'integration', state: 'requested', ...(intent.tokenId && { tokenId: intent.tokenId }) }, createdAt: intent.requestedAt,
+            } }, { upsert: true });
             // Recheck delayed work before the first storage request. Once sent,
             // an ambiguous storage result must be retried to completion.
             if (intent.channel === 'retention' && !intent.storageStartedAt) {
@@ -105,10 +109,6 @@ export async function processRecordingDeletions(db: Db, limit = 5, selected?: Ob
                 }
                 if (!(await recordings.updateOne(claimed, { $set: { 'apiDeletion.storageStartedAt': new Date() } })).matchedCount) continue;
             }
-            await db.collection<AdminLog>(Collections.ADMIN_LOGS).updateOne({ _id: intent.auditId }, { $setOnInsert: {
-                adminId: intent.actorId, adminEmail: intent.actorEmail, action: 'RECORDING_DELETE', targetType: 'RECORDING',
-                targetId: id, details: { channel: intent.channel ?? 'integration', state: 'requested', ...(intent.tokenId && { tokenId: intent.tokenId }) }, createdAt: intent.requestedAt,
-            } }, { upsert: true });
             await ingestionStorage.remove(recording.r2Key);
             await removeRecordingDerivedData([id], owner, db);
             if (await db.collection(Collections.USERS).findOne({ authSubject: owner }, { projection: { _id: 1 } })) {

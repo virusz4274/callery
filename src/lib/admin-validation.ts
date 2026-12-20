@@ -4,7 +4,22 @@ export type AdminFieldErrors = Record<string, string>;
 export type AdminValidationFailure = { success: false; fieldErrors: AdminFieldErrors };
 const nonnegative = z.number({ error: 'Enter a finite number of zero or more.' }).finite('Enter a finite number.').nonnegative('Enter a number of zero or more.');
 export const AdminLimitsSchema = z.object({ storageAllocation: nonnegative, transcriptionAllocation: nonnegative });
-export const AdminUsageSchema = z.object({ storageUsed: nonnegative, transcriptionUsed: nonnegative });
+const usageCount = nonnegative.int('Enter a whole number within the supported range.');
+export const AdminUsageSchema = z.object({ storageUsed: usageCount, transcriptionUsed: usageCount });
+const usageChange = z.object({ expected: usageCount, value: usageCount }).strict();
+export const AdminUsageEditSchema = z.object({
+    storageUsed: usageChange.optional(), transcriptionUsed: usageChange.optional(),
+}).strict().refine(edit => !!(edit.storageUsed || edit.transcriptionUsed), 'Change at least one usage value.');
+export type AdminUsageEdit = z.infer<typeof AdminUsageEditSchema>;
+
+export function usageChanges(original: z.infer<typeof AdminUsageSchema>, next: z.infer<typeof AdminUsageSchema>): AdminUsageEdit {
+    const changes: AdminUsageEdit = {};
+    for (const field of ['storageUsed', 'transcriptionUsed'] as const) {
+        if (original[field] !== next[field]) changes[field] = { expected: original[field], value: next[field] };
+    }
+    return changes;
+}
+
 export const AdminPlanFields = z.object({
     key: z.string().trim().min(1, 'Enter a plan key.'),
     name: z.string().trim().min(1, 'Enter a plan name.'),

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AdminAnnouncementSchema, AdminLimitsSchema, AdminPlanSchema, AdminUsageSchema, announcementState, auditCalendarDate, numericInput, quotaPercent, validationFailure } from './admin-validation';
+import { AdminAnnouncementSchema, AdminLimitsSchema, AdminPlanSchema, AdminUsageSchema, usageChanges, announcementState, auditCalendarDate, numericInput, quotaPercent, validationFailure } from './admin-validation';
 import { safeUsersReturnHref } from './admin-navigation';
 
 test('admin quota inputs reject missing, nonfinite and negative numbers but preserve zero and fractions', () => {
@@ -52,4 +52,14 @@ test('audit dates round trip through local calendar days', () => {
 test('Users return links retain paging and search but reject other routes and origins', () => {
     assert.equal(safeUsersReturnHref('/admin/users?search=alex&page=2'), '/admin/users?search=alex&page=2');
     for (const value of ['/admin/users/123', '/admin/users-extra', '//other.test/admin/users', 'https://other.test/admin/users', '/admin/users/../settings', null]) assert.equal(safeUsersReturnHref(value), '/admin/users');
+});
+
+test('usage edits send changed counters in whole bytes and seconds', () => {
+    const original = { storageUsed: 100, transcriptionUsed: 20 };
+    for (const bad of [0.5, Number.MAX_SAFE_INTEGER + 1]) {
+        assert.equal(AdminUsageSchema.safeParse({ ...original, storageUsed: bad }).success, false);
+        assert.equal(AdminUsageSchema.safeParse({ ...original, transcriptionUsed: bad }).success, false);
+    }
+    assert.deepEqual(usageChanges(original, { ...original, transcriptionUsed: 0 }), { transcriptionUsed: { expected: 20, value: 0 } });
+    assert.deepEqual(usageChanges(original, original), {});
 });

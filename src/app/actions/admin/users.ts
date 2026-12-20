@@ -1,5 +1,6 @@
 'use server';
 
+import type { AdminUsageEdit } from '@/lib/admin-validation';
 import {
     deleteUserMutation,
     restoreUserMutation,
@@ -56,7 +57,7 @@ export async function updateUserLimits(
  * Update user usage (Forgiveness/Adjustment).
  * Allows admins to manually set storageUsed and transcriptionUsed.
  */
-export async function updateUserUsage(userId: string, usage: { storageUsed: number; transcriptionUsed: number }) {
+export async function updateUserUsage(userId: string, usage: AdminUsageEdit) {
     return updateUserUsageMutation(userId, usage);
 }
 
