@@ -52,6 +52,7 @@ export class BrowserUploadManager {
     private generation = 0;
     private online = true;
     private saved = new Map<string, BrowserUploadItem>();
+    private foregroundOnly = new Set<string>();
     private writes: Promise<void> = Promise.resolve();
     constructor(private readonly api: BrowserUploadApi = browserUploadApi, private readonly persistence: UploadQueuePersistence = uploadQueuePersistence) {}
     subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -78,7 +79,12 @@ export class BrowserUploadManager {
         if (!removed.size && !changed.length) return this.writes;
         this.saved = next;
         this.writes = this.writes.then(() => persistQueueChanges(this.persistence, owner, { changed, previous, removed })).catch(() => {
-            if (epoch === this.generation) this.emit({ recoveryAvailable: false });
+            if (epoch !== this.generation) return;
+            // Only a failed initial insert means this row was never shared.
+            for (const item of changed) {
+                if (!previous.has(item.id) && this.item(item.id)) this.foregroundOnly.add(item.id);
+            }
+            this.emit({ recoveryAvailable: false });
         });
         return this.writes;
     }
@@ -88,8 +94,9 @@ export class BrowserUploadManager {
         signal.throwIfAborted();
         const item = this.item(id);
         if (!owner || !item) return;
-        // Browsers with persistence disabled can still transfer in the foreground.
-        const latest = this.state.recoveryAvailable ? await claimQueueItem(this.persistence, owner, id, action) : item;
+        // A later write failure cannot make a previously shared row safe to
+        // start or cancel without checking what another tab has done.
+        const latest = this.foregroundOnly.has(id) ? item : await claimQueueItem(this.persistence, owner, id, action);
         signal.throwIfAborted();
         if (!latest) {
             this.files.delete(id);
@@ -111,7 +118,7 @@ export class BrowserUploadManager {
         const epoch = ++this.generation;
         this.lifecycle.abort(); this.lifecycle = new AbortController();
         for (const controller of this.active.values()) controller.abort();
-        this.active.clear(); this.files.clear(); this.saved.clear();
+        this.active.clear(); this.files.clear(); this.saved.clear(); this.foregroundOnly.clear();
         this.emit({ owner, items: [], ready: !owner, recoveryAvailable: true });
         if (!owner) return;
         try {
@@ -281,6 +288,7 @@ export class BrowserUploadManager {
     }
     async remove(id: string) {
         if (!await this.cancel(id)) return;
+        this.foregroundOnly.delete(id);
         this.files.delete(id); this.emit({ items: this.promoteDuplicates(this.state.items.filter(item => item.id !== id)) }); await this.persist();
     }
     private pump() {

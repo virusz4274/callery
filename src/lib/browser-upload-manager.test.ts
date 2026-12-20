@@ -273,6 +273,28 @@ test('a stale tab cancelling a pending row observes the session or receipt from 
     }
 });
 
+test('a failed queue write does not let a stale tab remove another tab’s completed upload', async () => {
+    const server = fixture(), storage = memory(), active = new BrowserUploadManager(server.api, storage.persistence);
+    const stale = new BrowserUploadManager(server.api, storage.persistence);
+    await active.setOwner('owner');
+    active.add([sample()]);
+    const { id } = active.getSnapshot().items[0];
+    await until(() => !!storage.saved.get('owner')?.length);
+    await stale.setOwner('owner');
+
+    const save = storage.persistence.save;
+    storage.persistence.save = async () => { throw new Error('Temporary storage failure'); };
+    stale.pause(id);
+    await until(() => !stale.getSnapshot().recoveryAvailable);
+    storage.persistence.save = save;
+    active.start([id]);
+    await until(() => storage.saved.get('owner')?.[0].status === 'success');
+    await stale.remove(id);
+    assert.equal(stale.getSnapshot().items[0]?.recordingId, 'recording-' + id);
+    assert.equal(storage.saved.get('owner')?.[0]?.recordingId, 'recording-' + id);
+    assert.equal(server.cancelCount, 0);
+});
+
 test('cancellation reconciles an initialization in another tab before an ID is returned', async () => {
     const server = fixture(), storage = memory(), active = new BrowserUploadManager(server.api, storage.persistence);
     const stale = new BrowserUploadManager(server.api, storage.persistence);
