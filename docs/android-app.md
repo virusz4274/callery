@@ -9,9 +9,9 @@ maintained native client or replacement release in this branch.
 The web app/PWA and reusable backend endpoints remain active:
 
 - `POST /api/mobile/sync-session`: exchange a Better Auth cookie or bearer session for a limited 24-hour sync token.
-- `POST /api/mobile/direct-upload/init`: validate metadata and return an upload URL/token and required headers. For a presigned storage URL, send the file using the returned headers.
+- `POST /api/mobile/direct-upload/init` validates metadata and returns an upload URL, token and required headers. Send a unique `Idempotency-Key` header per upload and reuse it with the same metadata if the response is lost. The header is optional for older clients. A retry keeps the original 15-minute direct URL deadline. For a presigned storage URL, send the file using the returned headers.
 - `PUT /api/uploads/content`: when initialization returns this relative URL, resolve it against the configured instance URL and send the file with the required `X-Upload-Token` header and an authenticated session. Origin-less native requests require an `Authorization: Bearer` sync token or Better Auth session token. Browser requests may authenticate by cookie and must supply the configured app origin.
-- `POST /api/mobile/direct-upload/complete`: verify the object, create the recording and schedule optional transcription. Repeating completion returns the existing recording.
+- `POST /api/mobile/direct-upload/complete` verifies the object, creates the recording and schedules optional transcription. Repeating completion returns the existing recording. After a terminal file rejection, correct the file and initialize with a new key.
 
 The direct-upload initialization and completion endpoints accept either the sync
 token or the instance's Better Auth session. Configure the instance URL, log in, then authenticate the

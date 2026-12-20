@@ -240,6 +240,118 @@ test('two tabs keep both partial sessions and startup events cannot clear or rev
     assert.deepEqual(storage.saved.get('owner')!.map(item => item.id), [second.id]);
 });
 
+test('a stale tab cancelling a pending row observes the session or receipt from the active tab', async () => {
+    for (const when of ['pending', 'uploading', 'success']) {
+        const server = fixture(), storage = memory(), active = new BrowserUploadManager(server.api, storage.persistence);
+        const stale = new BrowserUploadManager(server.api, storage.persistence);
+        await active.setOwner('owner');
+        active.add([sample()]);
+        const { id } = active.getSnapshot().items[0];
+        await until(() => !!storage.saved.get('owner')?.length);
+        await stale.setOwner('owner');
+        if (when === 'pending') {
+            await stale.remove(id);
+            active.start([id]);
+            await until(() => active.getSnapshot().items.length === 0);
+            assert.equal(server.createCount, 0);
+        } else {
+            active.start([id]);
+            if (when === 'success') await until(() => storage.saved.get('owner')?.[0].status === 'success');
+            else await until(() => !!storage.saved.get('owner')?.[0].sessionId);
+            await stale.remove(id);
+            if (when === 'success') {
+                assert.equal(server.cancelCount, 0);
+                assert.equal(stale.getSnapshot().items[0].recordingId, 'recording-' + id);
+                assert.equal(storage.saved.get('owner')?.[0].status, 'success');
+            } else {
+                await until(() => active.getSnapshot().items.length === 0);
+                assert.equal(server.cancelCount, 1);
+                assert.equal(server.completeCount, 0);
+                assert.equal(storage.saved.get('owner')?.length, 0);
+            }
+        }
+    }
+});
+
+test('cancellation reconciles an initialization in another tab before an ID is returned', async () => {
+    const server = fixture(), storage = memory(), active = new BrowserUploadManager(server.api, storage.persistence);
+    const stale = new BrowserUploadManager(server.api, storage.persistence);
+    const create = server.api.create;
+    let release!: () => void;
+    const delayed = new Promise<void>(done => { release = done; });
+    let first = true;
+    server.api.create = async (item, signal) => {
+        const session = await create(item, signal);
+        if (first) { first = false; await delayed; }
+        return session;
+    };
+    await active.setOwner('owner');
+    active.add([sample()]);
+    const { id } = active.getSnapshot().items[0];
+    await until(() => !!storage.saved.get('owner')?.length);
+    await stale.setOwner('owner');
+    active.start([id]);
+    await until(() => !first);
+    assert.equal(await stale.cancel(id), true);
+    release();
+    await until(() => active.getSnapshot().items[0].status === 'cancelled');
+    assert.equal(server.createCount, 1);
+    assert.equal(server.cancelCount, 1);
+    assert.equal(server.completeCount, 0);
+});
+
+test('explicit retry gets a fresh identity after capacity refusal and reuses a key after an uncertain response', async () => {
+    for (const definite of [true, false]) {
+        const server = fixture(), storage = memory(), manager = new BrowserUploadManager(server.api, storage.persistence);
+        const create = server.api.create, keys: string[] = [];
+        server.api.create = async (item, signal) => {
+            keys.push(item.requestKey);
+            if (definite && keys[0] === item.requestKey) throw new BrowserUploadError('At capacity', 409, 'upload_capacity_exceeded');
+            const session = await create(item, signal);
+            if (!definite && keys.length === 1) throw new BrowserUploadError('Response lost');
+            return session;
+        };
+        await manager.setOwner('owner');
+        manager.add([sample()]);
+        const { id } = manager.getSnapshot().items[0];
+        manager.start([id]);
+        await until(() => manager.getSnapshot().items[0].status === 'error');
+        manager.start([id]);
+        await until(() => manager.getSnapshot().items[0].status === 'success');
+        assert.equal(keys.length, 2);
+        assert.equal(keys[0] === keys[1], !definite);
+        assert.equal(server.createCount, 1);
+        assert.equal(server.completeCount, 1);
+    }
+});
+
+test('a missing session can be discarded after server cleanup while temporary failures retain the row', async () => {
+    for (const missing of [true, false]) {
+        const server = fixture(), storage = memory(), original = new BrowserUploadManager(server.api, storage.persistence);
+        await original.setOwner('owner');
+        original.add([sample()]);
+        const { id } = original.getSnapshot().items[0];
+        original.start([id]);
+        await until(() => !!storage.saved.get('owner')?.[0].sessionId);
+        original.pause(id);
+        await original.setOwner(null);
+        server.api.status = server.api.cancel = async () => {
+            throw missing ? new BrowserUploadError('Missing', 404, 'not_found') : new BrowserUploadError('Offline', 503, 'upload_unavailable');
+        };
+        const restored = new BrowserUploadManager(server.api, storage.persistence);
+        await restored.setOwner('owner');
+        await until(() => !!restored.getSnapshot().items[0].error);
+        if (missing) assert.match(restored.getSnapshot().items[0].error!, /Check your recordings/);
+        await restored.remove(id);
+        if (missing) {
+            assert.equal(restored.getSnapshot().items.length, 0);
+            restored.add([sample()]);
+            assert.ok(!restored.getSnapshot().items[0].isDuplicate);
+            assert.notEqual(restored.getSnapshot().items[0].id, id);
+        } else assert.equal(restored.getSnapshot().items[0].sessionId, id);
+    }
+});
+
 test('ordinary selection restores unstarted and paused bulk items for review without starting transfers', async () => {
     const server = fixture(), storage = memory(), manager = new BrowserUploadManager(server.api, storage.persistence);
     const files = [sample('pending.wav'), sample('paused.wav', 128)];

@@ -11,6 +11,7 @@ import { completeUpload, registerMobileUpload, type UploadSession } from '@/lib/
 import { IntegrationCollections, integrationDb } from '@/lib/integrations/database';
 import { consumeRateLimit } from '@/lib/rate-limit';
 import { directUploadLengthsVerified, requireSignedContentLength } from '@/lib/integrations/upload-policy';
+import { ApiError, URL_SECONDS } from '@/lib/integrations/contracts';
 import { credentialSurvivesRevocation } from '@/lib/account-access';
 
 export interface InitDirectUploadInput {
@@ -37,9 +38,28 @@ export interface CompleteDirectUploadResult {
     success: boolean;
     recordingId?: string;
     error?: string;
+    errorCode?: string;
 }
 
-export async function initializeDirectUploadForUser(authSubject: string, input: InitDirectUploadInput): Promise<InitDirectUploadResult> {
+async function mobileUploadInstructions(session: UploadSession): Promise<InitDirectUploadResult> {
+    const { prepared, input } = session;
+    const uploadToken = await createUploadSessionToken({
+        authSubject: session.owner, uploadId: session._id, r2Key: session.stagingKey, fileName: input.fileName, fileSize: input.fileSize,
+        mimeType: prepared.mimeType, contactId: prepared.contactId, contactName: prepared.contactName,
+        phoneNumber: prepared.phoneNumber, googleContactId: prepared.googleContactId, contactMatchSource: prepared.contactMatchSource,
+        recordedAtIso: prepared.recordedAt.toISOString(), standardizedDisplayName: prepared.standardizedDisplayName,
+    });
+    const direct = directUploadLengthsVerified();
+    // A replay must not extend the direct PUT's lifetime past the staging cleanup window.
+    const expiresIn = Math.ceil((+session.createdAt + URL_SECONDS * 1000 - Date.now()) / 1000);
+    if (direct && expiresIn <= 0) throw new ApiError(410, 'upload_expired', 'The original upload URL expired. Start a new upload.');
+    const uploadUrl = direct
+        ? requireSignedContentLength(await getSignedUrl(getPresignClient(), new PutObjectCommand({ Bucket: storageBucket(), Key: session.stagingKey, ContentType: prepared.mimeType, ContentLength: input.fileSize }), { expiresIn, signableHeaders: new Set(['content-length']) }))
+        : '/api/uploads/content';
+    return { success: true, uploadUrl, uploadToken, headers: { 'Content-Type': prepared.mimeType, ...(!direct ? { 'X-Upload-Token': uploadToken } : {}) } };
+}
+
+export async function initializeDirectUploadForUser(authSubject: string, input: InitDirectUploadInput, requestKey?: string): Promise<InitDirectUploadResult> {
     try {
         if (!authSubject) return { success: false, error: 'Not authenticated' };
         if (!input.fileName?.trim()) return { success: false, error: 'Invalid file name' };
@@ -49,18 +69,7 @@ export async function initializeDirectUploadForUser(authSubject: string, input: 
         if (!(await consumeRateLimit({ key: `upload-initialize:${authSubject}`, limit: 120, windowMs: 60 * 60_000 })).allowed) return { success: false, error: 'Upload request limit reached. Retry later.' };
         const prepared = await prepareUploadContext(authSubject, input.fileName, input.mimeType);
         if ('error' in prepared) return { success: false, error: prepared.error };
-        const session = await registerMobileUpload(authSubject, prepared, input);
-        const uploadToken = await createUploadSessionToken({
-            authSubject, uploadId: session._id, r2Key: session.stagingKey, fileName: input.fileName, fileSize: input.fileSize,
-            mimeType: prepared.mimeType, contactId: prepared.contactId, contactName: prepared.contactName,
-            phoneNumber: prepared.phoneNumber, googleContactId: prepared.googleContactId, contactMatchSource: prepared.contactMatchSource,
-            recordedAtIso: prepared.recordedAt.toISOString(), standardizedDisplayName: prepared.standardizedDisplayName,
-        });
-        const direct = directUploadLengthsVerified();
-        const uploadUrl = direct
-            ? requireSignedContentLength(await getSignedUrl(getPresignClient(), new PutObjectCommand({ Bucket: storageBucket(), Key: session.stagingKey, ContentType: prepared.mimeType, ContentLength: input.fileSize }), { expiresIn: 900, signableHeaders: new Set(['content-length']) }))
-            : '/api/uploads/content';
-        return { success: true, uploadUrl, uploadToken, headers: { 'Content-Type': prepared.mimeType, ...(!direct ? { 'X-Upload-Token': uploadToken } : {}) } };
+        return await registerMobileUpload(authSubject, prepared, input, mobileUploadInstructions, requestKey);
     } catch (error) {
         logger.error('[directUpload] initialization failed');
         return { success: false, error: error instanceof Error && 'status' in error ? error.message : 'Failed to initialize upload' };
@@ -80,13 +89,19 @@ export async function completeDirectUploadForUser(authSubject: string, input: Co
             _id: payload.uploadId, owner: authSubject, integrationId: 'mobile', stagingKey: payload.r2Key,
         });
         if (!session) return { success: false, error: 'Upload session unavailable.' };
-        if (session.state === 'completed' && session.recordingId) return { success: true, recordingId: session.recordingId };
         if (session.state === 'uploading') {
             const caller = await refreshUploadSessionContact(authSubject, payload);
             session.prepared = { ...session.prepared, contactId: caller.contactId, contactName: caller.contactName, phoneNumber: caller.phoneNumber, contactMatchSource: caller.contactMatchSource, standardizedDisplayName: caller.standardizedDisplayName };
             await db.collection<UploadSession>(IntegrationCollections.uploads).updateOne({ _id: session._id, state: 'uploading' }, { $set: { prepared: session.prepared } });
         }
-        for (let attempt = 0; attempt < 20; attempt++) {
+        for (let attempt = 0; ; attempt++) {
+            if (session.state === 'completed') return { success: true, recordingId: session.recordingId };
+            if (session.state === 'cancelled' || session.state === 'expired') {
+                return { success: false, errorCode: session.errorCode ?? 'upload_' + session.state,
+                    error: session.state === 'expired' ? 'This upload expired. Start a new upload.'
+                        : 'This upload was cancelled. Check the file and start a new upload.' };
+            }
+            if (attempt >= 20) return { success: false, error: 'Upload completion is still in progress. Retry with the same upload token.' };
             try {
                 const result = await completeUpload(session);
                 return { success: true, recordingId: result.recordingId };
@@ -97,9 +112,9 @@ export async function completeDirectUploadForUser(authSubject: string, input: Co
                 if (!session) throw error;
             }
         }
-        return { success: false, error: 'Upload completion is still in progress. Retry with the same upload token.' };
     } catch (error) {
         logger.error('[directUpload] completion failed');
-        return { success: false, error: error instanceof Error && 'status' in error ? error.message : 'Failed to finalize upload' };
+        return { success: false, error: error instanceof Error && 'status' in error ? error.message : 'Failed to finalize upload',
+            ...(error instanceof ApiError && { errorCode: error.code }) };
     }
 }

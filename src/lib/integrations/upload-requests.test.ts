@@ -11,6 +11,19 @@ import type { UploadSession } from './uploads';
 const symbol = Symbol.for('callery.test.upload-requests');
 const shared = globalThis as typeof globalThis & { [symbol]: MemoryBillingDatabase };
 const hook = registerHooks({ resolve(specifier, context, next) {
+    if (context.parentURL?.endsWith('/direct-upload-service.ts')) {
+        const db = "globalThis[Symbol.for('callery.test.upload-requests')]";
+        const mocks: Record<string, string> = {
+            '@/lib/db/users': `export async function findUserByAuthSubject(){return ${db}.user()}`,
+            '@/lib/integrations/database': `export const IntegrationCollections={uploads:'integration_uploads'}; export async function integrationDb(){return ${db}}`,
+            '@/lib/upload-session-token': `export async function verifyUploadSessionToken(){return {uploadId:'sample',authSubject:'owner',r2Key:'stage',iat:1}}
+                export async function createUploadSessionToken(){throw new Error('Synthetic initialization failure')}`,
+            '@/app/actions/upload/prepare-upload-context': `export async function prepareUploadContext(){return {recordedAt:new Date()}}
+                export async function refreshUploadSessionContact(){throw new Error('Unexpected contact refresh')}`,
+            '@/lib/rate-limit': 'export async function consumeRateLimit(){return {allowed:true}}',
+        };
+        if (mocks[specifier]) return { url: 'data:text/javascript,' + encodeURIComponent(mocks[specifier]), shortCircuit: true };
+    }
     if (specifier === './database' && /\/(?:uploads|simple-upload)\.ts$/.test(context.parentURL ?? '')) {
         const source = `export const IntegrationCollections = { uploads: 'integration_uploads' };
             export async function integrationDb() { return globalThis[Symbol.for('callery.test.upload-requests')]; }`;
@@ -19,7 +32,8 @@ const hook = registerHooks({ resolve(specifier, context, next) {
     return next(specifier, context);
 } });
 const { simpleUpload } = await import('./simple-upload');
-const { createUpload } = await import('./uploads');
+const { createUpload, registerMobileUpload } = await import('./uploads');
+const { initializeDirectUploadForUser, completeDirectUploadForUser } = await import('../direct-upload-service');
 hook.deregister();
 
 const actor: ApiActor = { user: userFixture(), principal: { kind: 'api-key', owner: 'owner', connectionId: 'sample',
@@ -27,6 +41,52 @@ const actor: ApiActor = { user: userFixture(), principal: { kind: 'api-key', own
 const key = 'request';
 const mode = 'simple';
 const input = UploadSchema.parse({ fileName: 'sample.wav', fileSize: 6, source: 'sample', externalId: 'synthetic' });
+
+test('failed mobile instructions consume no slots and a lost response reuses one reservation', async t => {
+    const db = shared[symbol] = new MemoryBillingDatabase();
+    const users = db.collection('users'), uploads = db.collection('integration_uploads');
+    users.values.push({ ...userFixture() });
+    const update = users.updateOne.bind(users);
+    // The in-memory adapter cannot evaluate MongoDB's capacity expression.
+    t.mock.method(users, 'updateOne', async (filter: Record<string, unknown>, patch: Record<string, unknown>) => {
+        delete filter.$expr;
+        return update(filter, patch);
+    });
+    assert.equal((await initializeDirectUploadForUser('owner', input, key)).success, false);
+    assert.equal(uploads.values.length, 0);
+    assert.equal(db.user().uploadReservations, undefined);
+    const prepared = { contactId: null, contactName: null, phoneNumber: 'Unknown', extension: 'wav', mimeType: 'audio/wav',
+        recordedAt: new Date(), standardizedDisplayName: 'Sample', r2Key: 'sample' };
+    const instructions = async (session: UploadSession) => session._id;
+    const id = await registerMobileUpload('owner', prepared, input, instructions, key);
+    assert.equal(await registerMobileUpload('owner', prepared, input, instructions, key), id);
+    assert.equal(uploads.values.length, 1);
+    assert.deepEqual(db.user().uploadReservations, { [id]: 6 });
+    await assert.rejects(registerMobileUpload('owner', prepared, { ...input, fileSize: 9 }, instructions, key), /different upload/);
+});
+
+test('repeated mobile completion returns terminal errors immediately and still observes a concurrent success', async t => {
+    const db = shared[symbol] = new MemoryBillingDatabase();
+    db.collection('users').values.push({ ...userFixture() });
+    const uploads = db.collection('integration_uploads');
+    const session = { _id: 'sample', owner: 'owner', integrationId: 'mobile', stagingKey: 'stage', state: 'cancelled',
+        errorCode: 'invalid_audio', leaseUntil: new Date(Date.now() + 60000), expiresAt: new Date(Date.now() + 86400_000) };
+    uploads.values.push(session);
+    const read = t.mock.method(uploads, 'findOne');
+    const complete = () => completeDirectUploadForUser('owner', { uploadToken: 'synthetic' });
+    const rejected = await complete();
+    assert.equal(rejected.errorCode, 'invalid_audio');
+    assert.match(rejected.error!, /start a new upload/);
+    assert.equal(read.mock.callCount(), 1);
+    Object.assign(session, { state: 'finalizing', errorCode: undefined });
+    const claim = uploads.findOneAndUpdate.bind(uploads);
+    t.mock.method(uploads, 'findOneAndUpdate', async (...args: Parameters<typeof claim>) => {
+        const result = await claim(...args);
+        Object.assign(session, { state: 'completed', recordingId: 'saved' });
+        return result;
+    });
+    assert.deepEqual(await complete(), { success: true, recordingId: 'saved' });
+});
 
 test('short and oversized forms cancel the streaming session and release its reservation', async t => {
     t.mock.method(ingestionStorage, 'create', async () => 'multipart');
@@ -48,7 +108,10 @@ test('short and oversized forms cancel the streaming session and release its res
         const body = new FormData();
         body.set('metadata', JSON.stringify(input));
         body.set('file', new Blob([new Uint8Array(size)]), input.fileName);
-        const request = new Request('https://example.test/upload', { method: 'POST', body });
+        // Encode the fixture first. Node 26's lazy FormData producer can
+        // enqueue a trailing boundary after the parser rejects the stream.
+        const encoded = new Response(body);
+        const request = new Request('https://example.test/upload', { method: 'POST', headers: encoded.headers, body: await encoded.arrayBuffer() });
         await assert.rejects(simpleUpload(request, actor, key), /new Idempotency-Key/);
         assert.equal(uploads.values[0].state, 'cancelled');
         assert.equal(uploads.values[0].cleanupPending, false);

@@ -2,7 +2,7 @@
 
 import { browserFileFingerprint, originalFileMatches, sameUploadQueue, type BrowserUploadItem, type BrowserUploadSession } from './browser-uploads-contract';
 import { browserUploadApi, BrowserUploadError, finalizeBrowserUpload, type BrowserUploadApi } from './r2-direct-upload-client';
-import { persistQueueChanges, uploadQueuePersistence, type UploadQueuePersistence } from './browser-upload-persistence';
+import { claimQueueItem, persistQueueChanges, uploadQueuePersistence, type UploadQueuePersistence } from './browser-upload-persistence';
 
 export class UploadTransferSlots {
     private active = 0;
@@ -32,6 +32,8 @@ export async function uploadPartChecksum(bytes: Blob) {
 export interface UploadQueueSnapshot { owner: string | null; items: BrowserUploadItem[]; ready: boolean; recoveryAvailable: boolean }
 const emptySnapshot: UploadQueueSnapshot = { owner: null, items: [], ready: false, recoveryAvailable: true };
 const terminal = (item: BrowserUploadItem) => ['success', 'cancelled', 'expired'].includes(item.status);
+const missingSession = (error: unknown) => error instanceof BrowserUploadError && error.status === 404 && error.code === 'not_found';
+const missingSessionMessage = 'The saved session is no longer available. Check your recordings before uploading this file again.';
 
 const rejectedInitialization = (error: unknown) => error instanceof BrowserUploadError && (
     [400, 402, 410, 413, 415, 422].includes(error.status) ||
@@ -71,14 +73,38 @@ export class BrowserUploadManager {
         const next = new Map(this.state.items.map(item => [item.id, item]));
         const changed = this.state.items.filter(item => this.saved.get(item.id) !== item)
             .map(item => ({ ...item, progressBytes: item.completedBytes }));
-        const added = new Set(changed.filter(item => !this.saved.has(item.id)).map(item => item.id));
+        const previous = this.saved;
         const removed = new Set([...this.saved.keys()].filter(id => !next.has(id)));
         if (!removed.size && !changed.length) return this.writes;
         this.saved = next;
-        this.writes = this.writes.then(() => persistQueueChanges(this.persistence, owner, { changed, added, removed })).catch(() => {
+        this.writes = this.writes.then(() => persistQueueChanges(this.persistence, owner, { changed, previous, removed })).catch(() => {
             if (epoch === this.generation) this.emit({ recoveryAvailable: false });
         });
         return this.writes;
+    }
+    private async reconcile(id: string, action: 'start' | 'cancel', signal: AbortSignal) {
+        const owner = this.state.owner;
+        await this.writes;
+        signal.throwIfAborted();
+        const item = this.item(id);
+        if (!owner || !item) return;
+        // Browsers with persistence disabled can still transfer in the foreground.
+        const latest = this.state.recoveryAvailable ? await claimQueueItem(this.persistence, owner, id, action) : item;
+        signal.throwIfAborted();
+        if (!latest) {
+            this.files.delete(id);
+            this.emit({ items: this.promoteDuplicates(this.state.items.filter(row => row.id !== id)) });
+            return;
+        }
+        if (terminal(latest)) {
+            this.files.delete(id);
+            this.patch(id, latest);
+        } else {
+            this.patch(id, { requestKey: latest.requestKey, sessionId: latest.sessionId,
+                initializationStarted: latest.initializationStarted || action === 'start',
+                checksums: { ...item.checksums, ...latest.checksums } });
+        }
+        return this.item(id);
     }
     async setOwner(owner: string | null) {
         if (owner === this.state.owner && this.state.ready) return;
@@ -115,7 +141,8 @@ export class BrowserUploadManager {
             else this.patch(id, { completedBytes: (session.parts || []).reduce((sum, part) => sum + part.size, 0), expiresAt: session.expiresAt });
         } catch (error) {
             if (epoch !== this.generation) return;
-            if (error instanceof BrowserUploadError && error.status === 410) this.patch(id, { status: 'expired', error: error.message });
+            if (missingSession(error)) this.patch(id, { status: 'expired', error: missingSessionMessage });
+            else if (error instanceof BrowserUploadError && error.status === 410) this.patch(id, { status: 'expired', error: error.message });
             else this.patch(id, { error: error instanceof Error ? error.message : 'Could not check saved upload. Retry when connected.' });
         }
         await this.persist();
@@ -166,7 +193,7 @@ export class BrowserUploadManager {
     start(ids: string[]) {
         for (const id of ids) {
             const item = this.item(id);
-            if (!item || terminal(item) || item.isDuplicate || this.active.has(id)) continue;
+            if (!item || terminal(item) || item.isDuplicate || this.active.has(id) || this.cancellations.has(id)) continue;
             if (!this.files.has(id) && item.completedBytes !== item.fileSize) this.patch(id, { status: 'needs-file' });
             else this.patch(id, { status: this.online ? 'queued' : 'offline', error: undefined });
         }
@@ -197,7 +224,7 @@ export class BrowserUploadManager {
         return task;
     }
     private async cancelItem(id: string): Promise<boolean> {
-        const item = this.item(id);
+        let item = this.item(id);
         if (!item) return true;
         if (item.status === 'success' || item.status === 'expired' || item.status === 'cancelled') return true;
         if (item.status === 'finalizing') return false;
@@ -205,6 +232,10 @@ export class BrowserUploadManager {
         this.active.get(id)?.abort();
         this.patch(id, { status: 'paused', progressBytes: item.completedBytes });
         try {
+            const latest = await this.reconcile(id, 'cancel', this.lifecycle.signal);
+            if (!latest || epoch !== this.generation) return false;
+            item = latest;
+            if (terminal(item)) return item.status !== 'success';
             // If initialization's response was lost, recover its stable request key
             // before cancelling so reservations cannot silently be left behind.
             let sessionId = item.sessionId;
@@ -214,11 +245,13 @@ export class BrowserUploadManager {
                 if (recovered.state === 'completed') { this.acceptCompleted(id, recovered); await this.persist(); return false; }
                 if (recovered.state === 'finalizing') { this.patch(id, { status: 'queued', sessionId: recovered.id, completedBytes: item.fileSize, progressBytes: item.fileSize }); await this.persist(); this.pump(); return false; }
                 sessionId = recovered.id;
+                this.patch(id, { sessionId });
+                item = this.item(id)!;
             }
             if (sessionId) {
                 const session = await this.api.cancel(sessionId, this.lifecycle.signal);
                 if (epoch !== this.generation) return false;
-                if (session.state === 'completed') { this.acceptCompleted(id, session); return false; }
+                if (session.state === 'completed') { this.acceptCompleted(id, session); await this.persist(); return false; }
                 this.patch(id, { sessionId });
             }
             this.patch(id, { status: 'cancelled', error: undefined });
@@ -226,6 +259,11 @@ export class BrowserUploadManager {
             await this.persist(); return true;
         } catch (error) {
             if (epoch !== this.generation) return false;
+            if (item.sessionId && missingSession(error)) {
+                this.patch(id, { status: 'expired', error: missingSessionMessage });
+                this.files.delete(id);
+                await this.persist(); return true;
+            }
             if (!item.sessionId && rejectedInitialization(error)) {
                 this.patch(id, { status: 'cancelled', error: undefined });
                 this.files.delete(id);
@@ -260,7 +298,7 @@ export class BrowserUploadManager {
     private acceptCompleted(id: string, session: BrowserUploadSession) {
         const item = this.item(id);
         if (!item) return;
-        this.patch(id, { status: 'success', completedBytes: item.fileSize, progressBytes: item.fileSize, recordingId: session.recordingId || undefined, error: undefined });
+        this.patch(id, { status: 'success', sessionId: session.id, completedBytes: item.fileSize, progressBytes: item.fileSize, recordingId: session.recordingId || undefined, error: undefined });
         this.files.delete(id);
     }
     private async run(id: string, controller: AbortController, epoch: number) {
@@ -268,10 +306,11 @@ export class BrowserUploadManager {
         const current = () => { signal.throwIfAborted(); if (epoch !== this.generation) throw new DOMException('Account changed', 'AbortError'); return this.item(id)!; };
         try {
             this.patch(id, { status: 'uploading', error: undefined });
+            const latest = await this.reconcile(id, 'start', signal);
+            if (!latest || terminal(latest)) return;
             let item = current();
             let session: BrowserUploadSession;
             if (!item.sessionId) {
-                this.patch(id, { initializationStarted: true }); await this.persist(); item = current();
                 session = await this.api.create(item, signal); item = current();
                 this.patch(id, { sessionId: session.id, expiresAt: session.expiresAt }); await this.persist();
             }
@@ -329,15 +368,20 @@ export class BrowserUploadManager {
                 if (failure) throw failure.reason;
             }
             item = current(); this.patch(id, { status: 'finalizing', completedBytes: item.fileSize, progressBytes: item.fileSize }); await this.persist();
+            const beforeCompletion = await this.reconcile(id, 'start', signal);
+            if (!beforeCompletion || terminal(beforeCompletion)) return;
             session = await finalizeBrowserUpload(this.api, session.id, signal); current();
             if (session.state === 'completed') this.acceptCompleted(id, session);
             else this.patch(id, { status: 'error', error: 'Finalization is still in progress. Recheck this upload.' });
         } catch (error) {
             if (signal.aborted || epoch !== this.generation) return;
+            if (this.item(id)?.sessionId && missingSession(error)) {
+                this.patch(id, { status: 'expired', error: missingSessionMessage }); this.files.delete(id); return;
+            }
             const rejected = !this.item(id)?.sessionId && rejectedInitialization(error);
             const invalidAudio = error instanceof BrowserUploadError && ['invalid_audio', 'mime_mismatch', 'size_mismatch'].includes(error.code);
             this.patch(id, { status: invalidAudio ? 'cancelled' : error instanceof BrowserUploadError && error.status === 410 ? 'expired' : 'error',
-                ...(rejected ? { initializationStarted: false } : {}),
+                ...(rejected ? { initializationStarted: false, requestKey: crypto.randomUUID() } : {}),
                 error: error instanceof Error ? error.message : 'Upload interrupted. Retry to resume saved parts.',
                 progressBytes: this.item(id)?.completedBytes || 0 });
         } finally {

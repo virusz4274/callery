@@ -321,9 +321,11 @@ export async function cleanupUpload(session: UploadSession, database?: Db) {
     await db.collection<UploadSession>(IntegrationCollections.uploads).updateOne({ _id: session._id }, { $set: { cleanupPending: sweepAgain } });
 }
 
-/** Bind a mobile single-PUT upload to durable ingestion without
- * changing its response shape or requiring a new credential. */
-export async function registerMobileUpload(owner: string, prepared: PreparedUploadContext, input: { fileName: string; fileSize: number; mimeType?: string; bulkImportId?: string }): Promise<UploadSession> {
+/** Prepare upload instructions before reserving a slot. Only return them after
+ * the session is durable. Retries of a lost response keep the original identity. */
+export async function registerMobileUpload<T>(owner: string, prepared: PreparedUploadContext,
+    input: { fileName: string; fileSize: number; mimeType?: string; bulkImportId?: string },
+    instructions: (session: UploadSession) => Promise<T>, requestKey?: string): Promise<T> {
     const db = await integrationDb(); const uploads = db.collection<UploadSession>(IntegrationCollections.uploads);
     if (input.bulkImportId !== undefined) {
         if (typeof input.bulkImportId !== 'string' || !input.bulkImportId || input.bulkImportId.length > 128 ||
@@ -331,12 +333,25 @@ export async function registerMobileUpload(owner: string, prepared: PreparedUplo
             throw new ApiError(404, 'import_not_found', 'Bulk import not found for this account.');
         }
     }
-    const id = randomUUID(); const key = fingerprint(id);
+    const id = randomUUID(); const key = requestKey ?? fingerprint(id);
+    const metadata: UploadInput = { fileName: input.fileName, fileSize: input.fileSize, mimeType: input.mimeType, tags: [] };
+    const signature = fingerprint(metadata);
     const existing = await uploads.findOne({ owner, integrationId: 'mobile', requestKey: key });
-    if (existing) return existing;
-    const now = new Date(); const metadata: UploadInput = { fileName: input.fileName, fileSize: input.fileSize, mimeType: input.mimeType, tags: [] };
-    const session: UploadSession = { _id: id, owner, integrationId: 'mobile', requestKey: key, fingerprint: fingerprint(metadata), input: metadata, prepared, ...(input.bulkImportId ? { bulkImportId: input.bulkImportId } : {}), mode: 'mobile', state: 'initializing', stagingKey: `_staging/${owner}/${id}`, finalKey: prepared.r2Key, createdAt: now, expiresAt: new Date(now.getTime() + SESSION_MS), leaseUntil: new Date(0), cleanupPending: false };
+    if (existing) {
+        if (existing.fingerprint !== signature || existing.bulkImportId !== input.bulkImportId) {
+            throw new ApiError(409, 'idempotency_conflict', 'This Idempotency-Key was used for a different upload.');
+        }
+        if (existing.state !== 'initializing') ensureUploading(existing);
+        await assertUploadAccess(existing, db, false);
+        const response = await instructions(existing);
+        if (existing.state === 'initializing') await initializeUpload(existing, db);
+        return response;
+    }
+    const now = new Date();
+    const session: UploadSession = { _id: id, owner, integrationId: 'mobile', requestKey: key, fingerprint: signature, input: metadata, prepared, ...(input.bulkImportId ? { bulkImportId: input.bulkImportId } : {}), mode: 'mobile', state: 'initializing', stagingKey: `_staging/${owner}/${id}`, finalKey: prepared.r2Key, createdAt: now, expiresAt: new Date(now.getTime() + SESSION_MS), leaseUntil: new Date(0), cleanupPending: false };
+    const response = await instructions(session);
     try { await uploads.insertOne(session); }
-    catch (error) { if (!(error instanceof MongoServerError) || error.code !== 11000) throw error; return registerMobileUpload(owner, prepared, input); }
-    return initializeUpload(session, db);
+    catch (error) { if (!(error instanceof MongoServerError) || error.code !== 11000) throw error; return registerMobileUpload(owner, prepared, input, instructions, requestKey); }
+    await initializeUpload(session, db);
+    return response;
 }
