@@ -90,6 +90,7 @@ export async function finalizeJob(
         completedAt: new Date(),
         processedRecordings: job.processedRecordings,
         parts: signedParts,
+        retainedParts: [],
         checkpoint: {
             nextPartNumber: signedParts.length + 1,
         },

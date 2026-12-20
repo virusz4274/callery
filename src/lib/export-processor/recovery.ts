@@ -16,7 +16,7 @@ export async function ensureRecoveryExport(subject: string, db: Db): Promise<{ j
             const previousId = await getRecoveryExport(subject, db);
             if (previousId) {
                 const previous = await getExportJob(previousId, subject, db);
-                return previous && !previous.cleanedAt && !previous.cleanupPending && !previous.abortedAt && previous.status !== 'failed' && previous.archiveExpiresAt > new Date()
+                return previous && !previous.cleanedAt && !previous.cleanupPending && !previous.abortedAt && (previous.status !== 'failed' || previous.retainedParts?.length) && previous.archiveExpiresAt > new Date()
                     ? { jobId: previousId } : { warning: 'The recovery archive for this window is unavailable. Individual recording downloads remain available.' };
             }
             const snapshot = await getExportSourceSnapshot(subject, db);

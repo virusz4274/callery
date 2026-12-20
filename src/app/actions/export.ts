@@ -38,7 +38,7 @@ export async function startExport(targetUserId?: string) {
         const recoveryId = await getRecoveryExport(authSubject, db);
         if (recoveryId) {
             const recovery = await getExportJob(recoveryId, authSubject);
-            if (recovery && !recovery.cleanedAt && !recovery.cleanupPending && !recovery.abortedAt && recovery.archiveExpiresAt > new Date() && recovery.status !== 'failed') {
+            if (recovery && !recovery.cleanedAt && !recovery.cleanupPending && !recovery.abortedAt && recovery.archiveExpiresAt > new Date() && (recovery.status !== 'failed' || recovery.retainedParts?.length)) {
                 return { success: true as const, jobId: recoveryId, cached: true };
             }
             return { success: false as const, message: 'The recovery archive for this billing window is unavailable. Individual recording downloads remain available.' };
@@ -93,8 +93,8 @@ export async function getExportStatus(targetUserId?: string) {
     if (actorSubject !== authSubject && response.parts.some(part => part.url)) {
         await recordCompanyArchiveAccessForSubject(actorSubject, authSubject, 'COMPANY_EXPORT_LINK', response.id, { partCount: response.parts.length });
     }
-    if (!recoveryId && current.status !== 'completed') {
-        const previous = await getLatestExportJob(authSubject, db, true);
+    if (!recoveryId && (current.status !== 'completed' || response.missingAudio)) {
+        const previous = await getLatestExportJob(authSubject, db, true, current._id);
         if (previous?.parts.length && previous.status === 'completed' && !previous.parts.some(part => part.missingAudio)) {
             const { id, createdAt, parts } = toExportJobResponse(await refreshExportDownloadLinks(previous));
             if (parts.length) {
@@ -104,7 +104,7 @@ export async function getExportStatus(targetUserId?: string) {
         }
     }
     if (current.status !== 'failed' && !(current.status === 'completed' && response.missingAudio)) return response;
-    try { return { ...response, ...await getExportRetryAvailability(current, db) }; }
+    try { return { ...response, ...await getExportRetryAvailability(job, db) }; }
     catch { return { ...response, retryAvailable: false, retryUnavailableReason: 'Retry availability could not be checked. Refresh the export status and try again.' }; }
 }
 

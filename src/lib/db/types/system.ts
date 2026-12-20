@@ -137,6 +137,8 @@ export interface ExportJob {
     progress: number; // 0-100
     totalRecordings: number;
     processedRecordings: number;
+    /** Last published archive during a rebuild. Its original archiveExpiresAt stays in force. */
+    retainedParts?: ExportJob['parts'];
     parts: {
         url: string; // R2 Signed URL (or public if bucket is public, likely signed)
         size: number;

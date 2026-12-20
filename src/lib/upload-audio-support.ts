@@ -109,3 +109,11 @@ export function resolveUploadMimeType(fileName: string, mimeType?: string | null
 export function isSupportedUploadFile(file: { name: string; type?: string | null }): boolean {
     return resolveUploadMimeType(file.name, file.type) !== null;
 }
+
+/** Archive members must use a known audio suffix even when the supplied basename has none or conflicts with metadata. */
+export function archiveAudioExtension(fileName: string, mimeType?: string | null): string {
+    const type = resolveUploadMimeType(fileName, mimeType);
+    const original = extractUploadExtension(fileName);
+    if (original && type && extensionToFormat.get(original)?.mimeTypes.includes(type)) return original;
+    return UPLOAD_AUDIO_FORMATS.find(format => type && format.mimeTypes.includes(type))?.extensions[0] ?? 'm4a';
+}

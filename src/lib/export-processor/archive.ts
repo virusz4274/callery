@@ -19,6 +19,7 @@ import { ExportProcessingError, toExportFailure, wrapExportError } from './error
 import { logger } from '@/lib/logger';
 import { currentSummary, readerTranscript } from '@/lib/transcript-content';
 import { transcriptPlainText } from '@/lib/transcript-export';
+import { archiveAudioExtension } from '@/lib/upload-audio-support';
 import type { WorkerMediaBucket } from '@/lib/worker-bindings';
 
 function sanitizeForPath(value: string): string {
@@ -44,7 +45,7 @@ export function archiveRecordingMembers(recording: Recording) {
     const date = new Date(recording.recordedAt);
     const displayName = recording.contactName || recording.phoneNumber || 'Unknown';
     const safeName = sanitizeForPath(displayName).slice(0, 100).replace(/^\.+$/, '_');
-    const ext = sanitizeForPath(recording.fileName.split('.').pop() || 'm4a');
+    const ext = archiveAudioExtension(recording.fileName, recording.mimeType);
     const member = `Contacts/${safeName}/${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, '0')}/${safeName}_${date.getTime()}_${recording._id.toString()}`;
     return {
         audioPath: `${member}.${ext}`,

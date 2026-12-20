@@ -28,7 +28,8 @@ test('streamed Worker ZIP has ZIP64 data and keeps private storage paths out of 
         return { body, size: 4, etag: 'fixture' };
     } } as WorkerMediaBucket;
     const chunks: Uint8Array[] = [];
-    for await (const chunk of streamArchiveZip(bucket, [sampleRecording(), sampleRecording({ r2Key: 'missing-private-storage-key', contactName: 'Missing' })])) {
+    const recording = sampleRecording({ fileName: 'call.json', mimeType: 'audio/wav' });
+    for await (const chunk of streamArchiveZip(bucket, [recording, sampleRecording({ r2Key: 'missing-private-storage-key', contactName: 'Missing' })])) {
         chunks.push(chunk);
     }
     const zip = Buffer.concat(chunks);
@@ -36,6 +37,8 @@ test('streamed Worker ZIP has ZIP64 data and keeps private storage paths out of 
     assert.ok(zip.includes(Buffer.from([0x50, 0x4b, 0x06, 0x06])));
     assert.ok(zip.includes('viewer.html'));
     assert.ok(zip.includes('Contacts/_/2026/01/'));
+    assert.ok(zip.includes(String(recording._id) + '.wav'));
+    assert.ok(zip.includes(String(recording._id) + '.json'));
     assert.ok(zip.includes('.missing.txt'));
     assert.ok(zip.includes(Buffer.from([12, 13, 14, 15])));
     assert.equal(zip.includes('missing-private-storage-key'), false);
@@ -71,5 +74,16 @@ test('colliding display names and times still yield stable, distinct archive mem
     for (const member of ['audioPath', 'jsonPath', 'txtPath'] as const) {
         assert.notEqual(archiveRecordingMembers(one)[member], archiveRecordingMembers(two)[member]);
         assert.ok(archiveRecordingMembers(one)[member].includes(String(one._id)));
+    }
+});
+
+test('both ZIP writers derive unique, playable audio names from validated media types', async () => {
+    const { archiveRecordingMembers, toSerializableRecording } = await import('./archive');
+    for (const fileName of ['call.txt', 'call.json', 'call', 'call.mp3']) {
+        const recording = sampleRecording({ fileName, mimeType: 'audio/wav' });
+        const { audioPath, txtPath, jsonPath } = archiveRecordingMembers(recording);
+        assert.equal(new Set([audioPath, txtPath, jsonPath]).size, 3);
+        assert.ok(audioPath.endsWith('.wav'));
+        assert.equal(toSerializableRecording(recording).fileName, fileName);
     }
 });

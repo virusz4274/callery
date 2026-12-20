@@ -337,10 +337,30 @@ test('a partial archive can be rebuilt once after missing audio is restored', as
     assert.ok(state.job.parts[0].url);
     await requeueFailedExport(state.job, 'owner', state.db, async () => {});
     assert.equal(state.job.parts.length, 0);
+    assert.equal(state.job.retainedParts?.[0].missingAudio, 1);
     assert.equal(state.job.processedRecordings, 0);
     state.upload = upload;
     await processExport(String(state.job._id), 'owner');
     assert.equal(state.job.cacheEligible, true);
     assert.equal(state.job.parts[0].missingAudio, undefined);
+    assert.deepEqual(state.job.retainedParts, []);
     assert.equal(state.job.generationAttempts, 2);
+});
+
+test('a rebuild failure keeps the published generation and its original expiry', async () => {
+    const state = fixture();
+    const upload = state.upload;
+    state.upload = async (...args) => ({ ...await upload(...args), missingAudio: 1 });
+    const id = String(state.job._id);
+    await processExport(id, 'owner');
+    const original = structuredClone(state.job.parts);
+    const deadline = +state.job.archiveExpiresAt;
+    await requeueFailedExport(state.job, 'owner', state.db, async () => {});
+    state.upload = async () => { throw transportFailure(); };
+    await processExport(id, 'owner');
+    assert.equal(state.job.status, 'failed');
+    assert.equal(state.job.generationAttempts, 2);
+    assert.deepEqual(state.job.retainedParts, original);
+    assert.equal(+state.job.archiveExpiresAt, deadline);
+    assert.ok(state.stored.has(original[0].key));
 });

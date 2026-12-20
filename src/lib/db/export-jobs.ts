@@ -40,10 +40,10 @@ export async function getExportJob(jobId: string, authSubject: string, database?
     });
 }
 
-export async function getLatestExportJob(authSubject: string, database?: Db, completedOnly = false): Promise<ExportJob | null> {
+export async function getLatestExportJob(authSubject: string, database?: Db, completedOnly = false, excludeId?: ObjectId): Promise<ExportJob | null> {
     const db = database || await getMongoDb();
     const headers = await db.collection<ExportJob>(COLLECTIONS.EXPORT_JOBS)
-        .find({ authSubject, ...(completedOnly ? {
+        .find({ authSubject, ...(excludeId ? { _id: { $ne: excludeId } } : {}), ...(completedOnly ? {
             status: 'completed' as const, ...activeFilter(), archiveExpiresAt: { $gt: new Date() },
             exportAccessSource: { $ne: 'recovery' }, 'parts.missingAudio': { $exists: false },
         } : {}) })

@@ -18,8 +18,10 @@ const hook = registerHooks({ resolve(specifier, context, next) {
         if (specifier === '@/lib/auth-utils') source = `export async function getAuthSubjectFromSession(){return ${s}.actor;}`;
         if (specifier === 'next/server') source = `export function after(work){${s}.after.push(work);}`;
         if (specifier === '@/lib/export-processor') source = `export async function processExport(jobId){${s}.processed.push(jobId);}`;
-        if (specifier === '@/lib/export-processor/downloads') source = `export async function refreshExportDownloadLinks(job){return job;}`;
         if (specifier === '@/lib/export-processor/object-lifecycle') source = `export async function confirmExportJobAdmission(){}`;
+    }
+    if (parent.endsWith('/export-processor/downloads.ts') && specifier === '@/lib/r2') {
+        source = `export async function getSignedR2Url(key){return 'renewed-' + key;}`;
     }
     if (parent.endsWith('/lib/team-policy.ts')) {
         if (specifier === './db/users/lookup') source = `export async function findUserByAuthSubject(subject){return ${s}.memory.asDb().collection('users').findOne({authSubject:subject});}`;
@@ -228,4 +230,41 @@ test('a newer failed export does not hide a valid previous export', async () => 
     assert.equal(status?.previousArchive?.id, String(previous._id));
     previous.archiveExpiresAt = new Date(0);
     assert.equal((await getExportStatus())?.previousArchive, undefined);
+});
+
+test('an incomplete export retains access to the previous complete archive until revoked or expired', async () => {
+    const { memory, job } = await setup({ status: 'completed', failure: undefined, error: undefined,
+        parts: [{ key: 'partial', size: 80, missingAudio: 1, expiresAt: new Date(0), url: '' }] });
+    const previous = { ...job, _id: new ObjectId(), createdAt: new Date(Date.now() - 25 * 3600000),
+        parts: [{ key: 'full', size: 100, expiresAt: new Date(0), url: '' }] };
+    memory.collection('export_jobs').values.push(previous);
+    const status = await getExportStatus();
+    assert.equal(status?.parts[0].url, 'renewed-partial');
+    assert.equal(status?.previousArchive?.parts[0].url, 'renewed-full');
+    previous.cleanupPending = true;
+    assert.equal((await getExportStatus())?.previousArchive, undefined);
+    previous.cleanupPending = false;
+    previous.archiveExpiresAt = new Date(0);
+    assert.equal((await getExportStatus())?.previousArchive, undefined);
+});
+
+test('a failed recovery rebuild still signs only the original partial archive until its original deadline', async () => {
+    const { memory, job } = await setup({ status: 'completed', exportAccessSource: 'recovery', failure: undefined, error: undefined,
+        parts: [{ key: 'published', size: 80, missingAudio: 1, expiresAt: new Date(0), url: '' }] });
+    memory.user().billingRecovery = { startedAt: new Date(), purgeAt: new Date(Date.now() + 86400_000), warnings: [], exportJobId: String(job._id) };
+    const deadline = +job.archiveExpiresAt;
+    assert.equal((await retryExport(String(job._id))).success, true);
+    assert.equal((await getExportStatus())?.parts[0].url, 'renewed-published');
+    job.parts = [{ key: 'checkpoint', size: 40, expiresAt: new Date(0), url: '' }];
+    job.status = 'failed';
+    job.generationAttempts = 2;
+    const status = await getExportStatus();
+    assert.equal(status?.status, 'failed');
+    assert.equal(status?.parts[0].url, 'renewed-published');
+    assert.equal(status?.missingAudio, 1);
+    assert.equal(+job.archiveExpiresAt, deadline);
+    assert.ok(Date.parse(status!.parts[0].expiresAt) <= deadline);
+    assert.equal((await startExport()).success, true);
+    job.archiveExpiresAt = new Date(0);
+    assert.deepEqual((await getExportStatus())?.parts, []);
 });

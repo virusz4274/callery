@@ -113,14 +113,14 @@ export function ExportDataCard({
                             </div>
                         )}
 
-                        {exportJob.status === 'completed' && (
+                        {exportJob.parts.length > 0 && (
                             <div className="mt-4 space-y-3 border-t border-default-100/80 pt-4">
                                 {Boolean(exportJob.missingAudio) && <div role="alert" className="space-y-2 text-sm text-warning">
                                     <p>Audio missing for {exportJob.missingAudio} recording(s). Metadata and transcript files are included.</p>
-                                    {exportJob.retryAvailable ? <Button onPress={onRetryExport} isDisabled={isBusy} variant="secondary">Rebuild after restoring audio</Button>
-                                        : <p>{exportJob.retryUnavailableReason}</p>}
+                                    {exportJob.status === 'completed' && (exportJob.retryAvailable ? <Button onPress={onRetryExport} isDisabled={isBusy} variant="secondary">Rebuild after restoring audio</Button>
+                                        : <p>{exportJob.retryUnavailableReason}</p>)}
                                 </div>}
-                                <p className="text-sm font-medium text-foreground">Download packages</p>
+                                <p className="text-sm font-medium text-foreground">{exportJob.status === 'completed' ? 'Download packages' : 'Download original incomplete export'}</p>
                                 <div className="grid gap-2 sm:grid-cols-2">
                                     {exportJob.parts.map((part, index) => (
                                         <ActionLink key={index} href={part.url} target="_blank" rel="noopener noreferrer" size="sm" variant="outline" className="w-full justify-center gap-2">

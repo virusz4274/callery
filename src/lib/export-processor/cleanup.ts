@@ -32,7 +32,7 @@ export async function cleanupExpiredExports(limit = 10, dependencies?: { db: imp
         await db.collection<ExportObjectWrite>(EXPORT_OBJECT_WRITES).updateMany({ subject: job.authSubject, jobId: job._id.toString() }, { $set: { state: 'pending' } });
         await removePrefix(`exports/${job.authSubject}/${job._id.toString()}/`);
         await db.collection<ExportJob>(Collections.EXPORT_JOBS).updateOne({ _id: job._id, cleanupPending: true }, { $set: {
-            cleanedAt: new Date(), cleanupPending: false, parts: [], status: 'failed', error: 'This export archive expired after seven days.',
+            cleanedAt: new Date(), cleanupPending: false, parts: [], retainedParts: [], status: 'failed', error: 'This export archive expired after seven days.',
         } });
         cleaned++;
     }

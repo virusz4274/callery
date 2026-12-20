@@ -104,7 +104,7 @@ export async function requeueFailedExport(job: ExportJob, actorSubject: string, 
         archiveExpiresAt: { $gt: new Date() },
     }, {
         $set: { status: 'pending', requestedByAuthSubject: actorSubject, generationAttempts: attempts, updatedAt: new Date(),
-            ...(rebuild ? { parts: [], processedRecordings: 0, progress: 0, checkpoint: { nextPartNumber: 1 } } : {}) },
+            ...(rebuild ? { retainedParts: job.parts, parts: [], processedRecordings: 0, progress: 0, checkpoint: { nextPartNumber: 1 } } : {}) },
         $unset: { error: '', failure: '', workerToken: '', workerLeaseUntil: '', completedAt: '' },
     });
     if (!result.matchedCount) throw new ExportRetryUnavailableError('This export changed while its retry was being prepared. Refresh its status and try again.');

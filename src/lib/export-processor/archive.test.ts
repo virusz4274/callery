@@ -173,6 +173,8 @@ test('a complete archive reads fixture audio and streams its ZIP through the act
 test('ZIP JSON and transcript files expose corrected text and assigned speakers without provider originals or stale summaries', async () => {
     const state = fixture();
     const rec = recording();
+    rec.fileName = 'call.txt';
+    rec.mimeType = 'audio/wav';
     rec.summary = 'Private obsolete summary'; rec.derivedContentStale = { summary: true, embedding: true };
     rec.speakerNames = { s: 'Synthetic manager' };
     rec.fullTranscript = [{ speakerId: 's', text: 'Corrected delivery date', start: 12, words: [], source: { text: 'Private original provider text', words: [] } }];
@@ -184,6 +186,8 @@ test('ZIP JSON and transcript files expose corrected text and assigned speakers 
     const files = unzipSync(state.uploaded[0]);
     const json = Buffer.from(Object.entries(files).find(([name]) => name.endsWith('.json'))![1]).toString();
     const metadata = JSON.parse(json);
+    assert.equal(metadata.fileName, 'call.txt');
+    assert.equal(Buffer.from(Object.entries(files).find(([name]) => name.endsWith('.wav'))![1]).toString(), 'synthetic audio');
     const text = Buffer.from(Object.entries(files).find(([name]) => name.startsWith('Contacts/') && name.endsWith('.txt'))![1]).toString();
     assert.equal(metadata.fullTranscript[0].text, 'Corrected delivery date');
     assert.deepEqual(metadata.speakerNames, { s: 'Synthetic manager' });

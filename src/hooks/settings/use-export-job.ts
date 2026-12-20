@@ -29,9 +29,9 @@ export function useExportJob(toast: ToastFn, employeeId?: string) {
                 setExportJob(status);
                 if (status?.status === 'pending' || status?.status === 'processing') delay = 3000;
                 else {
-                    const part = status?.status === 'completed' ? status.parts[0] : status?.previousArchive?.parts[0];
-                    if (!part) return;
-                    delay = Math.max(5000, Date.parse(part.expiresAt) - Date.now() - 60_000);
+                    const expiries = [status?.parts[0], status?.previousArchive?.parts[0]].flatMap(part => part ? [Date.parse(part.expiresAt)] : []);
+                    if (!expiries.length) return;
+                    delay = Math.max(5000, Math.min(...expiries) - Date.now() - 60_000);
                 }
             } catch {
                 if (active && !warned) reportStatusError();
@@ -57,7 +57,7 @@ export function useExportJob(toast: ToastFn, employeeId?: string) {
             if (result.success && 'cached' in result && result.cached) {
                 const current = await getExportStatus(...target);
                 setExportJob(current);
-                if (current?.status === 'completed' && current.missingAudio) {
+                if (current?.missingAudio) {
                     toast({ title: 'Existing export has missing audio', description: 'Review the incomplete archive before rebuilding.', status: 'danger' });
                 } else {
                     toast({ title: current?.status === 'completed' ? 'Existing export available' : 'Export already in progress', status: 'success' });
@@ -86,7 +86,7 @@ export function useExportJob(toast: ToastFn, employeeId?: string) {
             const result = await retryExport(exportJob.id, ...target);
             if (result.success) {
                 toast({ title: 'Export Retry Queued', description: exportJob.missingAudio ? 'The archive will be rebuilt to include restored audio.' : 'Your existing archive will resume from its saved progress.', status: 'success' });
-                setExportJob({ ...exportJob, status: 'pending', error: undefined, parts: [], missingAudio: undefined, retryAvailable: false, retryUnavailableReason: undefined });
+                setExportJob({ ...exportJob, status: 'pending', error: undefined, retryAvailable: false, retryUnavailableReason: undefined });
             } else {
                 toast({ title: 'Export Retry Unavailable', description: result.message, status: 'danger' });
                 const current = await getExportStatus(...target);
