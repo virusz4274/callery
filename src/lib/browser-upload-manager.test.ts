@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BrowserUploadManager, UploadTransferSlots } from './browser-upload-manager';
-import { decodeUploadQueue, originalFileMatches, resumableImport, sameUploadQueue, type BrowserUploadItem, type BrowserUploadSession } from './browser-uploads-contract';
+import { decodeUploadQueue, originalFileMatches, resumableImport, sameUploadQueue, uploadFileError, type BrowserUploadItem, type BrowserUploadSession } from './browser-uploads-contract';
 import { BrowserUploadError, finalizeBrowserUpload, type BrowserUploadApi } from './r2-direct-upload-client';
 import type { UploadQueuePersistence } from './browser-upload-persistence';
 
@@ -178,6 +178,16 @@ test('finalization polls an active lease without retransferring or requiring a f
     const result = await finalizeBrowserUpload(api, session.id, new AbortController().signal, { intervalMs: 1, maximumPolls: 4 });
     assert.equal(result.recordingId, 'saved-recording'); assert.equal(submissions, 1); assert.equal(reads, 3);
     await assert.rejects(finalizeBrowserUpload({ ...api, status: async () => session } as BrowserUploadApi, session.id, new AbortController().signal, { intervalMs: 1, maximumPolls: 1 }), /still finishing/);
+});
+
+test('file selection accepts both size boundaries and rejects metadata that cannot be restored', () => {
+    const file = { name: 'call.wav', size: 1, type: 'audio/wav', lastModified: 0 };
+    assert.equal(uploadFileError(file), null);
+    assert.equal(uploadFileError({ ...file, size: 5 * 1024 ** 3 }), null);
+    for (const invalid of [{ size: 0 }, { size: 5 * 1024 ** 3 + 1 }, { name: ' '.repeat(2) },
+        { name: 'a'.repeat(252) + '.wav' }, { type: 'a'.repeat(128) }, { lastModified: -1 }]) {
+        assert.ok(uploadFileError({ ...file, ...invalid }));
+    }
 });
 
 test('corrupt browser metadata is ignored and unknown fields never enter the restored queue', () => {

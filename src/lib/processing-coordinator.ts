@@ -204,7 +204,7 @@ export async function releaseRecordingProcessingLease(db: Db, owner: string, id:
 }
 
 /** Keep the exact recording fenced for review after the execution and provider-wait windows close. */
-export async function parkProcessingReview(db: Db, execution: ProcessingSlot | ProviderWait) {
+export async function parkProcessingReview(db: Db, execution: ProcessingIdentity & { owner: string; recordingId: string }) {
     const saved = await db.collection<Recording>(Collections.RECORDINGS).updateOne({
         _id: new ObjectId(execution.recordingId), authSubject: execution.owner, 'processingLease.kind': 'processing',
         'processingLease.jobId': execution.jobId, 'processingLease.attemptId': execution.attemptId, 'processingLease.reviewAt': { $exists: false },

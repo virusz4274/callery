@@ -170,7 +170,7 @@ async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorker
             if (result.failed) {
                 logger.warn('[worker] Dodo postpaid collection needs attention.', result);
             }
-            return result.more;
+            return { more: result.more, failed: result.failed > 0 };
         }
         case 'support': {
             const { processSupportMessages } = await import('@/lib/support-message-queue');

@@ -1,6 +1,7 @@
 'use server';
 
 import { confirmUndeliveredProcessing } from '@/lib/transcription/review';
+import { requiresTranscriptReview } from '@/lib/transcription/processing-errors';
 import { requireCurrentAdmin } from '@/lib/admin-auth';
 import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { Recording } from '@/lib/db/types';
@@ -22,7 +23,8 @@ export async function getProcessingQueueStatus() {
     const db = await getMongoDb();
     const recordings = db.collection<Recording>(Collections.RECORDINGS);
     const [current, cooldowns, parked, parkedCount, backlog, schedules, deletions] = await Promise.all([readProcessingCoordinator(db), readProviderCooldowns(db),
-        recordings.find(reviewFilter, { projection: { authSubject: 1, 'processingLease.jobId': 1, 'processingLease.attemptId': 1 } })
+        recordings.find(reviewFilter, { projection: { authSubject: 1, 'processingLease.jobId': 1, 'processingLease.attemptId': 1,
+            transcriptionJobId: 1, transcriptionAttemptId: 1, processingStatus: 1 } })
             .sort({ 'processingLease.reviewAt': 1, _id: 1 }).limit(reviewLimit).toArray(), recordings.countDocuments(reviewFilter),
         readProcessingBacklog(db).catch(() => null), readMaintenanceStatus(db).catch(() => null), readDeletionBacklog(db).catch(() => null)]);
     const waitingByProvider = new Map<string, number>();
@@ -35,9 +37,16 @@ export async function getProcessingQueueStatus() {
         return { provider, waiting, limit: current.limits.asyncPerProvider, atCapacity: waiting >= current.limits.asyncPerProvider,
             cooldownUntil: cooldowns.get(provider)?.toISOString() };
     });
-    const reviews = new Map(parked.flatMap(({ _id, authSubject, processingLease }) => processingLease?.jobId && processingLease.attemptId
-        ? [[processingLease.attemptId, { jobId: processingLease.jobId, attemptId: processingLease.attemptId, recordingId: _id.toHexString(), owner: authSubject }]]
-        : []));
+    const reviews = new Map<string, { jobId: string; attemptId: string; recordingId: string; owner: string;
+        transcriptIssue?: 'empty_transcript' | 'transcript_envelope_exceeded' }>();
+    for (const row of parked) {
+        const { jobId, attemptId } = row.processingLease ?? {};
+        if (!jobId || !attemptId) continue;
+        const code = row.transcriptionJobId === jobId && row.transcriptionAttemptId === attemptId && requiresTranscriptReview(row.processingStatus)
+            ? row.processingStatus?.code : undefined;
+        reviews.set(attemptId, { jobId, attemptId, recordingId: row._id.toHexString(), owner: row.authSubject,
+            ...(code === 'empty_transcript' || code === 'transcript_envelope_exceeded' ? { transcriptIssue: code } : {}) });
+    }
     let review = parkedCount;
     for (const item of [...current.slots.filter(slot => slot.state === 'quarantined'), ...current.waits.filter(wait => wait.state === 'unknown')]) {
         if (reviews.has(item.attemptId)) continue;

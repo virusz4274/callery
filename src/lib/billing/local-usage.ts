@@ -24,6 +24,7 @@ export interface LocalUsagePeriod {
     /** Accepted postpaid uploads keep their own window's peak and hold. */
     storageHeldMicros?: number;
     storage: UsageAmountAccumulator;
+    /** Final receipts share fractional-micro carry. In-flight amounts live on their delivery. */
     transcription: UsageAmountAccumulator;
 }
 
@@ -37,6 +38,10 @@ export interface LocalAudioReservation {
     heldMicros: number;
     executionPolicy: ExecutionPolicySnapshot;
     state: 'reserved' | 'released';
+    /** Keep the accepted quote above immutable, including across interrupted acceptance. */
+    remainingHold?: { includedSeconds: number; heldMicros: number };
+    /** Durable delivery, awaiting the outcome of another job's included hold. */
+    delivery?: LocalAudioSettlement;
 }
 
 export interface LocalUsage {
@@ -57,14 +62,16 @@ function usageForPeriod(ledger: LocalUsageLedger, period: LocalUsagePeriod) {
 }
 
 export interface LocalAudioSettlement {
+    id: string;
     periodId: string;
-    contractId: string;
+    localContractId: string;
     chargedMicros: number;
     consumedSeconds: number;
     includedSeconds: number;
     quantity: number;
     exactChargeAtoms: string;
     acceptedAt: Date;
+    deliveredAt: Date;
 }
 
 export const localUsageKey = (id: string) => createHash('sha256').update(id).digest('hex');
@@ -104,18 +111,22 @@ export function ensureLocalPeriod(ledger: LocalUsageLedger, contract: LocalBilli
 }
 
 export function reservedIncludedSeconds(usage: LocalUsage, period: LocalUsagePeriod) {
-    return Object.values(usage.audio).reduce((sum, row) =>
-        sum + (row.periodId === period.id && row.state === 'reserved' ? row.includedSeconds : 0), 0);
+    const pending = Object.values(usage.audio).reduce((sum, row) =>
+        sum + (row.periodId === period.id && row.state === 'reserved' && !row.delivery
+            ? (row.remainingHold ?? row).includedSeconds : 0), 0);
+    return Math.min(pending, period.allowance.transcriptionSeconds - period.includedSeconds);
 }
 
-export function quoteLocalAudioHold(usage: LocalUsage, period: LocalUsagePeriod, consumedSeconds: number, alreadyHeld = 0) {
+function audioQuantity(period: LocalUsagePeriod, overageSeconds: number) {
+    return minimumBillableQuantity(period.transcription.tariff, Math.ceil(overageSeconds / 15));
+}
+
+export function quoteLocalAudioHold(usage: LocalUsage, period: LocalUsagePeriod, consumedSeconds: number) {
     assertBillingQuantity(consumedSeconds);
     const available = period.allowance.transcriptionSeconds - period.includedSeconds - reservedIncludedSeconds(usage, period);
-    const includedSeconds = Math.min(consumedSeconds, alreadyHeld + Math.max(0, available));
-    const overage = consumedSeconds - includedSeconds;
-    const tariff = period.transcription.tariff;
-    const quantity = minimumBillableQuantity(tariff, Math.ceil(overage / 15));
-    const heldMicros = quoteUsageQuantity(tariff, quantity).ceilingMicros;
+    const includedSeconds = Math.min(consumedSeconds, available);
+    const quantity = audioQuantity(period, consumedSeconds - includedSeconds);
+    const heldMicros = quoteUsageQuantity(period.transcription.tariff, quantity).ceilingMicros;
     return { includedSeconds, quantity, heldMicros };
 }
 
@@ -141,37 +152,119 @@ export function reserveLocalAudio(ledger: LocalUsageLedger, period: LocalUsagePe
     };
 }
 
-export function releaseLocalAudio(ledger: LocalUsageLedger, id: string) {
+export function releaseLocalAudio(ledger: LocalUsageLedger, id: string): LocalAudioSettlement[] {
     const reservation = ledger.localUsage?.audio[localUsageKey(id)];
-    if (!reservation || reservation.state !== 'reserved') return;
+    if (!reservation || reservation.state !== 'reserved' || reservation.delivery) return [];
     const period = ledger.localUsage?.periods[reservation.periodId];
     if (!period) throw new Error('The accepted local usage period is unavailable.');
-    if (reservation.heldMicros) updatePostpaidUsage(usageForPeriod(ledger, period), { reserveDelta: -reservation.heldMicros });
+    const hold = reservation.remainingHold ?? reservation;
+    if (hold.heldMicros) updatePostpaidUsage(usageForPeriod(ledger, period), { reserveDelta: -hold.heldMicros });
     reservation.state = 'released';
+    return reconcileAudio(ledger, period, hold.includedSeconds, 0);
 }
 
 /** Settle against the accepted period even after a renewal or plan change. */
-export function settleLocalAudio(ledger: LocalUsageLedger, id: string, periodId: string, deliveredAt?: Date): LocalAudioSettlement {
+export function settleLocalAudio(ledger: LocalUsageLedger, id: string, periodId: string, deliveredAt?: Date): LocalAudioSettlement[] {
     const usage = ledger.localUsage;
     const key = localUsageKey(id);
     const row = usage?.audio[key], period = usage?.periods[periodId];
-    if (!row || row.state !== 'reserved' || row.periodId !== periodId || !period) throw new Error('The accepted local audio reservation is unavailable.');
-    const bucket = { ...period.transcription };
-    // Honor every existing hold, but use quota freed by other jobs before charging overage.
-    const { includedSeconds, quantity } = quoteLocalAudioHold(usage!, period, row.consumedSeconds, row.includedSeconds);
-    const chargedMicros = accumulateUsageCharge(bucket, bucket.quantity + quantity).debitMicros;
-    if (!deliveredAt) throw new Error('Postpaid transcription requires its durable delivery timestamp.');
-    if (row.heldMicros || chargedMicros) {
-        updatePostpaidUsage(usageForPeriod(ledger, period), { reserveDelta: -row.heldMicros, accrue: chargedMicros, at: deliveredAt });
-    }
-    period.transcription = bucket;
-    period.includedSeconds += includedSeconds;
+    if (!usage || !row || row.state !== 'reserved' || row.periodId !== periodId || !period) throw new Error('The accepted local audio reservation is unavailable.');
+    if (row.delivery) return [];
+    if (!deliveredAt || !Number.isFinite(+deliveredAt)) throw new Error('Postpaid transcription requires its durable delivery timestamp.');
+    const available = period.allowance.transcriptionSeconds - period.includedSeconds;
+    const free = available - reservedIncludedSeconds(usage, period);
+    const included = Math.min(row.consumedSeconds, available);
+    period.includedSeconds += included;
     period.consumedSeconds += row.consumedSeconds;
-    delete usage!.audio[key];
-    return {
-        periodId, contractId: period.contractId, chargedMicros, consumedSeconds: row.consumedSeconds, includedSeconds,
-        quantity, exactChargeAtoms: quoteUsageQuantity(bucket.tariff, quantity).exactAtoms, acceptedAt: row.acceptedAt,
+    row.delivery = {
+        id, periodId, localContractId: period.contractId, consumedSeconds: row.consumedSeconds,
+        includedSeconds: row.consumedSeconds, acceptedAt: row.acceptedAt, deliveredAt,
+        chargedMicros: 0, quantity: 0, exactChargeAtoms: '0',
     };
+    return reconcileAudio(ledger, period, free, row.consumedSeconds - included, row);
+}
+
+function audioTransferOrder(usage: LocalUsage, period: LocalUsagePeriod, latest?: LocalAudioReservation) {
+    // Charge a new delivery against its own quote first. Give freed time to delivered work before pending jobs.
+    const rows = latest ? [latest] : [];
+    const pending: LocalAudioReservation[] = [];
+    for (const row of Object.values(usage.audio)) {
+        if (row === latest || row.periodId !== period.id || row.state !== 'reserved') continue;
+        if (row.delivery) rows.push(row);
+        else pending.push(row);
+    }
+    rows.push(...pending);
+    if (period.allowance.transcriptionSeconds % 15) {
+        // A custom allowance can end part-way through a block. Transfer whole blocks first
+        // so that splitting the allowance across jobs cannot round up the same block twice.
+        const rank = (row: LocalAudioReservation) => {
+            const guaranteed = (row.remainingHold ?? row).includedSeconds;
+            const covered = row.delivery?.includedSeconds ?? row.consumedSeconds;
+            if ((covered - guaranteed) % 15 === 0) return 0;
+            return guaranteed % 15 ? 1 : 2;
+        };
+        rows.sort((left, right) => rank(left) - rank(right));
+    }
+    return rows;
+}
+
+function accrueDelivery(period: LocalUsagePeriod, delivery: LocalAudioSettlement, final: boolean) {
+    const bucket = period.transcription;
+    const quantity = audioQuantity(period, delivery.consumedSeconds - delivery.includedSeconds);
+    const quote = quoteUsageQuantity(bucket.tariff, quantity);
+    // Draw from the shared fractional carry only once per recording. Splitting
+    // a receipt across callbacks must never charge more than its quoted ceiling.
+    const charged = final ? accumulateUsageCharge(bucket, bucket.quantity + quantity).debitMicros : quote.floorMicros;
+    const accrue = charged - delivery.chargedMicros;
+    delivery.quantity = quantity;
+    delivery.chargedMicros = charged;
+    delivery.exactChargeAtoms = quote.exactAtoms;
+    return accrue;
+}
+
+/**
+ * An included reservation guarantees a price, but only delivery consumes time. If a later
+ * job finishes first, keep its possible overage on hold. Release of the earlier job
+ * makes that time permanently included. Success can make it billable, up to the later
+ * job's accepted quote. Never reopen a finalized receipt.
+ */
+function reconcileAudio(ledger: LocalUsageLedger, period: LocalUsagePeriod, free: number, overage: number,
+    latest?: LocalAudioReservation) {
+    const usage = ledger.localUsage!;
+    const finalized: LocalAudioSettlement[] = [];
+    for (const row of audioTransferOrder(usage, period, latest)) {
+        if (row !== latest && !free && !overage) continue;
+        const hold = row.remainingHold ?? row;
+        const delivery = row.delivery;
+        const covered = delivery?.includedSeconds ?? row.consumedSeconds;
+        const grant = Math.min(free, covered - hold.includedSeconds);
+        const includedSeconds = hold.includedSeconds + grant;
+        free -= grant;
+        const bill = delivery ? Math.min(overage, covered - includedSeconds) : 0;
+        overage -= bill;
+        if (row !== latest && !grant && !bill) continue;
+
+        let accrue = 0;
+        const maximum = audioQuantity(period, row.consumedSeconds - includedSeconds);
+        let heldMicros = quoteUsageQuantity(period.transcription.tariff, maximum).ceilingMicros;
+        if (delivery) {
+            delivery.includedSeconds -= bill;
+            const final = delivery.includedSeconds === includedSeconds;
+            accrue = accrueDelivery(period, delivery, final);
+            heldMicros = final ? 0 : heldMicros - delivery.chargedMicros;
+            if (final) {
+                finalized.push(delivery);
+                delete usage.audio[localUsageKey(row.id)];
+            }
+        }
+        const reserveDelta = heldMicros - hold.heldMicros;
+        if (reserveDelta || accrue) {
+            updatePostpaidUsage(usageForPeriod(ledger, period), { reserveDelta, accrue, at: latest?.delivery?.deliveredAt });
+        }
+        row.remainingHold = { includedSeconds, heldMicros };
+    }
+    if (overage) throw new Error('Delivered transcription exceeds the accepted reservations.');
+    return finalized;
 }
 
 function storageQuantity(period: LocalUsagePeriod, bytes: number) {

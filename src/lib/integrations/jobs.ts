@@ -10,7 +10,7 @@ import { getTeamSettings } from '@/lib/team-policy';
 import { IntegrationCollections, integrationDb } from './database';
 import { ApiError, fingerprint } from './contracts';
 import { recordingWebhookOutcome, type RecordingWebhookEvent } from './recording-webhook-events';
-import { enrichmentNeedsResume, processingFailure, type ProcessingStatus } from '@/lib/transcription/processing-errors';
+import { enrichmentNeedsResume, processingFailure, requiresTranscriptReview, type ProcessingStatus } from '@/lib/transcription/processing-errors';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
 import { asynchronousTranscriptionProvider } from '@/lib/transcription/provider-dispatch';
 import { readProviderCooldowns, recordProviderCooldown } from '@/lib/transcription/provider-cooldowns';
@@ -337,6 +337,13 @@ export async function reconcileTranscriptionBatches(db: Db, batchId?: string) {
     }
 }
 
+/** Keep the exact receipt reviewable before returning worker and provider capacity. */
+async function parkUndeliverableTranscript(db: Db, execution: TranscriptionExecution & { owner: string; recordingId: string }) {
+    if (!await parkProcessingReview(db, execution)) return false;
+    await releaseProcessingSlot(db, execution, true);
+    return true;
+}
+
 /** Async callbacks settle only their own attempt, never a newer job's slot. */
 export async function settleQueuedTranscription(owner: string, recordingId: string, execution?: TranscriptionExecution, database?: Db) {
     const db = database || await integrationDb();
@@ -357,9 +364,15 @@ export async function settleQueuedTranscription(owner: string, recordingId: stri
         leaseUntil: new Date(0),
     }, $unset: { leaseOwner: '' }, ...recordingWebhookOutcome({ _id: jobId, owner, recordingId, attemptId }, state, recording.updatedAt) }, { returnDocument: 'after' });
     if (job) {
-        await clearQueuedRecording(db, job); await releaseSlot(db, job);
-        if (job.state !== 'needs_review' || job.processingStatus?.providerOutcome !== 'unknown') {
-            await settleProviderWait(db, { jobId, attemptId });
+        await clearQueuedRecording(db, job);
+        if (job.state === 'needs_review' && requiresTranscriptReview(job.processingStatus)) {
+            if (!await parkUndeliverableTranscript(db, { owner, recordingId, jobId, attemptId })) {
+                throw new Error('This transcript review no longer owns its recording.');
+            }
+        } else if (job.state === 'needs_review' && job.processingStatus?.providerOutcome === 'unknown') {
+            await releaseSlot(db, job);
+        } else {
+            await releaseProcessingSlot(db, { jobId, attemptId }, true);
             await releaseRecordingProcessingLease(db, owner, recordingId, { jobId, attemptId });
         }
     }
@@ -519,6 +532,7 @@ async function recoverProcessingPool(db: Db) {
             await releaseRecordingProcessingLease(db, job.owner, job.recordingId, execution);
             continue;
         }
+        if (job.state === 'needs_review' && requiresTranscriptReview(job.processingStatus) && await parkUndeliverableTranscript(db, slot)) continue;
         if (job.state === 'needs_review' || job.state === 'failed') {
             if (slot.asyncProvider) { await markProviderWait(db, execution, 'unknown'); await releaseProcessingSlot(db, execution); }
             else if (await parkProcessingReview(db, slot)) await releaseProcessingSlot(db, execution);
@@ -610,6 +624,7 @@ async function recoverProcessingPool(db: Db) {
     for (const wait of latest.waits) {
         const job = await jobs.findOne({ _id: wait.jobId, attemptId: wait.attemptId });
         if (job?.state === 'completed' || job?.state === 'failed' && job.processingStatus?.providerOutcome !== 'unknown') { await settleProviderWait(db, wait); continue; }
+        if (job?.state === 'needs_review' && requiresTranscriptReview(job.processingStatus) && await parkUndeliverableTranscript(db, wait)) continue;
         if (wait.until > new Date()) continue;
         if (wait.state !== 'unknown') {
             const status = processingFailure(new Error('No provider completion arrived within 24 hours. Review before retrying.'), 'transcription', 'unknown');
@@ -853,7 +868,9 @@ async function runPoolJob(db: Db, claimed: NonNullable<Awaited<ReturnType<typeof
             ...recordingWebhookOutcome(job, state),
         });
         await clearQueuedRecording(db, job, { status, message });
-        if (status.providerOutcome === 'unknown') {
+        if (requiresTranscriptReview(status)) {
+            if (!await parkUndeliverableTranscript(db, slot)) await quarantineProcessingSlot(db, execution);
+        } else if (status.providerOutcome === 'unknown') {
             if (slot.asyncProvider) { await markProviderWait(db, execution, 'unknown'); await releaseProcessingSlot(db, execution); }
             else {
                 await quarantineProcessingSlot(db, execution);

@@ -26,6 +26,19 @@ export class ProcessingError extends Error {
     }
 }
 
+export function emptyTranscriptError() {
+    return new ProcessingError('The provider returned no transcript text. Review this recording before retrying.', {
+        stage: 'transcription', state: 'needs_review', code: 'empty_transcript',
+        retryAction: 'contact_admin', providerOutcome: 'responded',
+    });
+}
+
+/** A provider responded, but no transcript could be accepted or billed. */
+export function requiresTranscriptReview(status?: ProcessingStatus) {
+    return status?.stage === 'transcription' && status.state === 'needs_review'
+        && status.providerOutcome === 'responded' && status.retryAction === 'contact_admin';
+}
+
 export class EnrichmentSliceComplete extends Error {
     constructor() { super('This enrichment slice reached its work budget.'); }
 }

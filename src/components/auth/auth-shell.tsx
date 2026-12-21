@@ -29,7 +29,7 @@ export function AuthShell({ title, description, children, footer }: AuthShellPro
                         <ArrowLeft className="size-4" aria-hidden="true" />Back to site
                     </a>}
                 </div>
-                <main className="flex flex-1 items-start justify-center py-6 md:py-12">
+                <div className="flex flex-1 items-start justify-center py-6 md:py-12">
                     <Card className="w-full max-w-md gap-0 rounded-2xl border border-border bg-surface p-0 shadow-surface">
                         <Card.Header className="gap-2 px-5 pt-6 sm:px-8 sm:pt-8">
                             <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
@@ -38,7 +38,7 @@ export function AuthShell({ title, description, children, footer }: AuthShellPro
                         <Card.Content className="px-5 py-6 sm:px-8">{children}</Card.Content>
                         {footer && <Card.Footer className="border-t border-border px-5 py-5 sm:px-8">{footer}</Card.Footer>}
                     </Card>
-                </main>
+                </div>
             </div>
         </div>
     );

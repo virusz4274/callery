@@ -120,13 +120,16 @@ test('saving processing does not save or reset a dirty retention section', async
         import { usePreferenceSettings } from './src/hooks/settings/use-preference-settings';
         import { userProfileKey } from './src/lib/profile-client';
         function Fixture(){
-            const {data}=useSWR(userProfileKey('owner'),async()=>(await fetch('/api/user/profile')).json());
-            const state=usePreferenceSettings({id:'owner'},data?.profile || null);
+            const {data}=useSWR(userProfileKey('owner'),async()=>{
+                const response=await fetch('/api/user/profile');
+                return (await response.json()).profile;
+            });
+            const state=usePreferenceSettings({id:'owner'},data || null);
             return <><output aria-label="Retention draft">{state.dataState.deletionPolicy}</output>
                 <button onClick={()=>state.setDataState({...state.dataState,deletionPolicy:'6m'})}>Edit retention</button>
                 <button onClick={()=>state.setDataState({...state.dataState,transcriptionSettings:{...state.dataState.transcriptionSettings,autoTranscribe:false}})}>Edit processing</button>
-                <button onClick={()=>state.handleSaveData('processing')}>Save processing</button>
-                <button onClick={()=>state.handleSaveData('retention')}>Save retention</button></>;
+                <button disabled={state.isSavingData} onClick={()=>state.handleSaveData('processing')}>Save processing</button>
+                <button disabled={state.isSavingData} onClick={()=>state.handleSaveData('retention')}>Save retention</button></>;
         }
         createRoot(document.getElementById('root')).render(<SWRConfig value={{provider:()=>new Map(),revalidateOnFocus:false}}><Fixture/></SWRConfig>);
     `);
@@ -150,7 +153,8 @@ test('saving processing does not save or reset a dirty retention section', async
     await page.getByRole('button', { name: 'Edit processing', exact: true }).click();
     await page.getByRole('button', { name: 'Save processing', exact: true }).click();
     await expect.poll(() => patches.length).toBe(1);
-    expect(patches[0]).toEqual({ transcriptionSettings: { autoTranscribe: false, defaultProvider: 'gemini' } });
+    expect(patches[0]).toEqual({ transcriptionSettings: { autoTranscribe: false } });
+    expect(profile.transcriptionSettings).toEqual({ autoTranscribe: false, defaultProvider: 'gemini' });
     expect(profile.storageSettings.deletionPolicy).toBe('3m');
     await expect(page.getByLabel('Retention draft')).toHaveText('6m');
     await page.getByRole('button', { name: 'Save retention', exact: true }).click();

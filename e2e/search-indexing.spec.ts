@@ -85,6 +85,27 @@ async function fixture(page: Page, options: {
     return { statusCalls, startCalls, unexpected };
 }
 
+test('idle status checks leave searches alone and a fast indexing batch refreshes results once', async ({ page }) => {
+    let eligible = 125;
+    await fixture(page, { status: () => ({ success: true, status: { ...readyStatus(), eligible: eligible-- } }) });
+    const updates = page.getByLabel('Search coverage updates', { exact: true });
+    const refresh = page.getByRole('button', { name: 'Refresh indexing status', exact: true });
+    await expect(page.getByText(/125 recordings need indexing/)).toBeVisible();
+    await refresh.click();
+    await expect(page.getByText(/124 recordings need indexing/)).toBeVisible();
+    await page.getByRole('button', { name: 'Change indexing scope' }).click();
+    await expect(page.getByText(/123 recordings need indexing/)).toBeVisible();
+    await expect(updates).toHaveText('0');
+
+    await page.getByRole('button', { name: 'Index next 100 recordings', exact: true }).click();
+    await page.getByRole('button', { name: 'Start indexing', exact: true }).click();
+    await expect(page.getByText(/122 recordings need indexing/)).toBeVisible();
+    await expect(updates).toHaveText('1');
+    await refresh.click();
+    await expect(page.getByText(/121 recordings need indexing/)).toBeVisible();
+    await expect(updates).toHaveText('1');
+});
+
 for (const width of [390, 1280]) {
     test(`indexing requires approval for the current scope and refreshes queue progress at ${width}px`, async ({ page }) => {
         await page.setViewportSize({ width, height: 900 });

@@ -7,7 +7,8 @@ import type { ProcessingCoordinator } from '@/lib/processing-coordinator';
 type Fixture = { allowed: boolean; coordinator: ProcessingCoordinator; audits: unknown[]; releases: number; tables: Set<string>; wakes: number;
     jobs: { count: number; oldest: Date | null }; runs: { _id: string; lastSucceededAt?: Date; lastFailedAt?: Date }[];
     deletions: { count: number; oldest: Date | null };
-    parked: { _id: { toHexString: () => string }; authSubject: string; processingLease: { jobId: string; attemptId: string } }[] };
+    parked: { _id: { toHexString: () => string }; authSubject: string; processingLease: { jobId: string; attemptId: string };
+        transcriptionJobId?: string; transcriptionAttemptId?: string; processingStatus?: import('@/lib/transcription/processing-errors').ProcessingStatus }[] };
 const key = Symbol.for('callery.test.processing-admin');
 const shared = globalThis as typeof globalThis & { [key]: Fixture };
 const prelude = `const s=()=>globalThis[Symbol.for('callery.test.processing-admin')];`;
@@ -115,6 +116,17 @@ test('operator status reports bounded backlog and distinguishes overdue, failed 
 
     fixture.runs[1].lastSucceededAt = new Date(now);
     assert.equal((await getProcessingQueueStatus()).schedules?.[1]?.state, 'healthy');
+});
+
+test('parked reviews identify an unusable transcript only for the exact current attempt', async () => {
+    const fixture = setup(), previous = fixture.coordinator.slots.shift()!;
+    fixture.parked.push({ _id: { toHexString: () => previous.recordingId }, authSubject: previous.owner,
+        processingLease: { jobId: previous.jobId, attemptId: previous.attemptId },
+        transcriptionJobId: previous.jobId, transcriptionAttemptId: previous.attemptId,
+        processingStatus: { stage: 'transcription', state: 'needs_review', providerOutcome: 'responded', retryAction: 'contact_admin', code: 'empty_transcript' } });
+    assert.equal((await getProcessingQueueStatus()).reviews[0].transcriptIssue, 'empty_transcript');
+    fixture.parked[0].transcriptionAttemptId = 'another-attempt';
+    assert.equal((await getProcessingQueueStatus()).reviews[0].transcriptIssue, undefined);
 });
 
 test('parked review frees the active pool and clears only its saved recording guard', async () => {

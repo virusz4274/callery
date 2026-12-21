@@ -4,14 +4,15 @@ import type { SonioxTranscript } from './soniox-api-types';
 /** Soniox text pieces include whitespace and can start or end inside a word. */
 export function parseSonioxTranscript(value: unknown, transcriptionId: string) {
     const transcript = value as SonioxTranscript | null;
-    if (!transcript || transcript.id !== transcriptionId || typeof transcript.text !== 'string' || !Array.isArray(transcript.tokens)) {
+    if (!transcript || transcript.id !== transcriptionId || typeof transcript.text !== 'string'
+        || (transcript.tokens !== undefined && !Array.isArray(transcript.tokens))) {
         throw new Error('Soniox returned an invalid transcript.');
     }
     const segments: TranscriptionSegment[] = [];
     const languageWeights = new Map<string, number>();
     let segment: TranscriptionSegment | undefined;
 
-    for (const token of transcript.tokens) {
+    for (const token of transcript.tokens ?? []) {
         if (!token || typeof token.text !== 'string') throw new Error('Soniox returned an invalid transcript token.');
         const speaker = typeof token.speaker === 'string' ? token.speaker : undefined;
         const speakerId = speaker ? `Speaker ${speaker}` : 'Unknown';

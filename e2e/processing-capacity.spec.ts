@@ -43,7 +43,8 @@ test('active and advanced capacity edits save independently under live provider 
                 return route.fulfill({ json: { success: true } });
             }
             const atCapacity = limits.asyncPerProvider <= 3;
-            return route.fulfill({ json: { limits, configuredLimits: limits, ceilings: { active: 8, async: 20 }, active: 2, waiting: 3, review: 0, reviews: [],
+            return route.fulfill({ json: { limits, configuredLimits: limits, ceilings: { active: 8, async: 20 }, active: 2, waiting: 3, review: 1,
+                reviews: [{ jobId: 'job-fixture', attemptId: 'attempt-fixture', recordingId: 'recording-fixture', owner: 'owner-fixture', transcriptIssue: 'transcript_envelope_exceeded' }],
                 backlog: { count: 1000, more: true, oldestAt: new Date(Date.now() - 30 * 60_000).toISOString() },
                 deletions: { count: 2, more: false, oldestAt: new Date(Date.now() - 10 * 60_000).toISOString() },
                 schedules: [{ task: 'ingestion', state: 'overdue', lastSucceededAt: '2026-11-01T12:00:00Z', lastFailedAt: null },
@@ -65,6 +66,12 @@ test('active and advanced capacity edits save independently under live provider 
     await expect(scheduled.getByText(/2 recording deletions pending\. Oldest deletion requested/)).toBeVisible();
     await expect(page.getByText(/Soniox.*is at capacity/)).toBeVisible();
     await expect(page.getByText(/New submissions can resume after/)).toBeVisible();
+    await expect(page.getByText(/The transcript exceeded the processing limits/)).toBeVisible();
+    await expect(page.getByText(/provider may charge again for a retry/)).toBeVisible();
+    const confirmReview = page.getByRole('button', { name: 'Confirm failure and release lock' });
+    await expect(confirmReview).toBeDisabled();
+    await page.getByRole('checkbox', { name: /Callery saved no usable transcript/ }).check();
+    await expect(confirmReview).toBeEnabled();
     await expect(provider).toBeHidden();
     await active.fill('9');
     await expect(page.getByRole('button', { name: 'Save active limit' })).toBeDisabled();

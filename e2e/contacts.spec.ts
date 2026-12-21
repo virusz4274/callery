@@ -76,7 +76,8 @@ test('directory totals survive pagination and searches count matches beyond the 
     await expect(page.getByText('0 matches', { exact: true })).toHaveCount(1);
     await expect(page.getByTestId('contacts-library-count')).toHaveText('45 contacts');
     await expect(page.getByText('No contacts found', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Clear search', exact: true }).click();
+    // Use the no-results action, distinct from the search field's clear icon.
+    await page.getByRole('button', { name: 'Clear search', exact: true }).filter({ hasText: 'Clear search' }).click();
     await expect(search).toHaveValue('');
     await expect(search).toBeFocused();
     await expect(page.getByTestId('contacts-library-count').getByText('45 contacts', { exact: true })).toBeVisible();
@@ -86,6 +87,10 @@ test('directory totals survive pagination and searches count matches beyond the 
     await expect(search).toBeFocused();
     await expect(page.getByText('1 match', { exact: true })).toHaveCount(1);
     await expect(page.getByRole('link', { name: 'Open Zebra Needle 30', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Clear search', exact: true }).click();
+    await expect(search).toHaveValue('');
+    await expect(search).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Clear search', exact: true })).toHaveCount(0);
     expect(libraryRequests).toBe(1);
 });
 

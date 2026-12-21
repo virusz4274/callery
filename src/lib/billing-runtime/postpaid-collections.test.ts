@@ -97,6 +97,24 @@ test('a $7.99 usage balance waits and becomes part of one $17.99 renewal', async
     assert.deepEqual([receipt.kind, receipt.baseMinor, receipt.usageMinor], ['renewal', 1_000, 799]);
 });
 
+test('soft-deleted accounts cannot fill the live collection page and hide a due payment', async () => {
+    const f = await fixture({ usageMinor: 800 });
+    const owner = await f.read();
+    const rows = f.db.collection('users');
+    for (let index = 0; index < 10; index++) {
+        rows.values.unshift({
+            ...userFixture({ authSubject: `deleted-${index}`, localBilling: owner.localBilling }),
+            softDelete: { isDeleted: true },
+            billingAccount: { ...owner.billingAccount, postpaidUsage: { ...owner.billingAccount!.postpaidUsage, nextCheckAt: January } },
+        });
+    }
+    assert.deepEqual(await f.run(inside), { checked: 1, failed: 0 });
+    assert.deepEqual(f.submissions.map(charge => charge.amountMinor), [800]);
+    await rows.updateOne({ authSubject: 'owner' }, { $set: { 'softDelete.isDeleted': true } });
+    assert.deepEqual(await f.run(inside), { checked: 0, failed: 0 });
+    assert.equal(await rows.countDocuments({ 'softDelete.isDeleted': true, 'billingAccount.postpaidUsage.outstandingMicros': micros(800) }), 10);
+});
+
 test('the threshold collects exactly $8 after admission pauses and renews the base at month-end', async () => {
     const f = await fixture({ usageMinor: 800 });
     assert.throws(() => assertPostpaidAdmission(f.ledger.postpaidUsage, 1, inside), /paused/);
@@ -592,7 +610,7 @@ test('an erased account waits for accepted work, pays only final usage, and neve
     const f = await fixture({ usageMinor: 300, erased: true });
     const archive = f.db.collection('billing_deleted_accounts');
     const subject = { authSubject: 'owner' };
-    await archive.updateOne(subject, { $set: { 'billingAccount.postpaidUsage.reservedMicros': 500 } });
+    await archive.updateOne(subject, { $set: { 'softDelete.isDeleted': true, 'billingAccount.postpaidUsage.reservedMicros': 500 } });
     await f.run(February);
     assert.equal(f.submissions.length, 0);
     await archive.updateOne(subject, { $set: { 'billingAccount.postpaidUsage.reservedMicros': 0 } });

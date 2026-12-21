@@ -25,6 +25,8 @@ for (const width of [375, 1280]) {
         await page.getByRole('button', { name: 'Read request: Synthetic delivery question' }).click();
         const dialog = page.getByRole('dialog', { name: detail.subject });
         await expect(dialog.getByText(detail.message, { exact: true })).toBeVisible();
+        await expect(dialog.getByText(`Previous recipient: ${detail.recipient}`, { exact: true })).toBeVisible();
+        await expect(dialog.getByText(`Queue an email to ${detail.retryRecipient}.`, { exact: true })).toBeVisible();
         await expect(dialog.getByRole('button', { name: 'Queue email delivery' })).toBeDisabled();
         await dialog.getByRole('checkbox', { name: /A previous email may already have been delivered/ }).check();
         await dialog.getByRole('button', { name: 'Queue email delivery' }).click();
@@ -39,7 +41,9 @@ for (const width of [375, 1280]) {
         await expect(page.getByRole('status').filter({ hasText: 'Email delivery queued.' })).toBeVisible();
         const retries = fixture.calls.filter(call => call.name === 'retrySupportMessage');
         expect(retries).toHaveLength(2);
-        expect(retries[0].args[0]).toEqual({ id: detail.id, generation: detail.generation, acknowledgeDuplicate: true });
+        for (const retry of retries) expect(retry.args[0]).toEqual({
+            id: detail.id, generation: detail.generation, recipient: detail.retryRecipient, acknowledgeDuplicate: true,
+        });
         expect(fixture.unexpected).toEqual([]);
     });
 }

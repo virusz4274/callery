@@ -96,6 +96,7 @@ async function mockTranscript(page: Page, options: {
     respond?: (input: SemanticSearchInput, owner: string) => Promise<Record<string, unknown>> | Record<string, unknown>;
     playbackLifetimeMs?: number;
     playbackRespond?: (owner: string, index: number) => Promise<{ status?: number }> | { status?: number };
+    failedAudioSources?: number;
 } = {}) {
     const files = await fixtureAssets();
     const unexpected: string[] = [];
@@ -108,6 +109,9 @@ async function mockTranscript(page: Page, options: {
             return route.fulfill({ contentType: name.endsWith('.css') ? 'text/css' : 'text/javascript', body: files.get(name)! });
         }
         if (url.pathname === '/__transcript-audio.wav') {
+            if (Number(url.searchParams.get('signature')) < (options.failedAudioSources ?? 0)) {
+                return route.fulfill({ status: 503, body: 'Synthetic audio outage' });
+            }
             const match = /^bytes=(\d+)-(\d*)$/.exec(request.headers().range || '');
             if (match) {
                 const start = Number(match[1]), end = Math.min(match[2] ? Number(match[2]) : audio.length - 1, audio.length - 1);
@@ -406,6 +410,25 @@ test('terminal playback authorization loss stops the previous media and removes 
     expect(await page.evaluate(() => (window as unknown as { heldTranscriptAudio: HTMLAudioElement }).heldTranscriptAudio.paused)).toBe(true);
     await page.clock.fastForward(60_000);
     expect(fixture.playbacks).toHaveLength(2);
+    expect(fixture.unexpected).toEqual([]);
+});
+
+test('a failed initial audio request renews the source and restores the passage target', async ({ page }) => {
+    const fixture = await mockTranscript(page, { query: '?explicit=1', failedAudioSources: 1 });
+    await readyAudio(page);
+    await expect.poll(() => audioTime(page)).toBe(10);
+    await expect(page.getByRole('button', { name: 'Renew audio access' })).toHaveCount(0);
+    expect(fixture.playbacks).toHaveLength(2);
+    expect(fixture.unexpected).toEqual([]);
+});
+
+test('repeated HTTP errors loading audio stop after one renewal and allow manual retry', async ({ page }) => {
+    const fixture = await mockTranscript(page, { failedAudioSources: 2 });
+    await expect(page.getByText('Audio could not be loaded. Try renewing audio access.', { exact: true })).toBeVisible();
+    expect(fixture.playbacks).toHaveLength(2);
+    await page.getByRole('button', { name: 'Renew audio access', exact: true }).click();
+    await readyAudio(page);
+    expect(fixture.playbacks).toHaveLength(3);
     expect(fixture.unexpected).toEqual([]);
 });
 

@@ -4,7 +4,7 @@ import { Recording } from '@/lib/db/types';
 import { settleRemovedRecording, settleFailedTranscription } from '@/lib/billing-runtime/transcription-receipt';
 import { updateDeferredTranscriptionResult } from '@/lib/transcription/execution';
 import { acceptTranscriptionResult, completeTranscriptionResult } from '@/lib/transcription/completion';
-import { ProcessingError, processingFailure } from '@/lib/transcription/processing-errors';
+import { ProcessingError, processingFailure, requiresTranscriptReview } from '@/lib/transcription/processing-errors';
 import { settleQueuedTranscription, assertQueuedWebhookExecution, queueDeferredTranscriptionCompletion, type IngestionJob } from '@/lib/integrations/jobs';
 import { IntegrationCollections } from '@/lib/integrations/database';
 import { notifyProcessingOutcome } from '@/lib/transcription/notifications';
@@ -30,6 +30,28 @@ function json(body: CallbackResponse['body'], init?: { status: number }): Callba
 }
 
 export interface SonioxCallbackIdentity { recordingId: string; authSubject: string; jobId: string; attemptId: string }
+
+async function fetchSonioxTranscript(recording: Recording, providerId: string) {
+    const { SONIOX_API_KEY: apiKey, SONIOX_API_BASE_URL: baseUrl } = serverEnv;
+    if (!apiKey) throw new Error('SONIOX_API_KEY not configured');
+    const response = await fetch(transcriptionProviderV1Url(baseUrl, `transcriptions/${encodeURIComponent(providerId)}/transcript`), {
+        method: 'GET',
+        signal: AbortSignal.timeout(60_000),
+        headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error(`Failed to fetch transcript (${response.status})`);
+    }
+    const envelope = recording.transcriptionReceipt?.executionPolicy?.transcriptEnvelope ?? defaultTranscriptEnvelope(recording.duration || 60);
+    try {
+        return parseSonioxTranscript(JSON.parse(await readBoundedTranscriptionText(response, envelope.maxResponseBytes)), providerId);
+    } catch (error) {
+        if (!(error instanceof TranscriptionResponseTooLargeError)) throw error;
+        throw new ProcessingError(error.message, { stage: 'transcription', state: 'needs_review',
+            code: 'transcript_envelope_exceeded', retryAction: 'contact_admin', providerOutcome: 'responded' });
+    }
+}
 
 export async function applySonioxCallback(identity: SonioxCallbackIdentity, payload: SonioxWebhookPayload,
     database?: Db): Promise<CallbackResponse> {
@@ -131,49 +153,15 @@ export async function applySonioxCallback(identity: SonioxCallbackIdentity, payl
             return json({ success: true, status: 'error_recorded' });
         }
 
-        // Fetch the actual transcript from Soniox
-        const sonioxApiKey = serverEnv.SONIOX_API_KEY;
-        const sonioxBaseUrl = serverEnv.SONIOX_API_BASE_URL;
-
-        if (!sonioxApiKey) {
-            logger.error('[Soniox Webhook] SONIOX_API_KEY not configured');
-            throw new Error('SONIOX_API_KEY not configured');
-        }
-
-        logger.info(`[Soniox Webhook] Fetching transcript for ${payload.id}...`);
-
-        const transcriptResponse = await fetch(transcriptionProviderV1Url(sonioxBaseUrl, `transcriptions/${encodeURIComponent(payload.id)}/transcript`), {
-            method: 'GET',
-            signal: AbortSignal.timeout(60_000),
-            headers: {
-                'Authorization': `Bearer ${sonioxApiKey}`,
-            },
-        });
-
-        if (!transcriptResponse.ok) {
-            await transcriptResponse.body?.cancel();
-            throw new Error(`Failed to fetch transcript (${transcriptResponse.status})`);
-        }
-
-        const responseLimit = (recording.transcriptionReceipt?.executionPolicy?.transcriptEnvelope || defaultTranscriptEnvelope(recording.duration || 60)).maxResponseBytes;
-        let normalizedTranscript;
-        try {
-            normalizedTranscript = parseSonioxTranscript(JSON.parse(await readBoundedTranscriptionText(transcriptResponse, responseLimit)), payload.id);
-        }
-        catch (error) {
-            if (!(error instanceof TranscriptionResponseTooLargeError)) throw error;
-            const processingStatus = { stage: 'transcription', state: 'needs_review', code: 'transcript_envelope_exceeded', retryAction: 'contact_admin', providerOutcome: 'responded' } as const;
-            await save({ transcriptionStatus: 'failed', transcriptionError: error.message, processingStatus });
-            await settleQueuedTranscription(authSubject, recordingId, execution);
-            await markTranscriptionWebhookProcessed(eventId);
-            return json({ success: true, status: 'needs_review' });
-        }
-
-        const { segments, languageCode } = normalizedTranscript;
         let completion;
         try {
+            // A redelivery may only need to finish settlement. A changed or
+            // expired provider result cannot invalidate the accepted transcript.
+            const transcript = recording.transcriptionResultAttemptId === resultAttempt && recording.fullTranscript
+                ? { segments: recording.fullTranscript, languageCode: recording.languageCode || 'unknown' }
+                : await fetchSonioxTranscript(recording, payload.id);
             const normalizedResult = {
-                segments, languageCode, provider: 'soniox', providerResultId: recording.externalTranscriptionId,
+                ...transcript, provider: 'soniox', providerResultId: recording.externalTranscriptionId,
                 multiplier: recording.transcriptionAttemptConfig?.multiplier ?? recording.transcriptionCostMultiplier ?? 1,
                 model: recording.transcriptionAttemptConfig?.model ?? recording.transcriptionModel,
             } as const;
@@ -185,7 +173,7 @@ export async function applySonioxCallback(identity: SonioxCallbackIdentity, payl
                 } else completion = { outcome: accepted.recording.transcriptionStatus === 'completed' ? 'completed' as const : 'partial' as const };
             } else completion = await completeTranscriptionResult(authSubject, recordingId, normalizedResult, execution);
         } catch (error) {
-            if (!(error instanceof ProcessingError) || error.processingStatus.code !== 'transcript_envelope_exceeded') throw error;
+            if (!(error instanceof ProcessingError) || !requiresTranscriptReview(error.processingStatus)) throw error;
             await save({ transcriptionStatus: 'failed', transcriptionError: error.message, processingStatus: error.processingStatus });
             await settleQueuedTranscription(authSubject, recordingId, execution);
             await markTranscriptionWebhookProcessed(eventId);

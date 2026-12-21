@@ -37,7 +37,12 @@ export function ProcessingQueueSettings() {
                 <summary className="min-h-11 cursor-pointer rounded py-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-accent">Advanced provider limits</summary>
                 <ProviderLimitsForm live={data.limits} configured={data.configuredLimits} max={data.ceilings.async} onSaved={refresh} />
             </details>
-            {data.reviews.length > 0 && <div className="space-y-3 border-t border-border pt-4"><h3 className="font-medium">Provider outcomes needing review</h3><p className="text-sm text-muted">Confirm a failure only after checking the provider dashboard. This releases any unused audio allowance and lets the user retry. Leave uncertain requests here.</p>{data.review > data.reviews.length && <p className="text-sm text-muted">Showing {data.reviews.length} of {data.review} reviews.</p>}{data.reviews.map(item => <ReviewCapacity key={`${item.jobId}:${item.attemptId}`} item={item} onSaved={refresh} />)}</div>}
+            {data.reviews.length > 0 && <div className="space-y-3 border-t border-border pt-4">
+                <h3 className="font-medium">Provider outcomes needing review</h3>
+                <p className="text-sm text-muted">Check the provider dashboard before confirming. Confirmation releases any unused audio allowance and lets the user retry. The provider may charge again for a retry. Leave uncertain requests here.</p>
+                {data.review > data.reviews.length && <p className="text-sm text-muted">Showing {data.reviews.length} of {data.review} reviews.</p>}
+                {data.reviews.map(item => <ReviewCapacity key={`${item.jobId}:${item.attemptId}:${item.transcriptIssue ?? ''}`} item={item} onSaved={refresh} />)}
+            </div>}
             <ScheduledJobs schedules={data.schedules} deletions={data.deletions} />
         </> : !error && <p role="status" className="text-sm text-muted">Loading processing limits…</p>}
     </Surface>;
@@ -72,14 +77,19 @@ function ScheduledJobs({ schedules, deletions }: ScheduleStatus) {
 
 const providerNames: Record<string, string> = { soniox: 'Soniox', elevenlabs: 'ElevenLabs', gemini: 'Gemini', openai_compat: 'OpenAI-compatible' };
 
-function ReviewCapacity({ item, onSaved }: { item: { jobId: string; attemptId: string; recordingId: string; owner: string }; onSaved: () => Promise<void> }) {
+function ReviewCapacity({ item, onSaved }: { item: Awaited<ReturnType<typeof getProcessingQueueStatus>>['reviews'][number]; onSaved: () => Promise<void> }) {
     const [checked, setChecked] = useState(false);
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
     return <div className="space-y-2 rounded-lg border border-warning/30 p-3">
         <p className="break-all text-sm">Recording {item.recordingId}</p>
+        {item.transcriptIssue && <p className="text-sm">{item.transcriptIssue === 'empty_transcript'
+            ? 'The provider returned no transcript text.' : 'The transcript exceeded the processing limits.'} Callery could not save a transcript for this attempt.</p>}
         <details className="text-sm text-muted"><summary className="cursor-pointer py-2">Request identifiers</summary><p className="break-all">Account: {item.owner}<br />Job: {item.jobId}<br />Attempt: {item.attemptId}</p></details>
-        <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={checked} onChange={event => setChecked(event.target.checked)} />I verified with the provider that this request failed without delivering a result.</label>
+        <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={checked} onChange={event => setChecked(event.target.checked)} />
+            {item.transcriptIssue ? 'I verified that Callery saved no usable transcript for this attempt.'
+                : 'I verified with the provider that this request failed without delivering a result.'}
+        </label>
         <Button variant="secondary" className="min-h-11" isDisabled={!checked || pending} onPress={() => {
             setPending(true); setError('');
             void reconcileProcessingQueueReview({ jobId: item.jobId, attemptId: item.attemptId, verifiedNoDelivery: true }).then(onSaved).catch(() => setError('The review changed or could not be saved. Reload before trying again.')).finally(() => setPending(false));

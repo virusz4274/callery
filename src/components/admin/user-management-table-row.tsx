@@ -2,6 +2,7 @@
 
 import { rememberUsersPosition } from '@/lib/admin-navigation';
 import { useState } from 'react';
+import { formatWeightedMinutes } from '@/lib/utils/billing';
 import type { UserResponse } from '@/lib/db/types';
 import { Avatar, Button, Chip, Dropdown, Link, Modal } from '@heroui/react';
 import { MoreVertical } from 'lucide-react';
@@ -83,7 +84,7 @@ export function UserManagementTableRow({
                     <dl className="mt-2 space-y-1 text-sm text-muted xl:hidden">
                         <div className="flex flex-wrap gap-x-2"><dt>Plan:</dt><dd>{user.planName}</dd></div>
                         <div className="flex flex-wrap gap-x-2"><dt>Storage:</dt><dd>{(user.storageUsed / 1024 ** 3).toFixed(2)} / {(user.storageAllocation / 1024 ** 3).toFixed(2)} GiB</dd></div>
-                        <div className="flex flex-wrap gap-x-2"><dt>Transcription:</dt><dd>{(transcription / 60).toFixed(1)} / {user.transcriptionUnlimited ? 'Unlimited' : `${(user.transcriptionAllocation / 60).toFixed(1)} min`}</dd></div>
+                        <div className="flex flex-wrap gap-x-2"><dt>Transcription:</dt><dd>{formatWeightedMinutes(transcription)} / {user.transcriptionUnlimited ? 'Unlimited' : formatWeightedMinutes(user.transcriptionAllocation)}</dd></div>
                         <div className="flex flex-wrap gap-x-2"><dt>Last active:</dt><dd>{user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleDateString() : 'Never'}</dd></div>
                     </dl>
                     {isSoftDeleted ? (
@@ -106,7 +107,7 @@ export function UserManagementTableRow({
                 </div>
                 <div className="text-right">
                     <p className="flex min-h-11 items-center justify-end font-medium">
-                        {(transcription / 60).toFixed(1)} / {user.transcriptionUnlimited ? 'Unlimited' : `${Number((user.transcriptionAllocation / 60).toFixed(2))} min`}
+                        {formatWeightedMinutes(transcription)} / {user.transcriptionUnlimited ? 'Unlimited' : formatWeightedMinutes(user.transcriptionAllocation)}
                     </p>
                 </div>
                 <div className="text-right">

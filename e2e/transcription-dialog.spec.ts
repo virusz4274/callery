@@ -16,6 +16,9 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
         const picker = page.getByRole('dialog', { name: 'Choose transcription model', exact: true });
         await expect(picker).toBeVisible();
         await expect(picker.getByRole('button', { name: /^Use / })).toHaveCount(4);
+        for (const label of ['Soniox · 1× weight', 'ElevenLabs · 2× weight', 'Gemini · 3× weight', 'Compatible server · 0.5× weight']) {
+            await expect(picker.getByText(label, { exact: true })).toBeVisible();
+        }
         await expect(picker.getByText('Gemini', { exact: true }).locator('..').getByText('Default')).toBeVisible();
         const compatible = picker.getByRole('button', { name: 'Use Local or compatible server', exact: true });
         await compatible.scrollIntoViewIfNeeded();

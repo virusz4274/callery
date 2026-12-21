@@ -11,6 +11,7 @@ import { useUser } from '@/lib/auth/client';
 import { authFetchJson } from '@/lib/api-client';
 import { buildLoginRedirectHref } from '@/lib/auth-redirect';
 import { batchApproval } from '@/lib/transcription/batch-types';
+import { providerUsageLabel } from '@/lib/processing-preferences';
 import { isTranscriptionFileSizeAllowed } from '@/lib/transcription-limits';
 import { useToast } from '@/components/toast-provider';
 import { useUserProfile } from '@/hooks/use-user-profile';
@@ -133,7 +134,12 @@ export function TranscriptionPage() {
     };
 
     const renderBatches = (batches: TranscriptionBatch[], empty: string) => batches.length ? (
-        <div className="space-y-4">{batches.map(batch => <TranscriptionBatchCard key={batch.id} batch={batch} providerName={workspace.providers.find(item => item.id === batch.provider)?.name || batch.provider || 'Configured provider'} isPending={Boolean(pending)} onEdit={() => editBatch(batch)} onAction={mutation => batchAction(batch.id, mutation)} />)}</div>
+        <div className="space-y-4">{batches.map(batch => {
+            const provider = workspace.providers.find(item => item.id === batch.provider);
+            const providerName = provider && batch.status === 'draft'
+                ? providerUsageLabel(provider) : provider?.name || batch.provider || 'Configured provider';
+            return <TranscriptionBatchCard key={batch.id} batch={batch} providerName={providerName} isPending={Boolean(pending)} onEdit={() => editBatch(batch)} onAction={mutation => batchAction(batch.id, mutation)} />;
+        })}</div>
     ) : <div className="rounded-xl border border-dashed border-border px-5 py-12 text-center text-sm text-muted">{empty}</div>;
 
     if (isUserLoading || !user) return <div className="flex justify-center p-8"><Spinner aria-label="Loading transcription workspace" /></div>;
@@ -187,7 +193,7 @@ export function TranscriptionPage() {
                                             <Select.Trigger className="min-h-11"><Select.Value /><Select.Indicator /></Select.Trigger>
                                             <Select.Popover><ListBox>
                                                 {selectedProvider && !providerAvailable && <ListBox.Item id={selectedProvider} textValue={`${selectedProvider} (unavailable)`}>{selectedProvider} (unavailable)</ListBox.Item>}
-                                                {workspace.providers.map(item => <ListBox.Item key={item.id} id={item.id} textValue={item.name}>{item.name}</ListBox.Item>)}
+                                                {workspace.providers.map(item => <ListBox.Item key={item.id} id={item.id} textValue={providerUsageLabel(item)}>{providerUsageLabel(item)}</ListBox.Item>)}
                                             </ListBox></Select.Popover>
                                         </Select>
                                     </div>

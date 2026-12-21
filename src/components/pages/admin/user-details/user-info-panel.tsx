@@ -1,5 +1,6 @@
 import { Card, Chip, Surface } from '@heroui/react';
 import { ClientFormattedDate } from '@/components/client-formatted-date';
+import { formatWeightedMinutes } from '@/lib/utils/billing';
 import type { User } from '@/lib/types';
 import { quotaPercent } from '@/lib/admin-validation';
 import { SimpleProgress } from './simple-progress';
@@ -53,7 +54,7 @@ export function UserInfoPanel({ user, teamMode = false }: UserInfoPanelProps) {
                     <div className="mb-1 flex flex-wrap justify-between gap-2">
                         <span className="text-small">Transcription Usage</span>
                         <span className="text-small text-muted">
-                            {(transcription / 60).toFixed(1)} / {user.transcriptionUnlimited ? 'Unlimited' : `${Number((user.transcriptionAllocation / 60).toFixed(2))} min`}
+                            {formatWeightedMinutes(transcription)} / {user.transcriptionUnlimited ? 'Unlimited' : formatWeightedMinutes(user.transcriptionAllocation)}
                         </span>
                     </div>
                     {!!user.transcriptionAllowanceReserved && <p className="text-sm text-muted">Pending jobs reserve another {user.transcriptionAllowanceReserved} weighted seconds.</p>}

@@ -18,7 +18,7 @@ async function mockBatchWorkspace(page: Page, options: { batches?: BatchResponse
     const state: TranscriptionWorkspace = {
         waiting: [waitingRecording('new-first', '2026-10-17', 90), { ...waitingRecording('new-second', '2026-10-17', 30), fileName: 'Call second_20261017_003100.wav' }, waitingRecording('older', '2026-10-16'), waitingRecording('unknown', null)],
         batches: options.batches ?? [],
-        providers: [{ id: 'gemini', name: 'Gemini', description: 'Fixture provider', multiplier: 1 }],
+        providers: [{ id: 'gemini', name: 'Gemini', description: 'Fixture provider', multiplier: 3 }],
         waitingTotal: 4, batchesTotal: 0, waitingNextCursor: null, batchesNextCursor: null,
     };
     const writes: Array<{ id?: string; action?: string; recordingIds?: string[]; acknowledgeProviderOutcome?: boolean }> = [];
@@ -139,6 +139,7 @@ for (const width of [1280, 390]) {
 
         await page.getByRole('checkbox', { name: 'Select October 17, 2026', exact: true }).press('Space');
         await expect(page.getByText('2 selected · 2m 0s', { exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Batch transcription provider' })).toContainText('Gemini · 3× weight');
         await expect(page.getByRole('checkbox', { name: 'Select October 16, 2026', exact: true })).toBeDisabled();
         await page.getByRole('textbox', { name: 'Batch name (optional)' }).fill('October calls');
         await page.getByRole('button', { name: 'Save batch', exact: true }).click();
@@ -152,7 +153,7 @@ for (const width of [1280, 390]) {
         await page.getByRole('button', { name: 'Edit batch', exact: true }).click();
         await page.getByRole('checkbox', { name: 'Select Call second_20261017_003100.wav', exact: true }).press('Space');
         await page.getByRole('button', { name: 'Save changes', exact: true }).click();
-        await expect(page.getByText('1 recording · 1m 30s · Gemini · fixture-model', { exact: true })).toBeVisible();
+        await expect(page.getByText('1 recording · 1m 30s · Gemini · 3× weight · fixture-model', { exact: true })).toBeVisible();
         await page.getByRole('button', { name: 'Start batch', exact: true }).click();
         await expect(page.getByText('Running', { exact: true })).toBeVisible();
         await page.getByRole('button', { name: 'Pause batch', exact: true }).click();

@@ -92,7 +92,8 @@ test('saving processing leaves an edited retention policy unsaved and preserves 
     await page.getByRole('switch', { name: 'Auto-Transcribe', exact: true }).press('Space');
     await page.getByRole('button', { name: 'Save Settings', exact: true }).click();
     await expect(page.getByText('Policy Saved', { exact: true })).toBeVisible();
-    expect(fixture.patches).toEqual([{ transcriptionSettings: { autoTranscribe: true, defaultProvider: 'gemini' } }]);
+    expect(fixture.patches).toEqual([{ transcriptionSettings: { autoTranscribe: true } }]);
+    expect(fixture.profile().transcriptionSettings).toEqual({ ...originalProfile.transcriptionSettings, autoTranscribe: true });
     expect(fixture.profile().storageSettings.deletionPolicy).toBe('never');
     await sections.getByRole('button', { name: 'Retention', exact: true }).click();
     await expect(page.getByRole('button', { name: /Automatic deletion policy$/ })).toContainText('6 Months');

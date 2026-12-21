@@ -1,7 +1,7 @@
 import { Card, ListBox, Select, Switch } from '@heroui/react';
 import { AudioLines } from 'lucide-react';
 import type { AvailableProvider } from '@/app/actions/transcription-providers';
-import { selectedProcessingProvider } from '@/lib/processing-preferences';
+import { providerUsageLabel, selectedProcessingProvider } from '@/lib/processing-preferences';
 import type { TranscriptionProvider } from '@/lib/config';
 
 interface TranscriptionSettingsProps {
@@ -62,6 +62,7 @@ export function TranscriptionSettingsCard({
                             <h4 className="text-base font-semibold text-foreground">Transcription provider</h4>
                             <p className="max-w-2xl text-sm leading-6 text-default-500">
                                 Used for automatic transcriptions and as the default for manual requests.
+                                The weight determines how many weighted minutes each minute of audio uses.
                             </p>
                         </div>
                         <div className="w-full lg:w-72">
@@ -86,9 +87,9 @@ export function TranscriptionSettingsCard({
                                 <Select.Popover>
                                     <ListBox>
                                         {providers.map((provider) => (
-                                            <ListBox.Item key={provider.id} id={provider.id} textValue={provider.name}>
+                                            <ListBox.Item key={provider.id} id={provider.id} textValue={providerUsageLabel(provider)}>
                                                 <div className="flex flex-col">
-                                                    <span>{provider.name}</span>
+                                                    <span>{providerUsageLabel(provider)}</span>
                                                     <span className="text-xs text-default-400">
                                                         {provider.description}
                                                     </span>

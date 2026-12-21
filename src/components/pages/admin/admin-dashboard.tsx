@@ -57,9 +57,9 @@ export function AdminDashboard({ stats, orphanedCount }: AdminDashboardProps) {
     // Convert bytes to GiB
     const storageInGiB = (totalStorageUsed / (1024 * 1024 * 1024)).toFixed(2);
 
-    // Convert seconds to Hours:Minutes
     const transcriptionHours = Math.floor(totalTranscriptionUsed / 3600);
     const transcriptionMinutes = Math.floor((totalTranscriptionUsed % 3600) / 60);
+    const transcriptionSeconds = totalTranscriptionUsed % 60;
 
     return (
         <AdminPageShell
@@ -98,7 +98,7 @@ export function AdminDashboard({ stats, orphanedCount }: AdminDashboardProps) {
                 },
                 {
                     label: 'Weighted transcription',
-                    value: `${transcriptionHours}h ${transcriptionMinutes}m`,
+                    value: `${transcriptionHours}h ${transcriptionMinutes}m${transcriptionSeconds ? ` ${transcriptionSeconds}s` : ''}`,
                     helper: 'Sum of account counters. Paid counters reset on each account’s renewal schedule.',
                     icon: FileAudio,
                 },

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useBrowserUploads } from '@/components/uploads/browser-upload-provider';
 import { isSupportedUploadFile, UPLOAD_AUDIO_FORMAT_LABELS } from '@/lib/upload-audio-support';
-import { sameUploadQueue, uploadIsActive } from '@/lib/browser-uploads-contract';
+import { sameUploadQueue, uploadFileError, uploadIsActive } from '@/lib/browser-uploads-contract';
 
 type ToastFn = (params: { title: string; description?: string; status: 'success' | 'danger' | 'warning' }) => void;
 
@@ -13,9 +13,15 @@ export function useUploadQueue(toast: ToastFn, options: { bulkImportId?: string 
         uploadItems, ready, recoveryAvailable, isDragging, setIsDragging,
         isUploading: uploadItems.some(item => uploadIsActive(item.status)),
         addFiles: (files: File[]) => {
-            const supported = files.filter(isSupportedUploadFile);
-            if (supported.length !== files.length) toast({ title: 'Unsupported files skipped', description: `Choose ${UPLOAD_AUDIO_FORMAT_LABELS.join(', ')} files.`, status: 'warning' });
-            manager.add(supported, options.bulkImportId);
+            const reasons = new Set<string>();
+            const supported = files.filter(file => {
+                const error = isSupportedUploadFile(file) ? uploadFileError(file) : `Choose ${UPLOAD_AUDIO_FORMAT_LABELS.join(', ')} files.`;
+                if (error) reasons.add(error);
+                return !error;
+            });
+            const skipped = files.length - supported.length;
+            if (skipped) toast({ title: `${skipped} file${skipped === 1 ? '' : 's'} skipped`, description: [...reasons].join(' '), status: 'warning' });
+            if (supported.length) manager.add(supported, options.bulkImportId);
         },
         removeFile: (id: string) => { void manager.remove(id); },
         cancelFile: (id: string) => { void manager.cancel(id); },

@@ -9,7 +9,7 @@ import { Recording } from '@/lib/db/types';
 import { settleRemovedRecording, settleFailedTranscription } from '@/lib/billing-runtime/transcription-receipt';
 import { updateDeferredTranscriptionResult } from '@/lib/transcription/execution';
 import { acceptTranscriptionResult, completeTranscriptionResult } from '@/lib/transcription/completion';
-import { ProcessingError, processingFailure } from '@/lib/transcription/processing-errors';
+import { ProcessingError, processingFailure, requiresTranscriptReview } from '@/lib/transcription/processing-errors';
 import { settleQueuedTranscription, assertQueuedWebhookExecution, queueDeferredTranscriptionCompletion } from '@/lib/integrations/jobs';
 import { wakeRecordingJobs } from '@/lib/integrations/dispatch-wake';
 import { notifyProcessingOutcome } from '@/lib/transcription/notifications';
@@ -37,7 +37,7 @@ export const runtime = 'nodejs';
 type ElevenLabsWebhookEnvelope = {
     type?: string;
     error_message?: string;
-    data?: ElevenLabsWebhookPayload & { transcription?: Pick<ElevenLabsWebhookPayload, 'words' | 'language_code' | 'transcription_id'> };
+    data?: ElevenLabsWebhookPayload & { transcription?: Pick<ElevenLabsWebhookPayload, 'text' | 'words' | 'language_code' | 'transcription_id'> };
 } & ElevenLabsWebhookPayload;
 
 function parseElevenLabsMetadata(metadata: unknown): Partial<Record<'recordingId' | 'authSubject' | 'jobId' | 'attemptId', string>> {
@@ -63,6 +63,7 @@ function normalizeElevenLabsPayload(parsed: unknown): ElevenLabsWebhookPayload {
             ...nestedData,
             transcription_id: nestedData.transcription_id || nestedData.transcription?.transcription_id,
             language_code: nestedData.transcription?.language_code || nestedData.language_code,
+            text: nestedData.transcription?.text || nestedData.text,
             words: nestedData.transcription?.words || nestedData.words,
             status: envelope.type === 'speech_to_text_transcription' ? 'success' : nestedData.status,
         };
@@ -188,8 +189,9 @@ export async function POST(request: Request) {
             logger.error('[ElevenLabs Webhook] Missing status field');
             return NextResponse.json({ error: 'Missing status' }, { status: 400 });
         }
-        if (deliveryStatus === 'success' && !Array.isArray(payload.words)) {
-            return NextResponse.json({ error: 'Missing transcript words' }, { status: 400 });
+        if (deliveryStatus === 'success' && payload.words !== undefined
+            && (!Array.isArray(payload.words) || payload.words.some(word => typeof word?.text !== 'string'))) {
+            return NextResponse.json({ error: 'Invalid transcript words' }, { status: 400 });
         }
 
         // Verify the recording exists and belongs to the user
@@ -297,7 +299,7 @@ export async function POST(request: Request) {
         let completion;
         try {
             const normalizedResult = {
-                segments, languageCode, provider: 'elevenlabs', providerResultId: recording.externalTranscriptionId,
+                segments, text: payload.text, languageCode, provider: 'elevenlabs', providerResultId: recording.externalTranscriptionId,
                 multiplier: recording.transcriptionAttemptConfig?.multiplier ?? recording.transcriptionCostMultiplier ?? 1,
                 model: recording.transcriptionAttemptConfig?.model ?? recording.transcriptionModel,
             } as const;
@@ -309,7 +311,7 @@ export async function POST(request: Request) {
                 } else completion = { outcome: accepted.recording.transcriptionStatus === 'completed' ? 'completed' as const : 'partial' as const };
             } else completion = await completeTranscriptionResult(authSubject, recordingId, normalizedResult, execution);
         } catch (error) {
-            if (!(error instanceof ProcessingError) || error.processingStatus.code !== 'transcript_envelope_exceeded') throw error;
+            if (!(error instanceof ProcessingError) || !requiresTranscriptReview(error.processingStatus)) throw error;
             await save({ transcriptionStatus: 'failed', transcriptionError: error.message, processingStatus: error.processingStatus });
             await settleQueuedTranscription(authSubject, recordingId, execution);
             await markTranscriptionWebhookProcessed(eventId);

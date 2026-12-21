@@ -42,6 +42,21 @@ for(const provider of ['gemini','soniox','elevenlabs'] as const)test(`${provider
     assert.equal(f.settlements.size,1);
 });
 
+test('empty and whitespace-only input cannot create a billable receipt, but duplicate delivery can resume the saved result', async () => {
+    const f = setup(), id = f.recording._id!.toHexString();
+    const blank = { ...result('gemini'), segments: [{ speakerId: 'A', text: '  ', words: [] }], text: ' ' };
+    await assert.rejects(completeTranscriptionResult('owner', id, blank, execution), /no transcript text/);
+    await assert.rejects(acceptTranscriptionResult('owner', id, { ...blank, segments: [] }, execution, true), /no transcript text/);
+    assert.equal(f.recording.transcriptionReceipt?.readyAt, undefined);
+    assert.deepEqual(f.events, []);
+    f.settlementError = true;
+    await assert.rejects(acceptTranscriptionResult('owner', id, result('gemini'), execution, true), /Ledger interrupted/);
+    const retry = await acceptTranscriptionResult('owner', id, blank, execution, true);
+    assert.equal(retry.newlyAccepted, false);
+    assert.deepEqual(retry.recording.fullTranscript, result('gemini').segments);
+    assert.equal(f.settlements.size, 1);
+});
+
 test('callback replay preserves checkpoints, and enrichment continuation never replaces the original audio receipt',async()=>{
     const f=setup();f.error=new ProcessingError('Embedding failed',{stage:'embedding',state:'failed',retryAction:'resume_enrichment',providerOutcome:'responded'});
     const id=f.recording._id!.toHexString();await completeTranscriptionResult('owner',id,result('soniox'),execution);

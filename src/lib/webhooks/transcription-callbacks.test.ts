@@ -256,6 +256,45 @@ for (const source of ['webhook', 'reconciliation'] as const) test(`Soniox ${sour
 });
 
 for (const provider of ['soniox', 'elevenlabs'] as const) {
+    for (const words of [undefined, []]) test(`${provider}: preserves plain text with ${words ? 'empty' : 'absent'} word timing`, async t => {
+        const state = fixture(t, provider);
+        const text = 'This transcript has no word timing.';
+        t.mock.method(globalThis, 'fetch', async () => Response.json({ id: 'external-fixture', text, tokens: words }));
+        const response = provider === 'soniox' ? await callback(provider, state) : await signedElevenLabsCallback(JSON.stringify({
+            type: 'speech_to_text_transcription', data: {
+                request_id: 'external-fixture',
+                webhook_metadata: { recordingId: state.recording._id.toHexString(), authSubject: 'owner', jobId: 'job-fixture', attemptId: 'attempt-fixture' },
+                transcription: { language_code: 'en', text, words },
+            },
+        }));
+        assert.equal((await response.json()).status, 'queued');
+        assert.deepEqual(state.recording.fullTranscript, [{ speakerId: 'Unknown', text, words: [] }]);
+        assert.equal(state.usageIncrements, 1);
+    });
+
+    test(`${provider}: a silent replacement preserves the saved transcript, edits and summary without billing`, async t => {
+        const state = fixture(t, provider);
+        const original = {
+            fullTranscript: [{ speakerId: 'A', text: 'Corrected text.', words: [] }],
+            speakerNames: { A: 'Caller' }, summary: 'Previous summary',
+            transcriptEdit: { version: 1, updatedAt: new Date(), updatedBy: 'owner' },
+        };
+        Object.assign(state.recording, structuredClone(original));
+        t.mock.method(globalThis, 'fetch', async () => Response.json({ id: 'external-fixture', text: '', tokens: [] }));
+        const response = provider === 'soniox' ? await callback(provider, state) : await signedElevenLabsCallback(JSON.stringify({
+            status: 'success', request_id: 'external-fixture', text: '  ', words: [{ text: '  ', start: 0, end: 1 }],
+            webhook_metadata: { recordingId: state.recording._id.toHexString(), authSubject: 'owner', jobId: 'job-fixture', attemptId: 'attempt-fixture' },
+        }));
+        assert.equal((await response.json()).status, 'needs_review');
+        const { fullTranscript, speakerNames, summary, transcriptEdit } = state.recording;
+        assert.deepEqual({ fullTranscript, speakerNames, summary, transcriptEdit }, original);
+        assert.equal(state.recording.processingStatus?.code, 'empty_transcript');
+        assert.equal(state.recording.transcriptionResultAttemptId, undefined);
+        assert.equal(state.usageIncrements + state.enrichCalls, 0);
+        assert.equal(state.settled, 1);
+        assert.equal(state.event, 'processed');
+    });
+
     test(`${provider}: a current early callback initializes correlation and queues enrichment once`, async t => {
         const state = fixture(t, provider);
         const response = await callback(provider, state);
@@ -302,6 +341,7 @@ for (const provider of ['soniox', 'elevenlabs'] as const) {
         assert.equal(state.usageReports, 0);
         assert.equal(state.usageIncrements, 0);
         assert.equal(state.usageIds.size, 0);
+        t.mock.method(globalThis, 'fetch', async () => { throw new Error('A saved result must not be downloaded again.'); });
         const response = await callback(provider, state);
         assert.equal(response.status, 200);
         assert.equal(state.usageIncrements, 1);

@@ -140,6 +140,9 @@ test('support validates before sending and retains its empty spam trap', async (
   let submitted = false;
   await page.route('**/api/support', async route => { submitted = true; await route.fulfill({ json: { success: true } }); });
   await page.goto('/support');
+  await expect(page.getByRole('link', { name: /Product updates/ })).toHaveAttribute(
+    'href', marketingPageHref('/changelog') ?? 'https://github.com/virusz4274/callery/releases'
+  );
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   expect(await page.locator('#support-form').evaluate(form => (form as HTMLFormElement).checkValidity())).toBe(false);
   expect(submitted).toBe(false);
@@ -166,7 +169,7 @@ for (const status of [200, 400, 403, 429, 500, 'network'] as const) {
     await expect(alert).not.toContainText(backendError);
     await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
     if (status === 200) {
-      await expect(alert).toContainText('Message sent. We’ll reply by email.');
+      await expect(alert).toContainText('Request saved. We’ll reply by email.');
       await expect(page.getByRole('textbox', { name: /^Subject\*?$/ })).toHaveValue('');
       await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('');
     } else {

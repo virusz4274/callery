@@ -41,6 +41,20 @@ export function browserFileFingerprint(file: Pick<File, 'name' | 'size' | 'lastM
     return `${file.name.toLowerCase()}-${file.size}-${file.lastModified}`;
 }
 
+/** Match the persisted queue limits before accepting a selection. */
+export function uploadFileError(file: Pick<File, 'name' | 'size' | 'lastModified' | 'type'>): string | null {
+    if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > 5 * 1024 ** 3) {
+        return 'Audio files must be between 1 byte and 5 GiB.';
+    }
+    if (typeof file.name !== 'string' || !file.name.trim() || file.name.length > 255) {
+        return 'Use a file name between 1 and 255 characters.';
+    }
+    if (!Number.isSafeInteger(file.lastModified) || file.lastModified < 0 || typeof file.type !== 'string' || file.type.length > 127) {
+        return 'Check the file type and modification date.';
+    }
+    return null;
+}
+
 export function originalFileMatches(item: BrowserUploadItem, file: Pick<File, 'name' | 'size' | 'lastModified'>) {
     return item.fileName === file.name && item.fileSize === file.size && item.lastModified === file.lastModified;
 }
@@ -66,8 +80,7 @@ export function decodeUploadQueue(value: unknown): BrowserUploadItem[] {
     return value.flatMap((input: unknown): BrowserUploadItem[] => {
         if (!input || typeof input !== 'object') return [];
         const item = input as BrowserUploadItem;
-        if (!text(item.id) || !text(item.fileName, 255) || !Number.isSafeInteger(item.fileSize) || item.fileSize < 1 || item.fileSize > 5 * 1024 ** 3 ||
-            !Number.isSafeInteger(item.lastModified) || item.lastModified < 0 || typeof item.mimeType !== 'string' || item.mimeType.length > 127 ||
+        if (!text(item.id) || uploadFileError({ name: item.fileName, size: item.fileSize, lastModified: item.lastModified, type: item.mimeType }) ||
             !text(item.requestKey) || !/^[\x21-\x7e]+$/.test(item.requestKey) || !statuses.has(item.status) ||
             item.fingerprint !== browserFileFingerprint({ name: item.fileName, size: item.fileSize, lastModified: item.lastModified }) ||
             !Number.isSafeInteger(item.completedBytes) || item.completedBytes < 0 || item.completedBytes > item.fileSize ||

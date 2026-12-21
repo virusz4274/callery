@@ -518,6 +518,9 @@ export async function sweepPostpaidCollections(db: Db, adapter: PaymentProviderA
     const result = { checked: 0, failed: 0 };
     if (adapter.scope.provider !== 'dodo' || !adapter.postpaid) return result;
     const rows = await users(db, erased).find({ ...scopeFilter(adapter.scope), [`${ledgerPath}.closedAt`]: { $exists: false },
+        // A deleted user's final charge belongs to the archive. Skipping them
+        // only after limit() can keep returning the same full page forever.
+        ...(!erased && { 'softDelete.isDeleted': { $ne: true } }),
         [`${ledgerPath}.nextCheckAt`]: { $lte: now },
         $or: [{ [`${ledgerPath}.pending`]: { $exists: true } }, { [`${ledgerPath}.issue`]: { $exists: false } }],
     }).sort({ [`${ledgerPath}.nextCheckAt`]: 1, _id: 1 }).limit(10).toArray();

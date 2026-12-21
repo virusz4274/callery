@@ -1,8 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { processingChanges, selectedProcessingProvider } from './processing-preferences';
+import { processingChanges, providerUsageLabel, selectedProcessingProvider } from './processing-preferences';
 
 const gemini = { id: 'gemini' as const, name: 'Gemini', description: '', multiplier: 1 };
+
+test('provider labels reflect the supplied policy, including fractional self-hosted weights', () => {
+    assert.equal(providerUsageLabel(gemini), 'Gemini · 1× weight');
+    assert.equal(providerUsageLabel({ ...gemini, multiplier: 3 }), 'Gemini · 3× weight');
+    assert.equal(providerUsageLabel({ ...gemini, multiplier: 0.5 }), 'Gemini · 0.5× weight');
+    assert.equal(providerUsageLabel({ ...gemini, multiplier: NaN }), 'Gemini');
+});
 
 test('an unavailable default is never presented as the first available provider', () => {
     assert.equal(selectedProcessingProvider([gemini]), undefined);

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import type { UserResponse } from '../src/lib/db/types';
+import type { UpdateProfileBody } from '../src/lib/schemas';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -23,7 +24,7 @@ const providers = [
 
 async function mockSettings(page: Page, failSaves = false) {
     let profile = structuredClone(initialProfile);
-    const saves: Array<{ storageSettings?: UserResponse['storageSettings']; transcriptionSettings?: UserResponse['transcriptionSettings'] }> = [];
+    const saves: UpdateProfileBody[] = [];
     const unexpectedActions: string[] = [];
     const actionNames = new Map<string, string>();
     // Production builds expose action names in the server manifest.
@@ -91,7 +92,7 @@ async function mockSettings(page: Page, failSaves = false) {
 
     await page.goto('/settings?tab=processing');
     await expect(page.getByRole('switch', { name: 'Auto-Transcribe', exact: true })).toBeChecked();
-    await expect(page.getByRole('button', { name: 'Default transcription provider' })).toContainText('Gemini');
+    await expect(page.getByRole('button', { name: 'Default transcription provider' })).toContainText('Gemini · 0.5× weight');
     return { saves, unexpectedActions, profile: () => profile };
 }
 
@@ -100,29 +101,33 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
         await page.setViewportSize(viewport);
         const fixture = await mockSettings(page);
         const toggle = page.getByRole('switch', { name: 'Auto-Transcribe', exact: true });
+        const provider = page.getByRole('button', { name: 'Default transcription provider' });
 
         // Click the visible switch track, then exercise its native keyboard input.
         await page.locator('[data-slot="switch-control"]').click();
         await expect(toggle).not.toBeChecked();
-        await expect(page.getByRole('button', { name: 'Default transcription provider' })).toHaveCount(0);
+        // Manual requests still use this default when automatic transcription is off.
+        await expect(provider).toBeEnabled();
+        await expect(provider).toContainText('Gemini');
         expect(fixture.saves).toEqual([]);
         await page.getByRole('button', { name: 'Save Settings', exact: true }).click();
         await expect(page.getByText('Policy Saved', { exact: true })).toBeVisible();
-        expect(fixture.saves).toEqual([{
-            transcriptionSettings: { autoTranscribe: false, defaultProvider: 'gemini' },
-        }]);
+        expect(fixture.saves).toEqual([{ transcriptionSettings: { autoTranscribe: false } }]);
+        expect(fixture.profile().transcriptionSettings).toEqual({ ...initialProfile.transcriptionSettings, autoTranscribe: false });
 
         await page.reload();
         await expect(toggle).not.toBeChecked();
+        await expect(provider).toContainText('Gemini');
         await toggle.press('Space');
         await expect(toggle).toBeChecked();
         await expect(toggle).toBeFocused();
-        await expect(page.getByRole('button', { name: 'Default transcription provider' })).toContainText('Gemini');
+        await expect(provider).toContainText('Gemini');
         await page.getByRole('button', { name: 'Save Settings', exact: true }).click();
         await expect(page.getByText('Policy Saved', { exact: true })).toBeVisible();
-        expect(fixture.saves[1]).toEqual({
-            transcriptionSettings: { autoTranscribe: true, defaultProvider: 'gemini' },
-        });
+        expect(fixture.saves).toEqual([
+            { transcriptionSettings: { autoTranscribe: false } },
+            { transcriptionSettings: { autoTranscribe: true } },
+        ]);
         expect(fixture.profile()).toEqual(initialProfile);
         await page.reload();
         await expect(toggle).toBeChecked();

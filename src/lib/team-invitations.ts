@@ -16,6 +16,8 @@ export interface TeamInvitation {
     acceptedBy?: string;
 }
 
+export class InvitationRequiredError extends Error {}
+
 export async function assertSignupAllowed(email: string, existingSubject?: string): Promise<void> {
     const settings = await getRequiredSystemSettings();
     if (!settings.team?.enabled) {
@@ -25,7 +27,7 @@ export async function assertSignupAllowed(email: string, existingSubject?: strin
     if (isBootstrapAdminEmail(email)) return;
     const db = await getMongoDb();
     const invite = await db.collection<TeamInvitation>(Collections.TEAM_INVITATIONS).findOne({ email: email.trim().toLowerCase() });
-    if (!isInvitationPending(invite) && !(existingSubject && invite?.status === 'accepted' && invite.acceptedBy === existingSubject)) throw new Error('Ask your company administrator for a current invitation.');
+    if (!isInvitationPending(invite) && !(existingSubject && invite?.status === 'accepted' && invite.acceptedBy === existingSubject)) throw new InvitationRequiredError('Ask your company administrator for a current invitation.');
 }
 
 export async function acceptTeamInvitation(email: string, subject: string): Promise<void> {

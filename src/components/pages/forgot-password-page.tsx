@@ -22,7 +22,7 @@ export function ForgotPasswordPage() {
 
   const [email, setEmail] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isSent, setIsSent] = useState(false);
+  const [requestedEmail, setRequestedEmail] = useState<string | null>(null);
 
   useEffect(() => {
     if (user) {
@@ -32,11 +32,12 @@ export function ForgotPasswordPage() {
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    const address = email.trim();
     setIsSubmitting(true);
 
     try {
-      await auth.requestPasswordReset(email.trim(), postAuthPath);
-      setIsSent(true);
+      await auth.requestPasswordReset(address, postAuthPath);
+      setRequestedEmail(address);
     } catch (error) {
       toast({ title: 'Reset Failed', description: error instanceof Error ? error.message : 'Failed to send reset email', status: 'danger' });
     } finally {
@@ -70,14 +71,14 @@ export function ForgotPasswordPage() {
         <div className="space-y-4">
           <p className="text-sm text-default-600">Password recovery is unavailable on this instance. Contact its administrator.</p>
         </div>
-      ) : isSent ? (
+      ) : requestedEmail ? (
         <div className="space-y-4">
           <div className="rounded-xl border border-success/20 bg-success/10 px-5 py-4">
             <p className="text-sm font-medium text-foreground">
-              If an account exists for <span className="font-semibold">{email}</span>, a reset link has been sent.
+              If an account exists for <span className="break-words font-semibold">{requestedEmail}</span>, check your inbox for a reset link.
             </p>
             <p className="mt-2 text-sm text-default-500">
-              Check spam or promotions if it does not appear in your inbox within a few minutes.
+              If it doesn’t arrive within a few minutes, check spam or try again.
             </p>
           </div>
 
@@ -88,17 +89,15 @@ export function ForgotPasswordPage() {
             <Button
               variant="ghost"
               className="h-12 rounded-full border border-default-200 bg-background/60"
-              onPress={() => {
-                setIsSent(false);
-              }}
+              onPress={() => setRequestedEmail(null)}
             >
-              Try another email
+              Try again
             </Button>
           </div>
         </div>
       ) : (
         <form className="space-y-5" onSubmit={handleSubmit}>
-          <TextField value={email} onChange={setEmail} isRequired className="gap-2">
+          <TextField value={email} onChange={setEmail} isDisabled={isSubmitting} isRequired className="gap-2">
             <Label className="text-sm font-medium text-default-600">Email</Label>
             <Input
               type="email"

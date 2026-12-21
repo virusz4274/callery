@@ -84,6 +84,17 @@ test('keeps free-tier transcription limits strict', async () => {
     assert.match(result.reason || '', /Free Trial/);
 });
 
+test('a blocked transcription still shows the final quarter minute available', async () => {
+    const { checkTranscriptionAccess } = await getAccessControlTranscriptionModule();
+    const user = createUser({
+        planKey: 'free-trial', localBilling: undefined,
+        billingEntitlement: { source: 'trial', grantedAt: new Date('2026-01-01') },
+        transcriptionUsed: 3585, transcriptionAllocation: 3600,
+    });
+    assert.match(checkTranscriptionAccess(user, 30).reason || '', /0\.25 min of weighted transcription time remaining/);
+    assert.deepEqual(checkTranscriptionAccess(user, 15), { allowed: true });
+});
+
 test('does not treat the legacy free alias as a canonical free-trial plan key', async () => {
     const { checkTranscriptionAccess } = await getAccessControlTranscriptionModule();
     const result = checkTranscriptionAccess(createUser({

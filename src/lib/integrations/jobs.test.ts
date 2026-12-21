@@ -213,6 +213,24 @@ function processingSlotFixture(database: MemoryDatabase, recordingId: string, jo
     return slot;
 }
 
+test('an unusable synchronous result remains visible for administrator review without consuming a slot', async () => {
+    const { state, database, db, recordings } = setup(1);
+    const recording = recordings[0] as Recording;
+    const id = recording._id.toString();
+    await enqueueTranscription('owner', id, { provider: 'gemini' }, `manual:${id}`, false, db);
+    const details = { stage: 'transcription', state: 'needs_review', code: 'empty_transcript', retryAction: 'contact_admin', providerOutcome: 'responded' } as const;
+    state.complete = false;
+    state.onRun = async () => { throw new ProcessingError('No transcript text.', details); };
+    await processTranscriptionJobs(1, db);
+    const job = database.collection('integration_jobs').values[0];
+    assert.equal(job.state, 'needs_review');
+    assert.deepEqual(job.processingStatus, details);
+    assert.equal((await readProcessingCoordinator(db)).slots.length, 0);
+    assert.equal(recording.processingLease?.attemptId, job.attemptId);
+    assert.ok(recording.processingLease?.reviewAt instanceof Date);
+    await assert.rejects(requestTranscription('owner', recording, { acknowledgeProviderOutcome: true }), /administrator review/);
+});
+
 test('a deterministic summary funding block is failed with a resume action, not an uncertain provider review', async () => {
     const { state, database, db, recordings } = setup(1);
     const id = recordings[0]._id.toString();
@@ -486,6 +504,27 @@ test('a dispatcher crash before recording claim stops queued presentation for ex
     assert.equal((recordings[0] as Row).transcriptionQueuedJobId, undefined);
     assert.equal(recordings[0].transcriptionStatus, 'failed');
     assert.equal(((recordings[0] as Row).processingStatus as Row).state, 'needs_review');
+});
+
+test('recovery parks a rejected callback if settlement stopped between the job update and the recording lease', async () => {
+    const { state, database, db, recordings } = setup(1);
+    const recording = recordings[0] as Recording, id = recording._id.toString();
+    state.complete = false;
+    await enqueueTranscription('owner', id, { provider: 'soniox' }, `manual:${id}`, false, db);
+    await processTranscriptionJobs(1, db);
+    const job = database.collection('integration_jobs').values[0];
+    const processingStatus = { stage: 'transcription', state: 'needs_review', code: 'transcript_envelope_exceeded',
+        retryAction: 'contact_admin', providerOutcome: 'responded' } as const;
+    Object.assign(job, { state: 'needs_review', processingStatus });
+    Object.assign(recording, { transcriptionStatus: 'failed', processingStatus });
+    assert.equal((await readProcessingCoordinator(db)).waits.length, 1);
+    await processTranscriptionJobs(0, db);
+    const reviewAt = recording.processingLease?.reviewAt;
+    assert.ok(reviewAt instanceof Date);
+    assert.equal((await readProcessingCoordinator(db)).waits.length, 0);
+    await settleQueuedTranscription('owner', id, state.calls[0].execution, db);
+    assert.deepEqual(recording.processingLease?.reviewAt, reviewAt);
+    assert.equal(state.calls.length, 1);
 });
 
 test('a submitted callback timeout publishes terminal recording status after its queue marker was cleared', async () => {

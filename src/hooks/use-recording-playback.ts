@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { authFetch } from '@/lib/api-client';
 import { PlaybackAccessError, PlaybackRenewal, PLAYBACK_RENEWAL_LEAD_MS, renewAudioSource, type PlaybackDescriptor } from '@/lib/playback-renewal';
 
@@ -62,7 +62,7 @@ export function usePlaybackSourceRenewal({ audioRef, playback, onReady }: {
             onReady: () => onReadyRef.current?.(), onPlayBlocked: () => setPlayBlocked(true), onError: () => { void controller.recover(); },
         });
     }, [active, audioRef, controller, descriptor, version, sourceChangingRef, desiredTimeRef, setPlayBlocked]);
-    useEffect(() => {
+    useLayoutEffect(() => {
         const audio = audioRef.current;
         if (!active || !audio || !descriptor) return;
         const check = () => { if (!sourceChangingRef.current) void controller.renew(); };
@@ -72,7 +72,9 @@ export function usePlaybackSourceRenewal({ audioRef, playback, onReady }: {
         // the old controls/source on its next commit.
         const unsubscribe = controller.subscribe(() => { if (!controller.getSnapshot().descriptor) audio.pause(); });
         audio.addEventListener('play', check); audio.addEventListener('seeking', check);
-        audio.addEventListener('error', recover); audio.addEventListener('playing', played);
-        return () => { unsubscribe(); audio.removeEventListener('play', check); audio.removeEventListener('seeking', check); audio.removeEventListener('error', recover); audio.removeEventListener('playing', played); };
+        // An initial <source> failure doesn't bubble. Capture it on mount,
+        // before a fast response can fail. renewAudioSource handles its own errors.
+        audio.addEventListener('error', recover, true); audio.addEventListener('playing', played);
+        return () => { unsubscribe(); audio.removeEventListener('play', check); audio.removeEventListener('seeking', check); audio.removeEventListener('error', recover, true); audio.removeEventListener('playing', played); };
     }, [active, audioRef, controller, descriptor, sourceChangingRef, setPlayBlocked]);
 }

@@ -4,7 +4,7 @@ import { getMongoDb } from '@/lib/mongodb';
 import { transcriptionPricing } from '@/lib/config';
 import type { TranscriptionResult } from '@/services/transcription/types';
 import { MANAGED_USAGE_POLICY_VERSION, assertManagedTranscriptionLimits, weightedBlocks, usagePricingTier, type UsagePricingTier } from '@/lib/billing/catalog';
-import { currentLocalUsagePeriod, releaseLocalAudio, reserveLocalAudio } from '@/lib/billing/local-usage';
+import { currentLocalUsagePeriod, reserveLocalAudio } from '@/lib/billing/local-usage';
 import { resolveFundingSource } from '@/lib/billing/funding-source';
 import { buildPreflightExecutionLimits } from '@/lib/transcription/ai-work-plan';
 import { getExecutionPolicy, prepareExecutionPolicy, closeExecutionPolicy, type ExecutionPolicySnapshot } from '@/lib/transcription/execution-policy';
@@ -13,7 +13,7 @@ import { CURRENT_AI_PLANNER_VERSION } from '@/lib/transcription/processing-polic
 import { assertProcessingAvailable } from '@/lib/processing-availability';
 import { archivedCancelledAudioId, archivedIncludedAudioId, ledgerKey, money, mutateBillingAccount } from './account-ledger';
 import { openLocalBillingPeriod } from './local-usage-ledger';
-import { settleCanonicalLocalTranscription } from './local-audio-settlement';
+import { releaseLocalTranscription, settleCanonicalLocalTranscription } from './local-audio-settlement';
 
 export interface TranscriptionReceipt {
     version: 2;
@@ -43,14 +43,14 @@ function transcriptionReceiptId(subject: string, recordingId: string, attemptId:
     return `transcription-v2:${subject}:${recordingId}:${attemptId}`;
 }
 
-/** The allowance check already counts these seconds for an in-flight batch member. */
+/** Included time and any overage for this batch member were already admitted together. */
 export function heldTranscriptionSeconds(user: User, recordingId: string, attemptId: string) {
     const id = transcriptionReceiptId(user.authSubject, recordingId, attemptId), key = ledgerKey(id);
     const ledger = user.billingAccount;
     if (user.localBilling) {
         const hold = ledger?.localUsage?.audio[key];
         return hold?.id === id && hold.state === 'reserved' && hold.periodId === currentLocalUsagePeriod(ledger, user.localBilling)?.id
-            ? hold.includedSeconds : 0;
+            ? hold.consumedSeconds : 0;
     }
     const hold = ledger?.includedAudio?.[key];
     return hold?.id === id && !hold.releasedAt ? hold.consumedSeconds : 0;
@@ -61,7 +61,7 @@ export async function cancelUnsubmittedAudio(subject: string, recordingId: strin
     const id = transcriptionReceiptId(subject, recordingId, attemptId);
     await mutateBillingAccount(subject, account => {
         const key = ledgerKey(id);
-        releaseLocalAudio(account, id);
+        releaseLocalTranscription(account, id);
         const included = account.includedAudio?.[key];
         if (included) included.releasedAt ??= new Date();
         (account.cancelledAudioAdmissions ??= {})[key] ??= new Date();
@@ -254,7 +254,7 @@ export async function releaseTranscriptionReservation(subject: string, receipt: 
     if (receipt.authSubject !== subject || receipt.reservationId !== receipt.id) throw new Error('Transcription billing owner mismatch.');
     await mutateBillingAccount(subject, account => {
         if (receipt.localUsage) {
-            releaseLocalAudio(account, receipt.id);
+            releaseLocalTranscription(account, receipt.id);
         } else {
             const reservation = account.includedAudio?.[ledgerKey(receipt.id)];
             if (reservation) reservation.releasedAt ??= new Date();

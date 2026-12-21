@@ -3,6 +3,7 @@ import { getUpgradeablePlans } from '@/app/actions/plans';
 import type { PostpaidOverageStatus, PublicPlan } from '@/lib/billing/public-types';
 import { authFetch } from '@/lib/api-client';
 import type { Toast } from '@/components/toast-provider';
+import { setPaymentOperation } from './use-billing-status';
 
 type ToastFn = (props: Omit<Toast, 'id'>) => void;
 export function useBillingActions(toast: ToastFn, refreshBillingStatus?: () => void) {
@@ -84,7 +85,8 @@ export function useBillingActions(toast: ToastFn, refreshBillingStatus?: () => v
             const { url, operationId } = await response.json();
             if (typeof url === 'string' && url) window.location.href = url;
             else if (typeof operationId === 'string' && operationId) {
-                window.history.replaceState(window.history.state, '', `/settings?tab=billing&paymentOperation=${encodeURIComponent(operationId)}`);
+                setPaymentOperation(operationId);
+                refreshBillingStatus?.();
                 setIsCheckingOut(false);
             } else throw new Error('Could not start checkout.');
         } catch (error: unknown) {

@@ -45,26 +45,121 @@ test('email signup, password controls, logout and login preserve the destination
     await page.waitForURL('**/upload');
 });
 
-test('verification-required signup displays check-email confirmation without entering the workspace', async ({ page }) => {
+test('verification-required signup can recover from an outage and resends to the submitted address', async ({ page }) => {
+    await page.route('**/api/auth/get-session*', route => route.fulfill({ json: null }));
+    await page.route('**/api/auth/send-verification-email', route => route.fulfill({ json: { status: true } }));
     await page.route('**/api/auth/capabilities', route => route.fulfill({ json: {
         googleEnabled: false, emailVerificationRequired: true, passwordResetEnabled: true,
     } }));
-    await page.route('**/api/auth/sign-up/email', route => route.fulfill({ json: {
-        token: null, user: { id: 'fixture', email: 'verify@example.com', name: 'Verify Fixture', emailVerified: false },
-    } }));
+    let attempts = 0;
+    let completeSignup!: () => void;
+    const pending = new Promise<void>(resolve => { completeSignup = resolve; });
+    await page.route('**/api/auth/sign-up/email', async route => {
+        if (++attempts === 1) return route.fulfill({ status: 503, json: { message: 'Registration is temporarily unavailable.' } });
+        await pending;
+        return route.fulfill({ json: {
+            token: null, user: { id: 'fixture', email: 'verify@example.com', name: 'Verify Fixture', emailVerified: false },
+        } });
+    });
     await page.goto('/signup?redirect=%2Fupload');
     await page.getByPlaceholder('John').fill('Verify');
     await page.getByPlaceholder('Doe').fill('Fixture');
     await page.getByPlaceholder('you@company.com').fill('verify@example.com');
     await page.getByPlaceholder('Minimum 8 characters').fill('FixturePassword123!');
     await page.getByPlaceholder('Repeat your password').fill('FixturePassword123!');
-    await page.getByRole('button', { name: /Create account/i }).click();
-    await expect(page.getByText(/Check your email for a verification link/)).toBeVisible();
+    const submit = page.getByRole('button', { name: /Create account/i });
+    await submit.click();
+    await expect(page.locator('form')).toContainText('Registration is temporarily unavailable.');
+    await expect(page.getByRole('button', { name: 'Resend verification email' })).toHaveCount(0);
+    const signup = page.waitForRequest('**/api/auth/sign-up/email');
+    await submit.click();
+    try {
+        expect((await signup).postDataJSON().email).toBe('verify@example.com');
+        await expect(page.getByPlaceholder('you@company.com')).toBeDisabled();
+    } finally {
+        completeSignup();
+    }
+    await expect(page.getByText(/if verify@example.com is eligible for signup/i)).toBeVisible();
+    const resend = page.waitForRequest('**/api/auth/send-verification-email');
+    await page.getByRole('button', { name: 'Resend verification email' }).click();
+    expect((await resend).postDataJSON()).toEqual({ email: 'verify@example.com', callbackURL: '/login?redirect=%2Fupload' });
+    await expect(page.getByRole('status')).toContainText('check your inbox');
     await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toHaveAttribute('href', '/login?redirect=%2Fupload');
     expect(new URL(page.url()).pathname).toBe('/signup');
+    await page.getByRole('button', { name: 'Use a different email' }).click();
+    await expect(page.getByPlaceholder('you@company.com')).toBeEnabled();
+    await expect(page.getByPlaceholder('Repeat your password')).toHaveValue('');
+});
+
+for (const expired of [true, false]) {
+    test(`${expired ? 'expired verification link' : 'unverified sign-in'} can request a new email without losing the destination`, async ({ page }) => {
+        await page.setViewportSize({ width: expired ? 360 : 1280, height: 840 });
+        await page.route('**/api/auth/get-session*', route => route.fulfill({ json: null }));
+        await page.route('**/api/auth/capabilities', route => route.fulfill({ json: {
+            googleEnabled: true, emailVerificationRequired: true, passwordResetEnabled: true,
+        } }));
+        await page.route('**/api/auth/sign-in/email', route => route.fulfill({ status: 403, json: {
+            code: 'EMAIL_NOT_VERIFIED', message: 'Email not verified',
+        } }));
+        const requests: unknown[] = [];
+        await page.route('**/api/auth/send-verification-email', route => {
+            requests.push(route.request().postDataJSON());
+            return requests.length === 1 ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: { status: true } });
+        });
+        await page.goto('/login?redirect=%2Fcontacts' + (expired ? '&error=TOKEN_EXPIRED' : ''));
+        const resend = page.getByRole('button', { name: 'Resend verification email' });
+        if (expired) {
+            await expect(page.getByText(/verification link has expired/i)).toBeVisible();
+            await expect(resend).toBeDisabled();
+        } else {
+            await expect(resend).toHaveCount(0);
+        }
+        await page.getByPlaceholder('you@company.com').fill('verify@example.com');
+        if (!expired) {
+            await page.getByPlaceholder('Enter your password').fill('FixturePassword123!');
+            await page.getByRole('button', { name: /^Sign In$/i }).click();
+        }
+        await resend.click();
+        await expect(page.getByText(/Could not request a new link/)).toBeVisible();
+        await resend.click();
+        await expect(page.getByRole('status')).toContainText('check your inbox');
+        expect(requests).toHaveLength(2);
+        expect(requests[1]).toEqual({ email: 'verify@example.com', callbackURL: '/login?redirect=%2Fcontacts' });
+        await expect(page.getByRole('main')).toHaveCount(1);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    });
+}
+
+test('password recovery keeps the submitted address during a slow request and allows a retry', async ({ page }) => {
+    await page.route('**/api/auth/get-session*', route => route.fulfill({ json: null }));
+    await page.route('**/api/auth/capabilities', route => route.fulfill({ json: {
+        googleEnabled: false, emailVerificationRequired: true, passwordResetEnabled: true,
+    } }));
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    await page.route('**/api/auth/request-password-reset', async route => {
+        await pending;
+        return route.fulfill({ json: { status: true } });
+    });
+    await page.goto('/forgot-password?redirect=%2Fcontacts');
+    const field = page.getByPlaceholder('you@company.com');
+    await field.fill('recovery@example.invalid');
+    const reset = page.waitForRequest('**/api/auth/request-password-reset');
+    await page.getByRole('button', { name: 'Send Reset Link' }).click();
+    try {
+        expect((await reset).postDataJSON()).toEqual({ email: 'recovery@example.invalid', redirectTo: '/reset-password?redirect=%2Fcontacts' });
+        await expect(field).toBeDisabled();
+    } finally {
+        finish();
+    }
+    await expect(page.getByText('recovery@example.invalid', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(field).toBeEnabled();
+    await expect(field).toHaveValue('recovery@example.invalid');
 });
 
 test('testing configuration presents recovery as unavailable', async ({ page }) => {
+    await page.route('**/api/auth/get-session*', route => route.fulfill({ json: null }));
     await page.route('**/api/auth/capabilities', route => route.fulfill({ json: {
         googleEnabled: false, emailVerificationRequired: false, passwordResetEnabled: false,
     } }));

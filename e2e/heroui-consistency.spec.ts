@@ -14,7 +14,7 @@ for (const theme of ['light', 'dark']) {
             for (const route of ['/support', '/pricing']) {
                 await page.goto(route);
                 await expect(page.locator('main h1')).toBeVisible();
-                if (route === '/support') await expect(page.locator('main [data-slot="card"]').first()).toBeVisible();
+                if (route === '/support') await expect(page.getByRole('region', { name: 'Send a message' })).toBeVisible();
                 await expect(page.locator('main a button')).toHaveCount(0);
                 expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
                 expect(await page.locator('main').evaluate(main => [...main.querySelectorAll('*')].some(element => getComputedStyle(element).backgroundImage.includes('radial-gradient')))).toBe(false);

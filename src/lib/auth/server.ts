@@ -1,5 +1,5 @@
 // Better Auth for every deployment. Credentials and connections are lazy.
-import { APIError } from "better-auth/api";
+import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { betterAuth } from 'better-auth';
 import { mongodbAdapter } from 'better-auth/adapters/mongodb';
 import { bearer } from 'better-auth/plugins/bearer';
@@ -10,11 +10,14 @@ import { cimd } from '@better-auth/cimd';
 import { fetchClientMetadataResource } from '@better-auth/cimd/node';
 import { ObjectId, type Db } from 'mongodb';
 import { getMongoDb, isMongoRequestScoped } from '@/lib/mongodb';
+import { workerAuthDatabase } from './worker-database';
 import { getAuthCapabilities, getAuthSecret, getGoogleCredentials } from './config';
 import { ensureUserProfile, findUserByAuthSubject } from '@/lib/db/users';
-import { assertSignupAllowed } from '@/lib/team-invitations';
+import { assertSignupAllowed, InvitationRequiredError } from '@/lib/team-invitations';
 import { getTeamSettings } from '@/lib/team-policy';
-import { sendAuthEmail } from '@/lib/email';
+import { sendAuthEmail, type SendEmailInput } from '@/lib/email';
+import { logger } from '@/lib/logger';
+import { checkAuthEmailConfiguration, checkSignupAvailability, signupUnavailable } from './email-policy';
 import type { SessionUser } from './types';
 import { createOAuthTokenClaims, OAUTH_SCOPES } from '@/lib/integrations/oauth-state';
 
@@ -39,9 +42,20 @@ function resetPasswordTemplate(name: string, url: string): string {
 export function createAuth(db: Db, sendEmail: typeof sendAuthEmail = sendAuthEmail) {
     const secret = getAuthSecret();
     const google = getGoogleCredentials();
+    const worker = isMongoRequestScoped();
     // EMAIL_PROVIDER=none means no sender exists, so accounts verify
     // implicitly (dev mode). Any real provider requires verification.
     const emailsEnabled = getAuthCapabilities().emailVerificationRequired;
+    const deliver = async (message: SendEmailInput) => {
+        try {
+            await sendEmail(message);
+        } catch {
+            // Anonymous signup, resend and recovery must give the same response
+            // for unknown, existing and invite-only addresses. Do not log the
+            // provider response, which can include the recipient or a link.
+            logger.error('[auth] Email delivery failed. Check the configured email provider.');
+        }
+    };
     const syncProfile = async (user: { id: string; email: string; name?: string | null; image?: string | null; emailVerified?: boolean }) => {
         await ensureUserProfile(user.id, user.email, user.name ?? undefined, user.image ?? undefined, user.emailVerified === true);
     };
@@ -50,14 +64,22 @@ export function createAuth(db: Db, sendEmail: typeof sendAuthEmail = sendAuthEma
         baseURL: process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:9000',
         secret,
         advanced: { disableOriginCheck: false, disableCSRFCheck: false },
-        database: mongodbAdapter(db, { transaction: false }),
+        database: mongodbAdapter(worker ? workerAuthDatabase(db) : db, { transaction: false }),
         disabledPaths: ['/token', ...(emailsEnabled ? [] : ['/request-password-reset', '/reset-password', '/send-verification-email'])],
+        hooks: {
+            before: createAuthMiddleware(async ({ path }) => {
+                if (path === '/sign-up/email') await checkSignupAvailability(emailsEnabled);
+                if (sendEmail === sendAuthEmail && (path === '/sign-up/email' || path === '/send-verification-email' || path === '/request-password-reset')) {
+                    checkAuthEmailConfiguration();
+                }
+            }),
+        },
         emailAndPassword: {
             enabled: true,
             requireEmailVerification: emailsEnabled,
             revokeSessionsOnPasswordReset: true,
             sendResetPassword: async ({ user, url }) => {
-                await sendEmail({
+                await deliver({
                     to: user.email,
                     subject: 'Reset your Callery password',
                     html: resetPasswordTemplate(user.name, url),
@@ -68,7 +90,7 @@ export function createAuth(db: Db, sendEmail: typeof sendAuthEmail = sendAuthEma
             sendOnSignUp: emailsEnabled,
             afterEmailVerification: syncProfile,
             sendVerificationEmail: async ({ user, url }) => {
-                await sendEmail({
+                await deliver({
                     to: user.email,
                     subject: 'Verify your Callery email',
                     html: verifyEmailTemplate(user.name, url),
@@ -79,6 +101,8 @@ export function createAuth(db: Db, sendEmail: typeof sendAuthEmail = sendAuthEma
             ? { socialProviders: { google } }
             : {}),
         plugins: [bearer(), jwt({ disableSettingJwtHeader: true }), oauthProvider({
+            // Worker events have distinct adapters for the same database.
+            resourceSeedScope: worker ? 'process' : 'adapter',
             loginPage: '/oauth/login', consentPage: '/oauth/consent', scopes: [...OAUTH_SCOPES],
             grantTypes: ['authorization_code', 'refresh_token'], accessTokenExpiresIn: 15 * 60,
             refreshTokenExpiresIn: 30 * 86400, refreshTokenReuseInterval: 0,
@@ -97,8 +121,11 @@ export function createAuth(db: Db, sendEmail: typeof sendAuthEmail = sendAuthEma
                 create: {
                     before: async (user) => {
                         try { await assertSignupAllowed(user.email); }
-                        catch (error) { throw new APIError('FORBIDDEN', { message: error instanceof Error ? error.message : 'Registration unavailable.' }); }
-                        if ((await getTeamSettings()).enabled && !emailsEnabled) throw new APIError('FORBIDDEN', { message: 'Company signup requires email verification. Contact the administrator.' });
+                        catch (error) {
+                            if (error instanceof InvitationRequiredError) throw new APIError('FORBIDDEN', { message: error.message });
+                            throw signupUnavailable('signup policy');
+                        }
+                        if (!emailsEnabled && (await getTeamSettings()).enabled) throw new APIError('FORBIDDEN', { message: 'Company signup requires email verification. Contact the administrator.' });
                         return { data: { ...user, emailVerified: user.emailVerified || !emailsEnabled } };
                     },
                     after: syncProfile,
@@ -113,7 +140,7 @@ export function createAuth(db: Db, sendEmail: typeof sendAuthEmail = sendAuthEma
                         }
                         const user = await db.collection<{ _id: ObjectId; email: string; name?: string; image?: string; emailVerified?: boolean }>('user').findOne({ _id: new ObjectId(session.userId) });
                         if (user) await syncProfile({ ...user, id: session.userId });
-                        if ((await getTeamSettings()).enabled && !user?.emailVerified) throw new APIError('FORBIDDEN', { message: 'Verify your company email before signing in.' });
+                        if (!user?.emailVerified && (await getTeamSettings()).enabled) throw new APIError('FORBIDDEN', { message: 'Verify your company email before signing in.' });
                         return { data: session };
                     },
                 },

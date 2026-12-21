@@ -17,3 +17,8 @@ export function calculateBilledDuration(seconds: number): number {
 export function isKnownAudioDuration(seconds: number): boolean {
     return Number.isFinite(seconds) && seconds > 0;
 }
+
+/** Keep every 15-second billing block visible, including the first one. */
+export function formatWeightedMinutes(seconds: number) {
+    return `${Number((seconds / 60).toFixed(2))} min`;
+}

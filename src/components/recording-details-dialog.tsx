@@ -14,7 +14,8 @@ import { RecordingContent } from './recording-view/recording-content';
 import { SharePopover, ShareRecordingForm } from './sharing/share-popover';
 import { transcribeRecordingAction } from '@/app/actions/transcription';
 import { useToast } from './toast-provider';
-import { getAvailableProviders } from '@/app/actions/transcription-providers';
+import { getAvailableProviders, type AvailableProvider } from '@/app/actions/transcription-providers';
+import { providerUsageLabel } from '@/lib/processing-preferences';
 import type { TranscriptionProviderId } from '@/services/transcription/factory';
 import { useUser } from '@/lib/auth/client';
 import { useUserProfile } from '@/hooks/use-user-profile';
@@ -91,7 +92,7 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [pendingProvider, setActiveTranscriptionProvider] = useState<TranscriptionProviderId | null>(null);
   const activeTranscriptionProvider = currentRecording.transcriptionStatus === 'processing' ? pendingProvider : null;
-  const [availableProviders, setAvailableProviders] = useState<TranscriptionProviderId[]>([]);
+  const [availableProviders, setAvailableProviders] = useState<AvailableProvider[]>([]);
   const [isProviderPickerOpen, setIsProviderPickerOpen] = useState(false);
   const [retryReview, setRetryReview] = useState<{ recordingId: string; provider?: TranscriptionProviderId; message: string } | null>(null);
   const [hasReviewedProviderOutcome, setHasReviewedProviderOutcome] = useState(false);
@@ -113,7 +114,7 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
           return;
         }
 
-        setAvailableProviders(providers.map((provider) => provider.id));
+        setAvailableProviders(providers);
       })
       .catch((error) => {
         console.error('Failed to load transcription providers:', error);
@@ -196,9 +197,9 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
 
   const isProcessing = recordingNeedsRefresh(currentRecording) || isTranscribing;
   const defaultProvider = team?.transcriptionProvider || userProfile?.transcriptionSettings?.defaultProvider;
-  const preferredProvider = defaultProvider && availableProviders.includes(defaultProvider)
+  const preferredProvider = defaultProvider && availableProviders.some(provider => provider.id === defaultProvider)
     ? defaultProvider
-    : availableProviders[0];
+    : availableProviders[0]?.id;
 
   const handleRequestTranscribe = () => {
     if (isProcessing) {
@@ -219,31 +220,15 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
     else setIsProviderPickerOpen(true);
   };
 
-  const providerCardDefinitions: Array<{
-    id: TranscriptionProviderId;
-    title: string;
-    description: string;
-    note: string;
-  }> = [
-      {
-        id: 'soniox',
-        title: 'Standard',
-        description: 'Fast transcription.',
-        note: 'Uses less of your transcription allowance.',
-      },
-      {
-        id: 'elevenlabs',
-        title: 'Premium',
-        description: 'Higher-accuracy transcription for tougher audio.',
-        note: 'Uses more of your transcription allowance.',
-      },
-      { id: 'gemini', title: 'Gemini', description: 'Transcribe with the configured Gemini model.', note: 'Uses your transcription allowance.' },
-      { id: 'openai_compat', title: 'Local or compatible server', description: 'Transcribe with the configured Whisper-compatible server.', note: 'Uses your transcription allowance.' },
-    ];
-  const providerCards = providerCardDefinitions.filter((provider) => availableProviders.includes(provider.id));
+  const providerTitles: Record<TranscriptionProviderId, string> = {
+    soniox: 'Standard',
+    elevenlabs: 'Premium',
+    gemini: 'Gemini',
+    openai_compat: 'Local or compatible server',
+  };
 
   const providerChoices = (<>
-                  {providerCards.map((provider) => {
+                  {availableProviders.map((provider) => {
                     const isDefault = provider.id === preferredProvider;
 
                     return (
@@ -252,20 +237,20 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
                           <div className="flex items-start justify-between gap-3">
                             <div className="space-y-1">
                               <div className="flex items-center gap-2">
-                                <h4 className="text-base font-semibold text-foreground">{provider.title}</h4>
+                                <h4 className="text-base font-semibold text-foreground">{providerTitles[provider.id]}</h4>
                                 {isDefault && <Chip size="sm" variant="soft" color="accent">Default</Chip>}
                               </div>
                               <p className="text-sm text-default-600">{provider.description}</p>
                             </div>
                           </div>
-                          <p className="text-xs leading-5 text-default-500">{provider.note}</p>
+                          <p className="text-xs leading-5 text-default-500">{providerUsageLabel(provider)}</p>
                           <Button
                             className="w-full rounded-full"
                             variant={provider.id === 'elevenlabs' ? 'primary' : 'secondary'}
                             onPress={() => handleTranscribe(provider.id)}
                             isDisabled={isProcessing}
                           >
-                            Use {provider.title}
+                            Use {providerTitles[provider.id]}
                           </Button>
                         </Card.Content>
                       </Card>
@@ -308,6 +293,7 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
               onTranscribe={!currentRecording.bulkImportId && !currentRecording.canResumeTranscriptRefresh && (resumeEnrichment || availableProviders.length > 0) && (!currentRecording.processingProgress?.transcriptAvailable || currentRecording.fullTranscript) &&
                 (!team || (team.transcriptionMode !== 'off' && recording.authSubject === user?.id)) ? handleRequestTranscribe : undefined}
               isProcessing={isProcessing} activeTranscriptionProvider={activeTranscriptionProvider}
+              transcriptionProviderLabel={!resumeEnrichment && availableProviders.length === 1 ? providerUsageLabel(availableProviders[0]) : undefined}
               workspace mobilePanelActive={hasPanel}
               mobilePanel={panel === 'share' ? <ShareRecordingForm recordingId={recording.id} /> : <div className="space-y-4">
                 {providerChoices}

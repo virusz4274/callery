@@ -1,3 +1,5 @@
+import type { Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { test, expect } from './fixtures';
 
 test('representative pages render their content and local resources without errors', async ({ page, staticOrigin }) => {
@@ -123,8 +125,13 @@ test.describe('without JavaScript', () => {
     });
 });
 
-test('launch pricing previews the three plans and its FAQ works with the keyboard', async ({ page }) => {
-    await page.goto('/pricing');
+// The build and browser suite can run in separate shells. Only open builds list pricing.
+async function isOpenBuild() {
+    const sitemap = await readFile(new URL('../dist/sitemap-0.xml', import.meta.url), 'utf8');
+    return sitemap.includes('/pricing</loc>');
+}
+
+async function expectLaunchPreview(page: Page) {
     await expect(page.getByText('Planned launch pricing', { exact: true })).toBeVisible();
     const plans = page.locator('.plan-grid article');
     await expect(plans).toHaveCount(3);
@@ -154,6 +161,26 @@ test('launch pricing previews the three plans and its FAQ works with the keyboar
         const row = rateTable.getByRole('row').filter({ has: header });
         await expect(row.getByRole('cell')).toHaveText(rates);
     }
+}
+
+test('pricing matches the launch stage and its FAQ works with the keyboard', async ({ page }) => {
+    await page.goto('/pricing');
+    if (await isOpenBuild()) {
+        await expect(page.getByText('Planned launch pricing', { exact: true })).toHaveCount(0);
+        const plans = page.getByRole('region', { name: 'Callery plans' });
+        await expect(plans.getByRole('heading').first()).toBeVisible();
+        await expect(page.getByRole('link', { name: 'View plans in Callery' }))
+            .toHaveAttribute('href', /^https?:\/\/[^/]+\/pricing$/);
+        const rates = page.locator('#usage-rates');
+        if (await rates.count()) {
+            await page.getByRole('link', { name: 'Compare transcription rates' }).press('Enter');
+            await expect(page).toHaveURL(/#usage-rates$/);
+            await rates.locator('summary').first().press('Enter');
+            await expect(rates.getByRole('table')).toBeVisible();
+        }
+    } else {
+        await expectLaunchPreview(page);
+    }
 
     const question = page.locator('#pricing-faq details').first();
     const toggle = question.locator('summary');
@@ -174,6 +201,7 @@ test('launch pricing previews the three plans and its FAQ works with the keyboar
 test('mobile menu supports keyboard access, scrolling, navigation, and Escape', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name === 'desktop', 'Desktop has direct navigation.');
     await page.goto('/');
+    const open = await isOpenBuild();
     const menu = page.locator('.mobile-navigation');
     const toggle = menu.locator('summary');
     await toggle.focus();
@@ -181,7 +209,9 @@ test('mobile menu supports keyboard access, scrolling, navigation, and Escape', 
     await expect(menu).toHaveAttribute('open', '');
     const links = page.getByRole('navigation', { name: 'Mobile navigation', exact: true });
     await expect(links.getByRole('link', { name: /Search/ })).toBeVisible();
-    const lastLink = links.getByRole('link', { name: 'Self-hosting', exact: true });
+    const selfHosting = links.getByRole('link', { name: 'Self-hosting', exact: true });
+    const lastLink = open ? links.getByRole('link', { name: 'Log in', exact: true }) : selfHosting;
+    if (open) await expect(lastLink).toHaveAttribute('href', /^https?:\/\/[^/]+\/login$/);
     await lastLink.focus();
     await lastLink.scrollIntoViewIfNeeded();
     await expect(lastLink).toBeInViewport();
@@ -190,17 +220,24 @@ test('mobile menu supports keyboard access, scrolling, navigation, and Escape', 
     await expect(toggle).toBeFocused();
     await toggle.click();
     await expect(menu).toHaveAttribute('open', '');
-    await page.locator('.header-actions').getByText('Launching soon', { exact: true }).click();
+    if (open) {
+        await expect(page.locator('.header-actions').getByRole('link', { name: 'Get started' }))
+            .toHaveAttribute('href', /^https?:\/\/[^/]+\/signup$/);
+        // Click outside the menu without following the external signup link.
+        await page.locator('.site-header').click({ position: { x: 5, y: 5 } });
+    } else {
+        await page.locator('.header-actions').getByText('Launching soon', { exact: true }).click();
+    }
     await expect(menu).not.toHaveAttribute('open');
     await toggle.press('Enter');
     await lastLink.focus();
     await page.keyboard.press('Tab');
     await expect(menu).not.toHaveAttribute('open');
-    const firstContentLink = page.getByRole('main').getByRole('link', { name: 'Watch the demo', exact: true });
+    const firstContentLink = page.getByRole('main').getByRole('link', { name: open ? 'Start my archive' : 'Watch the demo', exact: true });
     await expect(firstContentLink).toBeFocused();
     await expect(firstContentLink).toBeInViewport();
     await toggle.press('Enter');
-    await lastLink.click();
+    await selfHosting.click();
     await expect(page).toHaveURL(/\/self-host$/);
 });
 

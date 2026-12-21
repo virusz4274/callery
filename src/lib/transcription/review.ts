@@ -5,7 +5,7 @@ import type { IngestionJob } from '@/lib/integrations/jobs';
 import { IntegrationCollections } from '@/lib/integrations/database';
 import { Collections } from '@/lib/mongodb';
 import { billingEnabled } from '@/lib/config';
-import type { ProcessingStatus } from './processing-errors';
+import { requiresTranscriptReview, type ProcessingStatus } from './processing-errors';
 import type { AiCallCheckpoint } from './ai-work-plan';
 
 function unresolved(checkpoint: AiCallCheckpoint) {
@@ -62,7 +62,9 @@ export async function confirmUndeliveredProcessing(db: Db, { jobId, attemptId }:
         state: 'failed', code: 'provider_failure_confirmed', providerOutcome: 'responded',
         retryAction: enrichment ? 'resume_enrichment' : 'retry_transcription',
     };
-    const error = 'An administrator confirmed the provider request failed without delivering a result.';
+    const error = requiresTranscriptReview(job.processingStatus)
+        ? 'An administrator confirmed that this attempt produced no usable transcript.'
+        : 'An administrator confirmed the provider request failed without delivering a result.';
     const result = await rows.updateOne({
         ...guard, aiWorkRevision: recording.aiWorkRevision ?? { $exists: false },
         ...(!enrichment ? { transcriptionJobId: jobId, transcriptionAttemptId: recording.transcriptionAttemptId ?? { $exists: false },

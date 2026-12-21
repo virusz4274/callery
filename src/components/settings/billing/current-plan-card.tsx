@@ -2,7 +2,8 @@ import { Button, Card, Chip, Switch } from '@heroui/react';
 import { Sparkles, WalletCards } from 'lucide-react';
 import { UpgradePlanModal } from './upgrade-plan-modal';
 import { UsageProgressBar } from './usage-progress-bar';
-import { formatBytes, formatSeconds } from './format';
+import { formatWeightedMinutes } from '@/lib/utils/billing';
+import { formatBytes } from './format';
 import type { PublicPlan } from '@/lib/billing/public-types';
 import { formatMarketingPrice } from '@/lib/marketing-pricing';
 import { postpaidThresholdMinor } from '../../../../shared/postpaid-terms';
@@ -66,6 +67,7 @@ export function CurrentPlanCard({
 }: CurrentPlanCardProps) {
     const thresholdMinor = overageThresholdMinor ?? postpaidThresholdMinor(isLifetime);
     const usagePayment = formatMarketingPrice(thresholdMinor / 100, 'USD');
+    const usedMinutes = formatWeightedMinutes(transcribeUsed);
     return (
         <Card>
             <Card.Content className="space-y-5 p-5 sm:p-6">
@@ -116,7 +118,7 @@ export function CurrentPlanCard({
                             />
                             <UsageProgressBar
                                 label="Weighted transcription minutes"
-                                usedLabel={transcriptionUnlimited ? `${formatSeconds(transcribeUsed)} used · Unlimited` : isLifetime ? formatSeconds(transcribeUsed) : `${formatSeconds(transcribeUsed)} / ${formatSeconds(transcribeAlloc)}`}
+                                usedLabel={transcriptionUnlimited ? `${usedMinutes} used · Unlimited` : isLifetime ? usedMinutes : `${usedMinutes} / ${formatWeightedMinutes(transcribeAlloc)}`}
                                 percent={transcriptionUnlimited ? 0 : transcribePercent}
                             />
                             {!transcriptionUnlimited && transcribeReserved > 0 && <p className="text-sm text-muted">

@@ -71,7 +71,7 @@ test('Users preserve search, page and reading position through details and tab h
     const scroll = await page.evaluate(() => window.scrollY);
     await link.click();
     await expect(page.getByRole('heading', { name: adminUsers[19].name, exact: true })).toHaveCount(1);
-    await expect(page.getByText('1.25 / 2.50 GB', { exact: true })).toBeVisible();
+    await expect(page.getByText('1.25 / 2.50 GiB', { exact: true })).toBeVisible();
     await expect(page.getByRole('progressbar', { name: 'Storage usage' })).toHaveAttribute('aria-valuenow', '50');
     await page.getByRole('tab', { name: 'Recordings (0)' }).click();
     await expect(page).toHaveURL(/tab=recordings/);
@@ -239,14 +239,21 @@ test('manual usage fields are associated, validated and retry preserves edited v
     await page.getByRole('menuitem', { name: 'Adjust Usage', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Edit usage' });
     await expect(dialog.getByLabel('Storage used (bytes)', { exact: true })).toHaveAttribute('aria-describedby', 'storageUsed-help');
-    await dialog.getByLabel('Transcription used (seconds)', { exact: true }).fill('30.5');
+    const transcription = dialog.getByLabel('Transcription used (seconds)', { exact: true });
+    await transcription.fill('30.5');
+    await dialog.getByRole('button', { name: 'Save changes' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('Enter a whole number');
+    await expect(transcription).toBeFocused();
+    expect(fixture.calls.filter(call => call.name === 'updateUserUsage')).toHaveLength(0);
+    await transcription.fill('30');
     await dialog.getByRole('button', { name: 'Save changes' }).click();
     await expect(dialog.getByRole('alert')).toContainText('Fixture usage outage');
-    await expect(dialog.getByLabel('Transcription used (seconds)', { exact: true })).toHaveValue('30.5');
+    await expect(transcription).toHaveValue('30');
     fail = false;
     await dialog.getByRole('button', { name: 'Retry save' }).click();
     await expect(dialog).toHaveCount(0);
-    expect(fixture.calls.at(-1)?.args[1]).toEqual({ storageUsed: adminUsers[0].storageUsed, transcriptionUsed: 30.5 });
+    const edit = [adminUsers[0].id, { transcriptionUsed: { expected: adminUsers[0].transcriptionUsed, value: 30 } }];
+    expect(fixture.calls.filter(call => call.name === 'updateUserUsage').map(call => call.args)).toEqual([edit, edit]);
 });
 
 test('zero allocations keep progress finite and direct details links return safely to Users', async ({ page }) => {

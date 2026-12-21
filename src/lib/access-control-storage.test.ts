@@ -82,6 +82,7 @@ test('keeps free-trial storage limits strict even when overage is enabled elsewh
 
     assert.equal(result.allowed, false);
     assert.match(result.reason || '', /Free Trial/);
+    assert.doesNotMatch(result.reason || '', /unlimited/i);
 });
 
 test('does not treat the legacy free alias as a canonical free-trial plan key', async () => {

@@ -3,7 +3,7 @@ import { getGeminiClient, hasGeminiKey } from '@/services/ai/client';
 import { TranscriptionSegment, TranscriptionWord } from '@/lib/db/types';
 import { logger } from '@/lib/logger';
 import { geminiApiKey, geminiModel } from '@/lib/config';
-import { ProcessingError } from '@/lib/transcription/processing-errors';
+import { emptyTranscriptError, ProcessingError } from '@/lib/transcription/processing-errors';
 import { AudioTranscriptionConfigMode, type Transcription } from '@google/genai';
 import { uploadGeminiAudio } from './gemini-media';
 import { submissionThrottle } from '@/lib/transcription/provider-cooldowns';
@@ -199,13 +199,16 @@ export class GeminiTranscriptionService implements ITranscriptionService {
                 } catch {
                     if (options?.billingReceiptId) throw new Error('Gemini returned malformed transcript JSON. No transcript has been accepted.');
                     logger.warn('[Gemini] Transcription response was not valid JSON; using untimed fallback.');
+                    parsed = rawText;
                 }
                 transcript = parseGeminiTranscript(parsed, durationSeconds);
-                fallbackText = typeof parsed === 'string' ? parsed : rawText;
+                // A valid JSON envelope containing zero speech segments is not itself speech.
+                if (typeof parsed === 'string') fallbackText = parsed;
+                else if (parsed && typeof parsed === 'object' && 'text' in parsed && typeof parsed.text === 'string') fallbackText = parsed.text;
             }
 
             const { languageCode, segments } = transcript;
-            if (options?.billingReceiptId && (!segments.length || segments.some(segment => !segment.text.trim()))) throw new Error('Gemini returned an empty or invalid transcript. No transcript has been accepted.');
+            if (!segments.length && (options?.billingReceiptId || !fallbackText.trim())) throw emptyTranscriptError();
             logger.info(`[Gemini] Processed ${segments.length} segments. Language: ${languageCode}`);
 
             const finalSegments =

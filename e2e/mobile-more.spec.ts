@@ -80,7 +80,7 @@ test('More tools opens destinations and marks the current settings page', async 
     }
     await dialog.getByRole('link', { name: 'Help & support', exact: true }).click();
     await expect(page).toHaveURL(managedEnabled ? /\/support$/ : supportHref);
-    await expect(page.getByRole('heading', { name: managedEnabled ? 'Get help keeping your call archive moving.' : 'GitHub Issues', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: managedEnabled ? 'How can we help?' : 'GitHub Issues', level: 1, exact: true })).toBeVisible();
     await expect(dialog).toHaveCount(0);
     await page.goBack();
     await expect(page).toHaveURL(/\/settings$/);

@@ -25,7 +25,7 @@ import { RecordingIdSchema } from '@/lib/schemas';
 import { getProviderMultiplier } from '@/app/actions/transcription-providers';
 import { logSystemEvent } from '@/lib/db/system-log';
 import { toFailureDetails } from '@/services/transcription/failure-events';
-import { ProcessingError, processingFailure } from './processing-errors';
+import { ProcessingError, processingFailure, requiresTranscriptReview } from './processing-errors';
 import { assertProcessingAvailable } from '@/lib/processing-availability';
 import { getTeamSettings } from '@/lib/team-policy';
 import { advanceAudioAdmissionPhase } from '@/lib/processing-coordinator';
@@ -129,7 +129,7 @@ async function runManualTranscriptionJob({
         await rememberProviderUsage(saved.transcriptionReceipt, result.usage);
     }
     const completion = await completeTranscriptionResult(authSubject, recordingId, {
-        segments: result.segments, languageCode: result.languageCode, provider: providerId, model: result.model,
+        segments: result.segments, text: result.text, languageCode: result.languageCode, provider: providerId, model: result.model,
         providerResultId: result.transcriptionId, multiplier,
     }, execution);
     if (completion.outcome === 'partial') throw new ProcessingError(completion.error, completion.processingStatus);
@@ -324,7 +324,8 @@ export async function executeTranscription(uid: string, recordingId: string, opt
                     && typeof error.providerRetryAfterMs === 'number') providerRetryAfterMs = error.providerRetryAfterMs;
                 const processingStatus = processingFailure(error, phase,
                     ['auth', 'quota', 'rate_limit', 'validation'].includes(outcome.errorKind) ? 'responded' : 'unknown');
-                if (receipt && (processingStatus.providerOutcome === 'not_started' || ['auth', 'quota', 'rate_limit', 'validation'].includes(outcome.errorKind))
+                const transcriptReview = requiresTranscriptReview(processingStatus);
+                if (receipt && !transcriptReview && (processingStatus.providerOutcome === 'not_started' || ['auth', 'quota', 'rate_limit', 'validation'].includes(outcome.errorKind))
                     && !await getRecordingById(validatedRecordingId, uid).then(row => row?.transcriptionEnrichmentPending)) {
                     await releaseTranscriptionReservation(uid, receipt);
                 }
@@ -334,7 +335,8 @@ export async function executeTranscription(uid: string, recordingId: string, opt
                 }), validatedRecordingId);
                 await updateTranscriptionAttempt(uid, validatedRecordingId, execution, {
                     transcriptionStatus: 'failed',
-                    transcriptionError: latest?.transcriptionEnrichmentPending ? 'Transcript saved. AI enrichment needs attention.' : 'Processing failed. Review the provider outcome before retrying.',
+                    transcriptionError: latest?.transcriptionEnrichmentPending ? 'Transcript saved. AI enrichment needs attention.'
+                        : transcriptReview && error instanceof ProcessingError ? error.message : 'Processing failed. Review the provider outcome before retrying.',
                     processingStatus,
                 });
 

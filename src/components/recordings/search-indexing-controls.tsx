@@ -12,13 +12,19 @@ export function SearchIndexingControls({ scope, onUpdated }: { scope: SearchInde
     const [confirmation, setConfirmation] = useState<{ key: string; maximum: number }>();
     const [requests, setRequests] = useState<Record<string, { pending: boolean; error?: string; message?: string }>>({});
     const inFlight = useRef(new Set<string>());
+    const awaitingCompletion = useRef(new Set<string>());
     const key = JSON.stringify([user?.id, scope]);
     const { data, error, mutate, isLoading } = useSWR(user ? ['search-indexing', key] : null, async () => {
         const result = await getSearchIndexingStatusAction(scope, user?.id);
         if (!result.success) throw new Error(result.error);
         return result.status;
     }, { shouldRetryOnError: false, refreshInterval: status => status && (status.queued || status.running) ? 5000 : 0,
-        onSuccess: status => { if (!status.queued && !status.running) onUpdated(); } });
+        onSuccess: status => {
+            // Changing filters already runs a search. Idle queue checks must
+            // only refresh results once after indexing work in this scope.
+            if (status.queued || status.running) awaitingCompletion.current.add(key);
+            else if (awaitingCompletion.current.delete(key)) onUpdated();
+        } });
     const active = requests[key];
     const confirming = confirmation?.key === key;
     const available = data?.available ?? data?.eligible ?? 0;
@@ -31,11 +37,15 @@ export function SearchIndexingControls({ scope, onUpdated }: { scope: SearchInde
         try {
             const result = await startSearchIndexingAction(scope, user.id, confirmation.maximum);
             if (!result.success) update({ pending: false, error: result.error });
-            else update({ pending: false, message: [
-                `${result.queued} recording${result.queued === 1 ? '' : 's'} queued for indexing.`,
-                result.alreadyReady && `${result.alreadyReady} already indexed.`,
-                result.needsReview && `${result.needsReview} ${result.needsReview === 1 ? 'needs' : 'need'} administrator review before retrying.`,
-            ].filter(Boolean).join(' ') });
+            else {
+                // A short batch may finish before the first status poll.
+                if (result.queued || result.alreadyReady) awaitingCompletion.current.add(key);
+                update({ pending: false, message: [
+                    `${result.queued} recording${result.queued === 1 ? '' : 's'} queued for indexing.`,
+                    result.alreadyReady && `${result.alreadyReady} already indexed.`,
+                    result.needsReview && `${result.needsReview} ${result.needsReview === 1 ? 'needs' : 'need'} administrator review before retrying.`,
+                ].filter(Boolean).join(' ') });
+            }
             setConfirmation(current => current?.key === key ? undefined : current);
         } catch {
             update({ pending: false, error: 'Could not confirm indexing. Refresh the queue status before retrying.' });
@@ -62,6 +72,6 @@ export function SearchIndexingControls({ scope, onUpdated }: { scope: SearchInde
         </>}
         {(error || active?.error) && <p role="alert" className="text-danger">{active?.error || (error instanceof Error ? error.message : 'Could not check indexing.')}</p>}
         {active?.message && <p role="status">{active.message}</p>}
-        <Button variant="ghost" className="min-h-11" onPress={() => { void mutate(); onUpdated(); }} isDisabled={active?.pending}>Refresh indexing status</Button>
+        <Button variant="ghost" className="min-h-11" onPress={() => { void mutate(); }} isDisabled={active?.pending}>Refresh indexing status</Button>
     </div>;
 }

@@ -34,9 +34,12 @@ export const recording: RecordingResponse = {
     playbackUrl: '/__recording-fixture.wav',
 };
 
-const providers = ['soniox', 'elevenlabs', 'gemini', 'openai_compat'].map(id => ({
-    id, name: id, description: 'Fixture provider', multiplier: 1,
-}));
+const providers = [
+    { id: 'soniox', name: 'Soniox', multiplier: 1 },
+    { id: 'elevenlabs', name: 'ElevenLabs', multiplier: 2 },
+    { id: 'gemini', name: 'Gemini', multiplier: 3 },
+    { id: 'openai_compat', name: 'Compatible server', multiplier: 0.5 },
+].map(provider => ({ ...provider, description: 'Fixture provider' }));
 
 export async function mockRecordings(page: Page, options: { profile?: UserResponse; fileSystem?: () => FileSystemFixtureNode; fileSystemPageSize?: number; recording?: RecordingResponse; recordings?: RecordingResponse[]; failRecordings?: () => boolean; semanticSearch?: (query: string, page: number, limit: number) => Promise<SearchResponse> | SearchResponse; url?: string; open?: boolean; unavailable?: boolean; contacts?: ContactResponse[]; failContacts?: () => boolean; failUploads?: boolean | (() => boolean); transcription?: 'complete' | 'fail' } = {}) {
     const fixtureRecording = options.recording || recording;

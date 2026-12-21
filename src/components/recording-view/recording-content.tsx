@@ -21,6 +21,7 @@ type RecordingContentProps = {
   autoPlay?: boolean;
   isLoadingUrl?: boolean;
   onTranscribe?: () => void;
+  transcriptionProviderLabel?: string;
   isProcessing?: boolean;
   activeTranscriptionProvider?: TranscriptionProviderId | null;
   playbackOwnerId?: string;
@@ -37,6 +38,7 @@ export function RecordingContent({
   autoPlay = false,
   isLoadingUrl = false,
   onTranscribe,
+  transcriptionProviderLabel,
   isProcessing = false,
   activeTranscriptionProvider = null,
   playbackOwnerId,
@@ -121,6 +123,7 @@ export function RecordingContent({
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className={`text-lg font-bold ${isMobile && recording.summary ? 'sr-only' : ''}`}>Transcript</h3>
                 <RecordingProviderBadge recording={recording} />
+                {onTranscribe && !isProcessing && transcriptionProviderLabel && <span className="text-xs text-muted">{transcriptionProviderLabel}</span>}
               </div>
               {onTranscribe && <Button variant={hasTranscript ? 'ghost' : 'primary'} className="min-h-11 md:min-h-8" size="sm"
                 isPending={isProcessing} isDisabled={isProcessing} onPress={onTranscribe}>

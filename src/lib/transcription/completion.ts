@@ -8,12 +8,13 @@ import { assertTranscriptEnvelope, transcriptRevision } from './ai-work-plan';
 import { saveAcceptedTranscriptionResult, updateTranscriptionAttempt } from './execution';
 import { finishTranscriptionEnrichment } from './enrichment';
 import type { TranscriptionExecution } from './manual';
-import { processingFailure, type ProcessingStatus } from './processing-errors';
+import { emptyTranscriptError, processingFailure, type ProcessingStatus } from './processing-errors';
 import { notifyProcessingOutcome } from './notifications';
 import { removePassageGeneration } from '@/lib/search/passages';
 
 export interface AcceptedTranscriptResult {
     segments: TranscriptionSegment[];
+    text?: string;
     languageCode: string;
     provider: NonNullable<Recording['transcriptionProvider']>;
     providerResultId?: string;
@@ -50,14 +51,21 @@ export async function acceptTranscriptionResult(owner: string, recordingId: stri
     const resultAttempt = execution.attemptId;
     let newlyAccepted = false;
     if (recording.transcriptionResultAttemptId !== resultAttempt) {
+        // Some successful responses include plain text without any usable word
+        // timing. Never replace a corrected transcript with silence or bill it.
+        let segments = result.segments;
+        if (!segments.some(segment => typeof segment.text === 'string' && segment.text.trim())) {
+            if (typeof result.text !== 'string' || !result.text.trim()) throw emptyTranscriptError();
+            segments = [{ speakerId: 'Unknown', text: result.text, words: [] }];
+        }
         const envelope = recording.transcriptionReceipt?.executionPolicy?.transcriptEnvelope;
-        if (envelope) assertTranscriptEnvelope(result.segments, envelope);
+        if (envelope) assertTranscriptEnvelope(segments, envelope);
         const patch: UpdateRecordingInput = {
-            fullTranscript: result.segments, languageCode: result.languageCode,
+            fullTranscript: segments, languageCode: result.languageCode,
             transcriptRefresh: undefined, transcriptEdit: undefined, speakerNames: undefined,
             derivedContentStale: { summary: false, transliteration: false, embedding: false },
             transcriptionStatus: deferEnrichment ? 'pending' : 'processing', aiWorkPlan: null, aiWorkCheckpoints: {}, aiPlanningTokenCounts: undefined, summary: '',
-            searchIndex: { generation: resultAttempt, transcriptRevision: transcriptRevision(result.segments), profileId: '', state: 'pending', totalPassages: 0, completedPassages: 0 },
+            searchIndex: { generation: resultAttempt, transcriptRevision: transcriptRevision(segments), profileId: '', state: 'pending', totalPassages: 0, completedPassages: 0 },
             transcriptionEnrichmentPending: true, transcriptionResultAttemptId: resultAttempt,
             processingStatus: deferEnrichment ? { stage: 'summary', state: 'blocked', code: 'enrichment_queued', retryAction: 'none', providerOutcome: 'not_started' }
                 : { stage: 'summary', state: 'running', providerOutcome: 'not_started' },

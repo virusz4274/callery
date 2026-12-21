@@ -21,6 +21,7 @@ import { TeamInvitationsPanel } from '../../src/components/admin/team-invitation
 import { CompanyRecordings } from '../../src/components/admin/company-recordings';
 import { companyRecording, teamAdministration, teamSettings } from './team-data';
 import { BillingSettings } from '../../src/components/settings/billing-settings';
+import { useBillingStatus } from '../../src/components/settings/billing/use-billing-status';
 import { ExportDataCard } from '../../src/components/settings/data-settings/ExportDataCard';
 import { useExportJob } from '../../src/hooks/settings/use-export-job';
 import { useToast } from '../../src/components/toast-provider';
@@ -34,6 +35,14 @@ function PersonalExportFixture() {
     const state = useExportJob(toast);
     return <ExportDataCard exportJob={state.exportJob} isExportStarting={state.isExportStarting}
         onStartExport={state.handleStartExport} onRetryExport={state.handleRetryExport} />;
+}
+
+function TrialBillingFixture() {
+    const billing = useBillingStatus(adminProfile.id, async () => {});
+    return <BillingSettings userProfile={{
+        ...adminProfile, planKey: 'free-trial', planName: 'Free Trial',
+        billingStatus: { entitlement: 'trial', lifetimePurchased: false, hasPaidAccount: false, needsAttention: false, paymentPastDue: false },
+    }} {...billing} />;
 }
 
 function StoragePacksFixture() {
@@ -64,10 +73,7 @@ function AdminFixture() {
     else if (pathname === '/admin/recordings') content = <AdminPageShell eyebrow="" title="Company recordings"><CompanyRecordings key={JSON.stringify([params.get('employeeId'), search, params.get('startDate'), params.get('endDate'), page])} administration={teamAdministration} data={{ recordings: [companyRecording], total: 26, page, totalPages: 2 }} /></AdminPageShell>;
     else if (pathname === '/admin/team-settings') content = <AdminPageShell eyebrow="" title="Company setup"><TeamSettingsForm initial={params.has('setup') ? undefined : teamSettings} providers={[]} /></AdminPageShell>;
     else if (pathname === '/admin/storage-packs-fixture') content = <AdminPageShell eyebrow="" title="Storage billing"><StoragePacksFixture /></AdminPageShell>;
-    else if (pathname === '/admin/billing-plan-picker-fixture') content = <AdminPageShell eyebrow="" title="Trial billing"><BillingSettings userProfile={{
-        ...adminProfile, planKey: 'free-trial', planName: 'Free Trial',
-        billingStatus: { entitlement: 'trial', lifetimePurchased: false, hasPaidAccount: false, needsAttention: false, paymentPastDue: false },
-    }} billingAccountStatus={{ paymentProvider: 'dodo', collection: 'ready' }} /></AdminPageShell>;
+    else if (pathname === '/admin/billing-plan-picker-fixture') content = <AdminPageShell eyebrow="" title="Trial billing"><TrialBillingFixture /></AdminPageShell>;
     else if (pathname === '/admin/billing-fixture') {
         const ready = params.get('usage') === 'ready';
         const unpaidMinor = ready ? 240 : LIFETIME_POSTPAID_THRESHOLD_MINOR;

@@ -7,7 +7,8 @@ import { Alert, Button, Input, Label, Separator, Spinner, TextField } from '@her
 import Link from 'next/link';
 import { GoogleIcon } from '@/components/icons/google-icon';
 import { AuthShell } from '@/components/auth/auth-shell';
-import { useAuthActions, useUser } from '@/lib/auth/client';
+import { ResendVerification } from '@/components/auth/resend-verification';
+import { EmailNotVerifiedError, useAuthActions, useUser } from '@/lib/auth/client';
 import { useIsMobile } from '@/hooks/use-mobile';
 import {
   buildAuthPageHref,
@@ -22,6 +23,7 @@ export function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [isGoogleLoading, setGoogleLoading] = useState(false);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
+  const [needsVerification, setNeedsVerification] = useState(false);
   const [isCompletingSignIn, setIsCompletingSignIn] = useState(false);
 
   const auth = useAuthActions();
@@ -35,6 +37,10 @@ export function LoginPage() {
   const postAuthPath = resolvePostAuthRedirect(redirectParam);
   const signupHref = buildAuthPageHref('/signup', redirectParam);
   const forgotPasswordHref = buildAuthPageHref('/forgot-password', redirectParam);
+  const callbackError = searchParams.get('error');
+  const linkError = callbackError === 'TOKEN_EXPIRED'
+    ? 'Your verification link has expired. Enter your email to request a new link.'
+    : callbackError === 'INVALID_TOKEN' ? 'This verification link is invalid. Enter your email to request a new link.' : null;
 
   useEffect(() => {
     if (user && !isCompletingSignIn) {
@@ -47,6 +53,7 @@ export function LoginPage() {
     setIsLoading(true);
     setIsCompletingSignIn(true);
     setAuthMessage(null);
+    setNeedsVerification(false);
     try {
       await auth.signInEmail(email, password);
 
@@ -54,6 +61,10 @@ export function LoginPage() {
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : 'An unknown error occurred.';
       setAuthMessage(errorMessage);
+      if (error instanceof EmailNotVerifiedError) {
+        setNeedsVerification(true);
+        return;
+      }
       toast({ title: 'Sign In Failed', description: errorMessage, status: 'danger' });
     } finally {
       setIsLoading(false);
@@ -86,9 +97,24 @@ export function LoginPage() {
     );
   }
 
+  const emailField = (
+    <>
+      <TextField value={email} isDisabled={isCompletingSignIn} isRequired className="gap-2" onChange={value => {
+        setEmail(value);
+        if (needsVerification) {
+          setNeedsVerification(false);
+          setAuthMessage(null);
+        }
+      }}>
+        <Label className="text-sm font-medium text-default-600">Email</Label>
+        <Input type="email" autoComplete="email" inputMode="email" placeholder="you@company.com" className="bg-field text-base" />
+      </TextField>
+      {(linkError || needsVerification) && <ResendVerification key={email} email={email} redirect={postAuthPath} />}
+    </>
+  );
+
   return (
     <AuthShell
-
       title="Welcome back"
       description={authCopy.loginDescription}
       compactOnMobile
@@ -102,11 +128,11 @@ export function LoginPage() {
       }
     >
       <form onSubmit={handleSignIn} className="space-y-5">
-        {(authMessage || userError?.message || searchParams.get('error')) && (
+        {(authMessage || userError?.message || callbackError) && (
           <Alert status="danger">
             <Alert.Indicator />
             <Alert.Content>
-              <Alert.Description>{authMessage || userError?.message || 'Google sign-in could not be completed. Please try again.'}</Alert.Description>
+              <Alert.Description>{authMessage || userError?.message || linkError || 'Sign-in could not be completed. Please try again.'}</Alert.Description>
             </Alert.Content>
           </Alert>
         )}
@@ -148,16 +174,7 @@ export function LoginPage() {
             </div>
 
             <div className="space-y-4">
-              <TextField value={email} onChange={setEmail} isRequired className="gap-2">
-                <Label className="text-sm font-medium text-default-600">Email</Label>
-                <Input
-                  type="email"
-                  autoComplete="email"
-                  inputMode="email"
-                  placeholder="you@company.com"
-                  className="bg-field text-base"
-                />
-              </TextField>
+              {emailField}
 
               <div className="grid gap-2">
                 <TextField value={password} onChange={setPassword} isRequired className="gap-2">
@@ -205,16 +222,7 @@ export function LoginPage() {
             )}
 
             <div className="grid gap-4">
-              <TextField value={email} onChange={setEmail} isRequired className="gap-2">
-                <Label className="text-sm font-medium text-default-600">Email</Label>
-                <Input
-                  type="email"
-                  autoComplete="email"
-                  inputMode="email"
-                  placeholder="you@company.com"
-                  className="bg-field text-base"
-                />
-              </TextField>
+              {emailField}
 
               <div className="grid gap-2">
                 <TextField value={password} onChange={setPassword} isRequired className="gap-2">

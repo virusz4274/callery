@@ -7,6 +7,7 @@ import { Alert, Button, Input, Label, Separator, Spinner, TextField } from '@her
 import Link from 'next/link';
 import { GoogleIcon } from '@/components/icons/google-icon';
 import { AuthShell } from '@/components/auth/auth-shell';
+import { ResendVerification } from '@/components/auth/resend-verification';
 import { useAuthActions, useUser } from '@/lib/auth/client';
 import { useTeamPolicy } from '@/hooks/use-team-policy';
 import {
@@ -29,7 +30,7 @@ export function SignupPage() {
   const passwordError = confirmPassword && password !== confirmPassword ? 'Passwords do not match' : '';
   const [authMessage, setAuthMessage] = useState<string | null>(null);
   const [isCompletingSignup, setIsCompletingSignup] = useState(false);
-  const [verificationSent, setVerificationSent] = useState(false);
+  const [verificationEmail, setVerificationEmail] = useState<string | null>(null);
 
   const auth = useAuthActions();
   const { user, isUserLoading, userError } = useUser();
@@ -47,16 +48,20 @@ export function SignupPage() {
 
   const handleSignUp = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (password !== confirmPassword) {
+    if (isCompletingSignup || password !== confirmPassword) {
       return;
     }
+    const address = email.trim();
     setIsLoading(true);
     setIsCompletingSignup(true);
     setAuthMessage(null);
     try {
-      const status = await auth.signUpEmail(`${firstName} ${lastName}`.trim(), email, password, postAuthPath);
-      if (status === 'verification-required') setVerificationSent(true);
-      else router.replace(postAuthPath);
+      const status = await auth.signUpEmail(`${firstName} ${lastName}`.trim(), address, password, postAuthPath);
+      if (status === 'verification-required') {
+        setVerificationEmail(address);
+        setPassword('');
+        setConfirmPassword('');
+      } else router.replace(postAuthPath);
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : 'An unknown error occurred.';
       setAuthMessage(errorMessage);
@@ -106,9 +111,15 @@ export function SignupPage() {
         </p>
       }
     >
-      {verificationSent ? (
+      {verificationEmail ? (
         <div className="space-y-4">
-          <p className="text-sm text-default-600">Check your email for a verification link. If an account already exists, sign in or use password recovery.</p>
+          <p className="break-words text-sm text-default-600">
+            If <strong>{verificationEmail}</strong> is eligible for signup, check your email for a verification link.
+            If it doesn’t arrive within a few minutes, check spam or request another link below.
+          </p>
+          <ResendVerification email={verificationEmail} redirect={postAuthPath} />
+          <Button type="button" variant="ghost" className="w-full" onPress={() => setVerificationEmail(null)}>Use a different email</Button>
+          <p className="text-sm text-default-600">If an account already exists, sign in or use password recovery.</p>
         </div>
       ) : <form onSubmit={handleSignUp} className="space-y-5">
         {(authMessage || userError?.message || searchParams.get('error')) && (
@@ -167,7 +178,7 @@ export function SignupPage() {
             </TextField>
           </div>
 
-          <TextField value={email} onChange={setEmail} isRequired className="gap-2">
+          <TextField value={email} onChange={setEmail} isDisabled={isCompletingSignup} isRequired className="gap-2">
             <Label className="text-sm font-medium text-default-600">Email</Label>
             <Input
               type="email"

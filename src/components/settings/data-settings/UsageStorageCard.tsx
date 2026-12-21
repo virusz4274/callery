@@ -1,5 +1,6 @@
 import { Card, Label, ListBox, Select } from '@heroui/react';
 import { Database, FileAudio2, ShieldEllipsis } from 'lucide-react';
+import { formatWeightedMinutes } from '@/lib/utils/billing';
 import { formatBytes } from '../billing/format';
 import type { User } from '@/lib/types';
 
@@ -57,10 +58,9 @@ export function UsageStorageCard({
     const unlimited = userProfile?.transcriptionUnlimited === true;
     const transcriptionUsedSeconds = userProfile?.billingStatus?.entitlement === 'subscription'
         ? userProfile.transcriptionAllowanceUsed ?? userProfile.transcriptionUsed : userProfile?.transcriptionUsed || 0;
-    const transcriptionUsedMinutes = transcriptionUsedSeconds / 60;
     const transcriptionAllocationSeconds = userProfile?.transcriptionAllocation ?? 0;
-    const transcriptionAllocationMinutes = transcriptionAllocationSeconds / 60;
-    const transcriptionPercentage = transcriptionAllocationMinutes > 0 && !unlimited ? (transcriptionUsedMinutes / transcriptionAllocationMinutes) * 100 : 0;
+    const transcriptionPercentage = transcriptionAllocationSeconds > 0 && !unlimited ? (transcriptionUsedSeconds / transcriptionAllocationSeconds) * 100 : 0;
+    const usedMinutes = formatWeightedMinutes(transcriptionUsedSeconds);
 
     return (
         <Card className="rounded-2xl border border-border bg-surface shadow-none">
@@ -72,7 +72,7 @@ export function UsageStorageCard({
                 <div className="grid gap-4 lg:grid-cols-2">
                     <UsageMeter
                         label="Transcription usage"
-                        value={unlimited ? `${transcriptionUsedMinutes.toFixed(1)} min · Unlimited` : lifetime ? `${transcriptionUsedMinutes.toFixed(1)} min` : `${transcriptionUsedMinutes.toFixed(1)} min / ${transcriptionAllocationMinutes} min`}
+                        value={unlimited ? `${usedMinutes} · Unlimited` : lifetime ? usedMinutes : `${usedMinutes} / ${formatWeightedMinutes(transcriptionAllocationSeconds)}`}
                         description={unlimited ? 'Cumulative weighted minutes. Provider request limits still apply.' : lifetime ? 'Weighted minutes billed at your usage rates.' : userProfile?.planKey === 'free-trial' ? 'Weighted minutes used in your one-time trial.' : 'Included weighted minutes consumed in this usage window.'}
                         percent={transcriptionPercentage}
                         icon={FileAudio2}

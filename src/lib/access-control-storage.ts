@@ -35,7 +35,7 @@ export function checkStorageAccess(user: User, bytesToAdd: number): AccessResult
         if (newUsage > allocation) {
             return {
                 allowed: false,
-                reason: `Storage limit exceeded for Free Trial (${formatBytes(allocation)}). Please upgrade for unlimited storage.`,
+                reason: `This upload would exceed your Free Trial storage limit (${formatBytes(allocation)}). Free up space or choose a plan with more storage.`,
             };
         }
 

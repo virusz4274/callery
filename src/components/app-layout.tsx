@@ -173,7 +173,9 @@ function AppLayoutContent({ children }: AppLayoutProps) {
     }
   };
 
-  if (isUserLoading || (user && isProfileLoading)) {
+  // Auth pages handle pending sessions themselves. A signup refreshes the
+  // signed-out session, and unmounting the form would lose its confirmation.
+  if ((isUserLoading && !AUTH_PATHS.has(pathname)) || (user && isProfileLoading)) {
     return (
       <div className="flex h-screen items-center justify-center">
         <Spinner size="lg" color="current" className="text-primary" />

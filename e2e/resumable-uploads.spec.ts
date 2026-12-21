@@ -108,6 +108,20 @@ for (const width of [1280, 390]) {
     });
 }
 
+test('empty audio is rejected before queueing and the rest of the selection uploads', async ({ page }) => {
+    const server = await fixture(page);
+    await page.getByLabel('Audio files', { exact: true }).setInputFiles([
+        { name: 'empty.wav', mimeType: 'audio/wav', buffer: Buffer.alloc(0) },
+        { name: 'valid.wav', mimeType: 'audio/wav', buffer: Buffer.alloc(4096, 1) },
+    ]);
+    await expect(page.getByText(/Audio files must be between 1 byte and 5 GiB/)).toBeVisible();
+    await expect(page.getByTestId('upload-queue-item')).toHaveCount(1);
+    await expect(page.getByTestId('upload-queue-item')).toContainText('valid.wav');
+    await page.getByRole('button', { name: 'Upload All', exact: true }).click();
+    await expect(page.getByText('Files uploaded successfully', { exact: true })).toBeVisible();
+    expect(server.sessions.size).toBe(1);
+});
+
 test('cancel releases a started upload and preserves the completed-state controls', async ({ page }, testInfo) => {
     const server = await fixture(page);
     const file = testInfo.outputPath('Cancel this.wav'); await writeFile(file, Buffer.alloc(256 * 1024, 1));

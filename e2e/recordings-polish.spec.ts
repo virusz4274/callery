@@ -82,16 +82,20 @@ for (const width of [375, 390, 768, 1280, 1864]) for (const theme of ['light', '
 test('contact picker searches and loads contacts after the first page', async ({ page }) => {
     const unexpected = await mockRecordings(page, { contacts, recordings: samples, open: false });
     await page.getByRole('button', { name: 'Filters', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Contact 24', exact: true })).toHaveCount(0);
+    const picker = page.getByRole('group', { name: 'Filter by contact' });
+    const first = picker.getByRole('button', { name: 'Contact 00 · 555000', exact: true });
+    const last = picker.getByRole('button', { name: 'Contact 24 · 555024', exact: true });
+    await expect(first).toBeVisible();
+    await expect(last).toHaveCount(0);
     await page.getByRole('button', { name: 'Load more contacts', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Contact 24', exact: true })).toBeVisible();
+    await expect(last).toBeVisible();
     await page.getByRole('searchbox', { name: 'Search contacts', exact: true }).fill('555024');
-    await expect(page.getByRole('button', { name: 'Contact 24', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Contact 00', exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Contact 24', exact: true }).click();
+    await expect(first).toHaveCount(0);
+    await expect(last).toBeVisible();
+    await last.click();
     await expect(page).toHaveURL(/contact=contact-24/);
     await page.getByRole('searchbox', { name: 'Search contacts', exact: true }).press('Escape');
-    await expect(page.getByRole('button', { name: 'Remove Contact 24 filter', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remove Contact 24 · 555024 filter', exact: true })).toBeVisible();
     expect(unexpected).toEqual([]);
 });
 

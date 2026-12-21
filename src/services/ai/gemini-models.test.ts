@@ -75,6 +75,23 @@ test('Gemini transcription sends the current env model or per-call override and 
     assert.equal(deleteFile.mock.callCount(), cases.length);
 });
 
+test('Gemini rejects empty JSON without treating the envelope as speech and preserves untimed text for self-hosting', async t => {
+    isolateGeminiEnv(t);
+    const client = getGeminiClient();
+    mockGeminiAudioStaging(t);
+    const remove = t.mock.method(client.files, 'delete', async () => undefined);
+    let text = JSON.stringify({ language: 'unknown', segments: [] });
+    t.mock.method(client.models, 'generateContent', async () => ({ text, candidates: [{ finishReason: 'STOP' }] }));
+    const service = new GeminiTranscriptionService();
+    for (const billingReceiptId of [undefined, 'fixture-receipt']) {
+        await assert.rejects(service.transcribe('https://example.com/source', { billingReceiptId }),
+            error => error instanceof ProcessingError && error.processingStatus.code === 'empty_transcript');
+    }
+    text = JSON.stringify({ language: 'en', text: 'Untimed speech.', segments: [] });
+    assert.equal((await service.transcribe('https://example.com/source')).text, 'Untimed speech.');
+    assert.equal(remove.mock.callCount(), 3);
+});
+
 test('Gemini text and embedding requests use independent env settings with supported defaults', async t => {
     t.mock.method(geminiSummaryIncidents, 'resolve', async () => {});
     isolateGeminiEnv(t);

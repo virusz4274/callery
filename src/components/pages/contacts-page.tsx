@@ -195,7 +195,7 @@ export function ContactsPage({
                                 className="min-w-0 w-full bg-transparent p-0 text-base text-foreground placeholder:text-muted"
                                 placeholder="Search by name, number, role, or company"
                             />
-                            <SearchField.ClearButton className="min-h-11 min-w-11 shrink-0" />
+                            {searchValue && <SearchField.ClearButton className="min-h-11 min-w-11 shrink-0" />}
                         </SearchField.Group>
                     </SearchField>
                 </div>

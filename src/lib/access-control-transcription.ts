@@ -1,6 +1,7 @@
 import type { User } from './db/types';
 import type { AccessResult } from './access-control-types';
 import { hasBillingIssue, isTrialExpired, isBillingEnabled, checkUserAccess, canUsePaidOverage } from './access-control-common';
+import { formatWeightedMinutes } from './utils/billing';
 import { isFreeTrialPlanKey } from './plans';
 import { getTranscriptionAllowanceReserved, getTranscriptionAllowanceUsed, hasUnlimitedTranscription } from './transcription/quota-policy';
 
@@ -36,7 +37,7 @@ export function checkTranscriptionAccess(user: User, secondsToAdd: number): Acce
             const remaining = Math.max(0, allocation - currentUsage);
             return {
                 allowed: false,
-                reason: `Transcription limit exceeded for Free Trial. You have ${Math.floor(remaining / 60)} mins remaining.`,
+                reason: `Transcription limit exceeded for Free Trial. You have ${formatWeightedMinutes(remaining)} of weighted transcription time remaining.`,
             };
         }
 
@@ -50,7 +51,7 @@ export function checkTranscriptionAccess(user: User, secondsToAdd: number): Acce
             allowed: false,
             reason:
                 remaining > 0
-                    ? `Transcription limit exceeded. You have ${Math.floor(remaining / 60)} mins remaining.`
+                    ? `Transcription limit exceeded. You have ${formatWeightedMinutes(remaining)} of weighted transcription time remaining.`
                     : user.billingEntitlement?.source === 'admin'
                         ? 'Your administrator-provided transcription quota is exhausted. Contact your administrator.'
                         : `Transcription limit exceeded. Enable 'Pay Per Usage' in settings to transcribe more.`,

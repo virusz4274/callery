@@ -131,8 +131,9 @@ export async function readUsageStatement(
     const rows = [
         ...await archivedRows(db, authSubject, pageSize + 1, after),
         ...Object.entries(account?.receipts ?? {}).map(([key, value]) => transcription(authSubject, key, value)),
-        ...Object.values(local?.audio ?? {}).map(value =>
-            releasedTranscription(authSubject, ledgerKey(`${authSubject}:local-audio:${value.id}`), value)),
+        ...Object.entries(local?.audio ?? {}).map(([key, value]) => value.delivery
+            ? transcription(authSubject, key, value.delivery)
+            : releasedTranscription(authSubject, ledgerKey(`${authSubject}:local-audio:${value.id}`), value)),
         ...Object.entries(local?.periods ?? {}).map(([key, value]) =>
             storage(authSubject, ledgerKey(`${authSubject}:local-period:${key}`), value)),
     ];

@@ -28,6 +28,8 @@ interface AuthState {
 const AuthContext = createContext<AuthState | undefined>(undefined);
 const emptyCapabilities: AuthCapabilities = { googleEnabled: false, emailVerificationRequired: false, passwordResetEnabled: false };
 
+export class EmailNotVerifiedError extends Error {}
+
 function throwOnError(error: { message?: string } | null, fallback: string) {
     if (error) throw new Error(error.message || fallback);
 }
@@ -57,6 +59,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ...capabilities,
         signInEmail: async (email, password) => {
             const result = await authClient.signIn.email({ email, password });
+            if (result.error?.code === 'EMAIL_NOT_VERIFIED') {
+                throw new EmailNotVerifiedError('Verify your email address before signing in.');
+            }
             throwOnError(result.error, 'Sign in failed.');
             if (!result.data?.user) throw new Error('Sign in failed.');
             return toAppUser(result.data.user, true);

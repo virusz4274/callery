@@ -7,6 +7,69 @@ import type { PublicPlan } from '../src/lib/billing/public-types';
 test.use({ serviceWorkers: 'block' });
 test.setTimeout(120_000);
 
+const trialBilling = '/admin/billing-plan-picker-fixture?tab=billing';
+const currentOperation = '4ab22719-9442-4e52-ac39-39301782d727';
+const oldOperation = 'a710a345-73db-412e-aaaf-694ac2f319bf';
+
+test('a checkout without a redirect starts tracking the operation without a reload', async ({ page }) => {
+    const fixture = await mockAdmin(page, trialBilling, name => {
+        if (name === 'getUpgradeablePlans') return [{
+            id: 'standard', key: 'standard', name: 'Standard', description: '', currency: 'USD',
+            price: 10, interval: 'monthly', features: [], isPurchasable: true, catalogVersion: 'fixture',
+        } satisfies PublicPlan];
+    });
+    await page.evaluate(() => history.replaceState({ __NA: true, callerySettingsSection: true }, ''));
+    const purchase = { operationId: currentOperation, status: 'checkout_ready' };
+    let observed = false;
+    await page.route('**/api/billing/checkout', route => route.fulfill({
+        status: 202, json: { operationId: currentOperation, status: 'awaiting_provider' },
+    }));
+    await page.route('**/api/billing/status', route => route.fulfill({
+        json: { collection: 'ready', purchase: observed ? purchase : undefined },
+    }));
+    await page.route(`**/api/billing/purchases/${currentOperation}`, route => {
+        observed = true;
+        return route.fulfill({ json: { ...purchase, url: 'https://checkout.example.test/standard' } });
+    });
+    await page.getByRole('button', { name: 'Choose a plan', exact: true }).click();
+    await page.getByRole('button', { name: 'Choose Standard', exact: true }).click();
+    await expect(page.getByRole('link', { name: 'Continue checkout' })).toBeVisible();
+    expect(new URL(page.url()).searchParams.get('paymentOperation')).toBe(currentOperation);
+    // Next ignores native history updates that replay its own __NA marker.
+    expect(await page.evaluate(() => history.state)).toEqual({ callerySettingsSection: true });
+    await expect(page.getByRole('button', { name: 'Choose a plan', exact: true })).toHaveCount(0);
+    expect(fixture.unexpected).toEqual([]);
+});
+
+test('active checkout supersedes an old callback and exhausted checks can be retried', async ({ page }) => {
+    await page.clock.install();
+    const fixture = await mockAdmin(page, trialBilling);
+    let available = false;
+    let checks = 0;
+    await page.route('**/api/billing/status', route => route.fulfill({
+        json: { collection: 'ready', purchase: available ? undefined : { operationId: currentOperation, status: 'pending' } },
+    }));
+    await page.route(`**/api/billing/purchases/${currentOperation}`, route => {
+        checks++;
+        return available ? route.fulfill({ json: { operationId: currentOperation, status: 'paid' } })
+            : route.fulfill({ status: 503, json: { error: 'Temporary outage' } });
+    });
+    await page.goto(`${trialBilling}&paymentOperation=${oldOperation}`);
+    await expect(page.getByText('Checking payment status…')).toBeVisible();
+    await expect.poll(async () => {
+        await page.clock.fastForward(2100);
+        return checks;
+    }, { intervals: [50], timeout: 15_000 }).toBe(30);
+    await expect(page.getByText('Checking payment status…')).toHaveCount(0);
+    await expect(page.getByText(/Automatic payment checks have stopped/)).toBeVisible();
+    available = true;
+    await page.getByRole('button', { name: 'Refresh billing' }).click();
+    await expect(page.getByText('Payment confirmed.')).toBeVisible();
+    await expect(page.getByText(/Automatic payment checks have stopped/)).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.get('paymentOperation')).toBe(currentOperation);
+    expect(fixture.unexpected).toEqual([]);
+});
+
 for (const width of [390, 1280]) {
     test(`plan picker shows all allowances and exact usage rates at ${width}px`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 900 });

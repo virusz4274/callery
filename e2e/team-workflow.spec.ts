@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { mockAdmin } from './fixtures/admin';
 import { adminUsers } from './fixtures/admin-data';
-import { companyRecording } from './fixtures/team-data';
+import { companyRecording, teamSettings } from './fixtures/team-data';
+import { DEFAULT_TEAM_SETTINGS } from '../src/lib/team-config';
 
 const audio = Buffer.alloc(44 + 16000);
 audio.write('RIFF'); audio.writeUInt32LE(audio.length - 8, 4); audio.write('WAVEfmt ', 8);
@@ -16,7 +17,8 @@ test.setTimeout(120_000);
 for (const width of [390, 1280]) {
     test(`company setup defaults to audio backup and requires adoption confirmation at ${width}px`, async ({ page }) => {
         await page.setViewportSize({ width, height: 900 });
-        const fixture = await mockAdmin(page, '/admin/team-settings?team=1&setup=1', () => ({ success: true }));
+        const fixture = await mockAdmin(page, '/admin/team-settings?team=1&setup=1', (name, args) =>
+            name === 'saveTeamSettings' ? { success: true, settings: args[0] } : undefined);
         await expect(page.getByRole('button', { name: /Off — back up audio only/ })).toBeVisible();
         await page.getByLabel('Company name', { exact: true }).fill('Pilot Company');
         await page.getByRole('button', { name: 'Enable company archive', exact: true }).click();
@@ -25,16 +27,16 @@ for (const width of [390, 1280]) {
         expect(fixture.calls.filter(call => call.name === 'saveTeamSettings')).toHaveLength(0);
         await dialog.getByRole('button', { name: 'Enable company archive', exact: true }).click();
         await expect(page.getByRole('status').filter({ hasText: 'Company settings saved' })).toBeVisible();
-        expect(fixture.calls.find(call => call.name === 'saveTeamSettings')?.args[0]).toMatchObject({ enabled: true, companyName: 'Pilot Company', retentionPolicy: 'never', transcriptionMode: 'off' });
+        expect(fixture.calls.find(call => call.name === 'saveTeamSettings')?.args).toEqual([teamSettings, DEFAULT_TEAM_SETTINGS, null]);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         expect(fixture.unexpected).toEqual([]);
     });
 
     test(`an administrator reviews the effect before shortening retention at ${width}px`, async ({ page }) => {
         await page.setViewportSize({ width, height: 900 });
-        const fixture = await mockAdmin(page, '/admin/team-settings?team=1', name => name === 'previewTeamRetention'
+        const fixture = await mockAdmin(page, '/admin/team-settings?team=1', (name, args) => name === 'previewTeamRetention'
             ? { count: 2, bytes: 1024, cutoff: '2026-06-03T12:00:00.000Z', token: 'retention-review-fixture' }
-            : { success: true });
+            : name === 'saveTeamSettings' ? { success: true, settings: args[0] } : undefined);
         await page.getByRole('button', { name: /Until the administrator deletes them/ }).click();
         await page.getByRole('option', { name: 'Three months', exact: true }).click();
         await page.getByRole('button', { name: 'Review retention change' }).click();
@@ -45,7 +47,7 @@ for (const width of [390, 1280]) {
         await dialog.getByRole('button', { name: 'Save retention change' }).click();
         await expect(page.getByText('Company settings saved.', { exact: true })).toBeVisible();
         expect(fixture.calls.find(call => call.name === 'saveTeamSettings')?.args).toEqual([
-            expect.objectContaining({ retentionPolicy: '3m' }), 'retention-review-fixture',
+            { ...teamSettings, retentionPolicy: '3m' }, teamSettings, 'retention-review-fixture',
         ]);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         expect(fixture.unexpected).toEqual([]);

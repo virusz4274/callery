@@ -17,7 +17,7 @@ export interface SonioxTranscriptToken {
 export interface SonioxTranscript {
     id: string;
     text: string;
-    tokens: SonioxTranscriptToken[];
+    tokens?: SonioxTranscriptToken[];
 }
 
 export interface SonioxWebhookPayload {

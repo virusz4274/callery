@@ -10,7 +10,3 @@ export function formatBytes(bytes: number, decimals = 1) {
 
     return `${parseFloat((bytes / Math.pow(k, index)).toFixed(dm))} ${sizes[index]}`;
 }
-
-export function formatSeconds(seconds: number) {
-    return `${Math.floor(seconds / 60)} mins`;
-}

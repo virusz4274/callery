@@ -9,6 +9,7 @@ import { contractFixture, userFixture } from '@/test/billing-fixtures';
 import { BillingHistoryCard } from './billing-history-card';
 import { UsageStorageCard } from '../data-settings/UsageStorageCard';
 import { BillingSettings } from '../billing-settings';
+import { formatWeightedMinutes } from '@/lib/utils/billing';
 
 const billing = { collection: 'ready' } satisfies BillingAccountStatus;
 
@@ -112,6 +113,18 @@ test('an empty payment page with navigation does not claim the entire history is
         assert.match(html, /No payments on this page/);
         assert.doesNotMatch(html, /No payments yet/);
     }
+});
+
+test('billing and storage show the same quarter-minute increments as the usage ledger', () => {
+    assert.deepEqual([0, 1, 15, 30, 45, 60, 585].map(formatWeightedMinutes),
+        ['0 min', '0.02 min', '0.25 min', '0.5 min', '0.75 min', '1 min', '9.75 min']);
+    const profile = toUserResponse(userFixture({ transcriptionUsed: 15, transcriptionAllocation: 585 }), 'Trial');
+    const storage = renderToStaticMarkup(createElement(UsageStorageCard, {
+        userProfile: profile, deletionPolicy: 'never', onPolicyChange() {},
+    }));
+    const settings = renderToStaticMarkup(createElement(ToastProvider, null,
+        createElement(BillingSettings, { userProfile: profile, billingAccountStatus: billing })));
+    for (const html of [storage, settings]) assert.ok(html.includes('0.25 min / 9.75 min'));
 });
 
 test('retention uses binary storage units for small plans and zero allocations', () => {

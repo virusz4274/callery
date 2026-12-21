@@ -146,6 +146,19 @@ async function run(state: Fixture, slotId?: number) {
     return result;
 }
 
+test('synchronous silence keeps the unbilled receipt available for administrator review', async () => {
+    const state = setup();
+    state.providerResult = { text: ' ', segments: [], languageCode: 'en', provider: 'gemini', model: 'approved-model', transcriptionId: 'synthetic' };
+    const result = await run(state);
+    assert.equal(result.processingStatus?.code, 'empty_transcript');
+    assert.equal(result.processingStatus?.retryAction, 'contact_admin');
+    assert.equal(state.recording.transcriptionStatus, 'failed');
+    assert.equal(state.recording.transcriptionReceipt?.readyAt, undefined);
+    assert.equal(state.usageSettlements ?? 0, 0);
+    assert.equal(state.enrichmentCalls ?? 0, 0);
+    assert.deepEqual(state.releases, []);
+});
+
 test('operator funding admission rejection stays a known failure before any provider submission', async () => {
     const state = setup();
     state.admissionError = new Error('Verified customer billing or an explicit operator-funded entitlement is required before provider work.');

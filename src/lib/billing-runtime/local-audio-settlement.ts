@@ -1,6 +1,6 @@
 import type { Db } from 'mongodb';
-import { currentLocalUsagePeriod, settleLocalAudio } from '@/lib/billing/local-usage';
-import { ledgerKey, mutateBillingAccount } from './account-ledger';
+import { currentLocalUsagePeriod, releaseLocalAudio, settleLocalAudio, type LocalAudioSettlement } from '@/lib/billing/local-usage';
+import { ledgerKey, mutateBillingAccount, type BillingAccount } from './account-ledger';
 
 export interface LocalTranscriptionDelivery {
     id: string;
@@ -10,6 +10,14 @@ export interface LocalTranscriptionDelivery {
     acceptedAt: Date;
     readyAt?: Date;
     localUsage: { authSubject: string; contractId: string; periodId: string };
+}
+
+function recordSettlements(account: BillingAccount, results: LocalAudioSettlement[]) {
+    for (const result of results) account.receipts[ledgerKey(result.id)] = result;
+}
+
+export function releaseLocalTranscription(account: BillingAccount, id: string) {
+    recordSettlements(account, releaseLocalAudio(account, id));
 }
 
 export async function settleCanonicalLocalTranscription(subject: string, receipt: LocalTranscriptionDelivery, db?: Db) {
@@ -25,15 +33,11 @@ export async function settleCanonicalLocalTranscription(subject: string, receipt
             || reserved.includedSeconds !== receipt.includedSeconds || reserved.acceptedAt.getTime() !== receipt.acceptedAt.getTime()) {
             throw new Error('The accepted local transcription receipt does not match its reservation.');
         }
-        const result = settleLocalAudio(account, receipt.id, context.periodId, receipt.readyAt);
+        recordSettlements(account, settleLocalAudio(account, receipt.id, context.periodId, receipt.readyAt));
         if (user.localBilling?.contractId === context.contractId) {
             const current = currentLocalUsagePeriod(account, user.localBilling);
             if (current?.id === context.periodId) user.transcriptionUsed = current.consumedSeconds;
         }
-        return account.receipts[key] = {
-            id: receipt.id, consumedSeconds: result.consumedSeconds, includedSeconds: result.includedSeconds,
-            chargedMicros: result.chargedMicros, acceptedAt: result.acceptedAt, periodId: result.periodId,
-            exactChargeAtoms: result.exactChargeAtoms, localContractId: context.contractId,
-        };
+        return account.receipts[key] ?? reserved.delivery;
     }, db);
 }
