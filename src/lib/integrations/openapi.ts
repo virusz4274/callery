@@ -4,10 +4,10 @@ export function openApiDocument() {
     const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
     const json = (schema: unknown) => ({ 'application/json': { schema } });
     const response = (schema: unknown, description = 'Success') => ({ description, content: json({ type: 'object', required: ['success', 'data', 'requestId'], properties: { success: { const: true }, data: schema, requestId: { type: 'string' } } }) });
-    const operation = (summary: string, scope: string | null, schema: unknown, body?: unknown, status = '200') => ({ summary, ...(scope ? { security: [{ apiToken: [] }, { oauth2: [] }], 'x-required-scope': scope } : { security: [] }), responses: { [status]: response(schema), default: { description: 'Error (400, 401, 402, 403, 404, 409, 410, 413, 429, 500, 503)', content: json(ref('Error')) } }, ...(body ? { requestBody: { required: true, content: json(body) } } : {}) });
+    const operation = (summary: string, scope: string | null, schema: unknown, body?: unknown, status = '200') => ({ summary, ...(scope ? { security: [{ apiToken: [] }, { oauth2: [] }], 'x-required-scope': scope } : { security: [] }), responses: { [status]: response(schema), default: { description: 'Error (400, 401, 402, 403, 404, 409, 410, 413, 415, 429, 500, 501, 503)', content: json(ref('Error')) } }, ...(body ? { requestBody: { required: true, content: json(body) } } : {}) });
     const startUpload = (summary: string, body?: unknown) => operation(summary, 'recordings:upload', ref('UploadSession'), body, '201');
     const id = { name: 'id', in: 'path', required: true, schema: { type: 'string' } };
-    const idem = { name: 'Idempotency-Key', in: 'header', required: true, description: 'Stable unique key for retries of the same request; retained for at least seven days.', schema: { type: 'string', minLength: 1, maxLength: 200 } };
+    const idem = { name: 'Idempotency-Key', in: 'header', required: true, description: 'Reuse the same key for retries. Keys are retained for at least seven days.', schema: { type: 'string', minLength: 1, maxLength: 200, pattern: '^[!-~]+$' } };
     const organization = {
         archiveState: { type: 'string', enum: ['active', 'archived', 'all'], default: 'active' },
         isStarred: { type: 'boolean', description: 'Filter starred or unstarred recordings.' },
@@ -24,12 +24,28 @@ export function openApiDocument() {
         ...operation(summary, scope, schema, body, status), security: [{ apiToken: [] }], 'x-required-scope': scope,
     });
     const deletion = tokenOnly('Request permanent deletion of an owned recording', 'recordings:delete', ref('RecordingDeletion'), undefined, '202');
-    const transcriptFragment = { type: 'object', properties: {
+    const transcriptionStatus = { type: 'string', enum: ['pending', 'processing', 'completed', 'failed'] };
+    const transcriptFragment = { type: 'object', required: ['segmentIndex', 'from', 'to', 'text', 'speakerId', 'speakerLabel', 'url'], properties: {
         segmentIndex: nonnegativeInteger, from: nonnegativeInteger, to: nonnegativeInteger, text: { type: 'string' },
         speakerId: { type: 'string' }, speakerLabel: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, url: { type: 'string', format: 'uri' },
     } };
-    const recording = { type: 'object', required: ['id', 'fileName', 'fileSize', 'recordedAt', 'transcriptionStatus'], properties: { id: { type: 'string' }, url: { type: 'string', format: 'uri', description: 'Authenticated Callery app link; does not grant access.' }, contactId: { type: ['string', 'null'] }, contactName: { type: ['string', 'null'] }, phoneNumber: { type: 'string' }, fileName: { type: 'string' }, displayName: { type: 'string' }, fileSize: { type: 'integer' }, mimeType: { type: 'string' }, duration: { type: 'integer' }, recordedAt: { type: 'string', format: 'date-time' }, createdAt: { type: 'string', format: 'date-time' }, updatedAt: { type: 'string', format: 'date-time' }, transcriptionStatus: { enum: ['pending', 'processing', 'completed', 'failed'] }, tags: { type: 'array', items: { type: 'string' } }, isArchived: { type: 'boolean' }, isStarred: { type: 'boolean' }, source: { type: ['string', 'null'] }, externalId: { type: ['string', 'null'] }, metadata: { type: 'object' } } };
-    const upload = { type: 'object', additionalProperties: false, required: ['fileName', 'fileSize'], properties: { fileName: { type: 'string', minLength: 1, maxLength: 255 }, fileSize: { type: 'integer', minimum: 1, maximum: MAX_FILE_BYTES }, mimeType: { type: 'string', maxLength: 127 }, recordedAt: { type: 'string', format: 'date-time', description: 'ISO timestamp with timezone.' }, contactId: { type: ['string', 'null'], pattern: '^[a-fA-F0-9]{24}$' }, contactName: { type: ['string', 'null'], maxLength: 200 }, phoneNumber: { type: 'string', maxLength: 40 }, tags: { type: 'array', maxItems: 50, items: { type: 'string', minLength: 1, maxLength: 64 } }, source: { type: 'string', minLength: 1, maxLength: 100 }, externalId: { type: 'string', minLength: 1, maxLength: 255, description: 'Requires source; unique per owner and source.' }, metadata: { type: 'object', description: 'JSON object, at most 16 KiB and five nesting levels.' } } };
+    const recording = { type: 'object', required: ['id', 'fileName', 'fileSize', 'recordedAt', 'transcriptionStatus', 'processingProgress', 'source', 'externalId', 'metadata'], properties: {
+        id: { type: 'string' }, url: { type: 'string', format: 'uri', description: 'Authenticated Callery app link. Opening it requires access.' },
+        contactId: { type: ['string', 'null'] }, contactName: { type: ['string', 'null'] }, phoneNumber: { type: 'string' },
+        fileName: { type: 'string' }, displayName: { type: 'string' }, fileSize: { type: 'integer' }, mimeType: { type: 'string' }, duration: { type: 'integer' },
+        recordedAt: { type: 'string', format: 'date-time' }, createdAt: { type: 'string', format: 'date-time' }, updatedAt: { type: 'string', format: 'date-time' },
+        transcriptionStatus, processingStatus: ref('ProcessingStatus'), processingProgress: ref('ProcessingProgress'),
+        tags: { type: 'array', items: { type: 'string' } }, isArchived: { type: 'boolean' }, isStarred: { type: 'boolean' },
+        source: { type: ['string', 'null'] }, externalId: { type: ['string', 'null'] }, metadata: { type: 'object' }, ...transcriptMetadata,
+    } };
+    const upload = { type: 'object', additionalProperties: false, required: ['fileName', 'fileSize'], dependentRequired: { externalId: ['source'] }, properties: {
+        fileName: { type: 'string', minLength: 1, maxLength: 255 }, fileSize: { type: 'integer', minimum: 1, maximum: MAX_FILE_BYTES },
+        mimeType: { type: 'string', minLength: 1, maxLength: 127 }, recordedAt: { type: 'string', format: 'date-time', description: 'ISO timestamp with timezone.' },
+        contactId: { ...contactId, type: ['string', 'null'] }, contactName: { type: ['string', 'null'], maxLength: 200 }, phoneNumber: { type: 'string', maxLength: 40 },
+        tags: { type: 'array', maxItems: 50, items: { type: 'string', minLength: 1, maxLength: 64 } },
+        source: { type: 'string', minLength: 1, maxLength: 100 }, externalId: { type: 'string', minLength: 1, maxLength: 255, description: 'Unique per owner and source.' },
+        metadata: { type: 'object', propertyNames: { maxLength: 100 }, description: 'JSON object of up to 16 KiB and five nesting levels.' },
+    } };
     return {
         openapi: '3.1.0', info: { title: 'Callery Recording API', version: '1.0.0', description: 'Use your instance URL and a named API token from Settings → Integrations. Uploads follow account/company processing policy. Retrieve results by polling, in batches, or with signed outbound events where supported. Upload/read tokens may trigger account-configured automatic transcription; transcription scope controls explicit requests.' }, servers: [{ url: '/api/v1' }],
         paths: {
@@ -68,7 +84,7 @@ export function openApiDocument() {
             '/recordings/{id}': { parameters: [id], get: operation('Read recording and available transcript', 'recordings:read or company:recordings:read', ref('RecordingDetail')),
                 delete: { ...deletion, responses: { ...deletion.responses, '200': response(ref('RecordingDeletion'), 'No recording remains under this owner and ID') } } },
             '/recordings/{id}/download': { parameters: [id], get: operation('Create a five-minute playback/download URL', 'recordings:download or company:recordings:download', { type: 'object', properties: { url: { type: 'string', format: 'uri' }, expiresAt: { type: 'string', format: 'date-time' } } }) },
-            '/recordings/{id}/transcribe': { parameters: [id], post: operation('Queue transcription of an owned recording', 'recordings:transcribe', { type: 'object', properties: { jobId: { type: 'string' }, recordingId: { type: 'string' }, state: { const: 'queued' } } }, { type: 'object', additionalProperties: false, properties: { provider: { enum: ['soniox', 'elevenlabs', 'gemini', 'openai_compat'] }, model: { type: 'string', minLength: 1, maxLength: 120 }, acknowledgeProviderOutcome: { type: 'boolean', description: 'Explicitly confirm that an uncertain previous provider outcome has been reviewed before retrying.' } } }, '202') },
+            '/recordings/{id}/transcribe': { parameters: [id], post: operation('Queue transcription of an owned recording', 'recordings:transcribe', { type: 'object', required: ['jobId', 'recordingId', 'state'], properties: { jobId: { type: 'string' }, recordingId: { type: 'string' }, state: { const: 'queued' } } }, { type: 'object', additionalProperties: false, properties: { provider: { enum: ['soniox', 'elevenlabs', 'gemini', 'openai_compat'] }, model: { type: 'string', minLength: 1, maxLength: 120 }, acknowledgeProviderOutcome: { type: 'boolean', description: 'Explicitly confirm that an uncertain previous provider outcome has been reviewed before retrying.' } } }, '202') },
             '/webhooks': {
                 get: tokenOnly('List outbound webhooks', 'webhooks:manage', { type: 'array', items: ref('RecordingWebhook') }),
                 post: tokenOnly('Create a webhook with a one-time signing secret', 'webhooks:manage', { allOf: [ref('RecordingWebhook'), {
@@ -91,13 +107,25 @@ export function openApiDocument() {
         } } } }, schemas: {
             Capabilities: { type: 'object', required: ['apiVersion', 'authentication', 'uploadModes', 'maxFileSize', 'simpleUploadMaxFileSize', 'partSize', 'uploadSessionSeconds', 'signedUrlSeconds', 'formats', 'maxTranscriptionFileSize', 'notifications'], properties: { apiVersion: { const: 'v1' }, authentication: { const: 'api-token' }, authenticationMethods: { type: 'array', items: { enum: ['api-token', 'oauth2'] } }, mcpEndpoint: { const: '/mcp/v1' }, uploadModes: { type: 'array', items: { enum: ['direct-multipart', 'multipart-form'] } }, maxFileSize: { type: 'integer', minimum: 1, maximum: MAX_FILE_BYTES }, simpleUploadMaxFileSize: { type: 'integer', maximum: 25 * 1024 ** 2 }, partSize: { const: PART_BYTES }, uploadSessionSeconds: { const: 86400 }, signedUrlSeconds: { const: 900 }, formats: { type: 'array', items: { enum: ['mp3', 'wav', 'm4a', 'mp4', 'webm'] } }, maxTranscriptionFileSize: { const: 2 * 1024 ** 3 }, notifications: { const: 'polling' }, recordingStatusBatchSize: { const: 100 }, outboundWebhooks: { type: 'boolean', description: 'Whether this runtime supports registering and dispatching signed recording webhooks.' } } },
             AccountCapabilities: { type: 'object', required: ['user', 'scopes', 'expiresAt', 'storageUsed', 'storageAllocation', 'processing', 'retention'], properties: { user: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, role: { type: 'string' } } }, scopes: { type: 'array', items: { enum: [...SCOPES] } }, expiresAt: { type: ['string', 'null'], format: 'date-time' }, storageUsed: { type: 'number' }, storageAllocation: { type: 'number' }, processing: { type: 'object', properties: { mode: { enum: ['off', 'automatic', 'manual'] }, provider: { type: 'string' } } }, retention: { type: 'string' } } },
-            UploadInput: upload, Recording: { ...recording, properties: { ...recording.properties, ...transcriptMetadata } },
+            UploadInput: upload, Recording: recording,
+            ProcessingProgress: { type: 'object', required: ['transcriptAvailable', 'enrichmentState'], properties: {
+                transcriptAvailable: { type: 'boolean', description: 'An earlier transcript may remain available during a retry.' },
+                enrichmentState: { type: 'string', enum: ['not_started', 'pending', 'running', 'blocked', 'failed', 'needs_review', 'completed'] },
+            } },
+            ProcessingStatus: { type: 'object', required: ['stage', 'state'], properties: {
+                stage: { type: 'string', enum: ['transcription', 'summary', 'transliteration', 'embedding', 'completed'] },
+                state: { type: 'string', enum: ['running', 'blocked', 'failed', 'needs_review', 'completed'] },
+                code: { type: 'string' },
+                retryAction: { type: 'string', enum: ['retry_transcription', 'resume_enrichment', 'review_provider', 'contact_admin', 'none'],
+                    description: 'Review uncertain provider outcomes before retrying. Resuming enrichment uses the saved transcript.' },
+                providerOutcome: { type: 'string', enum: ['not_started', 'responded', 'unknown'] },
+            } },
             RecordingDeletion: { type: 'object', required: ['id', 'state'], properties: { id: contactId, state: { enum: ['pending', 'deleted'] } } },
             RecordingStatusBatch: { type: 'object', required: ['recordings'], properties: { recordings: { type: 'array', maxItems: 100, items: {
                 type: 'object', required: ['id', 'found'], properties: {
                     id: contactId, found: { type: 'boolean' }, updatedAt: { type: 'string', format: 'date-time' },
-                    transcriptionStatus: { enum: ['pending', 'processing', 'completed', 'failed'] }, processingStatus: { type: ['object', 'null'] },
-                    processingProgress: { type: 'object', properties: { transcriptAvailable: { type: 'boolean' }, enrichmentState: { type: 'string' } } },
+                    transcriptionStatus, processingStatus: { anyOf: [ref('ProcessingStatus'), { type: 'null' }] },
+                    processingProgress: ref('ProcessingProgress'),
                     summaryAvailable: { type: 'boolean' }, deletionPending: { type: 'boolean' },
                 },
             } } } },
@@ -133,10 +161,10 @@ export function openApiDocument() {
                 hasMore: { type: 'boolean' }, mode: { enum: ['vector', 'fallback'] }, fallbackReason: { type: 'string' }, resultLimit: { type: 'integer' },
                 coverage: { type: 'object', properties: Object.fromEntries(['ready', 'pending', 'failed', 'total'].map(name => [name, { type: 'integer' }])) },
             } },
-            TranscriptPage: { type: 'object', required: ['recordingId', 'url', 'revision', 'totalSegments', 'segments', 'nextCursor'], description: 'At most 16000 UTF-16 text characters and limit fragments per page. A large segment can continue in the next page. Timestamps exist only when supplied by transcription.', properties: {
+            TranscriptPage: { type: 'object', required: ['recordingId', 'url', 'revision', 'transcriptionStatus', 'speakerNames', 'derivedContentStale', 'totalSegments', 'segments', 'nextCursor'], description: 'At most 16000 UTF-16 text characters and limit fragments per page. A large segment can continue in the next page. Timestamps exist only when supplied by transcription.', properties: {
                 ...transcriptMetadata,
-                recordingId: { type: 'string' }, url: { type: 'string', format: 'uri' }, revision: { type: 'string' }, transcriptionStatus: { type: 'string' }, totalSegments: { type: 'integer' }, nextCursor: { type: ['string', 'null'] },
-                segments: { type: 'array', items: transcriptFragment },
+                recordingId: { type: 'string' }, url: { type: 'string', format: 'uri' }, revision: { type: 'string' }, transcriptionStatus, totalSegments: nonnegativeInteger, nextCursor: { type: ['string', 'null'] },
+                segments: { type: 'array', maxItems: 100, items: transcriptFragment },
             } },
             TranscriptContext: { type: 'object', required: ['recordingId', 'url', 'revision', 'anchorSegmentIndex', 'anchorOffset', 'segments', 'truncated'], properties: {
                 recordingId: { type: 'string' }, url: { type: 'string', format: 'uri' }, revision: { type: 'string' },
@@ -154,14 +182,21 @@ export function openApiDocument() {
                 words: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { text: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, speakerId: { type: 'string' }, confidence: { type: 'number' } } } },
             } },
             RecordingDetail: { allOf: [ref('Recording'), {
-                type: 'object', properties: {
+                type: 'object', required: ['summary', 'transcript', 'languageCode', 'transcriptionProvider', 'transcriptionModel', 'processing'], properties: {
                     summary: { type: ['string', 'null'] }, transcript: { type: ['array', 'null'], items: ref('TranscriptSegment') },
                     languageCode: { type: ['string', 'null'] }, transcriptionProvider: { type: ['string', 'null'] }, transcriptionModel: { type: ['string', 'null'] },
-                    processing: { type: ['object', 'null'],
-                        properties: { state: { enum: ['pending', 'running', 'submitted', 'completed', 'failed', 'needs_review'] }, error: { type: ['string', 'null'] } } },
+                    processing: { type: ['object', 'null'], required: ['state', 'error'], description: 'Active or latest processing job, or null if no job exists.',
+                        properties: { state: { type: 'string', enum: ['pending', 'running', 'submitted', 'completed', 'failed', 'needs_review'] },
+                            error: { type: ['string', 'null'] }, processingStatus: ref('ProcessingStatus') } },
                 },
             }] },
-            UploadSession: { type: 'object', properties: { id: { type: 'string' }, state: { enum: ['initializing', 'uploading', 'finalizing', 'completed', 'cancelled', 'expired'] }, fileSize: { type: 'integer' }, partSize: { const: PART_BYTES }, partCount: { type: 'integer' }, expiresAt: { type: 'string', format: 'date-time' }, recordingId: { type: ['string', 'null'] }, errorCode: { type: 'string' }, parts: { type: 'array', items: { type: 'object', properties: { partNumber: { type: 'integer' }, etag: { type: 'string' }, size: { type: 'integer' } } } } } },
+            UploadSession: { type: 'object', required: ['id', 'state', 'fileSize', 'partSize', 'partCount', 'expiresAt', 'recordingId'], properties: {
+                id: { type: 'string' }, state: { type: 'string', enum: ['initializing', 'uploading', 'finalizing', 'completed', 'cancelled', 'expired'] },
+                fileSize: { type: 'integer' }, partSize: { const: PART_BYTES }, partCount: { type: 'integer' }, expiresAt: { type: 'string', format: 'date-time' },
+                recordingId: { type: ['string', 'null'] }, errorCode: { type: 'string' },
+                parts: { type: 'array', items: { type: 'object', required: ['partNumber', 'etag', 'size'],
+                    properties: { partNumber: { type: 'integer' }, etag: { type: 'string' }, size: { type: 'integer' } } } },
+            } },
             Error: { type: 'object', required: ['success', 'error', 'requestId'], properties: { success: { const: false }, requestId: { type: 'string' }, error: { type: 'object', required: ['code', 'message'], properties: { code: { type: 'string' }, message: { type: 'string' } } } } },
         } },
     };

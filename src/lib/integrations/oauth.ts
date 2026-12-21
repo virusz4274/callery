@@ -26,7 +26,7 @@ export async function authenticateOAuth(secret: string, db: Db, resource: Integr
         const scopes = personalOAuthScopes(granted), expiresAt = new Date(payload.exp! * 1000);
         await db.collection<OAuthConnection>(OAUTH_CONNECTIONS).updateOne({ _id: connection._id }, { $set: { lastUsedAt: new Date() } });
         return { user, principal: { kind: 'oauth', owner: connection.owner, connectionId: connection._id,
-            credentialId: payload.jti, scopes, issuedAt: connection.createdAt, expiresAt } };
+            credentialId: payload.jti, scopes, offlineAccess: granted.includes('offline_access'), issuedAt: connection.createdAt, expiresAt } };
     } catch { throw new ApiError(401, 'unauthorized', 'OAuth authorization expired, revoked, or invalid.'); }
 }
 

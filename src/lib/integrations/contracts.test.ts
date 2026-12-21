@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { ApiError, UploadSchema, TokenSchema, fingerprint, idempotencyKey } from './contracts';
 import { newCredential, tokenIsActive, tokenResponse, type ApiToken } from './tokens';
 import { recordingResponse } from './recordings';
+import { transcriptContext, transcriptPage } from './recording-access';
+import { uploadResponse, type UploadSession } from './uploads';
+import type { recordingJobStatus } from './jobs';
 import { ObjectId } from 'mongodb';
 import type { Recording, User } from '@/lib/db/types';
 import { openApiDocument } from './openapi';
@@ -70,6 +73,60 @@ test('OpenAPI documents every implemented public operation and valid schema refe
     assert.ok(document.paths['/recordings'].get.parameters.some(parameter => parameter.name === 'tags' && 'explode' in parameter && parameter.explode));
     assert.ok('archiveState' in document.components.schemas.RecordingSearchInput.properties);
     assert.equal(document.components.securitySchemes.apiToken.bearerFormat, 'callery_...');
+});
+
+test('OpenAPI describes CRM upload inputs and the resumable session returned to a client', () => {
+    const { UploadInput, UploadSession: sessionSchema } = openApiDocument().components.schemas;
+    const input = UploadSchema.parse({ fileName: 'fixture.wav', fileSize: 16044, mimeType: 'audio/wav',
+        recordedAt: '2026-10-09T12:00:00+05:30', contactId: null, contactName: 'Synthetic caller', phoneNumber: '+12025550123',
+        source: 'fixture-crm', externalId: 'call-42', metadata: { dealId: 'deal-42' }, tags: ['sales'] });
+    assert.deepEqual(Object.keys(UploadInput.properties).sort(), Object.keys(input).sort());
+    assert.deepEqual(UploadInput.dependentRequired.externalId, ['source']);
+    const session = { _id: 'fixture', state: 'uploading', input, expiresAt: new Date(0) } as UploadSession;
+    assert.deepEqual(sessionSchema.required.toSorted(), Object.keys(uploadResponse(session)).sort());
+    const part = { partNumber: 1, etag: 'fixture-etag', size: input.fileSize };
+    const result = uploadResponse(session, [part]);
+    assert.equal(result.recordingId, null);
+    assert.ok(sessionSchema.properties.recordingId.type.includes('null'));
+    assert.deepEqual(sessionSchema.properties.parts.items.required.toSorted(), Object.keys(part).sort());
+});
+
+test('OpenAPI covers recording, job and transcript fields when a transcript survives a failed enrichment', () => {
+    const schemas = openApiDocument().components.schemas;
+    const date = new Date(0);
+    const recording: Recording = {
+        _id: new ObjectId(), authSubject: 'fixture', r2Key: 'fixture', recordedAt: date, createdAt: date, updatedAt: date,
+        contactId: null, contactName: null, phoneNumber: 'Unknown', normalizedPhoneNumber: '', tags: [], isArchived: false, isStarred: false,
+        fileName: 'fixture.wav', fileSize: 16044, standardizedDisplayName: 'Synthetic call', mimeType: 'audio/wav', duration: 1,
+        integration: { source: 'fixture-crm', externalId: 'call-42', metadata: { dealId: 'deal-42' }, fingerprint: 'private' },
+        transcriptionStatus: 'failed', transcriptionEnrichmentPending: true,
+        processingStatus: { stage: 'summary', state: 'failed', code: 'provider_quota', retryAction: 'resume_enrichment', providerOutcome: 'responded' },
+        fullTranscript: [{ text: 'Synthetic text', speakerId: 's1', start: 0, end: 1, words: [] }],
+    };
+    const list = recordingResponse(recording);
+    assert.deepEqual(Object.keys(schemas.Recording.properties).sort(), Object.keys(list).sort());
+    assert.ok(list.processingStatus?.retryAction);
+    assert.deepEqual(Object.keys(schemas.ProcessingStatus.properties).sort(), Object.keys(list.processingStatus).sort());
+    assert.ok(schemas.ProcessingStatus.properties.retryAction.enum.includes(list.processingStatus.retryAction));
+    assert.ok(schemas.ProcessingProgress.properties.enrichmentState.enum.includes(list.processingProgress.enrichmentState));
+    const batch = schemas.RecordingStatusBatch.properties.recordings.items.properties;
+    assert.deepEqual(batch.processingProgress, schemas.Recording.properties.processingProgress);
+    assert.deepEqual(batch.processingStatus.anyOf, [schemas.Recording.properties.processingStatus, { type: 'null' }]);
+
+    const processing: NonNullable<Awaited<ReturnType<typeof recordingJobStatus>>> = {
+        state: 'failed', error: 'Fixture error', processingStatus: recording.processingStatus,
+    };
+    const detail = { ...recordingResponse(recording, true), processing };
+    const fields = schemas.RecordingDetail.allOf[1];
+    assert.ok('properties' in fields);
+    assert.deepEqual(Object.keys({ ...schemas.Recording.properties, ...fields.properties }).sort(), Object.keys(detail).sort());
+    assert.deepEqual(fields.properties.processing.properties.processingStatus, schemas.Recording.properties.processingStatus);
+    assert.ok(fields.properties.processing.type.includes('null'));
+    const page = transcriptPage(recording, {});
+    const context = transcriptContext(recording, { segmentIndex: 0 });
+    assert.deepEqual(Object.keys(schemas.TranscriptPage.properties).sort(), Object.keys(page).sort());
+    assert.deepEqual(Object.keys(schemas.TranscriptContext.properties).sort(), Object.keys(context).sort());
+    assert.deepEqual(Object.keys(schemas.TranscriptPage.properties.segments.items.properties).sort(), Object.keys(page.segments[0]).sort());
 });
 
 test('audio validation distinguishes an interrupted storage read from invalid content', async t => {

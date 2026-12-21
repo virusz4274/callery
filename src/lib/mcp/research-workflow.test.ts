@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { ObjectId } from 'mongodb';
 import type { Recording } from '@/lib/db/types';
 import type { ApiActor } from '@/lib/integrations/tokens';
@@ -36,11 +36,14 @@ type Filter = {
     authSubject: string;
     _id?: ObjectId;
     contactId?: ObjectId;
+    recordedAt?: { $gte?: Date; $lte?: Date };
     $or?: { 'fullTranscript.text'?: { $regex: string } }[];
 };
 function matchingRecordings(filter: Filter) {
     return recordings.filter(row => row.authSubject === filter.authSubject &&
         (!filter._id || filter._id.equals(row._id)) && (!filter.contactId || filter.contactId.equals(row.contactId)) &&
+        (!filter.recordedAt?.$gte || row.recordedAt >= filter.recordedAt.$gte) &&
+        (!filter.recordedAt?.$lte || row.recordedAt <= filter.recordedAt.$lte) &&
         (!filter.$or || filter.$or.some(term => term['fullTranscript.text'] && row.fullTranscript?.some(segment =>
             new RegExp(term['fullTranscript.text']!.$regex, 'iu').test(segment.text)))));
 }
@@ -57,7 +60,12 @@ function cursor<T>(rows: T[]) {
 const database = { collection(name: string) {
     if (name === 'recordings') return {
         createIndexes: async () => [],
-        find: (filter: Filter) => cursor(matchingRecordings(filter)),
+        find(filter: Filter, options?: { projection?: Record<string, unknown> }) {
+            const rows = matchingRecordings(filter);
+            if (!options?.projection?.transcriptAvailable) return cursor(rows);
+            assert.equal(options.projection.fullTranscript, undefined);
+            return cursor(rows.map(row => ({ ...row, transcriptAvailable: !!row.fullTranscript?.length })));
+        },
         findOne: async (filter: Filter) => matchingRecordings(filter)[0] ?? null,
         countDocuments: async (filter: Filter) => matchingRecordings(filter).length,
         aggregate: ([{ $match }]: { $match: Filter }[]) => cursor([
@@ -82,7 +90,6 @@ const database = { collection(name: string) {
 
 const fixtureKey = Symbol.for('callery.test.mcp-research-database');
 const world = globalThis as typeof globalThis & { [fixtureKey]?: typeof database };
-world[fixtureKey] = database;
 const hook = registerHooks({ resolve(specifier, context, next) {
     if (specifier === '@/lib/mongodb') {
         const actual = new URL('../mongodb.ts', import.meta.url).href;
@@ -98,7 +105,8 @@ hook.deregister();
 type Hit = { id: string; matches: { segmentIndex: number; offset: number; transcriptRevision: string; text: string }[] };
 type Context = { revision: string; anchorOffset: number; segments: { segmentIndex: number; text: string; url: string }[] };
 
-test('MCP research traces a changed commitment to two private citations', async t => {
+function researchClient(t: TestContext) {
+    world[fixtureKey] = database;
     t.after(() => { delete world[fixtureKey]; });
     const actor = { principal: { kind: 'api-key', owner, scopes: ['recordings:read', 'company:recordings:read'] } } as ApiActor;
     const onQueued = t.mock.fn();
@@ -126,6 +134,47 @@ test('MCP research traces a changed commitment to two private citations', async 
         return result.structuredContent as T;
     }
 
+    return { call, read, origin, onQueued };
+}
+
+test('MCP recaps page through personal calls, flag missing evidence and hide stale summaries', async t => {
+    const { read, origin, onQueued } = researchClient(t);
+    type Page = Awaited<ReturnType<typeof import('./call-summaries').getCallSummaries>>;
+    const latest = recording(owner, contactId, 9, 'Synthetic transcript');
+    latest.recordedAt.setUTCHours(23, 59, 59, 999);
+    latest.summary = 'a'.repeat(1599) + '📌 More text';
+    const stale = recording(owner, contactId, 8, 'Corrected transcript');
+    stale.summary = 'Superseded decision';
+    stale.derivedContentStale = { summary: true };
+    const missing = recording(owner, contactId, 7, '');
+    delete missing.fullTranscript;
+    recordings.unshift(latest, stale, missing);
+    t.after(() => { recordings.splice(0, 3); });
+
+    const args = { contactId: contactId.toHexString(), startDate: '2026-11-07', endDate: '2026-11-09', limit: 2 };
+    const first = await read<Page>('get_call_summaries', args);
+    assert.equal(first.hasMore, true);
+    const [current, outdated] = first.recordings;
+    assert.equal(current.summaryStatus, 'available');
+    assert.equal(current.summary, 'a'.repeat(1599) + '📌');
+    assert.equal(current.summaryTruncated, true);
+    assert.equal(current.url, `${origin}/recordings?id=${latest._id}`);
+    assert.equal(outdated.summaryStatus, 'stale');
+    assert.equal(outdated.summary, null);
+    assert.equal(outdated.transcriptAvailable, true);
+    assert.doesNotMatch(JSON.stringify(first), /Superseded|transcript"|r2Key|authSubject/);
+
+    const second = await read<Page>('get_call_summaries', { ...args, page: 2 });
+    assert.equal(second.hasMore, false);
+    assert.deepEqual(second.recordings.map(row => row.id), [missing._id.toHexString()]);
+    assert.equal(second.recordings[0].summaryStatus, 'missing');
+    assert.equal(second.recordings[0].summary, null);
+    assert.equal(second.recordings[0].transcriptAvailable, false);
+    assert.equal(onQueued.mock.callCount(), 0);
+});
+
+test('MCP research traces a changed commitment to two private citations', async t => {
+    const { call, read, origin, onQueued } = researchClient(t);
     const resolved = await read<{ status: string; contacts: { contactId: string }[] }>('resolve_recording_contact', { name: 'Alex Rivera' });
     assert.equal(resolved.status, 'matched');
     const scope = { contactId: resolved.contacts[0].contactId };

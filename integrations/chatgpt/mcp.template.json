@@ -6,7 +6,15 @@
       "url": "https://your-callery.example/mcp/v1",
       "extensions": {
         "com.openai": {
-          "auth": { "type": "oauth" }
+          "auth": {
+            "type": "oauth",
+            "resource": "https://your-callery.example/mcp/v1",
+            "authorizationUrl": "https://your-callery.example/api/auth/oauth2/authorize",
+            "tokenUrl": "https://your-callery.example/api/auth/oauth2/token",
+            "registrationUrl": "https://your-callery.example/api/auth/oauth2/register",
+            "client": { "mode": "dcr" },
+            "baseScopes": ["recordings:read", "offline_access"]
+          }
         }
       }
     }

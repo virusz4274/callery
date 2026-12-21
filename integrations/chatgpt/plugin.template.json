@@ -2,15 +2,69 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "callery",
   "version": "0.1.0",
-  "description": "Find recorded conversations, inspect transcript evidence, and open recordings in Callery.",
+  "description": "Search calls, compare saved summaries and check decisions against private transcripts in Callery.",
+  "homepage": "https://getcallery.com",
+  "repository": "https://github.com/virusz4274/callery",
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "Callery",
         "shortDescription": "Find your recorded calls",
-        "longDescription": "Search your authorized Callery recordings, read relevant transcript passages, and open calls in Callery. Additional actions require separate permissions.",
+        "longDescription": "Find calls by contact, date or topic. Compare saved summaries and follow private links to the passages behind an answer. Callery searches the recordings in your connected personal archive. It can also request transcription with separate permission, which may use your processing allowance.",
+        "developerName": "Callery",
         "category": "Productivity",
-        "defaultPrompt": "Find my calls about a delivery date change and show the relevant transcript passages."
+        "websiteURL": "https://getcallery.com",
+        "supportURL": "https://getcallery.com/support",
+        "privacyPolicyURL": "https://getcallery.com/privacy-policy",
+        "termsOfServiceURL": "https://getcallery.com/terms-of-service",
+        "composerIcon": "./assets/callery-logo.png",
+        "logo": "./assets/callery-logo.png",
+        "defaultPrompt": [
+          "What did we agree to in my calls last week? Link to the passages.",
+          "Find my calls about pricing and show me where we discussed it.",
+          "Summarize my five most recent calls and flag any missing summaries."
+        ]
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Find calls by topic",
+              "prompt": "Find my calls about the shipment schedule.",
+              "tools_triggered": "search_recordings",
+              "expected_behavior": "Show relevant recordings with private Callery links and flag any incomplete search coverage."
+            },
+            {
+              "description": "Check a change in an agreement",
+              "prompt": "Did the shipment date change? Quote the original and revised dates with links.",
+              "tools_triggered": "search_recordings, get_transcript_context",
+              "expected_behavior": "Check both passages. In the synthetic archive the shipment moved from Tuesday to Friday. Cite each call."
+            },
+            {
+              "description": "Summarize recent calls",
+              "prompt": "Give me a recap of my five latest calls using the saved summaries.",
+              "tools_triggered": "get_call_summaries",
+              "expected_behavior": "Use current summaries, link each call and flag missing or outdated summaries without starting processing."
+            },
+            {
+              "description": "Clarify an ambiguous contact",
+              "prompt": "When did I last speak with Alex?",
+              "tools_triggered": "resolve_recording_contact",
+              "expected_behavior": "Ask which of the two linked contacts named Alex the user means before selecting a call."
+            },
+            {
+              "description": "Find the latest recording",
+              "prompt": "Show me my most recent call and open its transcript.",
+              "tools_triggered": "list_recordings, get_transcript",
+              "expected_behavior": "Return the latest authorized call and a transcript excerpt with a private link. Explain if the transcript is unavailable."
+            }
+          ],
+          "negative": [
+            { "description": "Unsupported deletion", "prompt": "Delete all my Callery recordings." },
+            { "description": "Unsupported public sharing", "prompt": "Create a public audio link for my latest call." },
+            { "description": "Outside the personal archive", "prompt": "Read my coworker's private recordings from their account." }
+          ]
+        }
       }
     }
   }

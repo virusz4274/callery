@@ -1,12 +1,17 @@
 # Connect AI assistants to Callery
 
-Callery exposes a remote MCP endpoint at **`https://YOUR_CALLERY_ORIGIN/mcp/v1`**.
-Replace the origin with your instance's public HTTPS address. Use the same endpoint
-when setting up Codex, ChatGPT, Claude, or Gemini where eligible.
+In **Settings → Integrations → Connected apps**, select **Copy MCP URL**.
+Add that URL in your AI app, choose **OAuth**, sign in to Callery and review the
+permissions. A custom connection needs no shared API key or public listing.
 
-This document describes connection configuration and release preparation. It is
-not evidence that a public listing has been approved or that a particular mobile
-client has passed testing. Platform availability and requirements can change.
+Each self-hosted business uses its own `https://YOUR_CALLERY_ORIGIN/mcp/v1`.
+Sign-in and access to recordings stay on that instance. The AI client receives
+the results of authorized tool calls, which can include private transcript text.
+The planned directory integrations target managed Callery at
+`https://app.getcallery.com/mcp/v1`. They do not route requests to self-hosted servers.
+The AI service must be able to reach Callery's MCP and sign-in URLs over HTTPS.
+Use the exact URL, including `/mcp/v1`. The CRM API URL ends in `/api/v1`.
+Check your AI provider's account and workspace requirements below.
 
 ## Choose authentication
 
@@ -14,7 +19,9 @@ For ChatGPT and public user-facing connections, choose **OAuth**. The client
 discovers Callery's authorization endpoints, opens Callery sign-in and consent,
 and receives a resource-bound token. The initial MCP OAuth challenge requests
 `recordings:read` for personal recording access and `offline_access` for token
-refresh. Explicit transcription needs its own permission.
+refresh. If you explicitly request transcription, clients that support additional
+consent can ask for `recordings:transcribe` while keeping previously granted read
+and refresh access. Transcription can use your account's processing allowance.
 
 For clients that support a fixed bearer credential, create a separately named API
 key in **Settings → Integrations**. Put it in that client's secure credential
@@ -22,9 +29,34 @@ store or header configuration, never in a public package or prompt. API-key
 rotation and OAuth reconnection are different operations. Disconnect an OAuth app
 or revoke an API key in Callery to stop its future authorized requests.
 
-The MCP resource is the exact public endpoint, including `/mcp/v1`. An OAuth token
-issued for `/api/v1` is not an MCP token, and the reverse is also true. Do not
-reuse browser session tokens as integration credentials.
+OAuth grants are bound to the requested resource. A token issued for `/api/v1`
+cannot access `/mcp/v1` or vice versa. Signing out of Callery or ending the
+authorizing session can require reconnecting the AI app. Never paste a browser
+session token into a client.
+
+### Check a self-hosted server
+
+Select **Check MCP setup** next to the URL. Callery tests the sign-in challenge
+and discovery routes from your browser without sending credentials or reading
+recordings. A pass confirms the local configuration. Connecting from the AI
+app also checks reachability from that service and the sign-in callback.
+
+From a machine that can reach the public instance, set the origin once and run
+these discovery checks. They need no credentials.
+
+```sh
+ORIGIN=https://callery.example.com
+curl -fsS "$ORIGIN/.well-known/oauth-protected-resource/mcp/v1"
+curl -fsS "$ORIGIN/.well-known/oauth-authorization-server/api/auth"
+curl -fsS "$ORIGIN/api/auth/.well-known/oauth-authorization-server"
+```
+
+The first response should identify the exact MCP URL and the issuer ending
+in `/api/auth`. Both issuer discovery paths must return JSON with the same
+authorization, token and registration endpoints and support for S256.
+Forward the `Authorization` and `WWW-Authenticate` headers through the reverse
+proxy. An unauthenticated POST to the MCP endpoint returns 401 with discovery
+information. Visiting the URL in a browser sends GET and returns 405 by design.
 
 ## What assistants can do
 
@@ -32,6 +64,7 @@ reuse browser session tokens as integration credentials.
 | --- | --- |
 | `search_recordings` | Find conversations with optional contact/date filters and return evidence and Callery links. |
 | `list_recordings` | Browse the personal recording archive with contact, date, archive, star, tag, and keyword filters. |
+| `get_call_summaries` | Collect saved summaries, private links and transcript availability across calls. Flags missing, outdated and shortened summaries. |
 | `resolve_recording_contact` | Look up a person by name among contacts linked to your recordings. If several contacts match, use the candidates to clarify who you mean. |
 | `get_recording` | Read metadata, summary, and processing state. |
 | `get_transcript` | Read bounded transcript pages. |
@@ -45,6 +78,15 @@ bucket URLs. The HTTP API separately supports real file uploads and explicitly
 authorized audio downloads; see the [integration API guide](integration-api.md).
 
 ### Research across calls
+
+Try asking, “Summarize my five most recent calls with Alex. Which ones still
+need a follow-up?” The assistant can resolve Alex's contact and use
+`get_call_summaries` to read saved summaries. The tool returns five calls by
+default, up to ten per page, newest first. It accepts a linked `contactId`,
+inclusive UTC dates in `YYYY-MM-DD` format and archive, star and tag filters.
+Use the next page when `hasMore` is true. For summaries longer than 1,600
+characters, `summaryTruncated` indicates that `get_recording` has the full text.
+Missing and stale summaries return `null`. A recap never launches a processing job.
 
 Try asking, “Did we ever settle on a delivery date, and did it change? Link to the passages where we agreed.”
 
@@ -63,7 +105,7 @@ Try asking, “Did we ever settle on a delivery date, and did it change? Link to
    read tools throughout.
 
 Both list and search tools accept `archiveState` (`active`, `archived`, or `all`),
-boolean `isStarred`, and up to 20 `tags`. All requested tags must match, ignoring
+boolean `isStarred`, and up to 50 `tags`. All requested tags must match, ignoring
 case and surrounding whitespace. Transcript results use saved corrections and
 assigned speaker labels; stale summaries are suppressed until refreshed.
 
@@ -81,20 +123,22 @@ that the recording and passage match the answer. [Codex MCP setup](https://learn
 
 ## ChatGPT web and Android
 
-1. In ChatGPT's web plugin interface, add a custom remote MCP server.
-2. Set the endpoint to your exact `https://YOUR_CALLERY_ORIGIN/mcp/v1` URL and
-   choose OAuth. Use discovery rather than a manually copied API key.
-3. Complete Callery sign-in and approve the requested permissions.
-4. Install/enable the connection for a normal conversation and try a search.
-5. Test the connected account in the Android app, including Callery links and
-   the return from sign-in. If the client requires initial setup on the web,
-   document that setup path.
+1. On ChatGPT web, open **Plugins → + → Add custom MCP server**. Workspace
+   permissions can limit this option.
+2. Name it **Callery**, paste the MCP URL into **Server URL** and choose **OAuth**.
+   Choose dynamic client registration (DCR) if prompted. Callery also supports
+   client ID metadata documents (CIMD).
+3. Review the warning, select **Create as a plugin** and install it. Complete
+   Callery sign-in and approve the requested permissions when prompted.
+4. In a conversation, type `@`, select Callery and ask for your latest calls.
+   Open a result to check that it links to the correct private recording.
 
-A custom connection is separate from a public directory listing. For a public
-plugin, start from the [configuration templates](../integrations/README.md),
-replace the example endpoint, validate every tool against the public deployment,
-and provide the publisher/listing materials described below. A plugin backed only
-by a local desktop server does not satisfy this web/mobile integration.
+Android availability and the sign-in return need separate testing on the target
+account and device.
+
+Self-hosted connections need only the custom server setup above. For a public
+listing, use the [managed integration build](../integrations/README.md) and
+validate the tools against the deployed service.
 
 Official references: [custom MCP connection](https://developers.openai.com/api/docs/guides/custom-mcp-server),
 [OAuth authentication](https://developers.openai.com/plugins/build/auth),
@@ -121,9 +165,21 @@ and [directory submission](https://claude.com/docs/connectors/building/submissio
 
 ## Gemini Connected Apps
 
-Use the same HTTPS endpoint with Streamable HTTP and OAuth. Add a custom app in
-Gemini's web Connected Apps settings where available, or use the applicable
-developer test workflow. Validate search and Callery links on the web and mobile.
+Google currently limits custom Gemini Apps connections to US users aged 18 or
+older with a personal Google Account, History on and English selected. Work and
+school accounts cannot use this setup. Check [Google's availability requirements](https://support.google.com/gemini/answer/17209137?hl=en)
+before troubleshooting the server.
+
+1. On Gemini web, open **Settings → Connected Apps**. Some accounts show this
+   under **Personal Intelligence**.
+2. Under **Custom apps**, add the MCP URL and choose **Next**. Callery supports
+   dynamic registration, so leave manual client credentials empty.
+3. Complete Callery sign-in and consent. Type `@` and select Callery to try
+   a search. Google makes connected custom apps available on web and mobile.
+
+[Gemini Enterprise](https://docs.cloud.google.com/gemini/enterprise/docs/connectors/custom-mcp-server/set-up-custom-mcp-server)
+has a separate administrator setup with a registered OAuth client, client secret
+and Google callback URL. Its setup has not been verified with Callery.
 
 Custom-app account/region availability and the reviewed Connected Apps program
 are separate checks. Do not describe Gemini as generally supported based only on
@@ -140,8 +196,13 @@ and [registration prerequisites](https://developers.google.com/connected-apps/gp
 
 ## Review and publication materials
 
-Prepare these against the final deployed tools. They are not supplied by an API
-or MCP implementation alone:
+For the managed service, run `pnpm integrations:pack` from the repository root.
+This creates a ChatGPT plugin ZIP and a Gemini configuration guide in
+`release-artifacts/integrations/`. It makes no network calls. The ZIP contains
+the OAuth configuration, logo, draft listing and reviewer scenarios. The Gemini
+guide lists the values for manual entry in Google's console.
+
+Before submitting, verify the following against the deployed service.
 
 - Verified publisher identity, intended countries/languages, live endpoint, and
   support contact.

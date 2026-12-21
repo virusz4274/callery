@@ -14,6 +14,8 @@ export interface ApiToken {
 export interface IntegrationPrincipal {
     kind: 'api-key' | 'oauth'; owner: string; connectionId: string; credentialId: string;
     scopes: Scope[]; issuedAt: Date; expiresAt: Date | null;
+    /** True only when the current OAuth token includes offline_access. */
+    offlineAccess?: boolean;
 }
 export interface ApiActor { user: User; principal: IntegrationPrincipal }
 

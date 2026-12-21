@@ -1,7 +1,7 @@
 # Recording integration API
 
-Connect a sync client, CRM, or other trusted tool to any Callery instance using its
-public server URL and a named API token from **Settings → Integrations**. No Android
+Follow the [quick start](#quick-start) to connect a CRM, sync client or other trusted
+tool using the API URL and a named token from **Settings → Integrations**. No Android
 client is included. The machine-readable contract is `GET /api/v1/openapi.json`.
 
 The public website publishes this guide and [AI assistant setup](mcp-platforms.md).
@@ -102,31 +102,80 @@ For interactive ChatGPT/Claude/Gemini connections, see [MCP setup](mcp-platforms
 
 ## Quick start
 
-The examples use placeholder credentials. Store real tokens in your client's
-secure credential store. `BASE_URL` is the instance origin without a trailing slash.
+Your CRM can upload a call to your self-hosted Callery instance and poll for
+the transcript and summary. No webhook or public CRM endpoint is required.
 
-```sh
-BASE_URL=https://callery.example.com
-TOKEN=your-api-token
-curl "$BASE_URL/api/v1/capabilities"
-curl -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/v1/me"
+1. Open **Settings → Integrations** in the account that will own the calls.
+   Copy the **API URL**. It already includes `/api/v1`.
+2. Name the token after your CRM. Keep **Upload recordings** (`recordings:upload`)
+   and **Read recordings and transcripts** (`recordings:read`). If the CRM will
+   start transcription manually, add **Request transcription** (`recordings:transcribe`).
+3. Select **Create token**. Save the token in the CRM backend's secret store.
+   Callery shows it only once.
+
+Use Bash, curl and jq in a private terminal. Replace the sample URL with the
+copied API URL. The prompt keeps the token out of shell history.
+
+```bash
+API_URL=https://callery.example.com/api/v1
+BASE_URL=${API_URL%/api/v1}
+callery_api() {
+  curl -fsS -H @- "$API_URL/$1" "${@:2}" <<<"Authorization: Bearer $TOKEN"
+}
+read -rsp 'Callery token > ' TOKEN
 ```
 
-For a one-request upload, send the metadata JSON field **before** the file field:
+Check the upload limit in bytes and the account's transcription mode.
 
-```sh
-curl -X POST "$BASE_URL/api/v1/recordings" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Idempotency-Key: crm-call-123" \
-  -F 'metadata={"fileName":"call.wav","fileSize":16044,"recordedAt":"2026-10-09T09:00:00+05:30","source":"crm","externalId":"call-123","tags":["sales"],"metadata":{"dealId":"deal-456"}}' \
-  -F 'file=@call.wav;type=audio/wav'
+```bash
+callery_api capabilities | jq '.data.simpleUploadMaxFileSize'
+callery_api me | jq '.data | {scopes, processing}'
 ```
 
-`fileSize` must be the actual byte count. The default simple upload limit is
-25 MiB; deployments can lower it with `INTEGRATION_SIMPLE_UPLOAD_MAX_BYTES`.
-Check capabilities rather than assuming a platform's request-size allowance.
-Recording formats are MP3, WAV, M4A, MP4, and WebM. Maximum recording size is
-5 GiB; transcription eligibility remains limited to 2 GiB.
+Use a small synthetic speech recording named `call.wav` in the current directory.
+Send the metadata **before** the file. Keep the same call ID for retries and
+use a new one for each new call. Transcription can incur provider charges.
+
+```bash
+CALL_ID=call-123
+metadata=$(jq -cn --arg id "$CALL_ID" --argjson size "$(wc -c < call.wav)" \
+  '{fileName:"call.wav", fileSize:$size, source:"crm", externalId:$id,
+    metadata:{dealId:"deal-456"}}')
+RECORDING_ID=$(callery_api recordings -H "Idempotency-Key: crm-$CALL_ID" \
+  --form-string "metadata=$metadata" -F 'file=@call.wav;type=audio/wav' \
+  | jq -er '.data.recordingId // empty')
+echo "$RECORDING_ID"
+```
+
+Save the returned `recordingId` alongside your CRM call ID. In `automatic` mode,
+skip to polling. In `manual` mode, run this once to start transcription.
+If the mode is `off`, ask the administrator to enable transcription first.
+
+```bash
+callery_api "recordings/${RECORDING_ID:?}/transcribe" \
+  -H 'Content-Type: application/json' -d '{}'
+```
+
+Poll by repeating this request with increasing delays. Stop on `completed`,
+`failed` or a job that `needs_review`. On success, attach the available transcript,
+summary and private Callery link (`url`) to the CRM call. Opening the link
+requires Callery access. A summary can be `null`.
+
+```bash
+callery_api "recordings/${RECORDING_ID:?}" \
+  | jq '.data | {transcriptionStatus, processing, transcript, summary, url}'
+```
+
+To receive notifications instead, [add a signed webhook](#receive-signed-recording-events).
+
+### Upload limits and metadata
+
+Send the actual positive byte count in `fileSize` and a nonblank `fileName` of
+at most 255 characters. If supplied, `mimeType` must be 1–127 characters. The
+default simple upload limit is 25 MiB. Deployments can lower it with
+`INTEGRATION_SIMPLE_UPLOAD_MAX_BYTES`. Check capabilities before uploading.
+Callery accepts MP3, WAV, M4A, MP4 and WebM recordings up to 5 GiB.
+Transcription requires files of 2 GiB or less.
 
 Explicit timestamp/contact fields take precedence over filename parsing. Timestamps
 require a timezone. Contact IDs must belong to the uploader. Use `contactId: null`
@@ -287,13 +336,26 @@ match, ignoring case and surrounding whitespace. Use at most 50 tags of 64
 characters. Recording lists are newest first and use literal case-insensitive
 keyword matching. The default `archiveState` is `active`. `page` is capped
 at 100000 and `search` at 200 characters. Date-only end bounds include the whole UTC
-day. Company read scope makes the list cover the company archive; without it,
-results belong to the token creator. Recording
-detail includes available transcript/summary and the latest persisted processing
-job state. Poll it with backoff until transcription is completed or failed. Explicit
-transcription returns `202` after work is persisted. Provider submissions with an
-uncertain outcome are flagged for review rather than blindly submitted again.
-Download URLs expire after five minutes.
+day. Company read scope makes the list cover the company archive. Otherwise,
+results belong to the token creator. Download URLs expire after five minutes.
+
+An explicit transcription request returns `202` with `data.jobId`,
+`data.recordingId` and `data.state` set to `queued`. Poll recording detail
+with backoff until `data.transcriptionStatus` is `completed` or `failed`.
+The active or most recent job appears under `data.processing`. If a job
+fails or enters `needs_review`, check `data.processingStatus` before retrying.
+
+| Result | Client action |
+| --- | --- |
+| `retryAction: "resume_enrichment"` | Request transcription again to resume unfinished AI work from the saved transcript. Callery skips the audio step and its charge. |
+| `409 transcription_review_required` | Ask the owner to check the previous provider outcome. Only after explicit approval, repeat the request with `"acknowledgeProviderOutcome": true`. The provider may charge again. |
+| `409 processing_review_required` | Contact the administrator. Acknowledgment cannot release a held reservation. Wait for the review to finish before requesting a retry. |
+| `409 batch_approval_required` | Ask the owner to start or retry the batch in **Transcription**. |
+
+For `empty_transcript` or `transcript_envelope_exceeded`, a previous transcript
+can remain available while the new attempt needs review. Check the status
+before treating text as a new result. Replacing saved corrections or speaker
+names requires confirmation in the Callery app.
 
 ### Reconcile processing status in batches
 
@@ -301,8 +363,9 @@ Download URLs expire after five minutes.
 with up to 100 IDs per request. Use the IDs saved alongside your source's
 external call IDs. The response contains one entry per distinct ID in request
 order. It reports whether the recording was found, its current processing
-status, whether the transcript and summary are available, and whether deletion is
-pending. A missing or inaccessible recording returns `found: false`. This
+status, `processingProgress.transcriptAvailable`,
+`processingProgress.enrichmentState`, `summaryAvailable` and `deletionPending`.
+A missing or inaccessible recording returns `found: false`. This
 endpoint returns status only. Fetch recording detail to read the result.
 
 Use this endpoint to reconcile outstanding work after a restart or missed event.
@@ -328,7 +391,15 @@ Check `outboundWebhooks` in `GET /api/v1/capabilities`. Node.js and Docker
 deployments support signed delivery through the ingestion scheduler. Cloudflare
 Workers deployments use polling or batch status.
 
-Create a named key with `webhooks:manage`, then call
+Callery sends events to your CRM. To set up delivery in **Settings → Integrations**,
+choose or create an active token with **Manage recording webhooks** (`webhooks:manage`).
+Under **Webhooks**, enter the CRM's public HTTPS receiver URL, select that token and
+choose **Add webhook**. Save the one-time signing secret in the receiver's secret
+store. Select **Send test** to send a signed synthetic event containing only
+`id`, `type` (`webhook.test`) and `occurredAt`. Verify its signature and return
+a 2xx response without looking up a recording.
+
+For programmatic registration, use a key with `webhooks:manage` to call
 `POST /api/v1/webhooks` with `{"url":"https://integration.example.com/callery"}`.
 The response includes a `signingSecret` once. Keep it with the receiving
 service's credentials. Each owner can register up to five public HTTPS
@@ -338,7 +409,7 @@ stops further sends. The registration applies to new events for that account.
 Preserve the instance authentication secret when restoring a backup. If that secret
 is replaced, recreate the endpoints to issue new signing secrets.
 
-Events have `id`, `type`, `occurredAt`, `recordingId`, and `status`. Types
+Recording events have `id`, `type`, `occurredAt`, `recordingId`, and `status`. Types
 are `recording.processing_completed`, `recording.processing_failed` (including
 `needs_review`), and `recording.deleted` after API, library or scheduled
 retention deletion completes. Use a separate
@@ -440,8 +511,11 @@ curl -H "Authorization: Bearer $TOKEN" \
 The response contains `recordingId`, app `url`, `revision`, `transcriptionStatus`,
 `totalSegments`, `segments`, and `nextCursor`. Each segment entry includes
 `segmentIndex`, source text offsets `from`/`to` (UTF-16, end exclusive), `text`,
-`speakerId`, user-assigned `speakerLabel` when available, available `start`/`end`, and an app link. `limit` is 1–100 entries
-(default 50); a page also caps text at 16,000 UTF-16 characters. Long segments can
+`speakerId`, user-assigned `speakerLabel` when available, optional `start`/`end`,
+and an app link. When Soniox or ElevenLabs supplies only plain text, Callery
+saves a single untimed segment with `speakerId: "Unknown"`.
+`limit` is 1–100 entries (default 50). Each page also caps text at 16,000
+UTF-16 characters. Long segments can
 be split across pages, so concatenate by the offsets rather than assuming an
 entry is a complete segment.
 
@@ -491,10 +565,11 @@ reservation size capped at 5 GiB. Instance account access checks also apply.
   without cookie credentials; never embed a long-lived account token in a public site.
 - Run `pnpm db:init` during deployment. Required unique indexes are also checked
   lazily; API requests return `503 api_not_ready` if index setup fails.
-- Schedule `GET /api/cron/process-ingestion` every five minutes with the existing
-  `CRON_SECRET` bearer header. Compose and Vercel schedules include it. Other hosts
-  must configure the caller. Pending completion, cleanup, and processing survive
-  application restarts; `after(...)` provides immediate execution when available.
+- On Node and Docker, schedule `GET /api/cron/process-ingestion` every five
+  minutes with the existing `CRON_SECRET` bearer header. Compose and Vercel
+  schedules include it. Workers with background processing use native scheduling
+  and Cloudflare Queues for recording recovery and upload maintenance. MongoDB
+  retains pending work across application restarts.
 - Proxy/platform body limits can be lower than 25 MiB. Set the effective simple
   upload limit accordingly and use direct uploads for larger files. The simple
   upload endpoint bypasses Next Proxy request-body cloning and buffers at most

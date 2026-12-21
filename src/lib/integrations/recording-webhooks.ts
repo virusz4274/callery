@@ -82,8 +82,12 @@ function decryptSecret(endpoint: RecordingWebhook): string {
     return Buffer.concat([decipher.update(value), decipher.final()]).toString('utf8');
 }
 
-function assertWebhookManagement(actor: ApiActor) {
+function assertWebhookRuntime() {
     if (!recordingWebhooksSupported()) throw new ApiError(501, 'webhooks_unavailable', 'Outbound recording webhooks are available on Node.js deployments.');
+}
+
+function assertWebhookManagement(actor: ApiActor) {
+    assertWebhookRuntime();
     requireScope(actor, 'webhooks:manage');
     if (actor.principal.kind !== 'api-key') throw new ApiError(403, 'api_key_required', 'Use an API key to manage recording webhooks.');
 }
@@ -104,15 +108,30 @@ async function webhookKeyActive(db: Db, endpoint: Pick<RecordingWebhook, 'tokenI
 
 export async function createRecordingWebhook(actor: ApiActor, input: z.infer<typeof webhookEndpointSchema>, database?: Db) {
     assertWebhookManagement(actor);
+    return registerWebhook(actor.principal.owner, actor.principal.credentialId, input.url, database);
+}
+
+export async function createSessionRecordingWebhook(owner: string, input: { tokenId: string; url: string }, database?: Db) {
+    assertWebhookRuntime();
+    const db = database ?? await integrationDb();
+    // An ID selected in Settings is not proof of ownership or permission.
+    if (!await webhookKeyActive(db, { owner, tokenId: input.tokenId })) {
+        throw new ApiError(403, 'api_key_inactive', 'Select an active API key that can manage recording webhooks.');
+    }
+    const created = await registerWebhook(owner, input.tokenId, input.url, db);
+    return { ...created, tokenId: input.tokenId };
+}
+
+async function registerWebhook(owner: string, tokenId: string, destination: string, database?: Db) {
     const { parseRecordingWebhookUrl } = await import('./recording-webhook-transport');
     let url: string;
-    try { url = parseRecordingWebhookUrl(input.url).href; }
+    try { url = parseRecordingWebhookUrl(destination).href; }
     catch { throw new ApiError(400, 'invalid_webhook_url', 'Use a public HTTPS hostname on port 443.'); }
     const db = database ?? await integrationDb();
     const records = db.collection<RecordingWebhook>(RECORDING_WEBHOOKS);
     const _id = randomUUID();
     const signingSecret = randomBytes(32).toString('base64url');
-    const endpoint = { _id, owner: actor.principal.owner, tokenId: actor.principal.credentialId, url,
+    const endpoint = { _id, owner, tokenId, url,
         encryptedSecret: encryptSecret(signingSecret, _id), createdAt: new Date() };
     for (let slot = 0; slot < MAX_ENDPOINTS; slot++) {
         try {
@@ -129,18 +148,31 @@ export async function createRecordingWebhook(actor: ApiActor, input: z.infer<typ
     throw new ApiError(409, 'webhook_limit', `An account can register up to ${MAX_ENDPOINTS} webhook endpoints.`);
 }
 
+async function ownerWebhooks(owner: string, database?: Db) {
+    const db = database ?? await integrationDb();
+    return db.collection<RecordingWebhook>(RECORDING_WEBHOOKS).find({ owner })
+        .sort({ createdAt: -1, _id: 1 }).limit(MAX_ENDPOINTS).toArray();
+}
+
 export async function listRecordingWebhooks(actor: ApiActor, database?: Db) {
     assertWebhookManagement(actor);
-    const db = database ?? await integrationDb();
-    const endpoints = await db.collection<RecordingWebhook>(RECORDING_WEBHOOKS).find({ owner: actor.principal.owner })
-        .sort({ createdAt: -1, _id: 1 }).limit(MAX_ENDPOINTS).toArray();
-    return endpoints.map(endpointResponse);
+    return (await ownerWebhooks(actor.principal.owner, database)).map(endpointResponse);
+}
+
+export async function listSessionRecordingWebhooks(owner: string, database?: Db) {
+    if (!recordingWebhooksSupported()) return { supported: false, webhooks: [] };
+    const endpoints = await ownerWebhooks(owner, database);
+    return { supported: true, webhooks: endpoints.map(endpoint => ({ ...endpointResponse(endpoint), tokenId: endpoint.tokenId })) };
 }
 
 export async function deleteRecordingWebhook(actor: ApiActor, webhookId: string, database?: Db) {
     assertWebhookManagement(actor);
+    return deleteOwnerRecordingWebhook(actor.principal.owner, webhookId, database);
+}
+
+export async function deleteOwnerRecordingWebhook(owner: string, webhookId: string, database?: Db) {
+    assertWebhookRuntime();
     const db = database ?? await integrationDb();
-    const { owner } = actor.principal;
     await activeWebhook(db, owner, webhookId);
     await db.collection<RecordingWebhook>(RECORDING_WEBHOOKS).deleteOne({ _id: webhookId, owner });
     await db.collection<WebhookDelivery>(RECORDING_WEBHOOK_DELIVERIES).deleteMany({ webhookId, owner });
@@ -205,21 +237,40 @@ async function materializeRecordingWebhooks(db: Db) {
     }
 }
 
-export function recordingWebhookHeaders(event: RecordingWebhookEvent, body: string, secret: string, now = new Date()) {
+type WebhookTestEvent = { id: string; type: 'webhook.test'; occurredAt: string };
+type DeliveryAttempt = { retry: boolean; code: string; status?: number };
+
+export function recordingWebhookHeaders(event: RecordingWebhookEvent | WebhookTestEvent, body: string, secret: string, now = new Date()) {
     const timestamp = Math.floor(now.getTime() / 1000).toString();
     const signature = createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');
     return { 'Content-Type': 'application/json', 'Callery-Webhook-Id': event.id, 'Callery-Webhook-Timestamp': timestamp, 'Callery-Webhook-Signature': `v1=${signature}` };
 }
 
-async function webhookDeliveryAttempt(db: Db, delivery: WebhookDelivery): Promise<{ retry: boolean; code: string; status?: number }> {
-    const endpoint = await db.collection<RecordingWebhook>(RECORDING_WEBHOOKS).findOne({ _id: delivery.webhookId, owner: delivery.owner });
-    if (!endpoint || !await webhookKeyActive(db, endpoint)) return { retry: false, code: 'endpoint_unavailable' };
+async function sendSignedEvent(endpoint: RecordingWebhook, event: RecordingWebhookEvent | WebhookTestEvent): Promise<DeliveryAttempt> {
     let secret: string;
     try { secret = decryptSecret(endpoint); }
     catch { return { retry: false, code: 'signing_secret_unavailable' }; }
     const { sendRecordingWebhook } = await import('./recording-webhook-transport');
-    const body = JSON.stringify(delivery.event);
-    return sendRecordingWebhook(endpoint.url, body, recordingWebhookHeaders(delivery.event, body, secret));
+    const body = JSON.stringify(event);
+    return sendRecordingWebhook(endpoint.url, body, recordingWebhookHeaders(event, body, secret));
+}
+
+async function webhookDeliveryAttempt(db: Db, delivery: WebhookDelivery): Promise<DeliveryAttempt> {
+    const endpoint = await db.collection<RecordingWebhook>(RECORDING_WEBHOOKS).findOne({ _id: delivery.webhookId, owner: delivery.owner });
+    if (!endpoint || !await webhookKeyActive(db, endpoint)) return { retry: false, code: 'endpoint_unavailable' };
+    return sendSignedEvent(endpoint, delivery.event);
+}
+
+export async function testSessionRecordingWebhook(owner: string, webhookId: string, database?: Db) {
+    assertWebhookRuntime();
+    const db = database ?? await integrationDb();
+    const endpoint = await activeWebhook(db, owner, webhookId);
+    if (!await webhookKeyActive(db, endpoint)) throw new ApiError(403, 'api_key_inactive', 'The registering API key is no longer active.');
+    const attempt = await sendSignedEvent(endpoint, { id: randomUUID(), type: 'webhook.test', occurredAt: new Date().toISOString() });
+    if (attempt.code === 'signing_secret_unavailable') {
+        throw new ApiError(409, attempt.code, 'The signing secret is unavailable. Recreate this webhook and update the secret in your CRM.');
+    }
+    return { delivered: attempt.code === 'delivered', httpStatus: attempt.status ?? null };
 }
 
 export async function processRecordingWebhooks(db: Db) {

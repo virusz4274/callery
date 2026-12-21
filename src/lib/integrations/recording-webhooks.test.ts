@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import test, { after } from 'node:test';
 import { ObjectId } from 'mongodb';
+import { NextRequest } from 'next/server';
 import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { runWithWorkerBindings } from '@/lib/worker-bindings';
 import { IntegrationCollections } from './database';
@@ -12,10 +13,29 @@ import type { ApiActor } from './tokens';
 
 const fixtureKey = Symbol.for('callery.test.recording-webhook');
 const sent: { url: string; body: string; headers: Record<string, string> }[] = [];
-const fixture = { sent, fail: false };
+const fixture = { sent, fail: false, owner: null as string | null, memory: new MemoryBillingDatabase(), limits: new Map<string, number>() };
 (globalThis as Record<symbol, unknown>)[fixtureKey] = fixture;
+const ref = "globalThis[Symbol.for('callery.test.recording-webhook')]";
 const transportUrl = new URL('./recording-webhook-transport.ts', import.meta.url).href;
+const databaseUrl = new URL('./database.ts', import.meta.url).href;
+const rateLimitUrl = new URL('../rate-limit.ts', import.meta.url).href;
 const hook = registerHooks({ resolve(specifier, context, next) {
+    if (context.parentURL?.includes('/api/user/recording-webhooks/')) {
+        const source = specifier === '@/lib/auth-utils' ? `export async function getUserFromRequest(){return ${ref}.owner}`
+            : specifier === '@/lib/rate-limit' ? `export { isOriginAllowed } from ${JSON.stringify(rateLimitUrl)};
+                export async function consumeRateLimit({key, limit}) {
+                    const counts = ${ref}.limits;
+                    const count = (counts.get(key) || 0) + 1;
+                    counts.set(key, count);
+                    return {allowed: count <= limit};
+                }` : undefined;
+        if (source) return { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true };
+    }
+    if (specifier === './database' && context.parentURL?.endsWith('/recording-webhooks.ts')) {
+        const source = `export { IntegrationCollections } from ${JSON.stringify(databaseUrl)};
+            export async function integrationDb(){return ${ref}.memory.asDb()}`;
+        return { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true };
+    }
     if (specifier !== './recording-webhook-transport' || !context.parentURL?.endsWith('/recording-webhooks.ts')) return next(specifier, context);
     const source = `export { parseRecordingWebhookUrl } from ${JSON.stringify(transportUrl)};
         export async function sendRecordingWebhook(url, body, headers) {
@@ -27,9 +47,10 @@ const hook = registerHooks({ resolve(specifier, context, next) {
 } });
 after(() => hook.deregister());
 const { createRecordingWebhook, listRecordingWebhooks, listRecordingWebhookDeliveries, enqueueRecordingDeletionWebhook, processRecordingWebhooks, replayRecordingWebhookDelivery } = await import('./recording-webhooks');
+const settings = await import('@/app/api/user/recording-webhooks/[[...path]]/route');
 
 const owner = 'fixture-owner';
-const tokenId = 'fixture-token';
+const tokenId = '1fc94336-b6aa-43d4-856f-5614e5848219';
 const receiver = 'https://receiver.example.com/recordings';
 
 function actor(subject = owner): ApiActor {
@@ -40,12 +61,115 @@ function actor(subject = owner): ApiActor {
 
 function setup() {
     const memory = new MemoryBillingDatabase();
+    fixture.memory = memory;
+    fixture.owner = owner;
+    fixture.limits.clear();
     memory.collection('users').values.push({ authSubject: owner });
     memory.collection(IntegrationCollections.tokens).values.push({ _id: tokenId, owner, scopes: ['webhooks:manage'], credentialIssuedAt: new Date(), expiresAt: null });
     sent.length = 0;
     fixture.fail = false;
     return { memory, db: memory.asDb() };
 }
+
+function request(method: 'GET' | 'POST' | 'DELETE', path?: string[], body?: unknown, origin = new URL(process.env.NEXT_PUBLIC_APP_URL!).origin) {
+    const url = origin + '/api/user/recording-webhooks' + (path ? '/' + path.join('/') : '');
+    const req = new NextRequest(url, { method, headers: { origin, cookie: 'fixture=1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return settings[method](req, { params: Promise.resolve({ path }) });
+}
+
+test('settings expose only the linked key ID, sign a synthetic test once and remove even a revoked destination', async () => {
+    const { memory, db } = setup();
+    const created = await request('POST', undefined, { url: receiver, tokenId });
+    assert.equal(created.status, 201);
+    assert.equal(created.headers.get('cache-control'), 'no-store');
+    const { id, createdAt, signingSecret } = (await created.json()).data;
+    assert.ok(signingSecret);
+    const list = await (await request('GET')).json();
+    assert.deepEqual(list.data, { supported: true, webhooks: [{ id, createdAt, url: receiver, tokenId }] });
+    assert.deepEqual(await listRecordingWebhooks(actor(), db), [{ id, createdAt, url: receiver }]);
+
+    const testPath = [id, 'test'];
+    assert.deepEqual((await (await request('POST', testPath)).json()).data, { delivered: true, httpStatus: 204 });
+    const { url, body, headers } = sent[0];
+    const event = JSON.parse(body);
+    assert.equal(url, receiver);
+    assert.deepEqual(event, { id: headers['Callery-Webhook-Id'], type: 'webhook.test', occurredAt: new Date(event.occurredAt).toISOString() });
+    assert.equal(headers['Callery-Webhook-Signature'], 'v1=' + createHmac('sha256', signingSecret)
+        .update(`${headers['Callery-Webhook-Timestamp']}.${body}`).digest('hex'));
+    fixture.fail = true;
+    assert.deepEqual((await (await request('POST', testPath, {})).json()).data, { delivered: false, httpStatus: 503 });
+    assert.equal(sent.length, 2);
+    assert.equal(memory.collection(RECORDING_WEBHOOK_DELIVERIES).values.length, 0);
+    memory.collection(IntegrationCollections.tokens).values[0].revokedAt = new Date();
+    assert.equal((await request('POST', testPath)).status, 403);
+    assert.equal(sent.length, 2);
+    const endpoints = memory.collection(RECORDING_WEBHOOKS);
+    Object.assign(endpoints, { deleteOne: async (filter: unknown) => {
+        assert.deepEqual(filter, { _id: id, owner });
+        endpoints.values.length = 0;
+    } });
+    Object.assign(memory.collection(RECORDING_WEBHOOK_DELIVERIES), { deleteMany: async (filter: unknown) => {
+        assert.deepEqual(filter, { webhookId: id, owner });
+    } });
+    assert.deepEqual((await (await request('DELETE', [id])).json()).data, { deleted: true });
+    assert.deepEqual((await (await request('GET')).json()).data.webhooks, []);
+});
+
+test('a missing signing secret is reported without contacting the receiver', async () => {
+    const { memory, db } = setup();
+    const { id } = await createRecordingWebhook(actor(), { url: receiver }, db);
+    memory.collection(RECORDING_WEBHOOKS).values[0].encryptedSecret = '';
+    const outcome = await request('POST', [id, 'test']);
+    assert.equal(outcome.status, 409);
+    assert.equal((await outcome.json()).error.code, 'signing_secret_unavailable');
+    assert.equal(sent.length, 0);
+});
+
+test('settings enforce session, origin, permission, key lifetime and endpoint ownership', async () => {
+    const { memory, db } = setup();
+    const { id } = await createRecordingWebhook(actor(), { url: receiver }, db);
+    const input = { url: receiver, tokenId };
+    const anonymous = new NextRequest(new URL('/api/user/recording-webhooks', process.env.NEXT_PUBLIC_APP_URL));
+    assert.equal((await settings.GET(anonymous, { params: Promise.resolve({}) })).status, 401);
+    fixture.owner = null;
+    assert.equal((await request('GET')).status, 401);
+    fixture.owner = 'other';
+    assert.deepEqual((await (await request('GET')).json()).data.webhooks, []);
+    assert.equal((await request('POST', undefined, input)).status, 403);
+    assert.equal((await request('POST', [id, 'test'])).status, 404);
+    assert.equal((await request('DELETE', [id])).status, 404);
+    fixture.owner = owner;
+    assert.equal((await request('POST', undefined, input, 'https://other.example.com')).status, 403);
+    assert.equal((await request('POST', undefined, { ...input, owner })).status, 400);
+    assert.equal((await request('POST', undefined, { ...input, url: 'http://example.com' })).status, 400);
+    assert.equal((await request('POST', [id, 'test'], { url: 'https://other.example.com' })).status, 400);
+    const token = memory.collection(IntegrationCollections.tokens).values[0];
+    for (const change of [{ scopes: ['recordings:read'] }, { expiresAt: new Date(0) }, { revokedAt: new Date() }]) {
+        Object.assign(token, { scopes: ['webhooks:manage'], expiresAt: null, ...change });
+        assert.equal((await request('POST', undefined, input)).status, 403);
+        assert.equal((await request('POST', [id, 'test'])).status, 403);
+    }
+    assert.equal(memory.collection(RECORDING_WEBHOOKS).values.length, 1);
+    assert.equal(sent.length, 0);
+});
+
+test('settings limit test sends per account and report Worker support without sending', async () => {
+    const { db } = setup();
+    const { id } = await createRecordingWebhook(actor(), { url: receiver }, db);
+    await runWithWorkerBindings({}, async () => {
+        assert.deepEqual((await (await request('GET')).json()).data, { supported: false, webhooks: [] });
+        assert.equal((await request('POST', undefined, { url: receiver, tokenId })).status, 501);
+        assert.equal((await request('POST', [id, 'test'])).status, 501);
+        assert.equal((await request('DELETE', [id])).status, 501);
+    });
+    assert.equal(sent.length, 0);
+    fixture.limits.clear();
+    for (let i = 0; i < 5; i++) assert.equal((await request('POST', [id, 'test'])).status, 200);
+    const limited = await request('POST', [id, 'test']);
+    assert.equal(limited.status, 429);
+    assert.equal(limited.headers.get('retry-after'), '60');
+    assert.equal(sent.length, 5);
+});
 
 test('the transport rejects non-public destinations and only selects a vetted address', () => {
     for (const url of ['http://public.example.com/', 'https://public.example.com:444/', 'https://x.local/',
