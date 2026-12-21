@@ -4,9 +4,11 @@ Admin features live under `/admin` and require a user whose role is `admin`.
 
 Callery uses Better Auth with MongoDB. Set `ADMIN_EMAILS` to bootstrap
 admins after verified authentication, including email-verification completion.
-Configure SMTP or Resend for deployed verification and recovery; `EMAIL_PROVIDER=none`
-automatically verifies addresses for testing. Disabled or deleted profiles cannot
-access product APIs through existing cookies, bearer sessions or limited sync tokens.
+Configure SMTP or Resend for verification and password recovery. Managed hosting
+and company email signup require verification. On a self-hosted test instance,
+`EMAIL_PROVIDER=none` automatically verifies addresses and disables verification
+resends and password resets. Disabled or deleted profiles cannot access product
+APIs through existing cookies, bearer sessions or limited sync tokens.
 
 ## Admin Routes
 
@@ -114,7 +116,11 @@ optional overrides. Values must be finite and positive; fractions such as
 
 Managed installations display the effective weights for Soniox, ElevenLabs, and
 Gemini as read-only values. Set them in `TRANSCRIPTION_PRICING_JSON` using
-positive whole numbers for weighted 15-second billing blocks.
+positive whole numbers for weighted 15-second billing blocks. The managed
+defaults are Soniox 1×, ElevenLabs 2× and Gemini 3×. Callery rounds each
+recording up to 15-second blocks before applying the weight. For example,
+16 seconds at 3× uses 90 weighted seconds, shown as 1.5 min. Accepted work
+keeps its original weight, including when enrichment resumes.
 
 Self-hosted onboarding may reference any existing active plan. The app verifies
 the default when saving settings or creating a profile. Existing profiles keep
@@ -143,9 +149,9 @@ the dispatcher gives each a turn within the same configured limit.
 
 Use **Advanced provider limits** to control outstanding asynchronous requests
 across the installation, per provider, and per account. An asynchronous
-request releases its active execution slot after submission and keeps its
-provider reservation until the result arrives, an administrator clears the review,
-or the 24-hour wait ends. The recording remains available for explicit review.
+request releases its active execution slot after submission. It counts against
+the provider limit until the result arrives, an administrator resolves the
+review, or scheduled recovery processes the 24-hour timeout.
 For example, with a per-provider limit of two, two
 outstanding Soniox requests can make the next Soniox request wait even when an
 active processing slot is free.
@@ -174,6 +180,25 @@ last success timestamp. These checks report scheduler execution and storage
 errors. Individual recording failures are still visible in the processing queue.
 For a new installation showing **No run recorded**, check the configured
 [scheduler](cron-jobs.md) after its first expected run.
+
+### Review a provider result
+
+Open **Provider outcomes needing review** in **Processing capacity**. Expand
+**Request identifiers** to match the recording, account, job and attempt.
+
+1. Check the provider dashboard. For an uncertain request, leave the review
+   open until you can verify failure without delivery. A late callback can
+   still complete the matching attempt.
+2. If the panel reports empty text or a transcript over the processing limits,
+   verify that Callery saved no usable transcript for **this attempt**. A
+   previous transcript and its edits may still be visible.
+3. Select the confirmation checkbox and **Confirm failure and release lock**.
+   This releases any unused allowance reserved for the attempt and allows an
+   explicit retry. The provider may charge again. For [batches](transcription-batches.md#usage-and-failures),
+   the owner can now retry unfinished recordings.
+
+The provider slot can be free while the recording remains locked and its
+allowance stays reserved. Confirmation does not start another provider request.
 
 ## Announcements
 
@@ -215,6 +240,12 @@ Admins can:
 - clear one external service incident
 - clear all open external service incidents
 - send a test notification email through the configured SMTP or Resend backend; a blank recipient uses the administrator's address
+
+For missing verification or reset messages, check the provider's delivery
+history and the app logs for `[auth] Email delivery failed`. Users can choose
+**Resend verification email** after signup, after an unverified sign-in
+attempt, or on the login page after an expired or invalid link. See
+[signup and email recovery](setup-guide.md#signup-and-email-recovery).
 
 ## Command-Line Checks
 

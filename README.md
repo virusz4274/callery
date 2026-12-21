@@ -54,8 +54,11 @@ Start from a [tagged source release](https://github.com/virusz4274/callery/relea
 
 3.  **Initialize the Database**:
     ```bash
+    pnpm run db:init --dry-run
     pnpm run db:init
     ```
+    Check the target database before applying changes. Confirm the default
+    plan is active before [opening signup](docs/setup-guide.md#signup-and-email-recovery).
 
 4.  **Run the development server**:
     ```bash
@@ -65,6 +68,9 @@ Start from a [tagged source release](https://github.com/virusz4274/callery/relea
 Open [http://localhost:9000](http://localhost:9000) with your browser to see the result.
 If the deployment uses a public origin or tunnel, open the saved
 `NEXT_PUBLIC_APP_URL` instead; preserve that origin when the server listens locally.
+
+For the experimental [Cloudflare Workers runtime](docs/cloudflare-workers.md#build-settings-and-runtime-secrets),
+configure build settings and Worker secrets separately.
 
 ## Docker Compose self-hosting
 

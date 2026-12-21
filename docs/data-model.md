@@ -44,17 +44,20 @@ Important fields:
 - `totalContacts`, `totalRecordings`, `totalDuration`
 - `billingEntitlement`, `billingReview`, `billingRecovery`
 - `localBilling` for the scoped Dodo customer, paid service terms, and allowance
-- `billingAccount`, `billingLease`, `localAutomaticTopup`, `billingImmediateUpgrade`
+- `billingAccount`, `billingLease`, `postpaidStorageCheckAt`
 - `trialEndsAt`, `lastLoginAt`
 - `pushSubscriptions`
 - `googleSync`
 - `softDelete`
 - `uploadReservations`, `uploadReceipts` (atomic capacity holds and completed-upload accounting)
 
-Signup validates the configured active onboarding plan before creating a
-profile. Managed defaults must be Free Trial; self-hosted defaults may reference
-any existing active plan. Signup creates all settings objects, usage counters (including
-`storagePeakUsed`), and `googleSync`. Profile edits update supplied nested fields
+Email signup checks the required `system_settings` document, registration policy
+and active onboarding plan before Better Auth looks up the submitted address.
+Company admission also checks the invitation when creating the identity, with
+an exception for bootstrap administrators. Managed defaults must be Free Trial.
+Self-hosted defaults may reference any existing active plan. Signup creates all
+settings objects, usage counters (including `storagePeakUsed`), and
+`googleSync`. Profile edits update supplied nested fields
 atomically and preserve their siblings. Google credentials and subscription
 details remain optional until the corresponding service is connected.
 Free Trial has a nonrenewing `trial` plan interval and one `trialEndsAt` deadline
@@ -63,6 +66,12 @@ deadline or consumption. `UserResponse.transcriptionUnlimited` is derived for
 the Internal plan in self-hosted mode and requires a verified Internal
 entitlement in managed mode. It does not overwrite usage counters or authorize
 customer payments.
+
+For paid accounts, `transcriptionUsed` counts delivered weighted seconds in the
+current usage period, including overage. The profile response derives
+`transcriptionAllowanceUsed` from the included portion and
+`transcriptionAllowanceReserved` from pending commitments against remaining
+included time. Together they cannot exceed the period's allowance.
 
 `googleSync` starts with `status: 'not_connected'` and stores encrypted refresh-token material:
 
@@ -129,6 +138,7 @@ Important fields:
 - `recordedAt`, `createdAt`, `updatedAt`
 - `transcriptionStatus`
 - `processingStatus`, `transcriptionJobId`, `transcriptionAttemptId`
+- `processingLease` (recording lock, job and attempt identity, expiry and optional `reviewAt`)
 - `transcriptionQueuedJobId` (server-only journal marker, projected as queued processing state)
 - `transcriptionEnrichmentPending`, `transcriptionEnrichmentSteps`, `transcriptionCompletionPending`
 - `aiWorkPlan`, `aiWorkCheckpoints`, `aiWorkRevision` (server-only recovery state)
@@ -136,7 +146,7 @@ Important fields:
 - `languageCode`
 - `transcriptionProvider`, `transcriptionModel`, `transcriptionCostMultiplier`
 - `externalTranscriptionId`
-- `transcriptionUsageReportId`, `transcriptionUsageReportedAt`
+- `transcriptionResultAttemptId`, `transcriptionUsageReportId`, `transcriptionReceipt`
 - `summary`, `searchIndex` (generation, transcript revision, embedding profile, state and passage progress)
 - `searchIndexWork` (server-only embedding-only rebuild plan and response references; erased with the recording)
 - `tags`
@@ -167,6 +177,14 @@ fullTranscript: {
   transliteratedText?: string;
 }[]
 ```
+
+Plain text without usable segments is stored as a single segment with
+`speakerId: 'Unknown'`, no timestamps and an empty `words` array. An empty
+response or one exceeding the accepted transcript limits leaves the prior
+transcript and corrections intact. `transcriptionResultAttemptId` identifies
+the saved result. For managed audio, `transcriptionReceipt.readyAt` marks durable
+delivery and `queuedAt` records that usage was reported. Recovery can replay
+the same delivery when the second marker is missing.
 
 ### `contacts`
 
@@ -220,9 +238,11 @@ Important fields:
 `pnpm db:init` inserts missing settings with a required `defaultPlanId` after
 seeding plans. Fresh settings omit optional `transcriptionMultipliers`, allowing
 self-host environment defaults to apply until explicitly overridden. Managed
-processing reads weights for approved providers from `TRANSCRIPTION_PRICING_JSON`
-and falls back to the catalog defaults. The stored overrides apply only to
-self-hosted instances. Repeat initialization preserves existing settings. Admin
+processing reads positive whole-number weights for approved providers from
+`TRANSCRIPTION_PRICING_JSON` and falls back to the
+[managed defaults](../shared/managed-launch-pricing.ts). The stored overrides
+apply only to self-hosted instances, where positive fractional weights are also
+supported. Repeat initialization preserves existing settings. Admin
 edits require exactly one settings document to exist.
 
 ## Operational Collections
@@ -381,14 +401,19 @@ references and capacity holds survive until recovery finishes. Completed session
 retain idempotency keys for at least seven days; cleaned terminal sessions can be
 removed after 30 days, and completed upload-accounting receipts compact after one day.
 
-### `integration_jobs` and `transcription_dispatch`
+### `integration_jobs` and `processing_coordinator`
 
 Manual, automatic and approved batch transcription share `integration_jobs`.
 Each job stores its owner, recording ID, options, state, attempt identity, lease,
 safe processing status, optional batch ID, and bounded attempt history. States are
 `pending`, `running`, `submitted`, `completed`, `failed`, and `needs_review`.
-`transcription_dispatch` holds the instance-wide `transcription` slot, identifying
-the one admitted job/attempt, including work waiting for a provider callback.
+The `processing_coordinator` document with `_id: 'pool'` stores a revision,
+capacity limits, active execution `slots` and asynchronous provider `waits`.
+Each slot or wait identifies a job and attempt. An asynchronous request releases
+its execution slot while awaiting a callback. When a provider responds without
+a usable transcript, `recordings.processingLease.reviewAt` keeps that exact
+attempt available for administrator review after both types of capacity are
+released.
 
 ### `transcription_imports` and `transcription_batches`
 
@@ -475,7 +500,7 @@ transcription_webhook_events
 integration_tokens
 integration_uploads
 integration_jobs
-transcription_dispatch
+processing_coordinator
 transcription_imports
 transcription_batches
 search_embedding_cache
@@ -492,15 +517,33 @@ by payment flows.
 | `billing_offer_publications`, `billing_offer_pointers` | Versioned offer snapshots and the active publication scoped to the Dodo business and mode |
 | `users.localBilling` | Verified provider references, paid-through dates and storage pack, scheduled storage pack change, allowances, tariffs, and Lifetime usage setup |
 | `users.billingAccount` | Revision-fenced usage reservations, periods, receipts, and postpaid collection state |
+| `users.billingAccount.localUsage` | Per-period allowances, delivered usage, tariff accumulators, audio reservations and staged uploads |
 | `users.billingAccount.postpaidUsage` | Scoped Dodo authorization, monthly billing boundary, reserved exposure, earned unpaid usage, pending collection and payment allocations |
+| `billing_provider_attempts` | Original transcription receipt, provider references and available provider usage evidence |
+| `billing_local_erased_audio` | Durable delivery evidence for removed recordings awaiting or completing settlement |
 | `billing_provider_purchases`, `billing_provider_payment_claims` | Recoverable purchase requests and unique verified payment claims |
 | `billing_provider_event_inbox`, `billing_provider_reversal_cursors` | Durable signed deliveries, discovered reversals, and retry checkpoints |
 | `billing_usage_receipts`, `billing_financial_archive` | Usage evidence and compacted accounting history |
 | `billing_retired_postpaid_contracts`, `billing_retired_postpaid_payments` | Prior contracts and any late payment evidence after a replacement checkout |
 | `billing_deleted_accounts`, `billing_settlements` | Minimal records for payment and contract closeout after account erasure |
 
-Verified audio usage uses integer weighted 15-second blocks. Storage measures the monthly chargeable peak above allowance in milliGiB. Accepted work pins its tariff and usage period. Payment and resource reservations are atomically fenced on the account. Deletion frees current capacity while the usage ledger preserves the period's peak.
+The accepted audio receipt retains its provider, multiplier, rounded weighted
+seconds, included seconds and maximum quoted price. The paid reservation points
+to the original period and its tariff. Each delivered recording increments
+`consumedSeconds` once. Only the portion covered by the allowance increments
+`includedSeconds`.
+
+During overlapping work, a reservation in `localUsage.audio` can have a
+`delivery` while another attempt still holds included time. `remainingHold`
+tracks the current included guarantee and exposure separately from the original
+quote. Confirmed excess appears in the usage statement immediately. The rest
+stays reserved until the competing attempt succeeds or releases its hold.
+The account revision check covers changes to holds, balances and finalized
+deliveries in `billingAccount.receipts`. Compaction archives older receipts in
+`billing_usage_receipts`. `postpaidUsage.reservedMicros` limits new spending and
+`outstandingMicros` drives collection.
+
+Storage measures the monthly chargeable peak above allowance in milliGiB.
+Deletion frees current capacity while the ledger preserves the period's peak.
 
 Processing policies and saved checkpoints preserve the limits and evidence of current jobs across retries. Notifications may include an `eventKey`. A partial unique index scopes those keys to `userId` for deduplicated delivery.
-
-Better Auth stores its `user`, `session`, and `account` collections separately from application `users` profiles.

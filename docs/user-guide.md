@@ -7,11 +7,22 @@ This guide reflects the current user-facing workflow in the app.
 - Email/password sign-in uses Better Auth on every instance.
 - Google sign-in appears when configured for the instance.
 - Successful sign-in creates an authenticated workspace session.
-- With SMTP or Resend, signup shows a check-email confirmation before login.
-  Verification links preserve the requested workspace destination.
+- With SMTP or Resend enabled, open the link sent to your signup address.
+  The link keeps your requested workspace destination. Company members need
+  an invitation and a verified email address.
 - Password changes require a linked email/password account. Google-only users
   do not see current-password controls. Recovery is unavailable with testing
   email configuration (`EMAIL_PROVIDER=none`). Password resets revoke sessions.
+
+If a verification email is missing, check the address on the signup screen and
+your spam folder. Choose **Use a different email** to correct a typo or
+**Resend verification email** to request a new link. For an expired or invalid link,
+enter your address on the sign-in screen and request a new one there.
+
+The check-email screen keeps account eligibility private. It cannot confirm
+that the message reached your inbox. If you already have an account, try signing
+in or recovering your password. If registration is disabled or email delivery
+remains unavailable, contact your administrator.
 
 Main authenticated areas:
 
@@ -87,6 +98,9 @@ Current limits:
 - supported formats: `mp3`, `wav`, `m4a`, `mp4`, `webm`
 
 Files larger than the transcription limit still upload and remain playable.
+When selecting several files, the browser skips empty, oversized or unsupported
+files and shows the reasons. Check that filenames are 1–255 characters long and
+that the files have valid modification dates. The other files can still upload.
 
 ## Recordings Workspace
 
@@ -123,7 +137,8 @@ Each request queues up to the confirmed count, at most 100. Check the queue and
 repeat for the remaining library. Indexing uses the configured embedding provider,
 so provider charges may apply. Saved embedding responses are reused on retry;
 uncertain provider outcomes require administrator review. This also rebuilds
-indexes after an embedding-profile change.
+indexes after an embedding-profile change. **Refresh indexing status** checks
+the queue. Search results refresh when indexing finishes for the current filters.
 
 Keyword fallback can paginate the full matching archive. Search by meaning ranks
 up to 200 conversations per query. Narrow the contact or date filters when needed.
@@ -195,6 +210,19 @@ it for later. Saved batches can be started, paused, and resumed explicitly; fini
 one does not start another saved draft. Other batches already started remain
 eligible for processing. See [transcription batches](transcription-batches.md)
 for processing limits, saved-transcript recovery, and uncertain provider outcomes.
+
+### When a transcript needs review
+
+Some providers return usable text without timing or speaker information. Callery
+can save that text as a single segment with an unknown speaker. If the provider
+returns no usable text or the result exceeds the processing limits, Callery keeps
+the previous transcript, edits and summary. Contact your administrator if the
+recording needs review. Confirming that the attempt produced no usable transcript
+releases its reservation. Starting another transcription requires a separate retry.
+
+If the transcript is already saved and only the summary, transliteration or
+search index failed, resume those steps from the saved text. This uses no
+additional transcription minutes.
 
 ## Sharing
 
@@ -361,9 +389,51 @@ outstanding renewal. The Callery billing history shows payment summaries; Dodo
 provides the invoice in its transaction email and customer portal. If the portal
 is unavailable, contact support for help updating a payment method.
 
+### Weighted transcription minutes
+
+Callery rounds **each recording** up to the next 15-second block, then applies
+the provider's weight. Check the weight in **Settings → Processing**, the
+recording's provider picker or a draft batch. The table shows the managed
+defaults. Use the weights displayed in your app if they differ.
+
+| Provider | Default weight | Weighted minutes for a 16-second recording |
+| --- | ---: | ---: |
+| Soniox | 1× | 0.5 |
+| ElevenLabs | 2× | 1 |
+| Gemini | 3× | 1.5 |
+
+For example, at 3× the 16-second recording rounds to 30 seconds and uses
+90 weighted seconds. With one included minute left and overages enabled,
+only the remaining 30 weighted seconds count as extra usage. At a rate of
+$0.05 per weighted minute, that adds $0.025 before tax. Check **Your plan’s rates**
+under **Billing & Plans** for your actual price. An accepted recording keeps
+its original weight and price if these settings change during processing.
+
+### Reserved and outstanding usage
+
+Pending jobs reserve included time and may also reserve an amount for possible
+overage. On a paid account, open **Billing & Plans → Usage statement** and
+choose **View statement**. **Reserved** shows potential charges.
+**Outstanding** shows unpaid usage. Only outstanding usage counts toward
+a payment threshold.
+
+For example, if you have 10 included minutes left and start two jobs of
+10 weighted minutes each, the second may require an overage reservation.
+If it finishes first, the reservation can remain while the first job is
+pending. If the first job fails, the successful job fits within the allowance
+and the reservation is released. If both succeed, 10 weighted minutes count
+as extra usage regardless of completion order. An entry can show the portion
+already accrued while the remaining amount is still reserved.
+
+### Payments and storage
+
 Free trials have fixed allowances. On a Standard or Pro plan, extra transcription and storage accumulate after you enable overages. Callery collects $8 each time unpaid usage reaches $8 before tax. The next monthly payment combines the base price and any remaining usage.
 
 Lifetime customers pay once for access, then set up a payment method for transcription and retained storage charges from the first use. Callery collects $50 each time unpaid usage reaches $50 before tax. At monthly billing, balances of $8 or more are due, and smaller balances carry forward. Review the breakdown in **Billing & Plans**.
+
+Storage charges use the highest retained storage above your allowance during
+the billing period. Deleting a recording frees space immediately and leaves
+the peak already reached for that period unchanged.
 
 In **Billing & Plans → Storage packs**, choose one pack for extra recording capacity. The monthly fee is included in your renewal, and the capacity becomes available after payment succeeds. You can use the pack with pay-per-use disabled, and you can schedule, change, or undo a pack change before renewal. If you remove a pack and keep your plan, existing recordings stay available. If you are above the new quota with pay-per-use disabled, free up space before uploading again.
 

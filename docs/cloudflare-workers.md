@@ -37,23 +37,67 @@ and private S3-compatible storage reachable from the Worker. Run
 `pnpm db:init --dry-run` and `pnpm db:init` against the intended database from
 a controlled Node environment, following the [setup guide](setup-guide.md).
 
-The default Worker name is `callery-preview`. Inspect the selected Cloudflare
-account, Worker name, and generated bindings before deploying. A Node
-deployment's `.env` does not populate Worker runtime bindings. Configure
-non-secret values in the Worker config and enter secret values through the
-Cloudflare dashboard or `cf workers secrets`. The generic build keeps commented
-binding examples. Declare any required bindings for the features you enable.
-The checked-in Worker config uses Resend for email.
+### Build settings and runtime secrets
 
-Supply `TRANSCRIPTION_PRICING_JSON` in the build and deployment command's
-environment to pass transcription weights to the Worker as a text binding.
-Omit the variable to use the app's default weights.
+Keep the Node deployment's `.env` in place. Wrangler can read `.dev.vars` or
+`.env` for [local development](https://developers.cloudflare.com/workers/local-development/environment-variables/).
+Neither file provisions a deployed Worker's [secrets](https://developers.cloudflare.com/workers/configuration/secrets/).
+The opt-in production scripts require an isolated source directory without
+root `.env` or `.dev.vars` files, including named variants. Templates ending
+in `.example` are allowed.
+
+1. Supply public settings and feature flags to the build process. A plain
+   `pnpm build:vinext` targets `callery-preview`. With background processing
+   disabled, that preview omits the app origin and core secret bindings.
+   Enable [background processing](#background-processing) or declare the
+   required bindings in your own config before using it with real services.
+2. Check the generated Worker name and secret names after building. From the
+   repository root where you built the Worker, this command prints names only.
+
+   ```sh
+   node --input-type=module <<'NODE'
+   import { readFileSync } from 'node:fs';
+   const path = '.cloudflare/output/v1/workers/default/worker.config.json';
+   const worker = JSON.parse(readFileSync(path, 'utf8'));
+   console.log(worker.name);
+   for (const [name, binding] of Object.entries(worker.env)) {
+     if (binding.type === 'secret') console.log(name);
+   }
+   NODE
+   ```
+
+3. Verify the selected account and supply the declared secrets to that Worker
+   through the Cloudflare dashboard or `cf workers secrets`. Rebuild when
+   changing a public setting or enabling a feature that declares new bindings.
+   The isolated `build:runtimes` checks use fixtures and leave the hosted
+   Worker unchanged.
+
+| Configuration | Secret names declared by [the Worker config](../cloudflare.config.ts) |
+| --- | --- |
+| Production profile or native background processing | `MONGODB_URI`, `BETTER_AUTH_SECRET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`, `R2_BUCKET_NAME`, `RESEND_API_KEY`, `EMAIL_FROM`, `CRON_SECRET` |
+| Native background processing | `ADMIN_EMAILS`, `SONIOX_API_KEY`, `SONIOX_WEBHOOK_SECRET`, `GOOGLE_GENERATIVE_AI_API_KEY` |
+| ElevenLabs with background processing | `ELEVENLABS_API_KEY`, `ELEVENLABS_WEBHOOK_SECRET`. Pass the optional `ELEVENLABS_WEBHOOK_ID` at build time. |
+| Dodo Test or Live | `DODO_PAYMENTS_API_KEY`, `DODO_PAYMENTS_WEBHOOK_KEY`, `DODO_PAYMENTS_BUSINESS_ID`, `DODO_PAYMENTS_BRAND_ID` |
+
+The config fixes `EMAIL_PROVIDER=resend`. Use a verified sender and check
+[signup and email recovery](setup-guide.md#signup-and-email-recovery).
+See below for optional Google, push and Sentry bindings.
+
+### Transcription and billing
+
+The build passes `TRANSCRIPTION_PRICING_JSON` through as a text binding.
+[Self-hosted defaults and saved overrides](setup-guide.md#self-hosted-transcription-weights)
+differ from the billing-enabled defaults of Soniox 1×, ElevenLabs 2× and
+Gemini 3×. Billing-enabled overrides require positive whole numbers. A new
+weight applies to newly accepted work. Existing jobs keep their original terms.
 
 For a Worker that connects to Dodo, enable managed billing and native
 background processing. Pass `DODO_PAYMENTS_MODE`,
 `DODO_PAYMENTS_COLLECTION_ENABLED`, and `DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED`
 in the build environment and supply the matching credentials and account IDs
-through the Worker secret store. The default mode is `off`. See the
+through the Worker secret store. Both `test` and `live` require an eligible
+HTTPS app origin. Only the production profile accepts `live`. The default
+mode is `off`, with collection and portal access disabled. See the
 [environment reference](../.env.example) for the available settings.
 
 The build uses the mode to decide whether to declare the four Dodo secret
@@ -124,6 +168,9 @@ the vinext build does not run Next.js Sentry source-map upload plugins.
 
 ## Compatibility checks for a deployment
 
+- Check `GET /api/health` from the deployed Worker for MongoDB connectivity.
+  Verify the active default plan (Free Trial when billing is enabled), signup
+  and email delivery separately.
 - Exercise repeated authenticated database requests and verify provider
   callbacks and scheduled recovery.
 - Test production-size archives and recordings, including upload, playback

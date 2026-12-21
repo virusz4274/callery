@@ -224,23 +224,34 @@ and collections during initialization.
 
 ### Initialize the database
 
-`pnpm run db:init --dry-run` checks connectivity and reports missing indexes,
-installation records and configuration conflicts without writing to MongoDB.
-`pnpm run db:init` adds missing ordinary indexes, plan templates and shared
-settings. Rerun it on upgrades to apply missing indexes. It preserves existing
-configuration and accounts. A wrong default plan reference, duplicate settings
-or conflicting indexes can stop initialization. Review the error before
-changing existing data. The starter plan names and allowances do not impose
-trial, storage or transcription quotas with billing disabled.
+Run initialization against the same database the app uses. The bundled
+Compose profile runs it at startup. For external services, follow the
+[Compose](#external-mongodb-and-storage) or [native Node.js](#quickstart-self-host-without-docker)
+steps before the first signup.
+
+1. `pnpm run db:init --dry-run` checks connectivity and reports missing indexes,
+   installation records and configuration conflicts without writing to MongoDB.
+2. `pnpm run db:init` adds missing ordinary indexes, plan templates and shared
+   settings. Rerun it on upgrades. It preserves existing configuration and
+   accounts. Resolve any reported conflicts, such as duplicate settings or a
+   broken default plan reference, before retrying.
+
+Email signup requires saved system settings and an active **Default Plan**
+even with billing disabled. Fresh installations allow signups and use the
+Free Trial template. Self-hosts can select any active plan in **Admin → Settings**.
+With billing disabled, plan allowances and trial deadlines do not restrict uploads
+or transcription.
 
 ## First sign-in and deployment check
 
-1. Check `GET /api/health` at the configured app origin. HTTP 200 confirms MongoDB
-   connectivity. HTTP 503 means the app could not reach MongoDB.
+1. Check `GET /api/health` at the configured app origin. HTTP 200 confirms that
+   MongoDB answered a ping. It can pass on an empty database. HTTP 503 means
+   the ping failed.
 2. Sign up with one of the `ADMIN_EMAILS` addresses, verify it when email
    delivery is configured, and open `/admin`. Bootstrap access applies after
    authentication. Keep a deployment using `EMAIL_PROVIDER=none` private.
-   Use **Admin → Settings → Allow new signups** to control further registrations.
+   Use **Admin → Settings → Allow New Signups** to control further registrations.
+   If registration fails or the link never arrives, see [Signup and email recovery](#signup-and-email-recovery).
 3. For audio-only use, turn off automatic transcription in **Settings →
    Processing** before uploading a small sample. Upload it, play it and search
    for it by filename. This checks object storage and browser access in addition
@@ -446,26 +457,49 @@ before uploading them for transcription. [Soniox Async limits](https://docs.soni
   Copy the signing secret ElevenLabs generates when you create the endpoint
   into `ELEVENLABS_WEBHOOK_SECRET` in your private `.env` or runtime secret
   store. Set `ELEVENLABS_WEBHOOK_ID` to the endpoint ID to direct Callery's
-  results to that registration. You can enable retries in the webhook settings.
-  Verify delivery with a synthetic recording longer than five minutes.
+  results to that registration. Verify delivery with a synthetic recording
+  longer than five minutes.
   [ElevenLabs speech-to-text webhooks](https://elevenlabs.io/docs/eleven-api/guides/how-to/speech-to-text/batch/webhooks) ·
   [Signing secret](https://elevenlabs.io/docs/eleven-api/resources/webhooks#authentication)
 
-`TRANSCRIPTION_PRICING_JSON` supplies their multiplier defaults
-(`{"soniox":1,"elevenlabs":5,"gemini":0.5,"openai_compat":0.1}`); an explicit
-administrator override takes precedence. Fresh seeds omit those overrides, so
-changing an environment default takes effect until an override is saved.
+[Soniox](https://docs.soniox.com/stt/async/webhooks) retries failed deliveries
+automatically for a short time. [ElevenLabs](https://elevenlabs.io/docs/eleven-api/guides/how-to/speech-to-text/batch/webhooks)
+requires retries to be enabled for the endpoint. Those retries cover connection
+errors, 5xx responses, 408 and 429. Callery rejects ElevenLabs webhook bodies
+over 4 MiB with 413 before matching an attempt. ElevenLabs won't retry that
+response. Check the delivery history and follow [missing callback recovery](transcription-batches.md#usage-and-failures)
+before resubmitting audio.
 
-Provider tiers: Soniox and ElevenLabs provide word timestamps and speaker
-diarization. Set `GEMINI_MODEL_TRANSCRIPTION=gemini-3.5-transcribe` for Gemini's
-dedicated speech-to-text model with native speaker labels and word timestamps.
-The app uses verbatim mode with both features enabled, which limits recordings
-to 30 minutes; Google describes speaker attribution for 3+ speakers as experimental.
-If you stay with Gemini for longer recordings, use `gemini-3.8-flash` (the
-blank-value default). Its prompted timestamps and speaker labels are best-effort.
-[Google transcription guide](https://ai.google.dev/gemini-api/docs/transcribe)
-`openai_compat` (Whisper-API servers) gives word
-timestamps with no diarization — the fully self-hostable tier.
+Soniox and ElevenLabs support word timestamps and speaker labels.
+For Gemini, set `GEMINI_MODEL_TRANSCRIPTION=gemini-3.5-transcribe` to enable
+both features in verbatim mode. [Gemini 3.5 Transcribe](https://aistudio.google.com/docs/models/gemini-3.5-transcribe)
+limits this configuration to 30 minutes per recording. For longer recordings
+on a self-hosted Gemini installation, `gemini-3.8-flash` (the default) uses
+prompted timestamps and speaker labels, which can be less precise.
+
+Google's [Gemini Transcribe 1 migration guide](https://aistudio.google.com/docs/models/gemini-transcribe-1#migrating)
+describes a newer model. Callery currently selects its native transcription
+path only for `gemini-3.5-transcribe`. Setting `gemini-transcribe-1` alone
+would send the recording through the prompted path.
+
+For fully self-hosted transcription, `openai_compat` uses a Whisper-compatible
+server and supports word timestamps without speaker labels.
+
+### Self-hosted transcription weights
+
+The self-hosted defaults for `TRANSCRIPTION_PRICING_JSON` are
+`{"soniox":1,"elevenlabs":5,"gemini":0.5,"openai_compat":0.1}`. Set positive
+numbers for the providers you want to change. Values saved in **Admin →
+Settings → Transcription Billing** take precedence over the environment.
+Fresh installations inherit the environment defaults.
+
+Check the effective weight in **Settings → Processing** or the transcription
+provider picker. For each accepted transcription, Callery rounds the audio
+duration up to a 15-second block, multiplies by the provider weight and rounds
+up to a whole second. With the defaults, 16 seconds of audio count as 30 seconds
+for Soniox, 150 for ElevenLabs, 15 for Gemini or 3 for a compatible server.
+With billing disabled, these weights affect usage reports. Your provider sets
+its own prices.
 
 ## Text AI (summaries, transliteration, embeddings)
 
@@ -676,10 +710,9 @@ also apply to personal archives.
 
 Transcription uses a persisted MongoDB queue for this installation. Uploads can
 wake processing immediately, and ingestion cron recovers interrupted work.
-Uncertain provider outcomes require review before retrying. The dispatcher
-shares active slots across users and releases a slot while an asynchronous
-provider processes a recording. An installation with its own database and
-provider account uses its own capacity.
+The dispatcher shares active slots across users and releases a slot while
+an asynchronous provider processes a recording. An installation with its own
+database and provider account uses its own capacity.
 
 Use **Admin → Settings → Processing capacity** to tune concurrency for your
 hardware and transcription service. It starts at two active jobs on self-hosted
@@ -693,6 +726,13 @@ Changes within those ceilings take effect when you save them in Admin. The
 [admin guide](admin-guide.md#processing-capacity) explains provider wait limits,
 and the [batch guide](transcription-batches.md) describes recovery.
 
+If a provider returns text without usable word timings, Callery can save it
+as a single segment with an unknown speaker. An empty result preserves any
+existing transcript and adds no transcription usage. Check **Provider outcomes
+needing review** in the same panel for empty results, transcripts that exceed
+processing limits and requests with an unknown outcome. Follow the
+[review steps](cron-jobs.md#transcription-recovery) before retrying.
+
 Scheduled ingestion, exports, retention and activity digests use the protected
 routes documented in [Cron Jobs](cron-jobs.md). Compose includes the scheduler
 under the `selfhost` or `scheduler` profile; set `CRON_SECRET` before starting it.
@@ -705,25 +745,45 @@ needed. See [Search setup](#search-setup) for index creation and verification.
 
 ## Email
 
-Better Auth sends verification and password-reset mail via `EMAIL_PROVIDER`:
+Set `EMAIL_PROVIDER` to choose how Better Auth handles verification and password resets.
 
 *   `resend` — Resend API delivery. In Resend's **Domains** page, add a sending
     domain you own, add the DNS records Resend provides, and verify it. In
     **API Keys**, create a sending-access key and save it as `RESEND_API_KEY`.
     Use a sender on the verified domain for `EMAIL_FROM`, such as
     `Callery <noreply@example.com>`. [Verify a sending domain](https://resend.com/docs/dashboard/domains/introduction) · [Create an API key](https://resend.com/docs/dashboard/api-keys/introduction)
-*   `smtp` — set `SMTP_HOST` and `EMAIL_FROM`, plus `SMTP_USER` and `SMTP_PASS`
-    when the relay requires authentication. For port 587 with STARTTLS, leave
+*   `smtp` — set `SMTP_HOST` and `EMAIL_FROM`. Set both `SMTP_USER` and `SMTP_PASS`
+    when the relay requires authentication, or leave both empty. For port 587 with STARTTLS, leave
     `SMTP_SECURE=false`. For implicit TLS on port 465, set `SMTP_PORT=465`
     and `SMTP_SECURE=true`.
-*   `none` — testing only: accounts verify automatically and recovery is unavailable.
+*   `none` — for isolated testing only. Accounts verify automatically and
+    password recovery is unavailable. Company archives require SMTP or Resend.
 
-Configure SMTP or Resend for deployed verification and recovery. Signup without
-a session shows a check-email confirmation; duplicate signup responses stay generic.
-Verification returns to login with the sanitized destination preserved.
-Password resets revoke existing sessions. Password controls appear only for linked
-credential accounts; Google-only accounts have no current password to change.
-Deliverability (SPF/DKIM/domain warmup) is the operator's job.
+### Signup and email recovery
+
+With SMTP or Resend enabled, users must verify their address before signing
+in with a password. The verification link returns them to sign-in and keeps
+their intended destination in Callery.
+
+| Symptom | What to do |
+| --- | --- |
+| **New signups are currently disabled** (403) | On a personal installation, check **Admin → Settings → Allow New Signups**. Existing accounts can still sign in. Company archives use [invitations](small-team-setup.md#employee-signup-and-verification). |
+| **Registration is temporarily unavailable** (503) | Check the app's `[auth]` log and [database initialization](#initialize-the-database). Confirm the saved default plan exists and is active. After fixing the issue, submit signup again. |
+| **Email delivery is temporarily unavailable** (503) | Check the sender and provider settings above in the running service. Apply the corrected runtime configuration and repeat the original signup, verification or reset request. |
+| No verification email after a few minutes | Check the submitted address and spam folder. Choose **Resend verification email**, or **Use a different email** to correct the address. An operator can check for `[auth] Email delivery failed` and consult the provider's delivery history. |
+| Expired or invalid verification link | Enter the address on the sign-in page and choose **Resend verification email**. The same option appears after a sign-in attempt with an unverified address. |
+| Missing or expired password-reset link | Request another link at `/forgot-password`. Completing a reset revokes existing sessions. |
+
+Signup and recovery messages keep account and invitation status private.
+The prompt to check an inbox does not confirm delivery. Repeating signup for
+an existing account won't send another verification link. Use the resend
+option instead. Password controls appear only for linked password accounts.
+
+For Resend, check the event history for the original message.
+[Sent](https://resend.com/docs/webhooks/emails/sent) means the API accepted
+the request. [Delivered](https://resend.com/docs/webhooks/emails/delivered)
+means the recipient's mail server accepted it. Inbox placement and a completed
+verification are separate checks.
 
 ## Google login and Contacts
 

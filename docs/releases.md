@@ -39,7 +39,7 @@ The bundled MinIO server has known vulnerabilities, including high-severity CVE-
 
 ## Versioned source release
 
-On a `v<package.json version>` tag, the workflow creates a **draft** GitHub release with a source archive and SHA-256 checksum only after secret review, website validation, both acceptance profiles and the Workers compatibility job succeed. That compatibility job runs lifecycle tests and the vinext build. An operator reviews and publishes the source release separately from any deployment.
+On a `v<package.json version>` tag, the workflow creates a **draft** GitHub release with a source archive and SHA-256 checksum only after secret review, website validation, both acceptance profiles and the Workers compatibility job succeed. The compatibility job runs lifecycle tests and three isolated builds for `vinext`, `vinext-managed` and `vinext-worker-dodo-test`. The separate `vinext-worker-launch` check uses synthetic settings and does not deploy. An operator reviews and publishes the source release separately from any deployment.
 
 Verify real email delivery and enabled provider integrations on the deployment.
 
@@ -47,6 +47,13 @@ Before upgrading a self-host deployment, record its version and back up MongoDB,
 
 ## Verification status
 
+Local checks for `38a5a0d` passed lint, typechecking, 1,097 application tests,
+68 release and runtime checks, 55 Chromium fixtures and isolated builds for
+managed Next.js and the Worker launch profile. Another 26 service-dependent
+tests were skipped. A local workerd check used simulated MongoDB and Resend
+responses to exercise signup, missing configuration and repeated requests.
+These results do not establish hosted database access, inbox delivery, real
+provider callbacks, payment settlement or recovery from backup.
 The 2026-11-17 reliability update passes `pnpm check` in an isolated source copy,
 both dependency audits, peer validation, website checks, and isolated builds for
 both Next.js profiles and vinext. Browser fixtures cover corrected transcripts,

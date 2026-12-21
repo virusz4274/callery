@@ -45,9 +45,11 @@ graph TD
 
 ### Authentication
 
-- Lazy asynchronous `getAuth()` reuses the pooled MongoDB connection; adapter transactions are disabled for standalone servers.
+- `getAuth()` initializes Better Auth lazily. Node reuses the pooled MongoDB connection. Workers scope the adapter to the event's database handle. Adapter transactions are disabled for standalone servers.
+- Worker isolates remember successful index definitions and reuse OAuth resource initialization across adapters. A failed index creation remains eligible for retry. The index cache holds no database handles, sockets or pending promises.
 - Better Auth resolves cookie and bearer sessions. Application ownership uses the stable `authSubject` identity.
 - Public auth capabilities expose only three booleans without a database connection.
+- Email signup checks registration policy, required system settings and the onboarding plan before looking up the address. Signup, verification resend and password recovery check the configured sender. Address-specific results remain private, including delivery failures. A successful request alone cannot establish inbox delivery.
 - Google Contacts OAuth is a separate optional integration.
 - Server actions and route handlers share identity resolution and reject disabled/deleted profiles.
 - Verified bootstrap emails may create admin profiles; other admin access uses MongoDB role checks.
@@ -95,7 +97,9 @@ Important design points:
 - asynchronous ASR releases its execution slot while awaiting a callback. The separate default limits are four outstanding requests globally, two per provider, and two per account
 - Self-hosted installs use Soniox or ElevenLabs callbacks for recordings over 300 seconds when the provider webhook secret is configured. Other requests run within a claimed dispatcher attempt.
 - webhook processing is idempotent through `transcription_webhook_events`, and attempt identities fence stale responses
-- weighted transcription usage is reported only once per processing run
+- a provider response with usable text but no usable segments becomes one untimed segment. Empty results and results outside the accepted transcript limits go to review before replacing previous content or settling audio usage
+- the dispatcher retains the exact recording and attempt under review while releasing shared execution and callback capacity for these unusable results. Confirmation of non-delivery releases the corresponding usage reservation. A retry requires a separate request
+- weighted transcription usage is recorded once per accepted result. The original attempt identity survives callback replay and enrichment retries
 - ingestion cron recovers interrupted work; uncertain provider outcomes require explicit review before retry
 - callbacks save accepted transcripts before queueing enrichment. Uncertain attempts retain their per-recording review lock after releasing shared capacity
 
@@ -118,8 +122,8 @@ owner/contact/date/archive constraints and rechecks live recording revisions.
 MongoDB Vector Search requires a search-enabled deployment and the passage index;
 the action exposes explicit keyword fallback and coverage otherwise.
 
-Explicit saved-transcript rebuilds use `search_index` jobs in the same dispatch
-slot, with job identities scoped to recording, profile and transcript revision.
+Explicit saved-transcript rebuilds use `search_index` jobs in the same processing
+pool, with job identities scoped to recording, profile and transcript revision.
 Their `searchIndexWork` plan pins a separate operation generation and embedding
 requests without modifying transcription receipts, summaries or audio usage.
 Workers yield between saved responses after 20 new passage calls or their bounded
@@ -152,7 +156,23 @@ profile streams ZIP64 to R2 in bounded multipart writes.
 
 The application includes optional checkout, usage, and payment reconciliation
 code. Self-hosted installations use administrative plan assignments, with billing
-disabled. [API reference](api-reference.md#billing) · [Data model](data-model.md#financial-records)
+disabled.
+
+Provider selection and admission use the same weight policy. Managed admission
+rounds each recording up to 15-second blocks and multiplies the block count by
+the configured whole-number weight. The receipt freezes the provider, model,
+weight and quoted usage before submission.
+
+The paid account ledger reserves included time and any potential overage together.
+Delivery consumes the accepted period's remaining included time first. When jobs
+overlap, only the excess already established by successful deliveries accrues.
+The account revision check commits changes to outstanding usage, remaining holds
+and finalized receipts together. A later failure can release a hold without
+reversing a previous charge. Collection thresholds use outstanding usage alone.
+The live collection query excludes soft-deleted accounts before limiting each
+batch. Erased accounts follow a separate financial closeout path.
+
+[API reference](api-reference.md#billing) · [Data model](data-model.md#financial-records) · [User guide](user-guide.md#weighted-transcription-minutes)
 
 ### Post-Response Work
 

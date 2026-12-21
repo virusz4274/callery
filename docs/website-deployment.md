@@ -44,14 +44,18 @@ The website build must watch `website/` (including its committed screenshot sour
 
 ## Pricing release workflow
 
-1. Confirm the existing app's read-only `/api/public/pricing` endpoint has an approved published catalog. A `coming-soon` build can use a null snapshot.
+The `coming-soon` page reads planned prices and provider weights from
+[the shared launch defaults](../shared/managed-launch-pricing.ts). It can use
+a null snapshot. To publish prices for an `open` site, follow these steps.
+
+1. Confirm the deployed app's read-only `/api/public/pricing` endpoint returns the approved published catalog.
 2. Run `pnpm website:sync-pricing --from https://app.getcallery.com` from the repository root.
-3. Review the changes to `website/src/data/pricing.json`. Confirm amounts, currency, allowances, public usage rates, and availability.
+3. Review `website/src/data/pricing.json` against the published amounts, currency, included weighted minutes, storage allowances and availability. For each plan with usage rates, compare each provider's `multiplier` and `usdPerMinute` with the app. Check the weighted-minute rate, storage rate and recording minimum as well.
 4. For an open app, set `SITE_LAUNCH_STAGE=open`, commit the reviewed snapshot, and check and build the website before publishing.
 
 The sync endpoint reads the published Dodo offer catalog. It is unavailable for self-hosted billing-disabled deployments and fails on an unreadable managed catalog. Sync failures preserve the last good snapshot. Site builds use the saved snapshot without contacting the app. A real matching snapshot is required for indexable `open` builds; the `coming-soon` site can be indexed with a null snapshot. A present snapshot must match the app origin for an indexable build, and malformed snapshots fail in both stages.
 
-Repeat this workflow whenever public pricing changes. In `open`, the website's buttons open live app pricing. Availability can change after a snapshot was published; the app remains authoritative for a purchase. Keep `coming-soon` until the app is ready rather than exposing unavailable signup routes.
+Repeat this workflow when a public price or provider weight changes, even if the base subscription price stays the same. In `open`, the website's buttons open live app pricing. Availability can change after a snapshot was published; the app remains authoritative for a purchase. Keep `coming-soon` until the app is ready rather than exposing unavailable signup routes.
 
 ## Configure app links
 

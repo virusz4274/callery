@@ -12,9 +12,9 @@ automatically transcribe. The normal Upload page keeps its existing policy.
 - Select a date or a smaller selection from it. Save a named batch for another day,
   or start it immediately. A batch contains up to 1,000 recordings from one date
   group. Saving reserves those recordings so another batch cannot take them.
-  Only an unstarted batch can be edited or removed; removing it returns its
-  recordings to the waiting list without deleting the files. Started membership
-  is fixed.
+  You can edit or remove a draft. Removing it returns its recordings to the
+  waiting list without deleting the files. After starting, you can only
+  change membership by excluding recordings that have since been deleted.
 - Pause stops additional recordings from starting. An already submitted recording
   finishes, including related AI processing. Resume requires an explicit action.
 - Completing one batch does not start another saved draft. Other batches you
@@ -23,11 +23,18 @@ automatically transcribe. The normal Upload page keeps its existing policy.
 
 Each user manages their own recordings. Company provider/model restrictions and
 existing access and billing checks still apply. A batch uses the provider and
-model shown when saved; changing deployment defaults does not silently switch it.
+model shown when saved. If company policy changes or recordings are deleted,
+pause the batch or open **Needs review**. Wait for submitted calls to finish,
+then use the batch card to approve the new provider and model for remaining
+calls or exclude deleted recordings.
 
 ## Usage and failures
 
-Audio duration is a planning aid, not a provider credit balance or monetary cap.
+The selection shows actual audio duration. The provider selector and draft
+cards show the current usage weight. For managed usage, round **each recording**
+up to a 15-second block, then multiply by its weight. At 2×, a 10-second call
+and a 16-second call use (15 + 30) × 2 = 90 weighted seconds, or 1.5 min.
+The provider's own credit balance and charges are separate.
 Transcription may also generate a summary, transliteration, and search embedding.
 Ordinary automatic work elsewhere in the instance can still use provider credits.
 
@@ -45,7 +52,9 @@ can tune these settings in [Processing capacity](admin-guide.md#processing-capac
 
 On self-hosted installations, Soniox and ElevenLabs use callbacks for recordings
 over five minutes when the provider webhook secret is configured. With the secret
-unset, Soniox uses polling and ElevenLabs uses synchronous requests.
+unset, Soniox uses polling and ElevenLabs uses synchronous requests. Managed
+installations use callbacks for all Soniox requests and for ElevenLabs
+recordings over five minutes.
 
 Errors stop the affected batch. Uncertain outcomes need
 explicit review before retrying because the provider may already have charged.
@@ -53,18 +62,23 @@ Ordinary single-recording requests also ask for acknowledgment before an uncerta
 retry. Provider callbacks carry an attempt identity to reject stale completions.
 
 Use **Retry unfinished recordings** after resolving the displayed issue, or
-**Resume enrichment** when the transcript is already saved. The retry covers all
-failed or uncertain recordings in that batch and preserves completed work.
-Instance processing pauses, provider quotas, and provider configuration
-errors have different remedies. Results marked for administrator review
-cannot be retried from the batch card.
+**Resume enrichment** when all affected transcripts are saved. The retry covers
+all failed or uncertain recordings in that batch and preserves completed work.
+If you had paused the batch, select **Resume batch** after approving the retry.
+Any result requiring administrator review blocks the batch retry.
 
-Transcripts and successful AI steps are checkpointed. Retrying failed enrichment
-uses that transcript and skips already saved steps, without retranscribing audio.
-Manual results, Soniox callbacks and ElevenLabs callbacks use the same transcript
-acceptance and charge-once completion path. A saved transcript with unfinished AI
-appears as **Transcript saved**, with an enrichment remedy instead of a success
-notification. Notifications are deduplicated per accepted result and outcome.
+Callery saves an accepted transcript and counts audio usage once. When Soniox
+or ElevenLabs supplies only plain text, Callery saves one untimed segment.
+If an AI step fails after that, **Transcript saved** indicates that enrichment
+needs attention. Resuming skips successful steps and avoids retranscribing
+or charging for audio again. Notifications are deduplicated per result and outcome.
+
+If the provider returns no usable text or the transcript exceeds the processing
+limits, Callery leaves earlier transcripts, speaker names and edits intact.
+The attempt consumes no transcription allowance, but its reservation can remain
+until [administrator review](admin-guide.md#review-a-provider-result). After
+confirmation, choose **Retry unfinished recordings** to make a new attempt.
+The provider may charge again.
 
 New AI plans pack adjacent indexed multilingual text into bounded requests while
 retaining speaker, word and timing metadata locally. Summary chunks cover the
@@ -72,12 +86,10 @@ whole recording; intermediate requests state their 192-token limit and the final
 summary remains limited to 512 tokens. Accepted v1 plans and checkpoints retain
 their original prompts, models, request identities and chunk layout.
 
-An accepted asynchronous request keeps its provider reservation for up to 24
-hours while waiting for a result. After that it enters review and frees the
-reservation. An interrupted synchronous call frees its execution slot when
-it enters review. The original recording stays locked for review, and a late
-callback can still settle its matching attempt. Administrators can clear the
-recording's processing lock after confirming that the provider request stopped.
+After 24 hours without a callback, scheduled recovery frees the provider slot
+and marks the request for review. An interrupted synchronous call frees its
+execution slot when it enters review. The recording stays locked, and a late
+callback can still settle its matching attempt.
 
 ## Operations
 

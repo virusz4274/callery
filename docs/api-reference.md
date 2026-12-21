@@ -61,6 +61,9 @@ The browser uses cookie-authenticated resumable routes:
 
 Binary parts are 8 MiB, with an exact shorter final part. Mutations enforce
 same-origin checks and every operation revalidates ownership/account access.
+Before saving a browser queue entry, Callery checks for a file of 1 byte to
+5 GiB, a nonblank name of at most 255 characters, a MIME type of at most
+127 characters and a nonnegative integer modification timestamp.
 The retained mobile direct-upload contract and scoped integration API continue
 using the shared ingestion service.
 
@@ -153,6 +156,7 @@ Current admin action files:
 - `src/app/actions/admin-settings.ts`
 - `src/app/actions/admin-announcements.ts`
 - `src/app/actions/admin-plans.ts`
+- `src/app/actions/processing-queue.ts`
 - `src/app/actions/audit-log.ts`
 - `src/app/actions/admin/stats.ts`
 - `src/app/actions/admin/recordings.ts`
@@ -171,6 +175,7 @@ Main admin capabilities:
 - plan CRUD
 - announcement CRUD
 - system settings updates
+- [processing limits and provider review](admin-guide.md#review-a-provider-result) through `getProcessingQueueStatus`, `saveProcessingQueueLimits` and `reconcileProcessingQueueReview`
 - audit log retrieval
 - user search, role changes, disable/restore, limits, usage edits, and deletion
 - orphaned recording cleanup and bulk deletion
@@ -197,7 +202,7 @@ their instance-session/mobile-token authentication contracts.
 | `GET` | `/api/auth/get-session` | resolves cookie or bearer session |
 | `POST` | `/api/auth/sign-out` | revokes the current session |
 | `GET` | `/api/auth/list-accounts` | linked login methods; credential accounts enable password changes |
-| `POST` | `/api/auth/send-verification-email` | sends verification mail when email is configured |
+| `POST` | `/api/auth/send-verification-email` | requests a new verification link when email is configured |
 | `GET` | `/api/auth/verify-email` | completes verification and verified admin bootstrap |
 | `POST` | `/api/auth/change-password` | changes credential password and revokes other sessions |
 | `POST` | `/api/auth/request-password-reset` | generic recovery request; disabled with EMAIL_PROVIDER=none |
@@ -206,6 +211,13 @@ their instance-session/mobile-token authentication contracts.
 | `GET`, `PATCH` | `/api/user/profile` | reads or updates the current profile via cookie or bearer sessions |
 | `POST` | `/api/user/ensure-profile` | ensures a MongoDB user exists for the current authenticated identity |
 | `GET` | `/api/system-settings/public` | returns maintenance-mode state and enabled company settings; falls back to maintenance off on a settings read failure |
+
+Email signup can return `403` when registration is disabled or `503` when
+the installation settings or onboarding plan are unavailable. Missing sender
+or provider configuration can also return `503` for signup, verification resend
+and password recovery. Anonymous responses keep account eligibility private.
+A successful response does not guarantee mail delivery. See
+[email troubleshooting](admin-guide.md#incidents-and-email-testing).
 
 ### Product Data
 
@@ -234,8 +246,9 @@ These routes require an instance cookie or bearer session. See
 | :--- | :--- | :--- |
 | `POST` | `/api/transcription/imports` | creates the user's persisted bulk-import identity |
 | `GET` | `/api/transcription/workspace` | lists waiting recordings and batches with pagination cursors |
+| `GET` | `/api/transcription/workspace/progress` | reads progress for 1–10 owned batches using repeated `batch` query parameters |
 | `POST` | `/api/transcription/batches` | saves a batch selection |
-| `PATCH` | `/api/transcription/batches/[id]` | edits, starts, pauses, retries, or removes an owned batch |
+| `PATCH` | `/api/transcription/batches/[id]` | edits, starts, pauses, resumes, retries or removes a batch, excludes deleted recordings, or adopts the current company policy |
 
 ### Integration Credential Management
 
@@ -267,6 +280,12 @@ These routes are used by the billing-enabled app. Self-hosted installations keep
 billing disabled. Checkout returns a Callery `paymentOperation` ID for checking
 fulfillment.
 
+`GET /api/billing/usage-statement` returns `reservedMicros` separately from
+`outstandingMicros`. For audio with a positive charge, `transcription` entries
+report `weightedSeconds` and the portion covered by `includedSeconds`.
+`transcription_released` records a released reservation. Its `amountMicros`
+does not add to the amount due.
+
 Eligible accounts receive a `storageAddons` object from billing status. It includes tier versions, capacity in bytes, monthly USD cents, the current selection, any scheduled change, and the renewal time. To schedule a change, send the chosen `version` or `null` for removal, `expectedRenewalAt` from `renewalAt`, and `expectedChangeId` from `scheduled.id` or `null`. After a successful response or conflict, reload billing status. The storage capacity changes when the renewal payment is confirmed.
 
 ### Mobile Sync
@@ -295,6 +314,14 @@ Security:
 - Soniox expects `X-Soniox-Secret`
 - ElevenLabs expects a valid `ElevenLabs-Signature`
 - both providers persist idempotency state in `transcription_webhook_events`
+
+Managed Soniox callbacks can return `received` while the notification waits
+for processing. A `queued` result means Callery saved the transcript for
+enrichment. Plain text can be accepted without word timings. If a matched
+result contains no usable text or exceeds its transcript limits, Callery
+requests [administrator review](admin-guide.md#review-a-provider-result)
+without replacing a previous transcript or settling new audio usage.
+ElevenLabs webhook bodies over 4 MiB are rejected earlier with `413`.
 
 ### Cron
 
@@ -371,8 +398,12 @@ Better Auth serves `/api/auth/*` for every deployment. Browser API requests send
 `POST /api/mobile/sync-session` accepts instance-native cookie/bearer auth. The upload init/complete endpoints accept that identity or a limited sync token; upload completion tokens cannot be used for sync authentication.
 
 `POST /api/transcribe` accepts `recordingId`, optional `provider`/`model`, and
-`acknowledgeProviderOutcome` for an eligible reviewed retry; configured providers
-are `soniox`, `elevenlabs`, `gemini` and `openai_compat`. Successful scheduling returns 202.
+`acknowledgeProviderOutcome` for an eligible reviewed retry. Configured providers
+are `soniox`, `elevenlabs`, `gemini` and `openai_compat`. Successful scheduling
+returns `202`. The route returns `400` for a blocked request. Acknowledgment
+cannot override an administrator hold or authorize replacing saved corrections.
+Use the app to confirm edits before retranscribing. The [versioned API](integration-api.md#read-download-and-process-recordings)
+uses separate credentials and error codes.
 
 `GET /api/recordings` accepts `page`, `limit`, and `search` for owner-scoped search
 with Atlas/regex fallback and inclusive full-day date filters. Set `archiveState`

@@ -7,12 +7,30 @@ Each self-hosted deployment can serve one company. Employees manually upload rec
 1. Back up the deployment before adopting existing recordings as company records.
 2. Use an existing verified administrator. Keep the current bootstrap administrator configuration.
 3. Keep billing disabled and configure [SMTP or Resend](setup-guide.md#email). The setup action sends a test notification to the administrator. A sending failure leaves setup disabled. Check that the message arrives before inviting employees.
-4. Run the normal additive `pnpm db:init` on the deployment after upgrading. It adds invitation and company recording indexes and preserves saved settings. Do not copy `.env.example` over the deployment configuration.
+4. After upgrading, follow the [database initialization steps](setup-guide.md#initialize-the-database) to add invitation and company recording indexes. Check that the default plan is active. Keep the deployment's existing `.env`.
 5. Open **Admin → Settings → Set up a small team** (`/admin/settings`). Enter the company name. Start with retention **Until the administrator deletes them** and transcription **Off — back up audio only**.
 6. Confirm adoption. Existing accounts and recordings join the company archive, new employees need invitations, and public share links stop working. Bootstrap administrator addresses retain their configured signup exception. There is no switch back to personal mode in this version.
-7. Open **Admin → Employees** (`/admin/users`) to invite employees. Invitations last seven days; **Resend** renews validity and **Revoke** cancels a pending invitation. Employees register with the invited email address and verify it, or use Google with that verified address. Invitations create members; use **Make administrator** after verification to promote an employee when needed.
+7. Open **Admin → Employees** (`/admin/users`) to invite employees. Invitations create members. Use **Make administrator** after verification to promote an employee when needed.
 
 Restore accounts already scheduled for destructive deletion before enabling company mode. If a restore window has expired, resolve its pending cleanup first. Company setup never silently adopts an account already being deleted.
+
+## Employee signup and verification
+
+Employees have seven days to register and verify the invited email address.
+They can also sign in with Google using that verified address if Google login
+is available. **Allow New Signups** stays off in company mode.
+
+- **Missing or expired invitation.** In **Admin → Employees**, check the
+  address and invitation status. **Resend** renews the seven-day window after
+  the provider accepts the message. **Revoke** cancels a pending invitation.
+  A failed resend leaves the previous status unchanged.
+- **Missing verification link.** With a current invitation, choose **Resend
+  verification email** after signup or an unverified sign-in attempt. This
+  requests a new verification link without extending the invitation.
+- **No email after signup.** The signup page keeps invitation and account
+  status private. If the employee signed up without a valid invitation, issue a
+  new invitation and have them sign up with that address. For delivery errors,
+  follow [Signup and email recovery](setup-guide.md#signup-and-email-recovery).
 
 ## Everyday operation
 
@@ -87,9 +105,9 @@ mongorestore --uri="$restoreUri" --archive="callery-mongo.archive.gz" --gzip --n
 aws --profile callery-restore --endpoint-url "$restoreStorageEndpoint" s3 sync "./callery-audio-backup" "s3://$restoreBucket"
 ```
 
-5. Compare collection counts/indexes, audio counts/sizes/hashes, company policy and per-employee usage with the manifest. Check retained former employees and their contacts. Recreate any [MongoDB Search indexes](setup-guide.md#search-setup) and wait for them to become queryable. Clear restored login sessions before exposing a recovered deployment so employees sign in again. Resend expired invitations.
+5. Compare collection counts/indexes, audio counts/sizes/hashes, company policy and per-employee usage with the manifest. Check retained former employees and their contacts. Recreate any [MongoDB Search indexes](setup-guide.md#search-setup) and wait for them to become queryable. Clear restored login sessions before exposing a recovered deployment so employees sign in again.
 6. Start the matching app revision. Verify administrator and member login, member isolation, playback of several samples, an employee export, and retained access removal. Confirm that a stored Google token can be decrypted before reconnecting Contacts. Reopen the Export panel to refresh completed-archive links against the restored bucket. Request a fresh archive only if the saved parts are unavailable or expired and a new export is eligible; fresh-export limits still apply.
-7. For actual recovery, route the saved public origin to the recovered deployment only after these checks pass. Restore email/integration settings and resume cron jobs after reviewing retention dates. Keep the previous deployment and backup available until recovery has been checked.
+7. For actual recovery, route the saved public origin to the recovered deployment only after these checks pass. Restore email and integration settings, then resend any expired invitations that are still needed. Review retention dates before resuming cron jobs. Keep the previous deployment and backup available until recovery has been checked.
 
 Repeat a restore rehearsal after major upgrades and periodically during use. The automated team integration test exercises a BSON copy to a separately named MongoDB database and a byte-for-byte audio copy, plus restored identity and policy checks. An operational `mongodump`/bucket restore rehearsal using deployment backups is still needed before relying on disaster recovery.
 
