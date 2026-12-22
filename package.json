@@ -62,7 +62,7 @@
     "@tailwindcss/postcss": "^4.3.3",
     "@vinext/cloudflare": "^1.1.1",
     "archiver": "^8.0.0",
-    "better-auth": "^1.7.10",
+    "better-auth": "^1.7.16",
     "busboy": "1.6.0",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
