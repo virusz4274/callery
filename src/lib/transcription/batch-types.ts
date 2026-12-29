@@ -1,5 +1,6 @@
 import type { TranscriptionProviderId } from '@/services/transcription/factory';
 import type { ProcessingStatus } from './processing-errors';
+import type { ProviderRecordingLimits } from './long-recordings';
 
 export type BatchStatus = 'draft' | 'running' | 'paused' | 'completed' | 'needs_review';
 
@@ -65,6 +66,8 @@ export interface BatchSelection {
     dateKey: string | null;
     provider: TranscriptionProviderId;
     model?: string;
+    /** A separate long-recording draft must still support callbacks on start. */
+    forLongRecordings?: boolean;
     totalDuration: number;
 }
 
@@ -89,10 +92,17 @@ export interface TranscriptionBatch extends BatchSelection {
     removing?: boolean;
 }
 
+export interface BatchProvider extends ProviderRecordingLimits {
+    id: TranscriptionProviderId;
+    name: string;
+    description: string;
+    multiplier: number;
+}
+
 export interface TranscriptionWorkspace {
     waiting: WaitingRecording[];
     batches: BatchResponse[];
-    providers: { id: TranscriptionProviderId; name: string; description: string; multiplier: number }[];
+    providers: BatchProvider[];
     waitingNextCursor: string | null;
     batchesNextCursor: string | null;
     waitingTotal: number;

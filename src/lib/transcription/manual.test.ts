@@ -33,6 +33,10 @@ type Fixture = {
     checkedSeconds?: number;
     installationProvider?: TranscriptionProvider;
     preferences?: User['transcriptionSettings'];
+    receiptProvider?: TranscriptionProvider;
+    submittedTo?: TranscriptionProvider;
+    unavailable?: TranscriptionProvider;
+    team?: boolean;
 };
 const stateKey = Symbol.for('vosift.test.manual-transcription');
 const shared = globalThis as typeof globalThis & { [stateKey]: Fixture };
@@ -59,11 +63,19 @@ const sources: Record<string, string> = {
         state().writes.push(structuredClone(patch));
         Object.assign(state().recording, patch);
     }`,
-    '@/services/transcription/soniox-service': `export class SonioxService {}`,
-    '@/services/transcription/elevenlabs-service': `export class ElevenLabsService {}`,
+    '@/services/transcription/soniox-service': `export class SonioxService { static [Symbol.hasInstance](service) { return service.provider === 'soniox'; } }`,
+    '@/services/transcription/elevenlabs-service': `export class ElevenLabsService { static [Symbol.hasInstance](service) { return service.provider === 'elevenlabs'; } }`,
     '@/services/transcription/factory': `export const TranscriptionFactory = {
-        isProviderAvailable() { return true; },
-        getService() { return {
+        isProviderAvailable(provider) { return provider !== state().unavailable; },
+        getService(provider) { return {
+            provider,
+            async transcribeAsync(url, options) {
+                state().providerCalls++;
+                state().submittedTo = provider;
+                state().providerOptions = options;
+                if (state().providerError) throw state().providerError;
+                return { transcriptionId: 'fixture-submission' };
+            },
             async transcribe(url, options) {
                 if (state().localBilling) state().phases.push('provider');
                 state().providerCalls++;
@@ -78,15 +90,16 @@ const sources: Record<string, string> = {
         export function checkTranscriptionAccess(user, seconds) { state().checkedSeconds = seconds; return { allowed: true }; }`,
     '@/services/transcription': `export function resolveTranscriptionProvider(user) { return user?.transcriptionSettings?.defaultProvider || state().installationProvider || 'gemini'; }`,
     '@/lib/config': `export function billingEnabled() { return !state().selfhost; }
-        export function transcriptionPricing() { return { gemini: state().managedMultiplier ?? 3 }; }
-        export const serverEnv = {};`,
+        export function transcriptionPricing() { return { gemini: state().managedMultiplier ?? 3, elevenlabs: 2, soniox: 1 }; }
+        export const serverEnv = { SONIOX_WEBHOOK_SECRET: 'fixture', ELEVENLABS_WEBHOOK_SECRET: 'fixture' };`,
     '@/lib/db/users': `export async function findUserByAuthSubject(authSubject) {
         return { _id: 'user', authSubject, planId: 'internal', transcriptionAllocation: 3600, localBilling: state().localBilling ? {} : undefined, transcriptionSettings: state().preferences };
     }
         export async function incrementTranscriptionUsed() {}`,
     '@/lib/logger': `export const logger = { info() {}, error() {} };`,
     '@/lib/billing-runtime/transcription-receipt': `
-        export async function createTranscriptionReceipt() {
+        export async function createTranscriptionReceipt(_user, _id, _attempt, provider) {
+            state().receiptProvider = provider;
             if (state().localBilling) state().phases.push('receipt');
             state().receiptCalls++;
             if (state().admissionError) throw state().admissionError;
@@ -109,7 +122,7 @@ const sources: Record<string, string> = {
     '@/app/actions/transcription-providers': `export async function getProviderMultiplier() { return 3; }`,
     '@/lib/db/system-log': `export async function logSystemEvent() {}`,
     '@/lib/processing-availability': `export async function assertProcessingAvailable() {}`,
-    '@/lib/team-policy': `export async function getTeamSettings() { return { enabled: false, transcriptionProvider: 'gemini' }; }`,
+    '@/lib/team-policy': `export async function getTeamSettings() { return { enabled: !!state().team, transcriptionMode: 'automatic', transcriptionProvider: 'gemini' }; }`,
     '@/lib/processing-coordinator': `export async function advanceAudioAdmissionPhase(db, execution, phase) {
         state().phases.push(phase); return !(state().providerFenceLost && phase === 'submitting');
     }`,
@@ -331,6 +344,65 @@ test('accepted enrichment reuses the receipt weight without checking new audio q
     assert.equal(state.receiptCalls, 0);
     assert.equal(state.providerCalls, 0);
 });
+
+for (const [provider, weight] of [['elevenlabs', 2], ['soniox', 1]] as const) {
+    test(`automatic long recordings check, reserve and submit once using ${provider}`, async () => {
+        const state = setup();
+        const id = state.recording._id!.toHexString();
+        state.preferences = { autoTranscribe: true, defaultProvider: 'gemini', longRecordingProvider: provider };
+        state.recording.duration = 1801;
+        Object.assign(state.receipt, { provider, multiplier: weight });
+        const checked = await validateTranscriptionRequest('owner', id, {}, 'automatic');
+        assert.equal(checked.providerId, provider);
+        assert.equal(state.checkedSeconds, 1815 * weight);
+        assert.equal(state.receiptCalls, 0);
+        const result = await executeTranscription('owner', id, { provider, model: checked.model },
+            { jobId: 'auto:fixture', attemptId: 'attempt' }, 'automatic');
+        assert.equal(result.success, true);
+        assert.equal(state.receiptCalls, 1);
+        assert.equal(state.receiptProvider, provider);
+        assert.equal(state.submittedTo, provider);
+        assert.equal(state.recording.transcriptionProvider, provider);
+        assert.equal(state.recording.transcriptionCostMultiplier, weight);
+        assert.equal(state.providerCalls, 1);
+    });
+}
+
+test('automatic handoff cannot override manual, team or saved enrichment choices', async () => {
+    const state = setup();
+    const id = state.recording._id!.toHexString();
+    state.preferences = { autoTranscribe: true, defaultProvider: 'gemini', longRecordingProvider: 'soniox', defaultModel: 'gemini-3.5-transcribe' };
+    state.recording.duration = 1801;
+    state.selfhost = true;
+    await assert.rejects(validateTranscriptionRequest('owner', id, { provider: 'gemini' }), /30 minutes/);
+    assert.equal((await validateTranscriptionRequest('owner', id, { provider: 'elevenlabs' })).providerId, 'elevenlabs');
+    state.team = true;
+    assert.equal((await validateTranscriptionRequest('owner', id, {}, 'automatic')).providerId, 'gemini');
+    state.team = false;
+    Object.assign(state.recording, { transcriptionEnrichmentPending: true, transcriptionProvider: 'elevenlabs', transcriptionModel: 'saved-model' });
+    const resumed = await validateTranscriptionRequest('owner', id, {}, 'automatic');
+    assert.equal(resumed.providerId, 'elevenlabs');
+    assert.equal(resumed.model, 'saved-model');
+});
+
+for (const cause of ['revoked', 'unavailable', 'limit', 'spend', 'timeout'] as const) {
+    test(`automatic handoff stops on ${cause} without trying another vendor`, async () => {
+        const state = setup();
+        state.preferences = { autoTranscribe: true, defaultProvider: 'gemini', longRecordingProvider: 'soniox' };
+        state.recording.duration = 1801;
+        if (cause === 'revoked') state.preferences.longRecordingProvider = 'none';
+        if (cause === 'unavailable') state.unavailable = 'soniox';
+        if (cause === 'limit') state.recording.duration = 18001;
+        if (cause === 'spend') state.admissionError = new Error('Usage limit reached');
+        if (cause === 'timeout') state.providerError = new Error('network timeout');
+        const result = await executeTranscription('owner', state.recording._id!.toHexString(), { provider: 'soniox' },
+            { jobId: 'auto:fixture', attemptId: 'attempt' }, 'automatic');
+        assert.ok(result.error);
+        assert.equal(state.receiptCalls, cause === 'timeout' || cause === 'spend' ? 1 : 0);
+        assert.equal(state.providerCalls, cause === 'timeout' ? 1 : 0);
+        if (cause === 'timeout') assert.equal(result.providerOutcomeUncertain, true);
+    });
+}
 
 test('manual self-host requests use the installation default and the matching account model', async () => {
     const state = setup();

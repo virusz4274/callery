@@ -291,6 +291,26 @@ is off. If the inherited provider is unavailable, choose an available provider
 or turn off automatic transcription before saving. Individual recordings and
 batches can also offer a provider choice.
 
+**Recordings over 30 minutes** appears when Gemini 3.5 Transcribe is the
+default. A recording exactly 30 minutes long stays on Gemini. For longer
+recordings the default is **Keep audio only**. To transcribe them automatically,
+turn on **Auto-Transcribe**, select an available provider for longer recordings
+and save. This authorizes Callery to send those recordings to that provider.
+Changing your default provider clears this choice.
+
+| Long recording provider | Automatic limit | Managed weight | 45 minutes of audio |
+| --- | ---: | ---: | ---: |
+| ElevenLabs | 10 hours | 2× | 90 weighted minutes |
+| Soniox | 5 hours | 1× | 45 weighted minutes |
+
+Callery checks duration before sending audio. Only the provider that transcribes
+the recording counts toward usage. Your normal quota and extra usage settings
+apply. If the recording exceeds the selected limit, Callery saves the audio
+without a transcript. Open the recording and choose **Transcribe** to review
+other available providers. Callery never switches providers after a timeout
+or a failed submission. A manual request or [bulk import](transcription-batches.md)
+requires its own provider choice.
+
 In a company archive, **Processing** and **Retention** show the administrator's
 policy instead of personal editing controls. **Integrations** creates scoped API
 tokens for clients, displays each new secret once, and lets you rotate or revoke

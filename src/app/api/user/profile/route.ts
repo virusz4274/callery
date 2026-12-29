@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserFromRequest } from '@/lib/auth-utils';
 import { findUserByAuthSubject, getPlanByKey, updateUser, updateUserProfile } from '@/lib/db/users';
+import { ProcessingPreferenceError } from '@/lib/db/users/profile';
 import { toUserResponse } from '@/lib/db/converters';
 import { getPlanDisplayName } from '@/lib/plans';
 import { UpdateProfileBodySchema } from '@/lib/schemas';
@@ -74,6 +75,7 @@ export async function PATCH(request: NextRequest) {
 
         return NextResponse.json({ success: true });
     } catch (error) {
+        if (error instanceof ProcessingPreferenceError) return NextResponse.json({ error: error.message }, { status: 409 });
         logger.error('Error updating user profile:', error);
         return NextResponse.json({ error: 'Failed to update profile' }, { status: 500 });
     }

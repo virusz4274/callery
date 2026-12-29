@@ -4,6 +4,8 @@ import { expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import type { ContactResponse, RecordingResponse, UserResponse } from '../../src/lib/db/types';
 import type { SearchResponse } from '../../src/app/actions/search-actions';
+import type { AvailableProvider } from '../../src/app/actions/transcription-providers';
+import type { TeamSettings } from '../../src/lib/team-config';
 
 const audio = Buffer.alloc(44 + 8000 * 30, 128);
 audio.write('RIFF', 0); audio.writeUInt32LE(audio.length - 8, 4); audio.write('WAVEfmt ', 8);
@@ -34,15 +36,21 @@ export const recording: RecordingResponse = {
     playbackUrl: '/__recording-fixture.wav',
 };
 
-const providers = [
+const defaultProviders = [
     { id: 'soniox', name: 'Soniox', multiplier: 1 },
     { id: 'elevenlabs', name: 'ElevenLabs', multiplier: 2 },
     { id: 'gemini', name: 'Gemini', multiplier: 3 },
     { id: 'openai_compat', name: 'Compatible server', multiplier: 0.5 },
 ].map(provider => ({ ...provider, description: 'Fixture provider' }));
 
-export async function mockRecordings(page: Page, options: { profile?: UserResponse; fileSystem?: () => FileSystemFixtureNode; fileSystemPageSize?: number; recording?: RecordingResponse; recordings?: RecordingResponse[]; failRecordings?: () => boolean; semanticSearch?: (query: string, page: number, limit: number) => Promise<SearchResponse> | SearchResponse; url?: string; open?: boolean; unavailable?: boolean; contacts?: ContactResponse[]; failContacts?: () => boolean; failUploads?: boolean | (() => boolean); transcription?: 'complete' | 'fail' } = {}) {
+export async function mockRecordings(page: Page, options: {
+    providers?: AvailableProvider[];
+    team?: TeamSettings;
+    onTranscription?: (options: unknown) => void;
+    profile?: UserResponse; fileSystem?: () => FileSystemFixtureNode; fileSystemPageSize?: number; recording?: RecordingResponse; recordings?: RecordingResponse[]; failRecordings?: () => boolean; semanticSearch?: (query: string, page: number, limit: number) => Promise<SearchResponse> | SearchResponse; url?: string; open?: boolean; unavailable?: boolean; contacts?: ContactResponse[]; failContacts?: () => boolean; failUploads?: boolean | (() => boolean); transcription?: 'complete' | 'fail';
+} = {}) {
     const fixtureRecording = options.recording || recording;
+    const providers = options.providers ?? defaultProviders;
     const actionNames = new Map<string, string>();
     // Isolated production builds expose action names in the server manifest,
     // while development bundles expose them in the served JavaScript below.
@@ -148,7 +156,7 @@ export async function mockRecordings(page: Page, options: { profile?: UserRespon
                 '/api/auth/capabilities': { googleEnabled: false, emailVerificationRequired: false, passwordResetEnabled: false },
                 '/api/auth/list-accounts': [],
                 '/api/user/profile': { profile: options.profile || profile },
-                '/api/system-settings/public': { maintenanceMode: false },
+                '/api/system-settings/public': { maintenanceMode: false, team: options.team },
                 '/api/transcription/workspace': { waiting: [], batches: [], providers, waitingTotal: 0, batchesTotal: 0,
                     waitingNextCursor: null, batchesNextCursor: null },
                 '/api/contacts': { contacts: matchingContacts.slice(skip, skip + limit), totalCount: matchingContacts.length, limit, skip },
@@ -211,6 +219,7 @@ export async function mockRecordings(page: Page, options: { profile?: UserRespon
                 });
                 result = action === 'getRecordingStatusAction' ? statuses[0] : statuses;
             } else if (action === 'transcribeRecordingAction' && options.transcription) {
+                options.onTranscription?.(args[1]);
                 transcribed = options.transcription === 'complete';
                 result = transcribed ? { success: true } : { error: 'Fixture transcription failed. Try again.' };
             } else {

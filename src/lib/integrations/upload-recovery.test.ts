@@ -26,6 +26,25 @@ function setup(state: UploadSession['state']) {
     return { db: memory.asDb(), memory, session, current: () => memory.collection(IntegrationCollections.uploads).values[0] };
 }
 
+for (const [duration, code] of [[1801, 'automatic_duration_limit'], [0, 'duration_unverified']] as const) {
+    test(`finishing an upload keeps audio and explains ${code} without queuing work`, async t => {
+        const { memory, session, db } = setup('finalizing');
+        const _id = new ObjectId();
+        memory.user().transcriptionSettings = { autoTranscribe: true, defaultProvider: 'gemini', defaultModel: 'gemini-3.5-transcribe' };
+        const recordings = memory.collection('recordings');
+        recordings.values.push({ _id, authSubject: session.owner, ingestionId: session._id, transcriptionStatus: 'pending',
+            fileSize: input.fileSize, duration, createdAt: new Date() });
+        t.mock.method(ingestionStorage, 'remove', async () => {});
+        const completed = await completeUpload(session, db);
+        assert.equal(completed.recordingId, _id.toString());
+        assert.equal(completed.state, 'completed');
+        assert.deepEqual(recordings.values[0].processingStatus, {
+            stage: 'transcription', state: 'blocked', providerOutcome: 'not_started', retryAction: 'retry_transcription', code,
+        });
+        assert.equal(memory.collection(IntegrationCollections.jobs).values.length, 0);
+    });
+}
+
 test('upload contacts follow a unique secondary number unless explicitly chosen', async () => {
     const a = { _id: new ObjectId(), name: 'One', phoneNumbers: ['5550100', '5550101'] };
     const b = { _id: new ObjectId(), name: 'Two', phoneNumbers: ['5550101'] };

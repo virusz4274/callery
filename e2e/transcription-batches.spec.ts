@@ -13,7 +13,7 @@ function waitingRecording(id: string, dateKey: string | null, duration = 60): Wa
     };
 }
 
-async function mockBatchWorkspace(page: Page, options: { batches?: BatchResponse[]; pageSize?: number } = {}) {
+async function mockBatchWorkspace(page: Page, options: { batches?: BatchResponse[]; pageSize?: number; longRecording?: boolean; rejectAlternateOnce?: boolean } = {}) {
     const unexpected = await mockRecordings(page, { url: 'about:blank', open: false });
     const state: TranscriptionWorkspace = {
         waiting: [waitingRecording('new-first', '2026-10-17', 90), { ...waitingRecording('new-second', '2026-10-17', 30), fileName: 'Call second_20261017_003100.wav' }, waitingRecording('older', '2026-10-16'), waitingRecording('unknown', null)],
@@ -21,7 +21,17 @@ async function mockBatchWorkspace(page: Page, options: { batches?: BatchResponse
         providers: [{ id: 'gemini', name: 'Gemini', description: 'Fixture provider', multiplier: 3 }],
         waitingTotal: 4, batchesTotal: 0, waitingNextCursor: null, batchesNextCursor: null,
     };
-    const writes: Array<{ id?: string; action?: string; recordingIds?: string[]; acknowledgeProviderOutcome?: boolean }> = [];
+    if (options.longRecording) {
+        state.waiting[0].duration = 1800;
+        state.waiting[1].duration = 1801;
+        state.providers = [
+            { id: 'gemini', name: 'Gemini', description: '', multiplier: 2, maximumAudioSeconds: 1800 },
+            { id: 'soniox', name: 'Soniox', description: '', multiplier: 1, maximumAudioSeconds: 18_000, canReceiveLongRecordings: true },
+            { id: 'elevenlabs', name: 'ElevenLabs', description: '', multiplier: 2, maximumAudioSeconds: 36_000, canReceiveLongRecordings: false },
+        ];
+    }
+    let rejectAlternate = options.rejectAlternateOnce;
+    const writes: Array<{ provider?: string; id?: string; action?: string; recordingIds?: string[]; acknowledgeProviderOutcome?: boolean }> = [];
     const workspaceReads: string[] = [];
     const progressReads: string[][] = [];
     let importsCreated = 0;
@@ -57,10 +67,14 @@ async function mockBatchWorkspace(page: Page, options: { batches?: BatchResponse
         const body = request.postDataJSON();
         if (path === '/api/transcription/batches' && request.method() === 'POST') {
             writes.push(body);
+            if (body.forLongRecordings && rejectAlternate) {
+                rejectAlternate = false;
+                return route.fulfill({ status: 409, json: { error: 'Please review the second selection.' } });
+            }
             const items = state.waiting.filter(recording => body.recordingIds.includes(recording.id));
             const batch: BatchResponse = {
                 id: `batch-${state.batches.length + 1}`, name: body.name || 'Saved calls', dateKey: items[0]?.dateKey || null,
-                provider: 'gemini', model: 'fixture-model', status: 'draft', recordingIds: body.recordingIds,
+                provider: body.provider, model: options.longRecording && body.provider === 'gemini' ? 'gemini-3.5-transcribe' : 'fixture-model', status: 'draft', recordingIds: body.recordingIds,
                 recordings: items.map(recording => ({ ...recording, status: 'pending' })),
                 totalDuration: items.reduce((sum, recording) => sum + recording.duration, 0), completedCount: 0, failedCount: 0,
                 createdAt: '2026-10-18T00:00:00Z', updatedAt: '2026-10-18T00:00:00Z',
@@ -81,6 +95,7 @@ async function mockBatchWorkspace(page: Page, options: { batches?: BatchResponse
             batch.recordings = next.map(recording => ({ ...recording, status: 'pending' }));
             batch.totalDuration = next.reduce((sum, recording) => sum + recording.duration, 0);
             batch.name = body.name || batch.name;
+            batch.provider = body.provider || batch.provider;
         } else if (body.action === 'remove') {
             state.waiting.push(...batch.recordings);
             state.batches = state.batches.filter(item => item.id !== id);
@@ -239,5 +254,67 @@ test('dedicated bulk import creates the durable hold before upload initializatio
     expect(fixture.writes).toEqual([]);
     await page.getByRole('link', { name: 'Review waiting recordings', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Transcription', exact: true })).toBeVisible();
+    expect(fixture.unexpected).toEqual([]);
+});
+
+test('separates longer calls only after reviewing both weights and starting neither batch', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    const fixture = await mockBatchWorkspace(page, { longRecording: true });
+    await page.getByRole('checkbox', { name: 'Select October 17, 2026', exact: true }).press('Space');
+    await expect(page.getByText('1 recording exceeds the 30-minute limit for Gemini.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save batch', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Start selected recordings' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Long recording provider' }).click();
+    await expect(page.getByRole('option', { name: /ElevenLabs/ })).toHaveCount(0);
+    await page.getByRole('option', { name: 'Soniox · 1× weight' }).click();
+    await expect(page.getByText('1 recording · 60 min weighted')).toBeVisible();
+    await expect(page.getByText('1 recording · 30.25 min weighted')).toBeVisible();
+    expect(fixture.writes).toEqual([]);
+    await page.getByRole('button', { name: 'Save 2 batches' }).click();
+    await expect(page.getByText('Saved for later', { exact: true })).toHaveCount(2);
+    expect(fixture.writes).toEqual([
+        { provider: 'gemini', recordingIds: ['new-first'], reviewedMultiplier: 2 },
+        { provider: 'soniox', recordingIds: ['new-second'], name: '2026-10-17 · Longer calls', reviewedMultiplier: 1, forLongRecordings: true },
+    ]);
+    expect(fixture.state.batches.every(batch => batch.status === 'draft')).toBe(true);
+    expect(fixture.unexpected).toEqual([]);
+});
+
+test('a rejected second draft preserves the first and retries only unsaved longer calls', async ({ page }) => {
+    const fixture = await mockBatchWorkspace(page, { longRecording: true, rejectAlternateOnce: true });
+    await page.getByRole('checkbox', { name: 'Select October 17, 2026', exact: true }).press('Space');
+    await page.getByRole('button', { name: 'Long recording provider' }).click();
+    await page.getByRole('option', { name: 'Soniox · 1× weight' }).click();
+    await page.getByRole('button', { name: 'Save 2 batches' }).click();
+    await expect(page.getByText(/Could not confirm the second batch/)).toBeVisible();
+    await expect(page.getByText('Recording new-first', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('checkbox', { name: 'Select Call second_20261017_003100.wav' })).toBeChecked();
+    await page.getByRole('button', { name: 'Save batch', exact: true }).click();
+    await expect(page.getByText('Saved for later', { exact: true })).toHaveCount(2);
+    expect(fixture.writes.map(write => [write.provider, write.recordingIds])).toEqual([
+        ['gemini', ['new-first']], ['soniox', ['new-second']], ['soniox', ['new-second']],
+    ]);
+    expect(fixture.unexpected).toEqual([]);
+});
+
+test('an older saved batch over the provider limit can release longer recordings into a separate draft', async ({ page }) => {
+    const dateKey = '2026-10-17';
+    const recordings = [waitingRecording('short', dateKey, 60), waitingRecording('long', dateKey, 1801)];
+    const fixture = await mockBatchWorkspace(page, { longRecording: true, batches: [{
+        id: 'old', name: 'Saved calls', dateKey, provider: 'gemini', model: 'gemini-3.5-transcribe',
+        recordingIds: ['short', 'long'], recordings: recordings.map(item => ({ ...item, status: 'pending' })),
+        totalDuration: 1861, completedCount: 0, failedCount: 0, status: 'draft',
+        createdAt: recordings[0].recordedAt, updatedAt: recordings[0].recordedAt,
+    }] });
+    await page.getByRole('tab', { name: /Saved batches/ }).click();
+    await expect(page.getByRole('button', { name: 'Start batch' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Edit batch' }).click();
+    await page.getByRole('button', { name: 'Long recording provider' }).click();
+    await page.getByRole('option', { name: 'Soniox · 1× weight' }).click();
+    await page.getByRole('button', { name: 'Save 2 batches' }).click();
+    await expect(page.getByText('Saved for later', { exact: true })).toHaveCount(2);
+    expect(fixture.writes.map(write => [write.action, write.provider, write.recordingIds])).toEqual([
+        ['edit', 'gemini', ['short']], [undefined, 'soniox', ['long']],
+    ]);
     expect(fixture.unexpected).toEqual([]);
 });

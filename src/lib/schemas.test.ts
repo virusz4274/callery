@@ -45,6 +45,18 @@ test('UpdateProfileBodySchema accepts partial nested settings', () => {
     assert.equal(result.success, true);
 });
 
+test('a processing patch opts in only to supported long recording providers', () => {
+    for (const longRecordingProvider of ['none', 'elevenlabs', 'soniox']) {
+        const patch = { transcriptionSettings: { longRecordingProvider } };
+        assert.deepEqual(UpdateProfileBodySchema.parse(patch), patch);
+    }
+    for (const longRecordingProvider of ['gemini', 'openai_compat', 'automatic', true, null]) {
+        assert.equal(UpdateProfileBodySchema.safeParse({ transcriptionSettings: { longRecordingProvider } }).success, false);
+    }
+    const toggle = { transcriptionSettings: { autoTranscribe: true } };
+    assert.deepEqual(UpdateProfileBodySchema.parse(toggle), toggle);
+});
+
 test('notification settings accept only the three activity digest frequencies', () => {
     for (const activityDigest of ['off', 'weekly', 'monthly']) {
         const result = UpdateProfileBodySchema.parse({ notificationSettings: { activityDigest } });

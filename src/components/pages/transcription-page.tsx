@@ -12,7 +12,8 @@ import { authFetchJson } from '@/lib/api-client';
 import { buildLoginRedirectHref } from '@/lib/auth-redirect';
 import { batchApproval } from '@/lib/transcription/batch-types';
 import { providerUsageLabel } from '@/lib/processing-preferences';
-import { isTranscriptionFileSizeAllowed } from '@/lib/transcription-limits';
+import { draftProvider, exceedsDuration, fileProblem, planBatchSelection } from '@/lib/transcription/batch-plan';
+import { BatchReview } from './transcription/batch-review';
 import { useToast } from '@/components/toast-provider';
 import { useUserProfile } from '@/hooks/use-user-profile';
 import { mutateTranscriptionBatch, useTranscriptionWorkspace, type BatchMutation, type TranscriptionBatch, type WaitingTranscriptionRecording } from '@/hooks/use-transcription-workspace';
@@ -31,6 +32,7 @@ export function TranscriptionPage() {
     const [editingId, setEditingId] = useState<string>();
     const [name, setName] = useState('');
     const [provider, setProvider] = useState('');
+    const [alternate, setAlternate] = useState('');
     const [pending, setPending] = useState<string>();
     const [actionError, setActionError] = useState<string>();
 
@@ -45,7 +47,10 @@ export function TranscriptionPage() {
     const totalDuration = selected.reduce((sum, recording) => sum + (recording.duration || 0), 0);
     const defaultProvider = userProfile?.transcriptionSettings?.defaultProvider;
     const selectedProvider = provider || (workspace.providers.some(item => item.id === defaultProvider) ? defaultProvider : undefined) || workspace.providers[0]?.id || '';
-    const providerAvailable = workspace.providers.some(item => item.id === selectedProvider);
+    const plan = planBatchSelection(selected, workspace.providers.map(item => draftProvider(item, editingBatch)), selectedProvider, alternate);
+    const providerAvailable = Boolean(plan.primary);
+    const stale = selected.length !== selectedIds.size || Boolean(editingId && !editingBatch);
+    const canSave = !pending && !stale && plan.groups.length > 0 && selected.length <= MAX_BATCH_RECORDINGS;
     const groups = new Map<string, WaitingTranscriptionRecording[]>();
     for (const recording of selectable.values()) {
         const key = recording.dateKey || '';
@@ -59,6 +64,7 @@ export function TranscriptionPage() {
     const history = workspace.batches.filter(batch => batch.status === 'completed');
 
     const toggleRecordings = (ids: string[], select: boolean) => {
+        setAlternate('');
         setSelectedIds(current => {
             const next = new Set(current);
             for (const id of ids) {
@@ -74,11 +80,13 @@ export function TranscriptionPage() {
         setEditingId(undefined);
         setName('');
         setProvider('');
+        setAlternate('');
     };
 
     const editBatch = (batch: TranscriptionBatch) => {
         setEditingId(batch.id);
-        setSelectedIds(new Set(batch.recordingIds));
+        setSelectedIds(new Set(batch.recordings.map(item => item.id)));
+        setAlternate('');
         setName(batch.name);
         setProvider(batch.provider);
         setActionError(undefined);
@@ -104,29 +112,43 @@ export function TranscriptionPage() {
     };
 
     const saveSelection = async (start: boolean) => {
-        if (pending || !providerAvailable || selected.length === 0 || selected.length > MAX_BATCH_RECORDINGS) return;
+        if (!canSave || (start && plan.longer.length)) return;
         setPending('selection');
         setActionError(undefined);
+        let savedFirst: TranscriptionBatch | undefined;
         try {
-            const payload = {
-                recordingIds: selected.map(recording => recording.id),
-                ...(name.trim() ? { name: name.trim() } : {}),
-                ...(selectedProvider ? { provider: selectedProvider } : {}),
-            };
-            const result = editingBatch
-                ? await mutateTranscriptionBatch(editingBatch.id, { action: 'edit', ...payload })
-                : await authFetchJson<{ batch: TranscriptionBatch }>('/api/transcription/batches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-            const batchId = result.batch?.id || editingBatch?.id;
-            if (!batchId) throw new Error('The batch could not be saved. Refresh and try again.');
+            for (const [index, group] of plan.groups.entries()) {
+                const draftName = index === 0 ? name.trim() : `${name.trim().slice(0, 100) || selected[0].dateKey || 'Recordings'} · Longer calls`;
+                const payload = {
+                    recordingIds: group.recordingIds,
+                    ...(draftName ? { name: draftName } : {}),
+                    provider: group.provider.id,
+                    reviewedMultiplier: group.provider.multiplier,
+                    ...(group.provider === plan.alternate ? { forLongRecordings: true } : {}),
+                };
+                // Editing releases the old draft's longer recordings to Waiting before the next POST.
+                const { batch } = index === 0 && editingBatch
+                    ? await mutateTranscriptionBatch(editingBatch.id, { action: 'edit', ...payload })
+                    : await authFetchJson<{ batch: TranscriptionBatch }>('/api/transcription/batches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+                if (!batch?.id || batch.status !== 'draft' || batch.provider !== group.provider.id) throw new Error('Check Saved batches before trying again.');
+                savedFirst ??= batch;
+            }
             clearEditor();
             setTab('saved');
-            if (start) {
-                if (!result.batch) throw new Error('Reload the saved selection before starting.');
-                await mutateTranscriptionBatch(batchId, { action: 'start', ...batchApproval(result.batch) });
+            if (start && savedFirst) {
+                await mutateTranscriptionBatch(savedFirst.id, { action: 'start', ...batchApproval(savedFirst), reviewedMultiplier: plan.groups[0].provider.multiplier });
             }
-            toast({ title: start ? 'Batch started' : 'Batch saved for later', status: 'success' });
+            toast({ title: start ? 'Batch started' : plan.groups.length === 2 ? 'Both batches saved for later' : 'Batch saved for later', status: 'success' });
         } catch (cause) {
-            setActionError(cause instanceof Error ? cause.message : 'Unable to save this batch.');
+            const message = cause instanceof Error ? cause.message : 'Unable to save this batch.';
+            if (savedFirst && plan.groups.length === 2) {
+                setEditingId(undefined);
+                setAlternate(plan.groups[1].provider.id);
+                setSelectedIds(new Set(plan.groups[1].recordingIds));
+                setProvider(selectedProvider);
+                setName(name.trim() ? `${name.trim().slice(0, 85)} · Longer calls` : '');
+                setActionError(`Saved “${savedFirst.name}”. Could not confirm the second batch. Check Saved batches, then save any longer recordings still waiting. ${message}`);
+            } else setActionError(message);
         } finally {
             await workspace.mutate().catch(() => undefined);
             setPending(undefined);
@@ -138,7 +160,7 @@ export function TranscriptionPage() {
             const provider = workspace.providers.find(item => item.id === batch.provider);
             const providerName = provider && batch.status === 'draft'
                 ? providerUsageLabel(provider) : provider?.name || batch.provider || 'Configured provider';
-            return <TranscriptionBatchCard key={batch.id} batch={batch} providerName={providerName} isPending={Boolean(pending)} onEdit={() => editBatch(batch)} onAction={mutation => batchAction(batch.id, mutation)} />;
+            return <TranscriptionBatchCard key={batch.id} batch={batch} providerName={providerName} provider={provider && draftProvider(provider, batch)} isPending={Boolean(pending)} onEdit={() => editBatch(batch)} onAction={mutation => batchAction(batch.id, mutation)} />;
         })}</div>
     ) : <div className="rounded-xl border border-dashed border-border px-5 py-12 text-center text-sm text-muted">{empty}</div>;
 
@@ -172,6 +194,10 @@ export function TranscriptionPage() {
                         </Tabs.List>
                     </Tabs.ListContainer>
                     <Tabs.Panel id="waiting" className="space-y-4 pt-5">
+                        {stale && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                            <p>Some selected recordings are no longer available. Check Saved batches, then clear and reselect the waiting files.</p>
+                            <Button size="sm" variant="secondary" isDisabled={Boolean(pending)} onPress={clearEditor}>Reset selection</Button>
+                        </div>}
                         {editingBatch && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/30 bg-accent/5 p-4">
                             <p className="text-sm">Editing <strong>{editingBatch.name}</strong>. Change its selection or add waiting recordings.</p>
                             <Button variant="ghost" size="sm" isDisabled={Boolean(pending)} onPress={clearEditor}><X className="size-4" />Cancel edit</Button>
@@ -189,7 +215,7 @@ export function TranscriptionPage() {
                                     </TextField>
                                     <div className="space-y-2">
                                         <span className="text-sm font-medium">Transcription provider</span>
-                                        <Select aria-label="Batch transcription provider" selectedKey={selectedProvider || null} onSelectionChange={key => setProvider(key ? String(key) : '')} isDisabled={Boolean(pending) || workspace.providers.length === 0} placeholder="No provider available">
+                                        <Select aria-label="Batch transcription provider" selectedKey={selectedProvider || null} onSelectionChange={key => { setProvider(key ? String(key) : ''); setAlternate(''); }} isDisabled={Boolean(pending) || workspace.providers.length === 0} placeholder="No provider available">
                                             <Select.Trigger className="min-h-11"><Select.Value /><Select.Indicator /></Select.Trigger>
                                             <Select.Popover><ListBox>
                                                 {selectedProvider && !providerAvailable && <ListBox.Item id={selectedProvider} textValue={`${selectedProvider} (unavailable)`}>{selectedProvider} (unavailable)</ListBox.Item>}
@@ -198,12 +224,13 @@ export function TranscriptionPage() {
                                         </Select>
                                     </div>
                                 </div>
-                                <p className="text-xs leading-5 text-muted">Starting uses provider credits or allowance for transcription and related AI processing. This batch stops after its selected recordings; other batches wait.</p>
+                                <BatchReview plan={plan} pending={Boolean(pending)} onChoose={setAlternate} onExclude={ids => toggleRecordings(ids, false)} />
+                                <p className="text-xs leading-5 text-muted">Each recording rounds up to 15-second blocks before weighting. Starting a batch uses provider credits or allowance for transcription and related AI processing.</p>
                                 {selected.length > MAX_BATCH_RECORDINGS && <p className="text-sm text-warning">Choose up to {MAX_BATCH_RECORDINGS} recordings per batch.</p>}
                                 <div className="flex flex-wrap gap-2">
-                                    <Button variant="secondary" isDisabled={Boolean(pending) || !providerAvailable || selected.length > MAX_BATCH_RECORDINGS} onPress={() => void saveSelection(false)}><Save className="size-4" />{editingBatch ? 'Save changes' : 'Save batch'}</Button>
-                                    <Button isDisabled={Boolean(pending) || !providerAvailable || selected.length > MAX_BATCH_RECORDINGS} onPress={() => void saveSelection(true)}><Play className="size-4" />Start selected recordings</Button>
-                                    <Button variant="ghost" isDisabled={Boolean(pending)} onPress={() => editingBatch ? clearEditor() : setSelectedIds(new Set())}>Clear selection</Button>
+                                    <Button variant="secondary" isDisabled={!canSave} onPress={() => void saveSelection(false)}><Save className="size-4" />{plan.groups.length === 2 ? 'Save 2 batches' : editingBatch ? 'Save changes' : 'Save batch'}</Button>
+                                    {!plan.longer.length && <Button isDisabled={!canSave} onPress={() => void saveSelection(true)}><Play className="size-4" />Start selected recordings</Button>}
+                                    <Button variant="ghost" isDisabled={Boolean(pending)} onPress={clearEditor}>Clear selection</Button>
                                 </div>
                                 {!providerAvailable && <p className="text-xs text-muted">Configure an available transcription provider before saving or starting a batch. Imported audio remains waiting.</p>}
                             </Card.Content>
@@ -235,7 +262,8 @@ export function TranscriptionPage() {
                                                 </Checkbox>
                                                 <div className="min-w-0 flex-1">
                                                     <p className="break-words text-sm font-medium">{recording.displayName || recording.fileName}</p>
-                                                    {recording.fileSize !== undefined && !isTranscriptionFileSizeAllowed(recording.fileSize) && <p className="text-xs text-warning">Over the 2 GiB transcription limit. Leave this file out of the batch.</p>}
+                                                    {fileProblem(recording, plan.primary) && <p className="text-xs text-warning">{fileProblem(recording, plan.primary)} Leave this file out of the batch.</p>}
+                                                    {plan.primary && exceedsDuration(recording, plan.primary) && <p className="text-xs font-medium text-accent">Over the {plan.primary.name} limit{selectedIds.has(recording.id) && plan.alternate ? ` · ${plan.alternate.name} batch` : ''}</p>}
                                                     {recording.displayName && recording.displayName !== recording.fileName && <p className="break-all text-xs leading-5 text-muted">{recording.fileName}</p>}
                                                 </div>
                                                 <span className="shrink-0 text-xs tabular-nums text-muted">{formatAudioDuration(recording.duration)}</span>

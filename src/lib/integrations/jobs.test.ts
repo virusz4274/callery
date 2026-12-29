@@ -1684,6 +1684,21 @@ test('a late callback after review leaves a previously paused batch paused', asy
     assert.deepEqual(state.calls.map(call => call.recordingId), [ids[0]]);
 });
 
+test('a long automatic recording reserves capacity only for the opted-in provider', async () => {
+    const { state, database, db, recordings: [recording] } = setup(1);
+    const id = recording._id.toHexString();
+    state.complete = false;
+    recording.duration = 1801;
+    database.collection('users').values[0].transcriptionSettings = {
+        autoTranscribe: true, defaultProvider: 'gemini', defaultModel: 'gemini-3.5-transcribe', longRecordingProvider: 'elevenlabs',
+    };
+    await enqueueTranscription('owner', id, {}, 'auto:' + id, true, db);
+    await processTranscriptionJobs(5, db);
+    assert.equal(state.calls.length, 1);
+    const waits = database.collection('processing_coordinator').values[0].waits as Row[];
+    assert.deepEqual(waits.map(wait => wait.provider), ['elevenlabs']);
+});
+
 test('a pending automatic job can be approved explicitly before dispatch', async () => {
     const { state, database, db, recordings: [recording] } = setup(1);
     const id = recording._id.toHexString();

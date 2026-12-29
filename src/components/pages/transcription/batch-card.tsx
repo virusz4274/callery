@@ -1,7 +1,7 @@
 'use client';
 
-import { batchApproval } from '@/lib/transcription/batch-types';
-import { isTranscriptionFileSizeAllowed } from '@/lib/transcription-limits';
+import { batchApproval, type BatchProvider } from '@/lib/transcription/batch-types';
+import { exceedsDuration, fileProblem, recordingCount } from '@/lib/transcription/batch-plan';
 
 import { useState } from 'react';
 import Link from 'next/link';
@@ -22,12 +22,13 @@ const statusLabels = {
 type Props = {
     batch: TranscriptionBatch;
     providerName: string;
+    provider?: BatchProvider;
     isPending: boolean;
     onEdit: () => void;
     onAction: (mutation: BatchMutation) => Promise<void>;
 };
 
-export function TranscriptionBatchCard({ batch, providerName, isPending, onEdit, onAction }: Props) {
+export function TranscriptionBatchCard({ batch, providerName, provider, isPending, onEdit, onAction }: Props) {
     const [showRecordings, setShowRecordings] = useState(false);
     const [reviewedProvider, setReviewedProvider] = useState(false);
     const unsafeRecordings = batch.recordings?.filter(recording => recording.jobState === 'failed' || recording.jobState === 'needs_review') ?? [];
@@ -41,7 +42,8 @@ export function TranscriptionBatchCard({ batch, providerName, isPending, onEdit,
     const count = batch.recordingIds.length;
     const members = new Set(batch.recordings.map(recording => recording.id));
     const missing = batch.recordingIds.filter(id => !members.has(id));
-    const oversized = batch.recordings.filter(recording => recording.fileSize !== undefined && !isTranscriptionFileSizeAllowed(recording.fileSize));
+    const blocked = batch.recordings.filter(recording => fileProblem(recording, provider));
+    const longer = batch.recordings.filter(recording => exceedsDuration(recording, provider));
     const completed = batch.completedCount ?? 0;
     const percent = count ? Math.min(100, Math.round(completed / count * 100)) : 0;
 
@@ -62,14 +64,16 @@ export function TranscriptionBatchCard({ batch, providerName, isPending, onEdit,
                     <div className="flex flex-wrap gap-2">
                         {batch.status === 'draft' && <>
                             <Button size="sm" variant="secondary" isDisabled={isPending} onPress={onEdit}><Pencil className="size-4" />Edit batch</Button>
-                            <Button size="sm" isDisabled={isPending || !!oversized.length || !!missing.length} onPress={() => void onAction({ action: 'start', ...batchApproval(batch) })}><Play className="size-4" />Start batch</Button>
+                            <Button size="sm" isDisabled={isPending || !provider || !!longer.length || !!blocked.length || !!missing.length} onPress={() => void onAction({ action: 'start', ...batchApproval(batch), reviewedMultiplier: provider?.multiplier })}><Play className="size-4" />Start batch</Button>
                             <Button size="sm" variant="ghost" isDisabled={isPending} aria-label={`Remove batch ${batch.name}`} onPress={() => void onAction({ action: 'remove' })}><Trash2 className="size-4" /><span className="sr-only">Remove batch</span></Button>
                         </>}
                         {batch.status === 'running' && <Button size="sm" variant="secondary" isDisabled={isPending} onPress={() => void onAction({ action: 'pause' })}><Pause className="size-4" />Pause batch</Button>}
                         {batch.status === 'paused' && <Button size="sm" isDisabled={isPending} onPress={() => void onAction({ action: 'resume' })}><Play className="size-4" />Resume batch</Button>}
                     </div>
                 </div>
-                {batch.status === 'draft' && oversized.map(recording => <p className="break-all text-sm text-warning" key={recording.id}>Remove {recording.fileName} before starting. It exceeds the 2 GiB transcription limit.</p>)}
+                {batch.status === 'draft' && !provider && <p className="text-sm text-warning">This provider is unavailable. Edit the batch to choose an available provider.</p>}
+                {batch.status === 'draft' && longer.length > 0 && provider?.maximumAudioSeconds && <p className="text-sm text-warning">{recordingCount(longer.length)} over the {provider.maximumAudioSeconds / 60}-minute limit. Edit the batch to separate longer recordings or change provider.</p>}
+                {batch.status === 'draft' && blocked.map(recording => <p className="break-all text-sm text-warning" key={recording.id}>{recording.fileName} · {fileProblem(recording, provider)} Edit the batch before starting.</p>)}
                 {missing.length > 0 && batch.status === 'draft' && <p className="text-sm text-warning">Edit the selection to remove deleted recordings.</p>}
                 {['paused', 'needs_review'].includes(batch.status) && <>
                     {missing.length > 0 && <Button size="sm" variant="secondary" isDisabled={isPending} onPress={() => void onAction({ action: 'exclude_deleted', recordingIds: missing })}>Exclude {missing.length} deleted recordings</Button>}

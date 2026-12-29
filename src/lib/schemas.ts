@@ -48,6 +48,7 @@ export const TranscriptionSettingsSchema = z.object({
     autoTranscribe: z.boolean(),
     defaultProvider: z.enum(['soniox', 'elevenlabs', 'gemini', 'openai_compat']).optional(),
     defaultModel: z.string().max(100).optional(),
+    longRecordingProvider: z.enum(['none', 'elevenlabs', 'soniox']).optional(),
 });
 
 export const StorageSettingsSchema = z.object({

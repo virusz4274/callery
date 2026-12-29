@@ -24,3 +24,16 @@ test('provider changes leave automatic transcription alone and vice versa', () =
     assert.deepEqual(processingChanges({ autoTranscribe: true }, off), off);
     assert.deepEqual(processingChanges(off, off), {});
 });
+
+test('only an explicit long recording provider change writes the opt-in or opt-out', () => {
+    const primary = { autoTranscribe: true, defaultProvider: 'gemini' as const };
+    const disabled = { ...primary, longRecordingProvider: 'none' as const };
+    const enabled = { ...primary, longRecordingProvider: 'elevenlabs' as const };
+    assert.deepEqual(processingChanges(primary, disabled), {});
+    assert.deepEqual(processingChanges(primary, enabled), { longRecordingProvider: 'elevenlabs' });
+    assert.deepEqual(processingChanges(enabled, { ...enabled, autoTranscribe: false }), { autoTranscribe: false });
+    assert.deepEqual(processingChanges(enabled, disabled), { longRecordingProvider: 'none' });
+    assert.deepEqual(processingChanges(enabled, { ...disabled, defaultProvider: 'soniox' }), {
+        defaultProvider: 'soniox', longRecordingProvider: 'none',
+    });
+});

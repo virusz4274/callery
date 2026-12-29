@@ -7,6 +7,7 @@ import { emptyTranscriptError, ProcessingError } from '@/lib/transcription/proce
 import { AudioTranscriptionConfigMode, type Transcription } from '@google/genai';
 import { uploadGeminiAudio } from './gemini-media';
 import { submissionThrottle } from '@/lib/transcription/provider-cooldowns';
+import { MANAGED_TRANSCRIPTION_PROVIDERS } from '@/lib/billing/catalog';
 
 /**
  * Expected shape of the model's JSON answer. Everything is optional at the
@@ -124,9 +125,10 @@ export class GeminiTranscriptionService implements ITranscriptionService {
     async transcribe(fileUrl: string, options?: TranscribeOptions): Promise<TranscriptionResult> {
         const model = options?.model?.trim() || geminiModel('transcription');
         const durationSeconds = options?.durationSeconds;
-        const nativeTranscription = model.replace(/^models\//, '') === 'gemini-3.5-transcribe';
-        if (nativeTranscription && durationSeconds !== undefined && durationSeconds > 1800) {
-            throw new Error('gemini-3.5-transcribe supports at most 30 minutes with speaker labels and word timestamps. Choose gemini-3.8-flash in GEMINI_MODEL_TRANSCRIPTION for longer recordings.');
+        const native = MANAGED_TRANSCRIPTION_PROVIDERS.gemini;
+        const nativeTranscription = model.replace(/^models\//, '') === native.model;
+        if (nativeTranscription && durationSeconds !== undefined && durationSeconds > native.maximumAudioSeconds) {
+            throw new Error(`${native.model} supports at most ${native.maximumAudioSeconds / 60} minutes with speaker labels and word timestamps. Choose another provider or split this recording. Self-hosted installations can also set GEMINI_MODEL_TRANSCRIPTION to gemini-3.8-flash.`);
         }
         const ai = getGeminiClient();
         const apiKey = geminiApiKey();

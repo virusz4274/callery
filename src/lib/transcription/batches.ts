@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { checkTranscriptionAccess, checkUserAccess } from '@/lib/access-control';
 import { billingEnabled, transcriptionPricing } from '@/lib/config';
 import { effectiveTranscriptionProvider, resolveEffectiveTranscriptionPolicy, type EffectiveTranscriptionPolicy } from '@/lib/transcription-multipliers';
-import { assertManagedTranscriptionLimits, weightedBlocks } from '@/lib/billing/catalog';
+import { assertManagedTranscriptionLimits, MANAGED_TRANSCRIPTION_PROVIDERS, weightedBlocks } from '@/lib/billing/catalog';
 import { heldTranscriptionSeconds } from '@/lib/billing-runtime/transcription-receipt';
 import type { Recording, SystemSettings, User } from '@/lib/db/types';
 import { ApiError } from '@/lib/integrations/contracts';
@@ -15,11 +15,12 @@ import { getTeamSettings } from '@/lib/team-policy';
 import { buildTranscriptionFileSizeError, isTranscriptionFileSizeAllowed } from '@/lib/transcription-limits';
 import { calculateBilledDuration, isKnownAudioDuration } from '@/lib/utils/billing';
 import { resolveTranscriptionProvider } from '@/services/transcription';
-import { TranscriptionFactory } from '@/services/transcription/factory';
+import { TranscriptionFactory, type ProviderConfig } from '@/services/transcription/factory';
 import { MAX_BATCH_PROGRESS_IDS, type BatchProgress, type BatchRecording, type BatchRecordingProgress, type BatchResponse, type BatchSelection,
     type TranscriptionBatch, type TranscriptionImport, type TranscriptionWorkspace, type WaitingRecording } from './batch-types';
 import { defaultTranscriptionModel as defaultModel } from './model';
 import type { ProcessingStatus } from './processing-errors';
+import { assertLongRecordingTarget } from './long-recordings';
 
 const BATCHES = 'transcription_batches';
 const IMPORTS = 'transcription_imports';
@@ -49,13 +50,11 @@ const SelectionSchema = z.object({
     name: z.string().trim().min(1).max(120).optional(),
     provider: z.enum(['soniox', 'elevenlabs', 'gemini', 'openai_compat']).optional(),
     model: z.string().trim().min(1).max(120).optional(),
+    reviewedMultiplier: z.number().positive().optional(),
+    forLongRecordings: z.literal(true).optional(),
 }).strict();
-const UpdateSchema = z.object({
+const UpdateSchema = SelectionSchema.partial().extend({
     action: z.enum(['edit', 'remove', 'start', 'pause', 'resume', 'retry', 'exclude_deleted', 'adopt_policy']),
-    recordingIds: RecordingIdsSchema.optional(),
-    name: z.string().trim().min(1).max(120).optional(),
-    provider: z.enum(['soniox', 'elevenlabs', 'gemini', 'openai_compat']).optional(),
-    model: z.string().trim().min(1).max(120).optional(),
     acknowledgeProviderOutcome: z.boolean().optional(),
 }).strict();
 
@@ -270,6 +269,29 @@ export async function createTranscriptionImport(owner: string, database?: Db) {
     return { importId: imported._id };
 }
 
+function availableBatchProvider(policy: EffectiveTranscriptionPolicy, id: string, model: string | undefined, reviewedMultiplier?: number) {
+    const provider = TranscriptionFactory.getAvailableProviders(policy, id === 'gemini' ? model : undefined).find(entry => entry.id === id);
+    if (!provider) invalid('Selected transcription provider is not configured.');
+    if (reviewedMultiplier !== undefined && provider.defaultMultiplier !== reviewedMultiplier) {
+        conflict('The provider weight changed. Refresh and review the batch again.');
+    }
+    return provider;
+}
+
+function checkBatchAudio(recording: Pick<Recording, 'duration' | 'fileName' | 'fileSize'>, provider: ProviderConfig, model: string | undefined, managed: boolean, forLongRecordings?: boolean) {
+    if (!isTranscriptionFileSizeAllowed(recording.fileSize)) invalid(recording.fileName + ' — ' + buildTranscriptionFileSizeError(recording.fileSize));
+    if (managed && !isKnownAudioDuration(recording.duration)) invalid('A recording duration could not be verified. Re-upload a supported audio file before starting managed transcription.');
+    try {
+        if (managed) assertManagedTranscriptionLimits(provider.id, model, recording.duration, recording.fileSize);
+        else if (provider.maximumAudioSeconds !== undefined && recording.duration > provider.maximumAudioSeconds) {
+            throw new Error(`This provider supports recordings up to ${provider.maximumAudioSeconds / 60} minutes. Edit this batch to choose another provider.`);
+        }
+        if (forLongRecordings || (managed && recording.duration > MANAGED_TRANSCRIPTION_PROVIDERS.gemini.maximumAudioSeconds)) {
+            assertLongRecordingTarget(provider.id, recording.duration);
+        }
+    } catch (error) { invalid(error instanceof Error ? error.message : 'This recording is outside provider limits.'); }
+}
+
 async function selectionFor(db: Db, owner: string, input: z.infer<typeof SelectionSchema>, current?: TranscriptionBatch): Promise<BatchSelection> {
     const user = await actor(db, owner);
     const recordings = await db.collection<Recording>(Collections.RECORDINGS).find({
@@ -291,20 +313,22 @@ async function selectionFor(db: Db, owner: string, input: z.infer<typeof Selecti
     if (team.enabled && (team.transcriptionMode === 'off' || (input.provider && input.provider !== provider) || (input.model && input.model !== companyModel))) {
         throw new ApiError(403, 'company_policy', 'Transcription settings are managed by your company administrator.');
     }
-    if (!TranscriptionFactory.isProviderAvailable(provider)) invalid('Selected transcription provider is not configured.');
     const savedModel = provider === current?.provider ? current.model : undefined;
     const preferredModel = policy.mode === 'self-hosted' && provider === accountProvider ? user.transcriptionSettings?.defaultModel?.trim() : undefined;
     const requestedModel = (team.enabled ? companyModel : input.model || savedModel || preferredModel) || defaultModel(provider);
     const model = selectedProvider(policy, provider, requestedModel).model;
     if (!model) invalid('Choose a transcription model or configure the provider model before saving a batch.');
+    const available = availableBatchProvider(policy, provider, model, input.reviewedMultiplier);
+    const forLongRecordings = input.forLongRecordings === true || (provider === current?.provider && !!current.forLongRecordings);
+    for (const recording of recordings) checkBatchAudio(recording, available, model, policy.mode === 'managed', forLongRecordings);
     return {
         recordingIds: recordings.sort((a, b) => b.recordedAt.getTime() - a.recordedAt.getTime() || b._id.toHexString().localeCompare(a._id.toHexString())).map(recording => recording._id.toHexString()),
         dateKey, name: input.name || current?.name || (dateKey ? `Recordings · ${dateKey}` : 'Recording date unavailable'),
-        provider, model, totalDuration: recordings.reduce((sum, recording) => sum + recording.duration, 0),
+        provider, model, forLongRecordings, totalDuration: recordings.reduce((sum, recording) => sum + recording.duration, 0),
     };
 }
 
-async function validateStart(db: Db, batch: TranscriptionBatch) {
+async function validateStart(db: Db, batch: TranscriptionBatch, reviewedMultiplier?: number) {
     const user = await actor(db, batch.owner);
     const [team, settings, recordings, jobs] = await Promise.all([
         getTeamSettings(db), db.collection<SystemSettings>(Collections.SYSTEM_SETTINGS).findOne({}),
@@ -316,21 +340,18 @@ async function validateStart(db: Db, batch: TranscriptionBatch) {
     if (needsAudio && team.enabled && (team.transcriptionMode === 'off' || batch.provider !== team.transcriptionProvider || batch.model !== (team.transcriptionModel || defaultModel(team.transcriptionProvider)))) {
         throw new ApiError(403, 'company_policy', 'This batch no longer matches company transcription settings. Refresh and approve the current provider and model before starting.');
     }
-    if (needsAudio && !TranscriptionFactory.isProviderAvailable(batch.provider)) invalid('Selected transcription provider is not configured.');
     if (recordings.length !== batch.recordingIds.length) conflict('Some recordings in this batch are unavailable.');
     if (batch.status !== 'needs_review' && jobs.some(job => ['failed', 'needs_review'].includes(job.state))) conflict('Review the failed recordings before resuming this batch.');
     const active = new Map(jobs.filter(job => job.state === 'running' || job.state === 'submitted').map(job => [job.recordingId, job.attemptId]));
     const managed = billingEnabled();
-    const multiplier = needsAudio ? selectedProvider(providerPolicy(settings), batch.provider, batch.model).multiplier : 1;
+    const policy = providerPolicy(settings);
+    if (needsAudio) selectedProvider(policy, batch.provider, batch.model);
+    const provider = needsAudio ? availableBatchProvider(policy, batch.provider, batch.model, reviewedMultiplier) : undefined;
     let billable = 0;
     for (const recording of recordings) {
-        if (recording.transcriptionStatus !== 'completed' && !recording.transcriptionEnrichmentPending) {
-            if (!isTranscriptionFileSizeAllowed(recording.fileSize)) invalid(recording.fileName + ' — ' + buildTranscriptionFileSizeError(recording.fileSize));
-            if (managed) {
-                if (!isKnownAudioDuration(recording.duration)) invalid('A recording duration could not be verified. Re-upload a supported audio file before starting managed transcription.');
-                try { assertManagedTranscriptionLimits(batch.provider, batch.model, recording.duration, recording.fileSize); }
-                catch (error) { invalid(error instanceof Error ? error.message : 'This recording is outside managed provider limits.'); }
-            }
+        if (provider && recording.transcriptionStatus !== 'completed' && !recording.transcriptionEnrichmentPending) {
+            checkBatchAudio(recording, provider, batch.model, managed, batch.forLongRecordings);
+            const multiplier = provider.defaultMultiplier;
             const id = recording._id.toHexString(), attemptId = active.get(id);
             const held = managed && attemptId ? heldTranscriptionSeconds(user, id, attemptId) : 0;
             billable += managed ? Math.max(0, weightedBlocks(recording.duration, multiplier) * 15 - held)
@@ -405,7 +426,7 @@ export async function updateTranscriptionBatch(owner: string, id: string, body: 
                     conflict('The required company provider changed. Refresh and review it again.');
                 }
                 if (!TranscriptionFactory.isProviderAvailable(team.transcriptionProvider)) invalid('Selected transcription provider is not configured.');
-                const result = await batches.updateOne(fence, { $set: { provider: team.transcriptionProvider, model, updatedAt: new Date() } });
+                const result = await batches.updateOne(fence, { $set: { provider: team.transcriptionProvider, model, forLongRecordings: false, updatedAt: new Date() } });
                 if (!result.matchedCount) conflict('The batch changed. Review it again.');
                 await jobs.updateMany({ ...owned, state: { $in: ['pending', 'failed', 'needs_review'] } },
                     { $set: { options: { provider: team.transcriptionProvider, model } } });
@@ -422,7 +443,7 @@ export async function updateTranscriptionBatch(owner: string, id: string, body: 
         }
         if (input.action === 'edit') {
             if (batch.status !== 'draft') conflict('Batch membership is frozen after processing starts.');
-            const selection = await selectionFor(db, owner, { recordingIds: input.recordingIds || batch.recordingIds, name: input.name, provider: input.provider, model: input.model }, batch);
+            const selection = await selectionFor(db, owner, { ...input, recordingIds: input.recordingIds || batch.recordingIds }, batch);
             await batches.updateOne({ _id: id, owner, status: 'draft' }, { $set: { reservationUpdate: selection, updatedAt: new Date() } });
             if (!await completeReservation(db, { ...batch, reservationUpdate: selection })) conflict('Some recordings are unavailable. Refresh and select again.');
         } else if (input.action === 'pause') {
@@ -459,7 +480,7 @@ export async function updateTranscriptionBatch(owner: string, id: string, body: 
             const allowed = input.action === 'start' ? ['draft', 'running'] : ['paused', 'running'];
             if (!allowed.includes(batch.status)) conflict(input.action === 'start' ? 'Only a saved batch can be started.' : 'Only a paused batch can be resumed.');
             if (batch.status !== 'running') {
-                await validateStart(db, batch);
+                await validateStart(db, batch, input.reviewedMultiplier);
                 const started = await batches.updateOne({ _id: id, owner, status: batch.status, updatedAt: batch.updatedAt },
                     { $set: { status: 'running', updatedAt: new Date() }, $unset: { error: '', pauseRequested: '' } });
                 if (!started.matchedCount) conflict('The batch changed. Refresh before starting.');
@@ -488,7 +509,7 @@ function visibleBatches(owner: string, filter?: Filter<TranscriptionBatch>): Fil
 
 export async function listTranscriptionWorkspace(owner: string, options: { waitingAfter?: string | null; batchesAfter?: string | null } = {}, database?: Db): Promise<TranscriptionWorkspace> {
     const db = database ?? await getMongoDb();
-    await actor(db, owner);
+    const user = await actor(db, owner);
     const skipWaiting = options.waitingAfter === 'end';
     const skipBatches = options.batchesAfter === 'end';
     const waitingCursor = skipWaiting ? null : decodeCursor(options.waitingAfter);
@@ -523,11 +544,15 @@ export async function listTranscriptionWorkspace(owner: string, options: { waiti
     const lastWaiting = pageWaiting.at(-1);
     const lastBatch = pageBatches.at(-1);
     const policy = providerPolicy(settings);
+    const primary = team.enabled ? team.transcriptionProvider : resolveTranscriptionProvider(user);
+    const override = primary === 'gemini' && policy.mode === 'self-hosted'
+        ? team.enabled ? team.transcriptionModel : user.transcriptionSettings?.defaultModel?.trim() : undefined;
     return {
         waiting: pageWaiting.map(metadata), batches: await batchResponses(db, owner, pageBatches),
-        providers: TranscriptionFactory.getAvailableProviders(policy)
+        providers: TranscriptionFactory.getAvailableProviders(policy, override)
             .filter(provider => !team.enabled || (team.transcriptionMode !== 'off' && provider.id === team.transcriptionProvider))
-            .map(provider => ({ id: provider.id, name: provider.name, description: provider.description, multiplier: provider.defaultMultiplier })),
+            .map(({ id, name, description, defaultMultiplier, maximumAudioSeconds, canReceiveLongRecordings }) =>
+                ({ id, name, description, multiplier: defaultMultiplier, maximumAudioSeconds, canReceiveLongRecordings })),
         waitingNextCursor: waiting.length > WAITING_PAGE_SIZE && lastWaiting ? encodeCursor({ key: lastWaiting.recordingDateKey ?? null, date: lastWaiting.recordedAt.toISOString(), id: lastWaiting._id.toHexString() }) : null,
         batchesNextCursor: batches.length > BATCH_PAGE_SIZE && lastBatch ? encodeCursor({ date: lastBatch.createdAt.toISOString(), id: lastBatch._id }) : null,
         waitingTotal, batchesTotal,

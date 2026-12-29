@@ -30,6 +30,7 @@ import { assertProcessingAvailable } from '@/lib/processing-availability';
 import { getTeamSettings } from '@/lib/team-policy';
 import { advanceAudioAdmissionPhase } from '@/lib/processing-coordinator';
 import { asynchronousTranscriptionProvider } from './provider-dispatch';
+import { assertLongRecordingTarget, automaticTranscriptionProvider, providerRecordingLimits } from './long-recordings';
 
 
 const ManualTranscriptionOptionsSchema = z.object({
@@ -143,7 +144,7 @@ async function runManualTranscriptionJob({
 }
 
 /** Read-only request checks. Execution repeats them after queueing. */
-export async function validateTranscriptionRequest(uid: string, recordingId: string, options?: ManualTranscriptionOptions) {
+export async function validateTranscriptionRequest(uid: string, recordingId: string, options?: ManualTranscriptionOptions, source: 'automatic' | 'requested' = 'requested') {
     const parseResult = RecordingIdSchema.safeParse(recordingId);
     if (!parseResult.success) {
         throw new Error('Invalid recording ID');
@@ -184,13 +185,29 @@ export async function validateTranscriptionRequest(uid: string, recordingId: str
         }
     }
     const accountProvider = team.enabled ? team.transcriptionProvider : resolveTranscriptionProvider(user);
-    const providerId = recording.transcriptionEnrichmentPending
+    let providerId = recording.transcriptionEnrichmentPending
         ? recording.transcriptionProvider || accountProvider
         : team.enabled ? accountProvider : optionsResult.data.provider || accountProvider;
+    // Only the dispatcher can choose this path. Recompute before reservation and
+    // reject a stale provider instead of using another provider's reserved slot.
+    const automatic = source === 'automatic' && !recording.transcriptionEnrichmentPending;
+    if (automatic) {
+        const selected = team.enabled ? (team.transcriptionMode === 'automatic' ? accountProvider : undefined)
+            : automaticTranscriptionProvider(accountProvider, user.transcriptionSettings, recording.duration, managed);
+        if (!selected || recording.bulkImportId) throw new Error('Automatic transcription is disabled for this recording.');
+        if (optionsResult.data.provider && optionsResult.data.provider !== selected) {
+            throw new Error('Transcription settings changed. Review the recording before starting transcription.');
+        }
+        if (selected !== accountProvider) assertLongRecordingTarget(selected, recording.duration);
+        providerId = selected;
+    }
     const preferredModel = !managed && providerId === accountProvider ? user.transcriptionSettings?.defaultModel?.trim() : undefined;
-    const requestedModel = team.enabled ? companyModel : optionsResult.data.model || preferredModel;
+    const requestedModel = team.enabled ? companyModel : automatic ? preferredModel : optionsResult.data.model || preferredModel;
     const model = recording.transcriptionEnrichmentPending ? recording.transcriptionModel
         : managed ? managedProvider(providerId, requestedModel).model : requestedModel || defaultTranscriptionModel(providerId);
+    if (automatic && optionsResult.data.model && optionsResult.data.model !== model) {
+        throw new Error('The transcription model changed. Review the recording before starting transcription.');
+    }
 
     const access = checkUserAccess(user);
     if (!access.allowed) {
@@ -221,6 +238,10 @@ export async function validateTranscriptionRequest(uid: string, recordingId: str
     }
 
     if (managed && !recording.transcriptionEnrichmentPending) assertManagedTranscriptionLimits(providerId, model, recording.duration, recording.fileSize);
+    if (!managed && !recording.transcriptionEnrichmentPending && providerId === 'gemini') {
+        const limit = providerRecordingLimits(providerId, false, model).maximumAudioSeconds;
+        if (limit && recording.duration > limit) throw new Error(`This Gemini model supports recordings up to ${limit / 60} minutes. Choose another provider or split this recording.`);
+    }
     const multiplier = recording.transcriptionEnrichmentPending
         ? recording.transcriptionReceipt?.multiplier ?? recording.transcriptionCostMultiplier ?? 1
         : managed ? transcriptionPricing(true)[providerId] : await getProviderMultiplier(providerId);
@@ -262,11 +283,11 @@ export async function startManualTranscription(uid: string, recordingId: string,
 }
 
 /** The dispatcher supplies the owned attempt; callers cannot bypass queue admission. */
-export async function executeTranscription(uid: string, recordingId: string, options: ManualTranscriptionOptions | undefined, execution: TranscriptionExecution): Promise<TranscriptionRequestResult> {
+export async function executeTranscription(uid: string, recordingId: string, options: ManualTranscriptionOptions | undefined, execution: TranscriptionExecution, source: 'automatic' | 'requested' = 'requested'): Promise<TranscriptionRequestResult> {
     let providerExecutionMayHaveStarted = false;
     let providerRetryAfterMs: number | undefined;
     try {
-        const { user, recording, recordingId: validatedRecordingId, providerId, model, multiplier } = await validateTranscriptionRequest(uid, recordingId, options);
+        const { user, recording, recordingId: validatedRecordingId, providerId, model, multiplier } = await validateTranscriptionRequest(uid, recordingId, options, source);
         const { isTranscriptionExecutionAuthorized } = await import('@/lib/integrations/jobs');
         if (!await isTranscriptionExecutionAuthorized(uid, recording, execution)) throw new Error('Transcription execution is no longer authorized');
         const db = await getMongoDb();

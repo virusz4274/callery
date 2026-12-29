@@ -28,6 +28,19 @@ pause the batch or open **Needs review**. Wait for submitted calls to finish,
 then use the batch card to approve the new provider and model for remaining
 calls or exclude deleted recordings.
 
+### Recordings over the provider limit
+
+Bulk imports ignore the personal automatic fallback. When a selection
+includes recordings over the chosen provider's duration limit, review the
+flagged files. Choose **Leave longer recordings waiting** to keep them out
+of this batch, or select an eligible provider for them. Check each group's
+recording count, provider weight and weighted minutes before saving.
+
+For example, keep a 30-minute call with Gemini 3.5 Transcribe and assign
+a 45-minute call to ElevenLabs. Callery saves two drafts. Start each
+separately when ready. If the second save fails, check **Saved batches**
+before retrying the remaining recordings. Saving a draft never submits audio.
+
 ## Usage and failures
 
 The selection shows actual audio duration. The provider selector and draft

@@ -12,7 +12,7 @@ import { GoogleConnectCard } from './data-settings/GoogleConnectCard';
 import { TranscriptionSettingsCard } from './data-settings/TranscriptionSettingsCard';
 import { UsageStorageCard } from './data-settings/UsageStorageCard';
 import { ExportDataCard } from './data-settings/ExportDataCard';
-import { selectedProcessingProvider } from '@/lib/processing-preferences';
+import { selectedProcessingProvider, type ProcessingPreferences } from '@/lib/processing-preferences';
 import { useTeamPolicy } from '@/hooks/use-team-policy';
 
 interface DataSettingsProps {
@@ -20,11 +20,11 @@ interface DataSettingsProps {
     userProfile: User | null;
     settings: {
         deletionPolicy: string;
-        transcriptionSettings: { autoTranscribe: boolean; defaultProvider?: User['transcriptionSettings']['defaultProvider'] };
+        transcriptionSettings: ProcessingPreferences;
     };
     onSettingsChange: (newSettings: {
         deletionPolicy: string;
-        transcriptionSettings: { autoTranscribe: boolean; defaultProvider?: User['transcriptionSettings']['defaultProvider'] };
+        transcriptionSettings: ProcessingPreferences;
     }) => void;
     onSave: () => Promise<void>;
     isSaving: boolean;
@@ -62,11 +62,16 @@ export function DataSettings({
 }: DataSettingsProps) {
     const team = useTeamPolicy();
 
-    // Fetch available transcription providers
+    // Self-hosted Gemini limits can change with the saved account model.
     const [providers, setProviders] = useState<AvailableProvider[] | null>(null);
     useEffect(() => {
-        getAvailableProviders().then(setProviders).catch(() => setProviders([]));
-    }, []);
+        if (mode !== 'processing' || team) return;
+        let active = true;
+        getAvailableProviders().catch(() => []).then(result => {
+            if (active) setProviders(result);
+        });
+        return () => { active = false; };
+    }, [mode, team, userProfile?.id, userProfile?.transcriptionSettings.defaultProvider, userProfile?.transcriptionSettings.defaultModel]);
 
     const { autoTranscribe, defaultProvider } = settings.transcriptionSettings;
     const selectedProvider = selectedProcessingProvider(providers ?? [], defaultProvider);
@@ -92,8 +97,7 @@ export function DataSettings({
                 {!team && mode === 'processing' && (
                 <SettingsSection title="Processing">
                     <TranscriptionSettingsCard
-                        autoTranscribe={settings.transcriptionSettings.autoTranscribe}
-                        defaultProvider={settings.transcriptionSettings.defaultProvider}
+                        {...settings.transcriptionSettings}
                         providers={providers ?? []}
                         isDisabled={isSaving}
                         onChange={(newSettings) => {

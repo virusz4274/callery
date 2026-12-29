@@ -180,7 +180,10 @@ export function RecordingContent({
                 })}
               </div> : <div className="flex min-h-40 flex-col items-center justify-center gap-4 text-muted" role="status">
                 {isProcessing && <Loader2 className="size-6 animate-spin motion-reduce:animate-none" />}
-                <p>{isProcessing ? queued ? 'Waiting in the processing queue…' : 'Generating transcript…' : recording.transcriptionStatus === 'failed' ? 'Transcription failed. You can try again.' : 'No transcript available'}</p>
+                <p>{isProcessing ? queued ? 'Waiting in the processing queue…' : 'Generating transcript…'
+                  : recording.processingStatus?.code === 'automatic_duration_limit' ? 'Audio saved. This recording exceeds your automatic transcription limit. Choose another provider or split the audio.'
+                  : recording.processingStatus?.code === 'duration_unverified' ? 'Audio saved. Callery could not verify its duration for automatic transcription.'
+                  : recording.transcriptionStatus === 'failed' ? 'Transcription failed. You can try again.' : 'No transcript available'}</p>
               </div>}
             </div>
           </div>

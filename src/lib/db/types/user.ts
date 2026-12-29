@@ -61,6 +61,8 @@ export interface User {
         autoTranscribe: boolean;
         defaultProvider?: 'soniox' | 'elevenlabs' | 'gemini' | 'openai_compat';
         defaultModel?: string;
+        /** Explicit consent for automatic recordings longer than Gemini's limit. */
+        longRecordingProvider?: 'none' | 'elevenlabs' | 'soniox';
     };
     storageSettings: {
         deletionPolicy: 'never' | '3m' | '6m' | '1y';
@@ -167,11 +169,7 @@ export interface UserResponse {
     transcriptionAllocation: number;
     /** Derived for administrator-funded Internal access; never a metering authority. */
     transcriptionUnlimited?: boolean;
-    transcriptionSettings: {
-        autoTranscribe: boolean;
-        defaultProvider?: 'soniox' | 'elevenlabs' | 'gemini' | 'openai_compat';
-        defaultModel?: string;
-    };
+    transcriptionSettings: User['transcriptionSettings'];
     billingSettings: {
         usage: import('../../../../shared/postpaid-terms').UsagePreferences;
     };

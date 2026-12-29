@@ -1,9 +1,10 @@
 import { billingEnabled, compatTranscriptionConfig, geminiApiKey, transcriptionPricing, transcriptionProvider, type TranscriptionProvider } from '@/lib/config';
 import { effectiveTranscriptionProvider, resolveEffectiveTranscriptionPolicy, type EffectiveTranscriptionPolicy } from '@/lib/transcription-multipliers';
 import { getTranscriptionService } from './index';
+import { providerRecordingLimits, type ProviderRecordingLimits } from '@/lib/transcription/long-recordings';
 import type { ITranscriptionService } from './types';
 export type TranscriptionProviderId = TranscriptionProvider;
-export interface ProviderConfig {
+export interface ProviderConfig extends ProviderRecordingLimits {
     id: TranscriptionProviderId;
     name: string;
     description: string;
@@ -22,16 +23,20 @@ export class TranscriptionFactory {
     }
     static isProviderAvailable(provider: TranscriptionProviderId): boolean {
         if (provider === 'openai_compat') return !!compatTranscriptionConfig();
-        if (provider === 'gemini') return !!geminiApiKey();
+        if (provider === 'gemini') return !!geminiApiKey()?.trim();
         const config = PROVIDER_CONFIGS[provider];
-        return !!config && !!process.env[config.envKey];
+        return !!config && !!process.env[config.envKey]?.trim();
     }
-    static getAvailableProviders(policy?: EffectiveTranscriptionPolicy): ProviderConfig[] {
+    static getAvailableProviders(policy?: EffectiveTranscriptionPolicy, geminiOverride?: string): ProviderConfig[] {
         policy ??= resolveEffectiveTranscriptionPolicy(billingEnabled(), transcriptionPricing());
         const defaultProvider = transcriptionProvider();
         return Object.values(PROVIDER_CONFIGS)
             .filter(config => policy.multipliers[config.id] !== undefined && this.isProviderAvailable(config.id))
             .sort((a, b) => Number(b.id === defaultProvider) - Number(a.id === defaultProvider))
-            .map(config => ({ ...config, defaultMultiplier: effectiveTranscriptionProvider(policy, config.id).multiplier }));
+            .map(config => ({
+                ...config,
+                ...providerRecordingLimits(config.id, policy.mode === 'managed', geminiOverride),
+                defaultMultiplier: effectiveTranscriptionProvider(policy, config.id).multiplier,
+            }));
     }
 }

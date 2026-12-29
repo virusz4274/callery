@@ -16,7 +16,9 @@ import { ingestionStorage } from './storage';
 import { enqueueTranscription } from './jobs';
 import { parseRecordingFilename, parseUploadContactFromFilename } from '@/lib/utils/filename-parser';
 import { checkStorageAccess } from '@/lib/access-control';
-import { billingEnabled } from '@/lib/config';
+import { billingEnabled, transcriptionProvider } from '@/lib/config';
+import { automaticTranscriptionProvider } from '@/lib/transcription/long-recordings';
+import { isKnownAudioDuration } from '@/lib/utils/billing';
 import { hasAcceptedTrialUpload } from '@/lib/billing-runtime/local-usage-ledger';
 import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { directUploadLengthsVerified } from './upload-policy';
@@ -264,7 +266,24 @@ export async function completeUpload(session: UploadSession, database?: Db) {
             if (!user) throw new ApiError(403, 'account_unavailable', 'Account unavailable.');
             await reconcileContact(recording, db);
             const team = await getTeamSettings(db);
-            if (!session.bulkImportId && !recording.bulkImportId && !user.disabled && !user.softDelete?.isDeleted && (team.enabled ? team.transcriptionMode === 'automatic' : user.transcriptionSettings.autoTranscribe)) await enqueueTranscription(session.owner, recording._id.toString(), {}, `auto:${session._id}`, true, db);
+            if (!session.bulkImportId && !recording.bulkImportId && !user.disabled && !user.softDelete?.isDeleted) {
+                const preferences = user.transcriptionSettings;
+                const automatic = team.enabled ? team.transcriptionMode === 'automatic' : preferences.autoTranscribe;
+                if (automatic && !team.enabled && !automaticTranscriptionProvider(
+                    preferences.defaultProvider ?? transcriptionProvider(), preferences, recording.duration, billingEnabled(),
+                )) {
+                    // Keep the upload usable and tell polling clients there is no work to wait for.
+                    await db.collection<Recording>(Collections.RECORDINGS).updateOne({
+                        _id: recording._id, authSubject: session.owner, transcriptionStatus: 'pending',
+                        transcriptionQueuedJobId: { $exists: false }, processingStatus: { $exists: false },
+                    }, { $set: { updatedAt: new Date(), processingStatus: {
+                        stage: 'transcription', state: 'blocked', providerOutcome: 'not_started', retryAction: 'retry_transcription',
+                        code: isKnownAudioDuration(recording.duration) ? 'automatic_duration_limit' : 'duration_unverified',
+                    } } });
+                } else if (automatic) {
+                    await enqueueTranscription(session.owner, recording._id.toString(), {}, `auto:${session._id}`, true, db);
+                }
+            }
         } else { await releaseUpload(session.owner, session._id, db); await ingestionStorage.remove(session.finalKey); }
         const completed = await uploads.findOneAndUpdate({ _id: session._id, leaseOwner: lease }, { $set: { state: 'completed', completedAt: new Date(), recordingId: recording._id.toString(), autoQueued: true, cleanupPending: true, leaseUntil: new Date(0) }, $unset: { leaseOwner: '', errorCode: '' } }, { returnDocument: 'after' });
         if (!completed) throw new ApiError(409, 'upload_busy', 'Completion lease was lost.', 5);

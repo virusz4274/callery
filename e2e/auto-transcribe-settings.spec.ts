@@ -18,8 +18,9 @@ const initialProfile: UserResponse = {
 };
 
 const providers = [
-    { id: 'soniox', name: 'Soniox', description: 'Standard transcription', multiplier: 1 },
-    { id: 'gemini', name: 'Gemini', description: 'Gemini transcription', multiplier: 0.5 },
+    { id: 'soniox', name: 'Soniox', description: 'Standard transcription', multiplier: 1, maximumAudioSeconds: 18000, canReceiveLongRecordings: true },
+    { id: 'gemini', name: 'Gemini', description: 'Gemini transcription', multiplier: 0.5, maximumAudioSeconds: 1800 },
+    { id: 'elevenlabs', name: 'ElevenLabs', description: 'Cloud transcription', multiplier: 2, maximumAudioSeconds: 36000, canReceiveLongRecordings: false },
 ];
 
 async function mockSettings(page: Page, failSaves = false) {
@@ -106,6 +107,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
         // Click the visible switch track, then exercise its native keyboard input.
         await page.locator('[data-slot="switch-control"]').click();
         await expect(toggle).not.toBeChecked();
+        await expect(page.getByRole('button', { name: 'Automatic transcription for long recordings' })).toBeDisabled();
         // Manual requests still use this default when automatic transcription is off.
         await expect(provider).toBeEnabled();
         await expect(provider).toContainText('Gemini');
@@ -135,6 +137,37 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
         if (viewport.width === 1280) await page.screenshot({ path: testInfo.outputPath('auto-transcribe.png') });
     });
 }
+
+test('automatic processing of long recordings requires a saved choice and resets on primary change', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const fixture = await mockSettings(page);
+    const fallback = page.getByRole('button', { name: 'Automatic transcription for long recordings' });
+    const primary = page.getByRole('button', { name: 'Default transcription provider' });
+    const save = page.getByRole('button', { name: 'Save Settings', exact: true });
+    await expect(fallback).toContainText('Keep audio only');
+    await fallback.click();
+    await expect(page.getByRole('option', { name: /ElevenLabs/ })).toHaveCount(0);
+    await page.getByRole('option', { name: /Soniox · 1× · up to 5 h/ }).click();
+    await expect(page.getByText(/automatically sends longer recordings to Soniox at 1×/)).toBeVisible();
+    expect(fixture.saves).toEqual([]);
+    await save.click();
+    await expect(page.getByText('Policy Saved', { exact: true })).toBeVisible();
+    expect(fixture.saves).toEqual([{ transcriptionSettings: { longRecordingProvider: 'soniox' } }]);
+    await page.reload();
+    await expect(fallback).toContainText('Soniox · 1× · up to 5 h');
+    await primary.click();
+    await page.getByRole('option', { name: /Soniox · 1× weight/ }).click();
+    await expect(fallback).toHaveCount(0);
+    await save.click();
+    await expect(page.getByText('Policy Saved', { exact: true })).toBeVisible();
+    expect(fixture.saves[1]).toEqual({ transcriptionSettings: { defaultProvider: 'soniox', longRecordingProvider: 'none' } });
+    await page.reload();
+    await expect(primary).toContainText('Soniox');
+    await primary.click();
+    await page.getByRole('option', { name: /Gemini/ }).click();
+    await expect(fallback).toContainText('Keep audio only');
+    expect(fixture.unexpectedActions).toEqual([]);
+});
 
 test('failed auto-transcribe saves show an error and preserve the stored preference', async ({ page }) => {
     const fixture = await mockSettings(page, true);

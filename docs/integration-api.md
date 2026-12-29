@@ -54,6 +54,12 @@ upload-only tokens. The transcription permission controls explicit API requests.
 Transcription eligibility, quotas, configured providers, and company overrides
 still apply. Recording retention also follows account/company settings.
 
+For automatic uploads, an owner using Gemini 3.5 Transcribe may opt into
+ElevenLabs or Soniox for recordings longer than 30 minutes. Otherwise the
+audio stays in the archive. Explicit transcription requests always use the
+requested or default provider within company policy. They never invoke this
+automatic fallback.
+
 ### OAuth connections
 
 OAuth lets a supported integration redirect a person to Callery to sign in and
@@ -148,7 +154,9 @@ echo "$RECORDING_ID"
 ```
 
 Save the returned `recordingId` alongside your CRM call ID. In `automatic` mode,
-skip to polling. In `manual` mode, run this once to start transcription.
+skip to polling. Stop polling if `data.processingStatus.code` is
+`automatic_duration_limit` or `duration_unverified`. Callery saved the audio
+without queuing a transcription. In `manual` mode, run this once to start transcription.
 If the mode is `off`, ask the administrator to enable transcription first.
 
 ```bash
@@ -163,7 +171,7 @@ requires Callery access. A summary can be `null`.
 
 ```bash
 callery_api "recordings/${RECORDING_ID:?}" \
-  | jq '.data | {transcriptionStatus, processing, transcript, summary, url}'
+  | jq '.data | {transcriptionStatus, processingStatus, processing, transcript, summary, url}'
 ```
 
 To receive notifications instead, [add a signed webhook](#receive-signed-recording-events).

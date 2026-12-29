@@ -4,9 +4,11 @@ import { billingEnabled, transcriptionPricing, transcriptionProvider } from '@/l
 import { effectiveTranscriptionProvider, resolveEffectiveTranscriptionPolicy } from '@/lib/transcription-multipliers';
 
 import { TranscriptionFactory, TranscriptionProviderId } from '@/services/transcription/factory';
-import { getSystemSettings } from '@/lib/db/users';
+import { findUserByAuthSubject, getSystemSettings } from '@/lib/db/users';
+import { getAuthSubjectFromSession } from '@/lib/auth-utils';
+import type { ProviderRecordingLimits } from '@/lib/transcription/long-recordings';
 
-export interface AvailableProvider {
+export interface AvailableProvider extends ProviderRecordingLimits {
     id: TranscriptionProviderId;
     name: string;
     description: string;
@@ -24,11 +26,17 @@ export async function getAvailableProviders(): Promise<AvailableProvider[]> {
 
     const team = settings?.team;
     const instanceDefault = transcriptionProvider();
-    return TranscriptionFactory.getAvailableProviders(policy).filter(config => !team?.enabled || (team.transcriptionMode !== 'off' && config.id === team.transcriptionProvider)).map((config) => ({
+    const subject = !managed && !team?.enabled ? await getAuthSubjectFromSession() : null;
+    const preferences = subject ? (await findUserByAuthSubject(subject))?.transcriptionSettings : undefined;
+    const geminiOverride = team?.enabled ? team.transcriptionModel
+        : (preferences?.defaultProvider ?? instanceDefault) === 'gemini' ? preferences?.defaultModel : undefined;
+    return TranscriptionFactory.getAvailableProviders(policy, geminiOverride).filter(config => !team?.enabled || (team.transcriptionMode !== 'off' && config.id === team.transcriptionProvider)).map((config) => ({
         id: config.id,
         name: config.name,
         description: config.description,
         multiplier: config.defaultMultiplier,
+        maximumAudioSeconds: config.maximumAudioSeconds,
+        canReceiveLongRecordings: config.canReceiveLongRecordings,
         isInstanceDefault: config.id === instanceDefault,
     }));
 }

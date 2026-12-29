@@ -11,11 +11,12 @@ import { Accordion, Modal, Button, Card, Chip } from '@heroui/react';
 import { ArrowLeft, Share2, X } from 'lucide-react';
 import { ClientFormattedDate } from './client-formatted-date';
 import { RecordingContent } from './recording-view/recording-content';
+import { manualTranscriptionChoices } from './recording-view/transcription-choices';
 import { SharePopover, ShareRecordingForm } from './sharing/share-popover';
 import { transcribeRecordingAction } from '@/app/actions/transcription';
 import { useToast } from './toast-provider';
 import { getAvailableProviders, type AvailableProvider } from '@/app/actions/transcription-providers';
-import { providerUsageLabel } from '@/lib/processing-preferences';
+import { providerUsageLabel, selectedProcessingProvider } from '@/lib/processing-preferences';
 import type { TranscriptionProviderId } from '@/services/transcription/factory';
 import { useUser } from '@/lib/auth/client';
 import { useUserProfile } from '@/hooks/use-user-profile';
@@ -132,11 +133,26 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
   };
 
   const resumeEnrichment = enrichmentNeedsResume(currentRecording.processingStatus);
+  const isProcessing = recordingNeedsRefresh(currentRecording) || isTranscribing;
+  const providers = team ? availableProviders.filter(provider => provider.id === team.transcriptionProvider) : availableProviders;
+  const { choices, reasons } = manualTranscriptionChoices(providers, currentRecording.duration);
+  const canRequest = !currentRecording.bulkImportId && !currentRecording.canResumeTranscriptRefresh
+    && (resumeEnrichment || providers.length > 0)
+    && (!currentRecording.processingProgress?.transcriptAvailable || currentRecording.fullTranscript)
+    && (!team || (team.transcriptionMode !== 'off' && currentRecording.authSubject === user?.id));
+  const defaultProvider = team?.transcriptionProvider ?? (userProfile
+    ? selectedProcessingProvider(providers, userProfile.transcriptionSettings?.defaultProvider) : undefined);
+  const directProvider = choices.length === 1 && !reasons.length && choices[0].id === defaultProvider
+    ? choices[0] : undefined;
+  const canSubmit = (provider?: TranscriptionProviderId) => canRequest && !isProcessing
+    && (resumeEnrichment ? !provider : choices.some(choice => choice.id === provider));
+
   const handleTranscribe = async (provider?: TranscriptionProviderId, acknowledgeProviderOutcome = false) => {
-    if (isTranscribing || currentRecording.bulkImportId) {
+    if (!canSubmit(provider)) {
       return;
     }
-    const replacesEdits = Boolean((currentRecording.transcriptEditVersion || Object.keys(currentRecording.speakerNames ?? {}).length) && !enrichmentNeedsResume(currentRecording.processingStatus));
+    const replacesEdits = !resumeEnrichment && Boolean(currentRecording.transcriptEditVersion
+      || Object.keys(currentRecording.speakerNames ?? {}).length || currentRecording.fullTranscript?.some(segment => segment.source));
     if (replacesEdits && !window.confirm('Transcribing again will replace your corrected text and speaker names after the new transcript is accepted. Continue?')) return;
     if (acknowledgeProviderOutcome && (!hasReviewedProviderOutcome || retryReview?.recordingId !== currentRecording.id || retryReview.provider !== provider)) {
       return;
@@ -195,14 +211,8 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
     }
   };
 
-  const isProcessing = recordingNeedsRefresh(currentRecording) || isTranscribing;
-  const defaultProvider = team?.transcriptionProvider || userProfile?.transcriptionSettings?.defaultProvider;
-  const preferredProvider = defaultProvider && availableProviders.some(provider => provider.id === defaultProvider)
-    ? defaultProvider
-    : availableProviders[0]?.id;
-
   const handleRequestTranscribe = () => {
-    if (isProcessing) {
+    if (!canRequest || isProcessing) {
       return;
     }
 
@@ -211,8 +221,8 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
       return;
     }
 
-    if (availableProviders.length <= 1) {
-      handleTranscribe(preferredProvider);
+    if (directProvider) {
+      void handleTranscribe(directProvider.id);
       return;
     }
 
@@ -227,9 +237,26 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
     openai_compat: 'Local or compatible server',
   };
 
-  const providerChoices = (<>
-                  {availableProviders.map((provider) => {
-                    const isDefault = provider.id === preferredProvider;
+  const providerChoices = !canRequest || resumeEnrichment ? null : reasons.length ? (
+    <div className="space-y-4">
+      <p role="status" className="text-sm leading-6 text-foreground">{reasons.join(' ')}</p>
+      {choices.length ? (
+        <div className="space-y-2">
+          <p className="text-sm text-muted">Choose where to send this recording.</p>
+          {choices.map((provider, index) => (
+            <Button key={provider.id} className="min-h-11 w-full" variant={index === 0 ? 'primary' : 'secondary'}
+              onPress={() => handleTranscribe(provider.id)} isDisabled={isProcessing}>
+              Use {providerUsageLabel(provider)}
+            </Button>
+          ))}
+        </div>
+      ) : (
+        <p className="text-sm text-muted">No available model can transcribe this recording. Try splitting it into shorter files.</p>
+      )}
+    </div>
+  ) : (<>
+                  {choices.map((provider) => {
+                    const isDefault = provider.id === defaultProvider;
 
                     return (
                       <Card key={provider.id} className="rounded-2xl border border-default-200/80 bg-background/95">
@@ -290,10 +317,9 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
               recording={currentRecording} playbackUrl={null} autoPlay={autoPlay}
               transcriptTools={canEdit && user ? <div className="space-y-3"><RecordingOrganization key={`${user.id}:${currentRecording.id}`} recording={currentRecording} onUpdated={applyUpdated} /><TranscriptEditor key={`editor:${user.id}:${currentRecording.id}`} recording={currentRecording} actor={user.id} onUpdated={applyUpdated} /></div> : undefined}
               playbackOwnerId={user?.id} initialTarget={staleTarget ? undefined : initialTarget}
-              onTranscribe={!currentRecording.bulkImportId && !currentRecording.canResumeTranscriptRefresh && (resumeEnrichment || availableProviders.length > 0) && (!currentRecording.processingProgress?.transcriptAvailable || currentRecording.fullTranscript) &&
-                (!team || (team.transcriptionMode !== 'off' && recording.authSubject === user?.id)) ? handleRequestTranscribe : undefined}
+              onTranscribe={canRequest ? handleRequestTranscribe : undefined}
               isProcessing={isProcessing} activeTranscriptionProvider={activeTranscriptionProvider}
-              transcriptionProviderLabel={!resumeEnrichment && availableProviders.length === 1 ? providerUsageLabel(availableProviders[0]) : undefined}
+              transcriptionProviderLabel={!resumeEnrichment && directProvider ? providerUsageLabel(directProvider) : undefined}
               workspace mobilePanelActive={hasPanel}
               mobilePanel={panel === 'share' ? <ShareRecordingForm recordingId={recording.id} /> : <div className="space-y-4">
                 {providerChoices}
@@ -336,7 +362,7 @@ export function RecordingDetailsDialog({ recording, autoPlay = false, initialTar
                 </Modal.Body>
                 <Modal.Footer className="flex flex-wrap gap-2">
                   <Button variant="ghost" onPress={() => { setRetryReview(null); setHasReviewedProviderOutcome(false); }}>Cancel</Button>
-                  <Button variant="primary" isDisabled={!hasReviewedProviderOutcome || isTranscribing}
+                  <Button variant="primary" isDisabled={!hasReviewedProviderOutcome || !canSubmit(retryReview?.provider)}
                     onPress={() => { if (retryReview) void handleTranscribe(retryReview.provider, true); }}>Retry transcription</Button>
                 </Modal.Footer>
               </Modal.Dialog>

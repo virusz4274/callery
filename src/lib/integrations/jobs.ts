@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { ObjectId, MongoServerError, type Collection, type Db, type Filter } from 'mongodb';
 import { Collections } from '@/lib/mongodb';
 import type { Recording, User } from '@/lib/db/types';
-import { billingEnabled } from '@/lib/config';
+import { billingEnabled, transcriptionProvider } from '@/lib/config';
+import { automaticTranscriptionProvider } from '@/lib/transcription/long-recordings';
 import { validateTranscriptionRequest, executeTranscription, type ManualTranscriptionOptions, type TranscriptionExecution } from '@/lib/transcription/manual';
 import type { TranscriptionBatch } from '@/lib/transcription/batch-types';
 import { needsProviderReconciliation } from '@/lib/transcription/review';
@@ -45,6 +46,9 @@ export interface IngestionJob {
 }
 const BATCH_MATERIALIZATION_LIMIT = 16;
 const ACTIVE_TRANSCRIPTION_STATES: IngestionJob['state'][] = ['pending', 'running', 'submitted'];
+function transcriptionSource(job: IngestionJob) {
+    return job.automatic && !job.explicitlyRequested && !job.batchId && !job.kind ? 'automatic' : 'requested';
+}
 export const batchJobId = (batchId: string, recordingId: string) => `batch:${batchId}:${recordingId}`;
 
 function archiveAttempt(job: IngestionJob) {
@@ -729,10 +733,12 @@ async function claimPoolJob(db: Db, deadline: number, retry = 0): Promise<{ job:
                 && !candidate.enrichmentContinuation || recording.processingLease.jobId !== candidate._id
                 || recording.processingLease.attemptId !== candidate.attemptId)) continue;
             let options = candidate.options;
-            if (candidate.automatic) {
+            const source = transcriptionSource(candidate);
+            if (source === 'automatic' && !recording.transcriptionEnrichmentPending) {
                 team ??= await getTeamSettings(db);
                 if (!team.enabled) preferences ??= (await db.collection<User>(Collections.USERS).findOne({ authSubject: owner }))?.transcriptionSettings;
-                options = { provider: team.enabled ? team.transcriptionProvider : preferences?.defaultProvider };
+                options = { provider: team.enabled ? team.transcriptionProvider : preferences &&
+                    automaticTranscriptionProvider(preferences.defaultProvider ?? transcriptionProvider(), preferences, recording.duration, billingEnabled()) };
             }
             if (options.provider && !recording.transcriptionEnrichmentPending && cooldowns?.has(options.provider)) continue;
             const hintedProvider = !recording.transcriptionEnrichmentPending && asynchronousTranscriptionProvider(options.provider, recording.duration);
@@ -740,7 +746,7 @@ async function claimPoolJob(db: Db, deadline: number, retry = 0): Promise<{ job:
             let provider: string | undefined;
             if (candidate.kind !== 'search_index') {
                 try {
-                    const checked = await validateTranscriptionRequest(owner, candidate.recordingId, options);
+                    const checked = await validateTranscriptionRequest(owner, candidate.recordingId, options, source);
                     provider = checked.providerId;
                     options = { ...options, ...(checked.providerId ? { provider: checked.providerId } : {}), ...(checked.model ? { model: checked.model } : {}) };
                 } catch (error) {
@@ -774,7 +780,9 @@ async function claimPoolJob(db: Db, deadline: number, retry = 0): Promise<{ job:
             const execution = { jobId: candidate._id, attemptId: slot.attemptId, slotId: slot.slotId };
             if (!await acquireRecordingProcessingLease(db, owner, candidate.recordingId, slot, candidate.attemptId)) { await releaseProcessingSlot(db, execution, true); continue; }
             const startedAt = new Date();
-            const job = await jobs.findOneAndUpdate({ _id: candidate._id, state: 'pending', ...(candidate.attemptId ? { attemptId: candidate.attemptId } : { attemptId: { $exists: false } }) }, {
+            const job = await jobs.findOneAndUpdate({ _id: candidate._id, state: 'pending',
+                ...(source === 'automatic' && { explicitlyRequested: { $ne: true } }),
+                ...(candidate.attemptId ? { attemptId: candidate.attemptId } : { attemptId: { $exists: false } }) }, {
                 $set: { state: 'running', attemptId: slot.attemptId, slotId: slot.slotId, startedAt,
                     firstStartedAt: candidate.firstStartedAt ?? candidate.startedAt ?? startedAt,
                     leaseOwner: slot.token, leaseUntil: slot.until },
@@ -828,7 +836,7 @@ async function runPoolJob(db: Db, claimed: NonNullable<Awaited<ReturnType<typeof
             });
             await clearQueuedRecording(db, job); await releaseProcessingSlot(db, execution, true); await releaseRecordingProcessingLease(db, job.owner, job.recordingId, execution); return false;
         }
-        const result = await executeTranscription(job.owner, job.recordingId, options, execution);
+        const result = await executeTranscription(job.owner, job.recordingId, options, execution, transcriptionSource(job));
         if (result.error) {
             if (billingEnabled() && options.provider && result.providerRetryAfterMs) {
                 try {

@@ -533,6 +533,17 @@ limits this configuration to 30 minutes per recording. For longer recordings
 on a self-hosted Gemini installation, `gemini-3.8-flash` (the default) uses
 prompted timestamps and speaker labels, which can be less precise.
 
+To offer automatic transcription of longer recordings while keeping Gemini
+3.5 Transcribe as the default, configure the API key and webhook secret for
+ElevenLabs or Soniox using the steps above. Verify delivery to the public HTTPS
+callback before relying on it. In **Settings → Processing**, turn on
+**Auto-Transcribe**, select Gemini, choose a provider under **Recordings over
+30 minutes** and save. The choice is personal and starts at **Keep audio only**.
+Company archives continue to use the administrator's provider and model.
+The automatic route accepts up to 10 hours with ElevenLabs or 5 hours with
+Soniox, subject to the 2 GiB transcription limit. See the
+[user guide](user-guide.md#weighted-transcription-minutes) for weighting.
+
 Google's [Gemini Transcribe 1 migration guide](https://aistudio.google.com/docs/models/gemini-transcribe-1#migrating)
 describes a newer model. Callery currently selects its native transcription
 path only for `gemini-3.5-transcribe`. Setting `gemini-transcribe-1` alone

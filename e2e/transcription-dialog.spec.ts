@@ -1,6 +1,90 @@
 import { expect, test } from '@playwright/test';
-import { mockRecordings, recording } from './fixtures/recordings';
+import { mockRecordings, profile, recording } from './fixtures/recordings';
+import type { AvailableProvider } from '../src/app/actions/transcription-providers';
 test.use({ serviceWorkers: 'block' });
+
+const gemini: AvailableProvider = { id: 'gemini', name: 'Gemini', description: '', multiplier: 2, maximumAudioSeconds: 1800 };
+const soniox: AvailableProvider = { id: 'soniox', name: 'Soniox', description: '', multiplier: 1, maximumAudioSeconds: 18000, canReceiveLongRecordings: true };
+const elevenlabs: AvailableProvider = { id: 'elevenlabs', name: 'ElevenLabs', description: '', multiplier: 2, maximumAudioSeconds: 36000, canReceiveLongRecordings: true };
+const longRecording = { ...recording, duration: 1801, processingStatus: {
+    stage: 'transcription', state: 'blocked', code: 'automatic_duration_limit', retryAction: 'retry_transcription', providerOutcome: 'not_started',
+} } as const;
+
+for (const width of [1280, 390]) {
+    test(`a long recording needs an explicit weighted alternative at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 844 });
+        const submits: unknown[] = [];
+        const unexpected = await mockRecordings(page, {
+            profile: { ...profile, transcriptionSettings: { ...profile.transcriptionSettings, longRecordingProvider: 'soniox' } },
+            providers: [gemini, soniox, { ...elevenlabs, multiplier: 4 }],
+            recording: longRecording, transcription: 'fail', onTranscription: options => submits.push(options),
+        });
+        await expect(page.getByText(/Audio saved\. This recording exceeds your automatic transcription limit/)).toBeVisible();
+        const transcribe = page.getByRole('button', { name: 'Transcribe', exact: true });
+        await transcribe.click();
+        const picker = page.getByRole('dialog', { name: 'Choose transcription model' });
+        await expect(picker.getByText('Gemini supports recordings up to 30 minutes.')).toBeVisible();
+        await expect(picker.getByRole('button', { name: /^Use / })).toHaveText(['Use ElevenLabs · 4× weight', 'Use Soniox · 1× weight']);
+        await picker.getByRole('button', { name: 'Cancel' }).click();
+        await transcribe.click();
+        await expect(picker).toBeVisible();
+        expect(submits).toEqual([]);
+        await picker.getByRole('button', { name: /^Use ElevenLabs/ }).click();
+        await expect.poll(() => submits).toEqual([{ provider: 'elevenlabs' }]);
+        expect(unexpected).toEqual([]);
+    });
+}
+
+test('a single over-limit company provider cannot transcribe or suggest another service', async ({ page }) => {
+    const unexpected = await mockRecordings(page, {
+        team: { enabled: true, companyName: 'Fixture', retentionPolicy: 'never', transcriptionMode: 'manual', transcriptionProvider: 'gemini' },
+        providers: [gemini], recording: longRecording,
+    });
+    await page.getByRole('button', { name: 'Transcribe', exact: true }).click();
+    const picker = page.getByRole('dialog', { name: 'Choose transcription model' });
+    await expect(picker.getByText('Gemini supports recordings up to 30 minutes.')).toBeVisible();
+    await expect(picker.getByText(/Try splitting it into shorter files/)).toBeVisible();
+    await expect(picker.getByRole('button', { name: /^Use / })).toHaveCount(0);
+    await picker.getByRole('button', { name: 'Cancel' }).click();
+    expect(unexpected).toEqual([]);
+});
+
+test('the only eligible alternative still requires a choice and replacement confirmation', async ({ page }) => {
+    const submits: unknown[] = [];
+    await mockRecordings(page, {
+        open: false, recording: { ...longRecording, transcriptRevision: 'fixture', transcriptEditVersion: 2,
+            fullTranscript: [{ speakerId: 'A', text: 'Edited', words: [] }], transcriptionStatus: 'completed' },
+        providers: [gemini, soniox, { ...elevenlabs, canReceiveLongRecordings: false }],
+        transcription: 'fail', onTranscription: options => submits.push(options),
+    });
+    await page.getByRole('button', { name: recording.contactName!, exact: true }).click();
+    await page.getByRole('button', { name: 'Transcribe again' }).click();
+    const picker = page.getByRole('dialog', { name: 'Choose transcription model' });
+    await expect(picker.getByText(/ElevenLabs isn’t set up for long recordings/)).toBeVisible();
+    const choice = picker.getByRole('button', { name: /^Use / });
+    await expect(choice).toHaveText(['Use Soniox · 1× weight']);
+    page.once('dialog', dialog => dialog.dismiss());
+    await choice.click();
+    await expect(picker).toBeVisible();
+    expect(submits).toEqual([]);
+    page.once('dialog', dialog => dialog.accept());
+    await choice.click();
+    await expect.poll(() => submits).toEqual([{ provider: 'soniox', replaceTranscriptEdits: { expectedRevision: 'fixture', expectedVersion: 2 } }]);
+});
+
+test('resuming enrichment of a long transcript submits no audio provider or edit replacement', async ({ page }) => {
+    const submits: unknown[] = [];
+    await mockRecordings(page, {
+        open: false, recording: { ...longRecording, transcriptEditVersion: 1, transcriptionStatus: 'failed',
+            fullTranscript: [{ speakerId: 'A', text: 'Saved', words: [] }],
+            processingStatus: { stage: 'summary', state: 'failed', retryAction: 'resume_enrichment' } },
+        providers: [gemini], transcription: 'fail', onTranscription: options => submits.push(options),
+    });
+    await page.getByRole('button', { name: recording.contactName!, exact: true }).click();
+    await page.getByRole('button', { name: 'Resume enrichment' }).click();
+    await expect.poll(() => submits).toEqual([{}]);
+    await expect(page.getByRole('dialog', { name: 'Choose transcription model' })).toHaveCount(0);
+});
 
 for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
     test(`manual transcription choices render and dismiss at ${viewport.width}px`, async ({ page }, testInfo) => {

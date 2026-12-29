@@ -14,6 +14,8 @@ export type BatchMutation = {
     recordingIds?: string[];
     name?: string;
     provider?: string;
+    reviewedMultiplier?: number;
+    forLongRecordings?: boolean;
     model?: string;
     acknowledgeProviderOutcome?: boolean;
 };
