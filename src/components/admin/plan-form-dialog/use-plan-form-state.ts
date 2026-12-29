@@ -58,7 +58,7 @@ export function buildPlanPayload(values: PlanFormValues, original?: PlanResponse
         price: numericInput(values.price),
         currency: 'USD',
         interval: values.interval,
-        limits: {
+        limits: values.key.trim() === 'internal' ? { storage: 0, transcription: 0 } : {
             storage: original && values.storageGB === String(original.limits.storage / 1024 ** 3) ? original.limits.storage : numericInput(values.storageGB) * 1024 ** 3,
             transcription: original && values.transcriptionMinutes === String(original.limits.transcription / 60) ? original.limits.transcription : numericInput(values.transcriptionMinutes) * 60,
         },

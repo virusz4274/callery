@@ -11,12 +11,14 @@ import type { User } from '@/lib/db/types';
 import { Collections } from '@/lib/mongodb';
 import { ledgerKey } from './account-ledger';
 import { billingFence, withBillingLease } from './account-lock';
+import { assertArchiveFits } from './storage-addon';
 import type { ConfiguredDodoRuntime } from './dodo-config';
 
 const unavailable = (message: string) => new PaymentProviderError('unsupported', message);
 const hostedSessionMs = 24 * 60 * 60_000;
 
-function eligibleSubscription(user: User, now: Date) {
+/** Shared proof of a closed subscription. A purge retry has its own additional checks. */
+export function closedSubscription(user: User, now: Date) {
     const account = user.localBilling;
     const coverage = account?.paidThrough;
     const usage = user.billingAccount?.postpaidUsage;
@@ -27,8 +29,12 @@ function eligibleSubscription(user: User, now: Date) {
         || !sameExternalReference(usage.customer, account.customer) || !sameExternalReference(usage.offer, account.offer)
         || usage.pending || usage.issue || usage.paymentConflict || usage.revokeRequested || usage.reservedMicros || usage.outstandingMicros
         || Object.keys(account.reversalReviews ?? {}).length || hasBlockingBillingReview(user.billingReview)
-        || user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending || user.billingRecovery?.purgingAt) return;
+        || user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending) return;
     return { account, coverage, usage };
+}
+
+function eligibleSubscription(user: User, now: Date) {
+    if (!user.billingRecovery?.purgingAt) return closedSubscription(user, now);
 }
 
 type ClosedSubscription = NonNullable<ReturnType<typeof eligibleSubscription>>;
@@ -61,6 +67,7 @@ export async function verifyReplacementSource(adapter: PaymentProviderAdapter, {
 
 async function resumableReplacement(runtime: ConfiguredDodoRuntime, user: User, pending: NonNullable<Awaited<ReturnType<typeof findActiveReplacementPurchase>>>, now: Date) {
     const account = user.localBilling!;
+    if (!account.customer) return;
     const { status, checkout } = pending;
     const local = matchesReplacementSource(user, pending.source, account.customer, now);
     if (!status.url || !checkout || +pending.createdAt + hostedSessionMs <= +now || !local) return;
@@ -111,6 +118,7 @@ export async function startDodoReplacementCheckout(db: Db, runtime: ConfiguredDo
         }
         const target = findPublishedOffer(runtime.publication, planKey, catalogVersion);
         if (target.interval !== 'month') throw unavailable('Choose a recurring subscription.');
+        assertArchiveFits(user, target.allowance.storageBytes, 'plan');
         const source = snapshotSource(local), operationId = randomUUID();
         const redirect = (url: string) => {
             const target = new URL(url);
@@ -127,6 +135,7 @@ export async function startDodoReplacementCheckout(db: Db, runtime: ConfiguredDo
             if (!current || !matchesReplacementSource(current, source, local.account.customer)) {
                 throw new PaymentProviderError('preflight_failed', 'The previous subscription changed before checkout.');
             }
+            assertArchiveFits(current, target.allowance.storageBytes, 'plan');
         } });
     });
 }

@@ -3,6 +3,7 @@ import { billingEnabled, serverEnv } from '@/lib/config';
 import { getAuthSubjectFromSession, getUserFromRequest } from '@/lib/auth-utils';
 import { findUserByAuthSubject } from '@/lib/db/users';
 import { isOriginAllowed } from '@/lib/rate-limit';
+import { PostpaidUsageBlockedError } from '@/lib/billing/postpaid-usage';
 import { BillingSyncPendingError } from '@/lib/billing/local-usage-errors';
 import { PaymentProviderError } from '@/lib/billing/providers/contract';
 import { logger } from '@/lib/logger';
@@ -26,6 +27,7 @@ export async function requireBillingUser(req: NextRequest, mutation = true) {
 }
 
 export function billingErrorResponse(error: unknown) {
+    if (error instanceof PostpaidUsageBlockedError) return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
     if (error instanceof BillingSyncPendingError) return NextResponse.json({ error: error.message, code: error.code, retryable: true }, { status: 409 });
     if (error instanceof BillingRequestError) return NextResponse.json({ error: error.message }, { status: error.status });
     if (error instanceof BillingBusyError) return NextResponse.json({ error: error.message }, { status: 409 });

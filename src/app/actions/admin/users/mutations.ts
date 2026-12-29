@@ -6,6 +6,8 @@ import { Collections, getMongoDb } from '@/lib/mongodb';
 import { buildRestoreDeadline } from '@/lib/db/users/soft-delete';
 import { revalidateAdminUsers } from './shared';
 import { isBootstrapAdminEmail } from '@/lib/admin-bootstrap';
+import { billingEnabled } from '@/lib/config';
+import { getTranscriptionAllowanceUsed, grantTranscriptionPeriod } from '@/lib/transcription/quota-policy';
 import { getTeamSettings, withTeamAccessLock, assertNotLastAdmin, revokeUserSessions } from '@/lib/team-policy';
 
 export async function updateUserRoleMutation(userId: string, role: 'user' | 'admin') {
@@ -119,7 +121,8 @@ export async function updateUserLimitsMutation(
     const oldUser = await db.collection<User>(Collections.USERS).findOne({ _id: userObjectId });
 
     const updated = await db.collection<User>(Collections.USERS).updateOne(
-        { _id: userObjectId, localBilling: { $exists: false } },
+        { _id: userObjectId, localBilling: { $exists: false },
+            $or: [{ planKey: { $ne: 'internal' } }, { 'billingEntitlement.source': { $ne: 'admin' } }] },
         {
             $set: {
                 storageAllocation: limits.storageAllocation,
@@ -129,7 +132,7 @@ export async function updateUserLimitsMutation(
         }
     );
 
-    if (!updated.matchedCount) throw new Error('Account unavailable or managed by a paid contract. Reload the user list.');
+    if (!updated.matchedCount) throw new Error('Account unavailable or managed by a paid contract or unlimited plan. Reload the user list.');
     await logAdminAction(
         admin._id.toString(),
         'USER_LIMITS_UPDATE',
@@ -156,14 +159,24 @@ export async function updateUserUsageMutation(
 
     const db = await getMongoDb();
     const { storageUsed, transcriptionUsed } = validation.data;
+    const _id = parseObjectId(userId, 'userId');
+    const now = new Date();
+    const current = transcriptionUsed && billingEnabled() ? await db.collection<User>(Collections.USERS).findOne({ _id }) : null;
+    const period = current && grantTranscriptionPeriod(current, now);
+    if (period && current && getTranscriptionAllowanceUsed(current, now) !== transcriptionUsed?.expected) {
+        throw new Error('Usage changed. Reload the user list.');
+    }
     const updated = await db.collection<User>(Collections.USERS).updateOne({
-        _id: parseObjectId(userId, 'userId'), localBilling: { $exists: false },
+        _id, localBilling: { $exists: false },
         ...(storageUsed && { storageUsed: storageUsed.expected }),
-        ...(transcriptionUsed && { transcriptionUsed: transcriptionUsed.expected }),
+        ...(transcriptionUsed && { transcriptionUsed: period && current ? current.transcriptionUsed : transcriptionUsed.expected }),
+        ...(current && { billingEntitlement: current.billingEntitlement ?? { $exists: false },
+            grantTranscriptionStart: current.grantTranscriptionStart ?? { $exists: false } }),
     }, { $set: {
         ...(storageUsed && { storageUsed: storageUsed.value }),
         ...(transcriptionUsed && { transcriptionUsed: transcriptionUsed.value }),
-        updatedAt: new Date(),
+        ...(period && { grantTranscriptionStart: period.start }),
+        updatedAt: now,
     } });
 
     if (!updated.matchedCount) throw new Error('Usage changed, the account is unavailable or a paid contract applies. Reload the user list.');

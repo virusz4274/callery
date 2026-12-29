@@ -28,5 +28,5 @@ export async function getUpgradeablePlans(purpose?: 'replacement'): Promise<Publ
             .map(publicOffer).sort((left, right) => left.price - right.price || left.name.localeCompare(right.name)) ?? [];
     }
     if (user?.localBilling) return [];
-    return getPublishedPlans();
+    return dodoPaymentProvider.readPublicPlans(await getMongoDb(), false, user);
 }

@@ -16,9 +16,9 @@ test('managed policy applies configured weights and keeps the provider and model
     const overrides = { soniox: 0.01, gemini: 0.02, elevenlabs: 0.03, openai_compat: 9 };
     const before = structuredClone(overrides);
     const policy = resolveEffectiveTranscriptionPolicy(true, { elevenlabs: 2, openai_compat: 0.1 }, overrides);
-    assert.deepEqual(policy, { mode: 'managed', multipliers: { soniox: 1, gemini: 3, elevenlabs: 2 } });
+    assert.deepEqual(policy, { mode: 'managed', multipliers: { soniox: 1, gemini: 2, elevenlabs: 2 } });
     assert.deepEqual(overrides, before, 'effective settings must never rewrite saved self-host values');
-    assert.deepEqual(effectiveTranscriptionProvider(policy, 'gemini', 'models/gemini-3.5-transcribe'), { multiplier: 3, model: 'gemini-3.5-transcribe' });
+    assert.deepEqual(effectiveTranscriptionProvider(policy, 'gemini', 'models/gemini-3.5-transcribe'), { multiplier: 2, model: 'gemini-3.5-transcribe' });
     assert.deepEqual(effectiveTranscriptionProvider(policy, 'elevenlabs'), { multiplier: 2, model: 'scribe_v3' });
     for (const provider of ['openai_compat', 'unsupported', 'constructor', '__proto__']) {
         assert.throws(() => effectiveTranscriptionProvider(policy, provider), /not available/);

@@ -34,12 +34,12 @@ test('recording deletion preserves current delivery proof and counts each winnin
         const authorization = externalReference(scope, 'authorization', 'authorization-fixture');
         const start = new Date(+now - 1_000), end = utcMonthBoundary(start, 1);
         const billingAccount = getBillingAccount({});
-        billingAccount.postpaidUsage = createPostpaidUsage({
+        billingAccount.postpaidUsage = createPostpaidUsage({ usagePlan: 'standard',
             contractId: 'deletion-contract', customer, offer, authorization, purchaseOperationId: 'deletion-contract',
             baseMinor: terms.price.amountMinor, cycle: { start, end },
         });
         const user = userFixture({ authSubject: 'deletion-owner', planKey: 'standard',
-            storageUsed: 3072, totalRecordings: 3, totalDuration: 45, billingSettings: { allowOverage: true }, billingAccount, localBilling: {
+            storageUsed: 3072, totalRecordings: 3, totalDuration: 45, billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } }, billingAccount, localBilling: {
                 version: 1, source: 'subscription', contractId: 'deletion-contract', state: 'active',
                 customer, offer, initialPayment: payment, terms,
                 tariffs: terms.tariffs, allowance: terms.allowance, activatedAt: start,

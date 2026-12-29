@@ -325,6 +325,20 @@ test('starts an exact paid initial postpaid checkout and reads its owned saved a
     });
 });
 
+test('a new Founder mandate can be found by its exact setup operation before the customer is known', async () => {
+    const metadata = { ...postpaidMetadata('grant-setup', 'setup'), callery_founder_setup_id: 'grant-binding' };
+    const match = { ...postpaidMandate, metadata };
+    const transport = stub([{ items: [postpaidMandate, match] }, match]);
+    const api = createDodoAdapter(collectionConfig, transport).postpaid!;
+    const since = new Date('2026-11-01T12:00:00Z');
+    assert.deepEqual(await api.listFounderSetups!('grant-setup', since, 24, 0), { authorizations: [authorization] });
+    const query = new URL(transport.calls[0].url).searchParams;
+    assert.equal(query.has('customer_id'), false);
+    assert.equal(query.get('created_at_gte'), since.toISOString());
+    assert.equal(query.get('brand_id'), collectionConfig.brandId);
+    assert.equal((await api.retrieveAuthorization(authorization)).founderSetupId, 'grant-binding');
+});
+
 test('a documented Dodo checkout policy refusal releases the local attempt while ambiguous errors stay fenced', async () => {
     const transport = stub([
         postpaidProduct, Response.json({ code: 'CART_AMOUNT_EXCEEDS_LIMIT' }, { status: 422 }),

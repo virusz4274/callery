@@ -130,6 +130,21 @@ test('a saved delisted Lifetime mandate is verified for its existing customer an
     assert.equal(fetch.mock.callCount(), 0);
     assert.equal((await postpaid.startCheckout(request)).checkout.id, 'fixture-checkout');
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[1]?.method), ['GET', 'POST']);
+    const newCustomer = { email: 'gift-recipient@example.test' };
+    const gift = { ...request, customer: newCustomer, operationId: 'gift-setup', founderSetupId: 'saved-setup-binding' };
+    await assert.rejects(postpaid.startCheckout(gift), /outside the verified publication/);
+    await db.collection('users').insertOne({
+        email: newCustomer.email,
+        localBilling: { source: 'lifetime', feeWaiver: { amountMinor: 20_000 }, lifetimeUsageOffer: mandate,
+            terms: { postpaid: true }, lifetimeUsageCheckout: { operationId: gift.operationId, founderSetupId: gift.founderSetupId } },
+    });
+    await assert.rejects(postpaid.startCheckout({ ...gift, operationId: 'another' }), /outside the verified publication/);
+    await assert.rejects(postpaid.startCheckout({ ...gift, customer: { email: 'different@example.test' } }), /outside the verified publication/);
+    assert.equal((await postpaid.startCheckout(gift)).checkout.id, 'fixture-checkout');
+    const sent = JSON.parse(String(fetch.mock.calls.at(-1)?.arguments[1]?.body));
+    assert.equal(sent.metadata.callery_founder_setup_id, gift.founderSetupId);
+    assert.equal(sent.subscription_data.on_demand.mandate_only, true);
+    assert.equal(sent.feature_flags.always_create_new_customer, true);
 });
 
 test('a published change during provider verification blocks submission without a remote write', async t => {

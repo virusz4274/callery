@@ -20,7 +20,8 @@ function fixture() {
     const base = contractFixture();
     const localBilling = contractFixture({ source: 'lifetime', paidThrough: undefined,
         lifetimeUsageOffer: offer, terms: { ...base.terms, interval: 'lifetime', postpaid: true },
-        lifetimeUsageCheckout: { operationId, startedAt, nextCheckAt: startedAt, checkout, url: originalUrl } });
+        lifetimeUsageCheckout: { operationId, startedAt, confirmedStorageBytes: 100,
+            usage: { storage: true, transcription: false, monthlyLimitMinor: 2000 }, nextCheckAt: startedAt, checkout, url: originalUrl } });
     const db = new MemoryBillingDatabase();
     db.collection('users').values.push({ ...userFixture({ localBilling }) });
     const snapshot: PaymentSnapshot = { payment, checkout, authorization, customer: localBilling.customer, status: 'failed',

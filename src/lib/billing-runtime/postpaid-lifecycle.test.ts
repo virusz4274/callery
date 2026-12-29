@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { retainedStoragePreview } from '@/lib/billing/storage-preview';
 import { utcMonthBoundary } from '@/lib/billing/calendar';
 import { MICROS_PER_CENT } from '@/lib/billing/catalog';
 import { prepareOfferPublication } from '@/lib/billing/offer-catalog';
@@ -94,7 +95,7 @@ test('paid postpaid checkout recovers a lost response and activates one locally 
     assert.equal(calls, 1);
     assert.equal(user.localBilling?.terms.postpaid, true);
     assert.deepEqual(user.localBilling?.paidThrough, { start, end: utcMonthBoundary(start, 1), payment });
-    assert.equal(user.billingSettings.allowOverage, false);
+    assert.equal(user.billingSettings.usage.storage, false);
     assert.deepEqual(user.billingAccount?.postpaidUsage?.authorization, authorization);
 });
 
@@ -103,7 +104,7 @@ test('Lifetime usage activation requires the exact mandate and does not alter ow
     const start = new Date(), memory = new MemoryBillingDatabase();
     const account = contractFixture({ source: 'lifetime', activatedAt: new Date(+start - 3000), initialPayment: payment,
         lifetimeUsageOffer: offer, customer, paidThrough: undefined,
-        lifetimeUsageCheckout: { operationId, startedAt: start }, terms: { ...contractFixture().terms, interval: 'lifetime', postpaid: true } });
+        lifetimeUsageCheckout: { operationId, startedAt: start, confirmedStorageBytes: 100, usage: { storage: true, transcription: false, monthlyLimitMinor: 2000 } }, terms: { ...contractFixture().terms, interval: 'lifetime', postpaid: true } });
     const owner = userFixture({ authSubject: subject, localBilling: account });
     await memory.collection('users').insertOne({ ...owner });
     let matching = false;
@@ -124,7 +125,8 @@ test('Lifetime usage activation requires the exact mandate and does not alter ow
     assert.deepEqual(user.localBilling?.initialPayment, payment);
     assert.equal(user.localBilling?.lifetimeUsageCheckout, undefined);
     assert.equal(user.billingAccount?.postpaidUsage?.baseMinor, 0);
-    assert.equal(user.billingSettings.allowOverage, true);
+    assert.deepEqual(user.billingSettings, { usage: { storage: true, transcription: false, monthlyLimitMinor: 2000 } });
+    assert.equal(user.billingAccount?.postpaidUsage?.usagePlan, 'lifetime');
 });
 
 test('postpaid retained storage survives a full deletion before the window sample and blocks concurrent excess', async () => {
@@ -133,16 +135,16 @@ test('postpaid retained storage survives a full deletion before the window sampl
     const local = contractFixture({ activatedAt: calendar, customer, offer, terms, tariffs: terms.tariffs,
         allowance: terms.allowance, paidThrough: { start: calendar, end, payment } });
     const account = getBillingAccount({});
-    account.postpaidUsage = createPostpaidUsage({ contractId: local.contractId, customer, offer, authorization, purchaseOperationId: 'setup',
+    account.postpaidUsage = createPostpaidUsage({ usagePlan: 'standard', contractId: local.contractId, customer, offer, authorization, purchaseOperationId: 'setup',
         baseMinor: 1000, cycle: { start: calendar, end } });
-    const originalBytes = 1024 ** 3;
+    const originalBytes = Math.floor(1.1 * 1024 ** 3);
     const user = userFixture({ authSubject: subject, localBilling: local, billingAccount: account, storageUsed: originalBytes,
-        storagePeakPeriodEnd: null, billingSettings: { allowOverage: true } });
+        storagePeakPeriodEnd: null, billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } } });
     capturePostpaidStorageOpening(account, user, calendar);
     user.storageUsed = 0;
     const period = openLocalBillingPeriod(account, user, calendar);
     assert.equal(period.storagePeakBytes, originalBytes);
-    assert.equal(account.postpaidUsage.outstandingMicros, 1000 * MICROS_PER_CENT);
+    assert.equal(account.postpaidUsage.outstandingMicros, 1100 * MICROS_PER_CENT);
     assert.equal(account.postpaidStorageOpening, undefined);
     const db = new MemoryBillingDatabase();
     await db.collection('users').insertOne({ ...user });
@@ -159,7 +161,7 @@ test('overage opt-in assesses existing retained storage in an already open perio
     const local = contractFixture({ activatedAt: at, customer, offer, terms, tariffs: terms.tariffs,
         allowance: terms.allowance, paidThrough: { start: at, end, payment } });
     const account = getBillingAccount({});
-    account.postpaidUsage = createPostpaidUsage({ contractId: local.contractId, customer, offer, authorization, purchaseOperationId: 'setup',
+    account.postpaidUsage = createPostpaidUsage({ usagePlan: 'standard', contractId: local.contractId, customer, offer, authorization, purchaseOperationId: 'setup',
         baseMinor: 1000, cycle: { start: at, end } });
     const stock = 1024 ** 3;
     const user = userFixture({ authSubject: subject, localBilling: local, billingAccount: account, storageUsed: stock });
@@ -170,14 +172,23 @@ test('overage opt-in assesses existing retained storage in an already open perio
     await memory.collection('users').insertOne({ ...user });
 
     await withBillingLease(db, subject, async (_user, owner) => {
-        await assert.rejects(enableLocalOverage(db, subject, local.contractId, owner, end), /Paid service/);
-        assert.equal(memory.user().billingSettings.allowOverage, false);
-        await enableLocalOverage(db, subject, local.contractId, owner, at);
-        await enableLocalOverage(db, subject, local.contractId, owner, at);
+        await assert.rejects(enableLocalOverage(db, subject, local.contractId, owner, end, { storage: true, transcription: false, monthlyLimitMinor: 2000 }), /Paid service/);
+        assert.equal(memory.user().billingSettings.usage.storage, false);
+        const usage = { storage: true, transcription: false, monthlyLimitMinor: 2000 };
+        const preview = retainedStoragePreview(memory.user(), at)!;
+        assert.equal(preview.currentMicros, 1000 * MICROS_PER_CENT);
+        assert.equal(preview.monthlyMicros, 1000 * MICROS_PER_CENT);
+        for (const quote of [undefined, 'stale']) {
+            await assert.rejects(enableLocalOverage(db, subject, local.contractId, owner, at, usage, quote), /updated price/);
+        }
+        await enableLocalOverage(db, subject, local.contractId, owner, at, usage, preview.id);
+        assert.equal(retainedStoragePreview(memory.user(), at)!.currentMicros, 0);
+        await assert.rejects(enableLocalOverage(db, subject, local.contractId, owner, at, { ...usage, monthlyLimitMinor: 999 }), /monthly spending limit/);
+        await enableLocalOverage(db, subject, local.contractId, owner, at, { storage: true, transcription: false, monthlyLimitMinor: 2000 });
     });
     await decrementStorageUsed(subject, stock, db);
     const updated = memory.user();
-    assert.equal(updated.billingSettings.allowOverage, true);
+    assert.equal(updated.billingSettings.usage.storage, true);
     assert.equal(updated.storageUsed, 0);
     assert.equal(updated.storagePeakUsed, stock);
     assert.equal(updated.billingAccount?.postpaidUsage?.outstandingMicros, 1000 * MICROS_PER_CENT);
@@ -185,25 +196,25 @@ test('overage opt-in assesses existing retained storage in an already open perio
     assert.equal(updated.billingAccount?.postpaidStorageOpening, undefined);
 });
 
-test('the storage worker catches up prior opt-ins even when deletion races the old undercount', async () => {
+test('the storage worker catches up new opt-ins even when deletion races the opening check', async () => {
     const at = new Date(), end = utcMonthBoundary(at, 1), memory = new MemoryBillingDatabase(), db = memory.asDb();
     const { offers: [terms] } = prepareOfferPublication(draft, scope);
     const local = contractFixture({ activatedAt: at, customer, offer, terms, tariffs: terms.tariffs,
         allowance: terms.allowance, paidThrough: { start: at, end, payment } });
     const stock = 1024 ** 3;
-    for (const subject of ['older-opt-in', 'older-opt-in-with-deletion']) {
+    for (const subject of ['storage-opt-in', 'storage-opt-in-with-deletion']) {
         const account = getBillingAccount({});
-        account.postpaidUsage = createPostpaidUsage({ contractId: local.contractId, customer, offer, authorization, purchaseOperationId: 'setup',
+        account.postpaidUsage = createPostpaidUsage({ usagePlan: 'standard', contractId: local.contractId, customer, offer, authorization, purchaseOperationId: 'setup',
             baseMinor: 1000, cycle: { start: at, end } });
         const user = userFixture({ authSubject: subject, localBilling: local, billingAccount: account, storageUsed: stock });
         openLocalBillingPeriod(account, user, at);
-        user.billingSettings.allowOverage = true;
+        user.billingSettings = { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } };
         await memory.collection('users').insertOne({ ...user });
     }
-    await decrementStorageUsed('older-opt-in-with-deletion', stock, db);
+    await decrementStorageUsed('storage-opt-in-with-deletion', stock, db);
     assert.equal((await startPostpaidStorageWindows(db, scope, at)).updated, 2);
     assert.equal((await startPostpaidStorageWindows(db, scope, at)).updated, 0);
-    for (const subject of ['older-opt-in', 'older-opt-in-with-deletion']) {
+    for (const subject of ['storage-opt-in', 'storage-opt-in-with-deletion']) {
         const user = await db.collection<ReturnType<typeof userFixture>>('users').findOne({ authSubject: subject });
         assert.equal(user?.storagePeakUsed, stock);
         assert.equal(user?.billingAccount?.postpaidUsage?.outstandingMicros, 1000 * MICROS_PER_CENT);

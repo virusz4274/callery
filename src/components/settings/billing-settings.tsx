@@ -31,7 +31,6 @@ export function BillingSettings({
     const planName = userProfile?.planName || 'Free Trial';
     const postpaidOverage = billingAccountStatus?.postpaidOverage;
     const storageAddons = billingAccountStatus?.storageAddons;
-    const allowOverage = postpaidOverage?.enabled ?? userProfile?.billingSettings.allowOverage ?? false;
     const historyOwner = userProfile?.id;
     const [billingHistory, setBillingHistory] = useState<{ owner: string; response?: BillingHistoryResponse; error?: string }>();
     const [isInvoicesLoading, setIsInvoicesLoading] = useState(true);
@@ -61,6 +60,7 @@ export function BillingSettings({
     const billingStatus = userProfile?.billingStatus;
     const isTrial = billingStatus?.entitlement === 'trial';
     const hasPaidAccount = billingStatus?.hasPaidAccount === true;
+    const isLifetime = Boolean(billingStatus?.lifetimePurchased || postpaidOverage?.feeWaived || billingStatus?.entitlement === 'lifetime');
     const replacement = billingAccountStatus?.replacementSubscription;
     const replacingSubscription = Boolean(replacement?.available || replacement?.purchase);
     const showingReplacementPurchase = Boolean(replacement?.purchase
@@ -137,9 +137,10 @@ export function BillingSettings({
                     <p>{providerPurchase ? purchaseStatusText[providerPurchase.status] : 'Checking payment status…'}</p>
                     {checkoutUrl && <a href={checkoutUrl} className="font-medium underline">Continue checkout</a>}
                 </div>}
-                {billingStatus?.lifetimePurchased && (
+                {(billingStatus?.lifetimePurchased || postpaidOverage?.feeWaived) && (
                     <div className="rounded-xl border border-border bg-background p-4 text-sm leading-6">
-                        Your lifetime access is permanent. Storage and transcription are billed based on usage.
+                        {postpaidOverage?.feeWaived ? 'Your Founder access fee was waived.' : 'Your lifetime access is permanent.'}{' '}
+                        Storage and transcription are billed based on usage.
                     </div>
                 )}
                 {billingStatus?.needsAttention && (
@@ -149,7 +150,7 @@ export function BillingSettings({
                                 ? <p>{replacingSubscription
                                     ? 'Your previous subscription ended. You can export your files while access is paused.'
                                     : 'Your paid access ended. Export your files or contact support about renewing.'}</p>
-                                : <p>{billingStatus.lifetimePurchased ? 'Your lifetime purchase is preserved. ' : ''}Complete billing setup or resolve payment issues to start new uploads and transcription.</p>}
+                                : <p>{isLifetime ? 'Your lifetime access is preserved. ' : ''}Complete billing setup or resolve payment issues to start new uploads and transcription.</p>}
                         {billingStatus.recoveryDeadline && <p>Export or restore billing before {new Date(billingStatus.recoveryDeadline).toLocaleDateString()}. Recordings and export archives are removed after this deadline.</p>}
                     </div>
                 )}
@@ -169,13 +170,14 @@ export function BillingSettings({
                     operatorFunded={operatorFunded}
                     canChoosePlan={billingAccountStatus?.collection === 'ready' && !operatorFunded && !existingCheckout
                         && !replacingSubscription && isTrial && !hasPaidAccount}
-                    canToggleOverage={hasPaidAccount && Boolean(postpaidOverage) && !replacingSubscription
-                        && (!postpaidOverage?.usageNeedsAttention || allowOverage || Boolean(postpaidOverage.requiresSetup))}
-                    allowOverage={allowOverage}
-                    requiresUsageBillingSetup={postpaidOverage?.requiresSetup}
-                    overageThresholdMinor={postpaidOverage?.thresholdMinor}
-                    isLifetime={billingStatus?.entitlement === 'lifetime'}
-                    ending={billingAccountStatus?.subscription?.cancelAtPeriodEnd ?? billingStatus?.cancelAtPeriodEnd}
+                    canToggleOverage={hasPaidAccount && Boolean(postpaidOverage) && !replacingSubscription && billingStatus?.recoveryReason !== 'contract_ended'
+                        && (!postpaidOverage?.usageNeedsAttention || postpaidOverage.usage.storage
+                            || postpaidOverage.usage.transcription || Boolean(postpaidOverage.requiresSetup))}
+                    overage={postpaidOverage}
+                    pricing={billingAccountStatus?.usagePricing}
+                    storageUnlimited={userProfile?.storageUnlimited}
+                    grantRenewsAt={userProfile?.grantTranscriptionRenewsAt}
+                    isLifetime={isLifetime}
                     needsBillingAttention={billingStatus?.needsAttention || postpaidOverage?.usageNeedsAttention}
                     storageUsed={storageUsed}
                     storageAlloc={storageAlloc}
@@ -203,7 +205,7 @@ export function BillingSettings({
                     <StorageAddonCard key={`${historyOwner}:${storageAddons.renewalAt}:${storageAddons.scheduled?.id ?? ''}`}
                         addons={storageAddons} storageUsed={storageUsed} onRefresh={refreshBillingStatus} />}
                 {billingAccountStatus && hasPaidAccount && !operatorFunded && postpaidOverage &&
-                    <PostpaidUsageCard status={billingAccountStatus} overage={postpaidOverage} lifetime={billingStatus?.entitlement === 'lifetime'}
+                    <PostpaidUsageCard key={historyOwner} status={billingAccountStatus} overage={postpaidOverage} lifetime={isLifetime}
                         onRefresh={refreshBillingStatus} onPortal={billingAccountStatus.capabilities?.portal ? handlePortal : undefined} isOpeningPortal={isLoadingPortal}
                         onRetry={handlePostpaidRetry} isRetrying={isRetryingPostpaidPayment} />}
                 {hasPaidAccount && historyOwner && <UsageStatementCard key={`statement:${historyOwner}`} />}

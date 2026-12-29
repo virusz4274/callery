@@ -2,6 +2,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import type { Db } from 'mongodb';
 import type { User } from '@/lib/db/types';
+import { committedStorageBytes } from '@/lib/billing/storage-preview';
 import { MAX_PAYMENT_PRINCIPAL_MINOR } from '@/lib/billing/amounts';
 import { localServiceCovers, sameExternalReference, type LocalBillingAccount } from '@/lib/billing/local-account';
 import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
@@ -9,7 +10,7 @@ import { BillingSyncPendingError } from '@/lib/billing/local-usage-errors';
 import { samePostpaidCycle } from '@/lib/billing/postpaid-usage';
 import { PaymentProviderError } from '@/lib/billing/providers/contract';
 import type { StorageAddonsStatus } from '@/lib/billing/public-types';
-import { storageAllowance, type StorageAddonTier } from '@/lib/billing/storage-addon';
+import { compareStoragePacks, storageAllowance, type StorageAddonTier } from '@/lib/billing/storage-addon';
 import { mutateBillingAccount } from './account-ledger';
 import { withBillingLease } from './account-lock';
 import { assertConfiguredDodoScope, loadConfiguredDodoRuntime, matchesConfiguredDodoScope, type ConfiguredDodoRuntime } from './dodo-config';
@@ -36,12 +37,24 @@ function tierFits(account: LocalBillingAccount, tier: StorageAddonTier) {
         && account.terms.price.amountMinor + tier.amountMinor <= MAX_PAYMENT_PRINCIPAL_MINOR;
 }
 
+export function assertArchiveFits(user: User, capacity: number, change: 'pack' | 'plan') {
+    const committed = committedStorageBytes(user);
+    if (!Number.isSafeInteger(capacity) || capacity < 0) {
+        throw new BillingSyncPendingError('Storage usage could not be confirmed. Refresh before changing your storage.');
+    }
+    if (committed <= capacity) return;
+    const amount = capacity % 1024 ** 3 === 0 ? `${capacity / 1024 ** 3} GiB` : `${capacity.toLocaleString('en-US')} bytes`;
+    const limit = change === 'pack' ? `This change would leave ${amount} at renewal.` : `This plan includes ${amount}.`;
+    throw new PaymentProviderError('unsupported',
+        `${limit} Your recordings and pending uploads need more space. Free up space, cancel pending uploads or choose more storage.`);
+}
+
 export function storageAddonsStatus(user: User, runtime: ConfiguredDodoRuntime | null, now = new Date()): StorageAddonsStatus | undefined {
     const managed = storageAddonAccount(user);
     if (!managed) return;
     const { account, coverage } = managed;
     const configured = matchesConfiguredDodoScope(runtime, account.customer) ? runtime : null;
-    const tiers = (configured?.publication?.storageAddons ?? []).filter(tier => tierFits(account, tier));
+    const tiers = (configured?.publication?.storageAddons ?? []).filter(tier => tierFits(account, tier)).sort(compareStoragePacks);
     const active = coverage.storageAddon;
     const scheduled = account.scheduledStorageAddon;
     if (!active && !scheduled && !tiers.length) return;
@@ -88,6 +101,8 @@ export async function scheduleStorageAddon(db: Db, subject: string, request: Sto
             tier = published;
         }
         if (clock() >= coverage.end) throw changed();
+        const nextCapacity = account.allowance.storageBytes + (tier?.storageBytes ?? 0);
+        if (!undo && nextCapacity < storageAllowance(account)) assertArchiveFits(user, nextCapacity, 'pack');
         if (undo) delete account.scheduledStorageAddon;
         else account.scheduledStorageAddon = { id: changeId, effectiveAt: coverage.end, tier };
     }, db, owner));

@@ -32,7 +32,7 @@ async function fixture() {
     const account = getBillingAccount({});
     const owner = { contractId: contract.contractId, customer, offer, authorization, purchaseOperationId: contract.contractId };
     const cycle = { start, end };
-    const usage = createPostpaidUsage({ ...owner, baseMinor: 1000, cycle });
+    const usage = createPostpaidUsage({ usagePlan: 'standard', ...owner, baseMinor: 1000, cycle });
     usage.closedAt = end;
     usage.receipts = { [ledgerKey('settled-usage')]: { ...owner, cycle, payment: interim, kind: 'threshold',
         startedAt: start, paidAt: start, operationId: 'settled-usage', amountMinor: 500, baseMinor: 0, usageMinor: 500, grossMinor: 500 } };
@@ -72,12 +72,29 @@ async function fixture() {
         open: () => startDodoReplacementCheckout(db, runtime, 'owner', 'standard', publication.offers[0].catalogVersion, { success: app, cancel: app }) };
 }
 
+test('replacement checkout requires enough prepaid capacity for retained bytes and accepted uploads', async () => {
+    const f = await fixture();
+    f.terminal();
+    f.memory.user().storageUsed = 1001;
+    await assert.rejects(f.open(), /plan includes 1,000 bytes/);
+    f.memory.user().storageUsed = 999;
+    f.memory.user().uploadReservations = { staged: 2 };
+    await assert.rejects(f.open(), /recordings and pending uploads/);
+    assert.equal(f.submissions(), 0);
+    assert.equal(f.memory.collection('billing_provider_purchases').values.length, 0);
+    f.memory.user().uploadReservations = { staged: 1 };
+    assert.equal((await f.open()).status, 'checkout_ready');
+    assert.equal(f.submissions(), 1);
+});
+
 test('a settled recurring customer restarts on fresh payment and retains old postpaid receipts and reversals', async () => {
     const f = await fixture();
     assert.deepEqual(await readReplacementSubscription(f.db, f.memory.user(), f.runtime), { available: false });
     await assert.rejects(f.open(), /previous subscription/);
     assert.equal(f.submissions(), 0);
     f.terminal();
+    f.memory.user().billingRecovery = { startedAt: new Date(), purgeAt: new Date(Date.now() + 30 * 86400_000),
+        endedContractId: f.contract.contractId, warnings: [0] };
     assert.deepEqual(await readReplacementSubscription(f.db, f.memory.user(), f.runtime), { available: true });
     const started = await f.open();
     assert.equal(started.status, 'checkout_ready');
@@ -88,6 +105,7 @@ test('a settled recurring customer restarts on fresh payment and retains old pos
     const current = f.memory.user().localBilling!;
     assert.equal(current.contractId, started.operationId);
     assert.equal(current.state, 'active');
+    assert.equal(f.memory.user().billingRecovery, undefined);
     assert.deepEqual(current.initialPayment, payment);
     assert.deepEqual(f.memory.user().billingAccount?.postpaidUsage?.authorization, newAuthorization);
     assert.ok(current.paidThrough && current.paidThrough.start >= f.contract.paidThrough!.end);

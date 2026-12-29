@@ -8,13 +8,14 @@ import { AdminDashboard } from '../../src/components/pages/admin/admin-dashboard
 import { UserManagementTable } from '../../src/components/admin/user-management-table';
 import { UserDetailsPage } from '../../src/components/pages/admin/user-details-page';
 import { PlansList } from '../../src/components/admin/plans-list';
+import { LocalOffersPanel } from '../../src/components/admin/local-offers-panel';
 import { AnnouncementsList } from '../../src/components/admin/announcements-list';
 import { SettingsForm } from '../../src/components/admin/settings-form';
 import { AuditLogsTable } from '../../src/components/admin/audit-logs-table';
 import { SupportInbox } from '../../src/components/admin/support-inbox';
 import { AdminPageRetry } from '../../src/components/admin/admin-feedback';
 import { usePathname, useSearchParams } from './admin-router';
-import { adminAnnouncements, adminPlans, adminProfile, adminUsers } from './admin-data';
+import { adminAnnouncements, adminOfferDraft, adminPlans, adminProfile, adminUsers } from './admin-data';
 import '../../src/app/globals.css';
 import { TeamSettingsForm } from '../../src/components/admin/team-settings-form';
 import { TeamInvitationsPanel } from '../../src/components/admin/team-invitations-panel';
@@ -28,7 +29,7 @@ import { useToast } from '../../src/components/toast-provider';
 import type { BillingAccountStatus } from '../../src/lib/billing/public-types';
 import { storagePackBilling } from './storage-packs';
 import { MANAGED_LAUNCH_WEIGHTS } from '../../shared/managed-launch-pricing';
-import { LIFETIME_POSTPAID_THRESHOLD_MINOR } from '../../shared/postpaid-terms';
+import { USAGE_TERMS } from '../../shared/postpaid-terms';
 
 function PersonalExportFixture() {
     const { toast } = useToast();
@@ -76,18 +77,26 @@ function AdminFixture() {
     else if (pathname === '/admin/billing-plan-picker-fixture') content = <AdminPageShell eyebrow="" title="Trial billing"><TrialBillingFixture /></AdminPageShell>;
     else if (pathname === '/admin/billing-fixture') {
         const ready = params.get('usage') === 'ready';
-        const unpaidMinor = ready ? 240 : LIFETIME_POSTPAID_THRESHOLD_MINOR;
+        const unpaidMinor = ready ? 240 : USAGE_TERMS.lifetime.thresholdMinor;
+        const usage = { transcription: true, storage: true, monthlyLimitMinor: 3500 };
         content = <AdminPageShell eyebrow="" title="Billing recovery"><BillingSettings userProfile={{
-            ...adminProfile, planKey: 'lifetime', planName: 'Lifetime', storageAllocation: 0, transcriptionAllocation: 0,
+            ...adminProfile, planKey: 'lifetime', planName: 'Founder Lifetime Access', storageAllocation: 0, transcriptionAllocation: 0,
+            billingSettings: { usage },
             billingStatus: { entitlement: 'lifetime', lifetimePurchased: true, hasPaidAccount: true,
                 needsAttention: !ready, paymentPastDue: false },
         }} billingAccountStatus={{ paymentProvider: 'dodo', collection: 'ready',
             capabilities: { portal: true },
-            postpaidOverage: { enabled: true, thresholdMinor: LIFETIME_POSTPAID_THRESHOLD_MINOR, unpaidMinor,
-                nextChargeMinor: ready ? 0 : unpaidMinor, nextChargeAt: '2099-02-12T00:00:00.000Z', baseMinor: 0, receipts: [],
+            postpaidOverage: { usage, thresholdMinor: USAGE_TERMS.lifetime.thresholdMinor, unpaidMinor,
+                nextChargeMinor: unpaidMinor, nextChargeAt: '2099-04-01T00:00:00.000Z', baseMinor: 0, receipts: [],
                 ...(ready ? {} : { issue: 'payment_failed', usageNeedsAttention: true, pendingMinor: unpaidMinor }) },
         }} /></AdminPageShell>;
     }
+    else if (pathname === '/admin/dodo-products-fixture') content = <AdminPageShell eyebrow="" title="Plans and offers">
+        <LocalOffersPanel review={{
+            environment: 'test', reviewScope: 'fixture', activeId: null, source: JSON.stringify(adminOfferDraft),
+            offers: [], storageAddons: [], founder: { mode: 'public', revision: null, pending: 0, canInvite: false, invitations: [] },
+        }} />
+    </AdminPageShell>;
     else if (pathname === '/admin/plans') content = <AdminPageShell eyebrow="" title="Plans and offers"><PlansList initialPlans={empty ? [] : adminPlans} /></AdminPageShell>;
     else if (pathname === '/admin/announcements') content = <AdminPageShell eyebrow="" title="Announcements"><AnnouncementsList announcements={empty ? [] : adminAnnouncements} /></AdminPageShell>;
     else if (pathname === '/admin/support') content = <AdminPageShell eyebrow="" title="Support requests"><SupportInbox status={params.get('status') || 'all'} data={params.has('fail') ? null : { messages: empty ? [] : [{

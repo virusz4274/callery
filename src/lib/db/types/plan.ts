@@ -11,6 +11,11 @@ export interface Plan {
     price: number;
     currency: string;
     interval: 'monthly' | 'yearly' | 'lifetime' | 'trial';
+    /** Installation prices in USD per weighted minute and per GiB of monthly peak storage.
+     * Checkout uses the separately reviewed, published offer. */
+    tariff?: { weightedMinute: number; storageGiB: number };
+    /** Optional monthly storage pack templates. Amounts are in USD cents. */
+    storagePacks?: { key: string; name: string; storageBytes: number; amountMinor: number }[];
     limits: {
         storage: number; // in bytes
         transcription: number; // in seconds
@@ -21,8 +26,8 @@ export interface Plan {
     updatedAt: Date;
 }
 
-export type CreatePlanInput = Omit<Plan, '_id' | 'createdAt' | 'updatedAt'>;
-export type UpdatePlanInput = Partial<Omit<Plan, '_id' | 'createdAt' | 'updatedAt'>>;
+export type CreatePlanInput = Omit<Plan, '_id' | 'createdAt' | 'updatedAt' | 'tariff' | 'storagePacks'>;
+export type UpdatePlanInput = Partial<CreatePlanInput>;
 
 export interface PlanResponse {
     id: string;

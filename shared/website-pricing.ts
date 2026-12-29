@@ -27,6 +27,9 @@ export const websitePricingSchema = z.strictObject({
             interval: z.enum(['monthly', 'lifetime']),
             storageBytes: amount.nullable(), weightedMinutes: amount.nullable(),
             available: z.boolean(),
+            storagePacks: z.array(z.strictObject({
+                storageBytes: z.int().positive(), amountMinor: z.int().positive().max(2_147_483_647),
+            })).min(1).max(40).optional(),
             overageBilling: z.literal('postpaid').optional(),
             usage: z.strictObject({
                 providers: z.array(z.strictObject({
@@ -36,7 +39,9 @@ export const websitePricingSchema = z.strictObject({
                 transcriptionUsdPerWeightedMinute: decimal.optional(), storageUsdPerGiB: decimal, minimumRecordingUsd: decimal,
             }).nullable(),
         }).refine(plan => (plan.key === 'lifetime') === (plan.interval === 'lifetime'),
-            'Plan key and payment interval disagree')).min(1).max(3)
+            'Plan key and payment interval disagree')
+            .refine(plan => !plan.storagePacks || (plan.interval === 'monthly' && plan.currency === 'USD'),
+                'Storage packs require a monthly USD plan')).min(1).max(3)
             .refine(plans => new Set(plans.map(plan => plan.key)).size === plans.length, 'Duplicate plan keys'),
     }),
 });

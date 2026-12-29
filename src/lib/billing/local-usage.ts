@@ -1,7 +1,8 @@
+import { FOUNDER_STORAGE_MAX_MINOR, STORAGE_OVERFLOW_BYTES } from '../../../shared/postpaid-terms';
 import { createHash } from 'node:crypto';
 import type { ExecutionPolicySnapshot } from '@/lib/transcription/execution-policy';
 import { utcMonthBoundary } from './calendar';
-import { storageMilliGiB } from './catalog';
+import { storageMilliGiB, MICROS_PER_CENT } from './catalog';
 import { localServiceCovers, type LocalBillingAccount } from './local-account';
 import { BillingSyncPendingError } from './local-usage-errors';
 import { assertPostpaidAdmission, PostpaidUsageBlockedError, updatePostpaidUsage, type PostpaidUsage } from './postpaid-usage';
@@ -130,9 +131,26 @@ export function quoteLocalAudioHold(usage: LocalUsage, period: LocalUsagePeriod,
     return { includedSeconds, quantity, heldMicros };
 }
 
+/** Charges and open holds belong to the original service month, even after payment. */
+export function monthlyUsageMicros(usage: LocalUsage, period: LocalUsagePeriod) {
+    let total = period.storage.grossEarnedMicros + (period.storageHeldMicros ?? 0) + period.transcription.grossEarnedMicros;
+    for (const row of Object.values(usage.audio)) {
+        if (row.periodId !== period.id || row.state !== 'reserved') continue;
+        total += (row.remainingHold ?? row).heldMicros + (row.delivery?.chargedMicros ?? 0);
+    }
+    return assertBillingQuantity(total);
+}
+
+function checkBudget(ledger: LocalUsageLedger, period: LocalUsagePeriod, delta: number, limitMinor?: number) {
+    if (!limitMinor || !Number.isSafeInteger(limitMinor * MICROS_PER_CENT)
+        || delta > limitMinor * MICROS_PER_CENT - monthlyUsageMicros(ledger.localUsage!, period)) {
+        throw new PostpaidUsageBlockedError('This would exceed your monthly spending limit. Change the limit in Billing or choose less work.');
+    }
+}
+
 /** A retail hold covers a successful delivery. Include pending jobs in the resource calculation. */
 export function reserveLocalAudio(ledger: LocalUsageLedger, period: LocalUsagePeriod, input: {
-    id: string; consumedSeconds: number; acceptedAt: Date; executionPolicy: ExecutionPolicySnapshot; allowOverage: boolean;
+    id: string; consumedSeconds: number; acceptedAt: Date; executionPolicy: ExecutionPolicySnapshot; allowOverage: boolean; monthlyLimitMinor: number;
 }) {
     const usage = ledger.localUsage!;
     const key = localUsageKey(input.id);
@@ -143,6 +161,7 @@ export function reserveLocalAudio(ledger: LocalUsageLedger, period: LocalUsagePe
     }
     if (heldMicros) {
         const postpaid = usageForPeriod(ledger, period);
+        checkBudget(ledger, period, heldMicros, input.monthlyLimitMinor);
         assertPostpaidAdmission(postpaid, heldMicros, input.acceptedAt);
         updatePostpaidUsage(postpaid, { reserveDelta: heldMicros, at: input.acceptedAt });
     }
@@ -281,17 +300,26 @@ export function quoteLocalStorageHold(ledger: LocalUsageLedger, period: LocalUsa
     const bucket = { ...period.storage };
     const chargedMicros = accumulateUsageCharge(bucket, actual).debitMicros;
     const heldMicros = quoteUsageQuantity(bucket.tariff, projected).floorMicros - bucket.grossEarnedMicros;
-    return { peakBytes, bucket, chargedMicros, heldMicros };
+    return { peakBytes, projectedStock, bucket, chargedMicros, heldMicros };
 }
 
 /** A single hold funds the largest possible retained-storage peak across concurrent uploads. */
 export function syncLocalStorage(ledger: LocalUsageLedger, period: LocalUsagePeriod, storedBytes: number, allowOverage: boolean,
-    settleAcceptedUpload = false, assessRetained = false, at = new Date()) {
-    const { peakBytes, bucket, chargedMicros, heldMicros } = quoteLocalStorageHold(ledger, period, storedBytes);
+    settleAcceptedUpload = false, at = new Date(), monthlyLimitMinor?: number) {
+    const { peakBytes, projectedStock, bucket, chargedMicros, heldMicros } = quoteLocalStorageHold(ledger, period, storedBytes);
     const reserveDelta = heldMicros - (period.storageHeldMicros ?? 0);
     const newExposure = chargedMicros + reserveDelta;
-    if (!settleAcceptedUpload && !assessRetained && newExposure > 0) {
+    if (!settleAcceptedUpload && ledger.postpaidUsage && ledger.postpaidUsage.usagePlan !== 'lifetime'
+        && projectedStock > period.allowance.storageBytes + STORAGE_OVERFLOW_BYTES) {
+        throw new PostpaidUsageBlockedError('Extra storage is limited to 20 GiB. Select a larger storage pack or reduce your upload.');
+    }
+    if (!settleAcceptedUpload && ledger.postpaidUsage?.usagePlan === 'lifetime'
+        && bucket.grossEarnedMicros + heldMicros > FOUNDER_STORAGE_MAX_MINOR * MICROS_PER_CENT) {
+        throw new PostpaidUsageBlockedError('This archive would exceed the monthly Founder storage limit. Reduce your upload or free up space.');
+    }
+    if (!settleAcceptedUpload && newExposure > 0) {
         if (!allowOverage) throw new PostpaidUsageBlockedError('Included storage is exhausted. Enable postpaid overages to continue.');
+        checkBudget(ledger, period, newExposure, monthlyLimitMinor);
         assertPostpaidAdmission(usageForPeriod(ledger, period), newExposure, at);
     }
     if (reserveDelta || chargedMicros) {

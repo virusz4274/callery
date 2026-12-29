@@ -14,7 +14,8 @@ import { hasStoredGoogleRefreshToken } from '@/services/google/refresh-token-cry
 import { hasBillingIssue, isBillingEnabled, isTrialExpired } from '@/lib/access-control-common';
 import { storageAllowance } from '@/lib/billing/storage-addon';
 import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
-import { getTranscriptionAllowanceReserved, getTranscriptionAllowanceUsed, hasUnlimitedTranscription } from '@/lib/transcription/quota-policy';
+import { getTranscriptionAllowanceReserved, getTranscriptionAllowanceUsed, grantTranscriptionPeriod } from '@/lib/transcription/quota-policy';
+import { hasUnlimitedInternalAccess } from '@/lib/billing/funding-source';
 import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
 import { readerTranscript } from '@/lib/transcript-content';
 
@@ -146,6 +147,10 @@ export function toUserResponse(user: User, planName: string): UserResponse {
     const entitlement = user.billingEntitlement?.source;
     const local = user.localBilling;
     const now = new Date();
+    const managed = isBillingEnabled();
+    const unlimited = hasUnlimitedInternalAccess(user, managed);
+    const grantPeriod = managed ? grantTranscriptionPeriod(user, now) : undefined;
+    const used = managed ? getTranscriptionAllowanceUsed(user, now) : user.transcriptionUsed;
     return {
         id: user._id.toString(),
         email: user.email,
@@ -164,11 +169,13 @@ export function toUserResponse(user: User, planName: string): UserResponse {
         storageSettings: user.storageSettings,
         storageUsed: user.storageUsed,
         storageAllocation: local ? storageAllowance(local) : user.storageAllocation,
-        transcriptionUsed: user.transcriptionUsed,
-        transcriptionAllowanceUsed: getTranscriptionAllowanceUsed(user),
-        transcriptionAllowanceReserved: getTranscriptionAllowanceReserved(user),
+        storageUnlimited: unlimited,
+        transcriptionUsed: grantPeriod ? used : user.transcriptionUsed,
+        grantTranscriptionRenewsAt: grantPeriod?.end.toISOString(),
+        transcriptionAllowanceUsed: used,
+        transcriptionAllowanceReserved: getTranscriptionAllowanceReserved(user, now),
         transcriptionAllocation: local?.allowance.transcriptionSeconds ?? user.transcriptionAllocation,
-        transcriptionUnlimited: hasUnlimitedTranscription(user, isBillingEnabled()),
+        transcriptionUnlimited: unlimited,
         transcriptionSettings: user.transcriptionSettings,
         billingSettings: user.billingSettings,
         billingStatus: {
@@ -178,7 +185,7 @@ export function toUserResponse(user: User, planName: string): UserResponse {
             ...(local?.state === 'ended' ? { recoveryReason: 'contract_ended' as const } : {}),
             entitlement: hasBlockingBillingReview(user.billingReview) ? 'review' : entitlement ?? 'review',
             hasPaidAccount: Boolean(local),
-            lifetimePurchased: local?.source === 'lifetime',
+            lifetimePurchased: local?.source === 'lifetime' && !local.feeWaiver,
             ...(local ? {
                 canCancelSubscription: local.source === 'subscription' && local.state !== 'ended',
                 cancelAtPeriodEnd: local.cancelAtPeriodEnd,

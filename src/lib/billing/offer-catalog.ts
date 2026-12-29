@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Db } from 'mongodb';
 import { z } from 'zod';
-import { MANAGED_LAUNCH_OFFERS } from '../../../shared/managed-launch-pricing';
+import { MANAGED_LAUNCH_OFFERS, MANAGED_STORAGE_PACKS } from '../../../shared/managed-launch-pricing';
 import { MAX_PAYMENT_PRINCIPAL_MINOR } from './amounts';
 import type { LocalBillingOffer } from './local-account';
 import { externalReference, PaymentProviderError, type ProviderScope } from './providers/contract';
-import type { StorageAddonTier } from './storage-addon';
+import { compareStoragePacks, type StorageAddonTier } from './storage-addon';
 import { canonicalUnitAmountDecimal, createUsageTariffSnapshot } from './usage-tariff';
 
 const PlanKey = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
@@ -41,7 +41,7 @@ const Input = z.object({
     storageAddons: z.array(StorageAddon).max(40).optional(),
 }).strict();
 
-export type CommercialOffer = Omit<LocalBillingOffer, 'offer' | 'lifetimeUsageOffer'> & Pick<z.infer<typeof Terms>, 'name' | 'description' | 'features' | 'lifetimeUsageProductId'>;
+export type CommercialOffer = Omit<LocalBillingOffer, 'offer' | 'lifetimeUsageOffer' | 'initialStorageAddon'> & Pick<z.infer<typeof Terms>, 'name' | 'description' | 'features' | 'lifetimeUsageProductId'>;
 type Binding = { offerVersion: string; productId: string };
 type Publication = {
     _id: string; schemaVersion: 1; scope: ProviderScope; offers: CommercialOffer[]; bindings: Binding[];
@@ -54,8 +54,33 @@ const pointers = (db: Db) => db.collection<Pointer>('billing_offer_pointers');
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const scopeKey = (scope: ProviderScope) => hash([scope.provider, scope.merchantAccount, scope.environment]);
 
-/** Starter terms for the Admin editor. Replace the placeholders with verified Dodo products before publishing. */
-export function managedLaunchOfferDraft() {
+function storageAddonVersion({ key, name, storageBytes, amountMinor }: z.infer<typeof StorageAddon>) {
+    return hash({ version: 1, currency: 'USD', key, name, storageBytes, amountMinor });
+}
+
+/** The buyer may select a version, never a quantity, amount or custom entitlement. */
+export function initialStorageAddons(offer: Pick<LocalBillingOffer, 'planKey' | 'interval' | 'allowance' | 'price' | 'replacement'>,
+    tiers: StorageAddonTier[] = []) {
+    if (offer.replacement || offer.interval !== 'month' || !['standard', 'pro'].includes(offer.planKey) || offer.price.currency !== 'USD') return [];
+    return tiers.filter(tier => Number.isSafeInteger(offer.allowance.storageBytes + tier.storageBytes)
+        && offer.price.amountMinor + tier.amountMinor <= MAX_PAYMENT_PRINCIPAL_MINOR).sort(compareStoragePacks);
+}
+
+/** Recompute from the exact saved pack on replay, even if the catalog has changed. */
+export function initialCheckoutPrice(terms: LocalBillingOffer) {
+    const tier = terms.initialStorageAddon;
+    if (!tier) return terms.price;
+    const { version, ...row } = tier;
+    if (!StorageAddon.safeParse(row).success || version !== storageAddonVersion(row) || !initialStorageAddons(terms, [tier]).length) {
+        throw new PaymentProviderError('invalid_request', 'The storage pack does not match this purchase.');
+    }
+    return { ...terms.price, amountMinor: terms.price.amountMinor + tier.amountMinor };
+}
+
+export type DodoProductRole = (typeof MANAGED_LAUNCH_OFFERS)[number]['key'] | 'lifetimeUsage';
+
+/** Fresh drafts are deliberately unbound until an administrator selects the products. */
+export function managedLaunchOfferDraft(products?: Record<DodoProductRole, string>) {
     return {
         offers: MANAGED_LAUNCH_OFFERS.map(({ key, name, description, features, interval, price, storageBytes, weightedMinutes, tariff }) => ({
             key, name, description, features: [...features], interval: interval === 'monthly' ? 'month' : 'lifetime',
@@ -63,10 +88,10 @@ export function managedLaunchOfferDraft() {
             storageCentsPerMilliGiB: canonicalUnitAmountDecimal((tariff.storageGiB * 100 / 1000).toFixed(12)),
             transcriptionCentsPerWeightedBlock: canonicalUnitAmountDecimal((tariff.weightedMinute * 100 / 4).toFixed(12)),
             postpaid: true,
-            ...(key === 'lifetime' ? { lifetimeUsageProductId: 'replace-with-lifetime-usage-product' } : {}),
+            ...(key === 'lifetime' ? { lifetimeUsageProductId: products?.lifetimeUsage ?? '' } : {}),
         })),
-        bindings: MANAGED_LAUNCH_OFFERS.map(({ key }) => ({ key, productId: `replace-with-${key}-product` })),
-        storageAddons: [],
+        bindings: MANAGED_LAUNCH_OFFERS.map(({ key }) => ({ key, productId: products?.[key] ?? '' })),
+        storageAddons: MANAGED_STORAGE_PACKS.map(pack => ({ ...pack })),
     };
 }
 
@@ -88,9 +113,9 @@ export function prepareOfferPublication(input: unknown, scope: ProviderScope) {
     }
     const offers = rows.map((row): CommercialOffer => {
         const lifetime = row.interval === 'lifetime';
-        if (['free-trial', 'internal', 'custom'].includes(row.key) || (row.key === 'lifetime') !== lifetime
+        if (!['standard', 'pro', 'lifetime'].includes(row.key) || (row.key === 'lifetime') !== lifetime
             || (lifetime && (row.storageBytes || row.weightedSeconds))) {
-            throw new PaymentProviderError('invalid_request', 'Lifetime ownership includes no usage allowance. Trial and administrator plans have no paid offer.');
+            throw new PaymentProviderError('invalid_request', 'Use Standard or Pro monthly, or Lifetime with no included allowance. Trial and administrator plans have no paid offer.');
         }
         if (row.amountMinor < 100) {
             throw new PaymentProviderError('invalid_request', 'Postpaid checkout requires a price of at least one USD.');
@@ -117,7 +142,7 @@ export function prepareOfferPublication(input: unknown, scope: ProviderScope) {
     });
     const bindings = offers.map(offer => ({ offerVersion: offer.catalogVersion, productId: products.get(offer.planKey)! }));
     const storageAddons = parsed.data.storageAddons?.sort((left, right) => left.key.localeCompare(right.key))
-        .map(tier => ({ ...tier, version: hash({ version: 1, currency: 'USD', ...tier }) })) ?? [];
+        .map(tier => ({ ...tier, version: storageAddonVersion(tier) })) ?? [];
     if (new Set(storageAddons.map(tier => tier.key)).size !== storageAddons.length) {
         throw new PaymentProviderError('invalid_request', 'Each storage pack needs its own key.');
     }
@@ -143,7 +168,7 @@ export function offerPublicationInput(publication: Pick<Publication, 'offers' | 
             productId: binding.productId,
         })),
         ...(publication.storageAddons?.length ? { storageAddons: publication.storageAddons.map(({ key, name, storageBytes, amountMinor }) =>
-            ({ key, name, storageBytes, amountMinor })) } : {}),
+            ({ key, name, storageBytes, amountMinor })).sort(compareStoragePacks) } : {}),
     };
 }
 

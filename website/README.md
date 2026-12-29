@@ -68,7 +68,7 @@ Use the managed app origin. The command validates the response before replacing 
 
 The snapshot is intended to be reviewed and committed with website content. Builds read that saved file offline. Publishing new app prices does not update an already deployed static website: synchronize, review, and republish it. Checkout always opens the app's live pricing flow, which resolves current terms.
 
-A missing snapshot is allowed for the `coming-soon` website. Indexable `open` builds require a valid managed snapshot matching the configured app origin. The launch preview uses display-only terms in the pricing page. Purchase availability and real offer data come from the validated catalog in the open stage.
+A missing snapshot is allowed for the `coming-soon` website. The pricing preview reads planned allowances, storage packs and provider weights from [the launch defaults](../shared/managed-launch-pricing.ts) and hides trial signup. Indexable `open` builds require a valid managed snapshot matching the configured app origin. The open page displays the trial, prices, allowances, rates and availability from that export. Both stages list monthly storage packs from smallest to largest by capacity.
 
 For the managed production launch, publish the reviewed app pricing first, then synchronize its public snapshot:
 

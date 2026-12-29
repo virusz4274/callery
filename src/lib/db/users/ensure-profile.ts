@@ -1,3 +1,4 @@
+import { initialBillingSettings } from '@/lib/billing/usage-preferences';
 import type { User } from '../types';
 import { isBootstrapAdminEmail } from '@/lib/admin-bootstrap';
 import { assertSignupAllowed, acceptTeamInvitation } from '@/lib/team-invitations';
@@ -67,9 +68,7 @@ export async function ensureUserProfile(
             storageSettings: {
                 deletionPolicy: 'never',
             },
-            billingSettings: {
-                allowOverage: false,
-            },
+            billingSettings: initialBillingSettings(),
             storageUsed: 0,
             storageAllocation: defaultPlan.limits.storage,
             storagePeakUsed: 0,

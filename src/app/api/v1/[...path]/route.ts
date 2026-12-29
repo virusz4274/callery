@@ -1,3 +1,5 @@
+import { hasUnlimitedInternalAccess } from '@/lib/billing/funding-source';
+import { isBillingEnabled } from '@/lib/access-control-common';
 import { wakeRecordingJobs } from '@/lib/integrations/dispatch-wake';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
@@ -33,7 +35,7 @@ async function dispatch(request: NextRequest, context: Context) {
         const respond = (data: unknown, status = 200) => apiResponse(data, status, requestId);
         if (path.join('/') === 'me' && method === 'GET') {
             const team = await getTeamSettings();
-            return respond({ user: { id: actor.user._id.toString(), name: actor.user.name, role: actor.user.role }, scopes: actor.principal.scopes, expiresAt: actor.principal.expiresAt?.toISOString() ?? null, storageUsed: actor.user.storageUsed, storageAllocation: actor.user.storageAllocation, processing: team.enabled ? { mode: team.transcriptionMode, provider: team.transcriptionProvider } : { mode: actor.user.transcriptionSettings.autoTranscribe ? 'automatic' : 'manual', provider: actor.user.transcriptionSettings.defaultProvider }, retention: team.enabled ? team.retentionPolicy : actor.user.storageSettings.deletionPolicy });
+            return respond({ user: { id: actor.user._id.toString(), name: actor.user.name, role: actor.user.role }, scopes: actor.principal.scopes, expiresAt: actor.principal.expiresAt?.toISOString() ?? null, storageUsed: actor.user.storageUsed, storageAllocation: actor.user.storageAllocation, storageUnlimited: hasUnlimitedInternalAccess(actor.user, isBillingEnabled()), processing: team.enabled ? { mode: team.transcriptionMode, provider: team.transcriptionProvider } : { mode: actor.user.transcriptionSettings.autoTranscribe ? 'automatic' : 'manual', provider: actor.user.transcriptionSettings.defaultProvider }, retention: team.enabled ? team.retentionPolicy : actor.user.storageSettings.deletionPolicy });
         }
         if (path[0] === 'webhooks') {
             requireScope(actor, 'webhooks:manage');

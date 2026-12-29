@@ -62,6 +62,6 @@ export async function seedSystemSettings(db: Db, collections: SeedCollections, m
     const saved = await readSystemSettingsSingleton(db, collections.SYSTEM_SETTINGS);
     if (!saved) throw new Error('System settings creation could not be verified. Retry initialization.');
     await validateSettings(db, collections, saved, managed);
-    logger.info(`System settings ${created ? 'created' : 'preserved'}. Self-host provider defaults apply unless explicitly overridden.`);
+    logger.info(`System settings ${created ? 'created' : 'preserved'}. Onboarding default verified.`);
     return created ? 'created' : 'preserved';
 }

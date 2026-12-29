@@ -36,15 +36,20 @@ export interface CheckoutRequest extends OperationCorrelation {
 }
 
 export interface PostpaidCheckoutRequest extends Omit<CheckoutRequest, keyof OperationCorrelation | 'interval'> {
+    /** New-customer mandate correlation, independent of payment receipts. */
+    founderSetupId?: string;
     operationId: string;
     interval: 'month';
     /** Lifetime usage setup authorizes collection without an initial charge. */
     mandateOnly: boolean;
+    /** The approved base price remains separate from the prepaid first-period pack. */
+    initialStorageAddon?: { version: string; amountMinor: number };
 }
 
 export type PostpaidOffer = Pick<PostpaidCheckoutRequest, 'offer' | 'price' | 'interval' | 'mandateOnly'>;
 
 export interface PostpaidAuthorizationSnapshot {
+    founderSetupId?: string;
     authorization: ExternalReference<'authorization'>;
     customer: ExternalReference<'customer'>;
     offer: ExternalReference<'offer'>;
@@ -102,7 +107,7 @@ export interface PaymentSnapshot {
     /** Amount before tax in the charged currency, when the provider establishes it. */
     netMinor?: number;
     correlation?: OperationCorrelation;
-    postpaidCorrelation?: { operationId: string; purpose: 'setup' | 'charge' };
+    postpaidCorrelation?: { operationId: string; purpose: 'setup' | 'charge'; storageAddonVersion?: string };
     /** This failed $0 setup has no payment action link beyond its original checkout. */
     postpaidSetupNoContinuation?: true;
     /** The terminal on-demand payment has no provider action link. */
@@ -145,6 +150,10 @@ export interface PaymentProviderAdapter {
         startCheckout(input: PostpaidCheckoutRequest): Promise<CheckoutRedirect>;
         retrieveAuthorization(ref: ExternalReference<'authorization'>): Promise<PostpaidAuthorizationSnapshot>;
         listAuthorizations(customer: ExternalReference<'customer'>, since?: Date, limit?: number, page?: number): Promise<{
+            authorizations: ExternalReference<'authorization'>[];
+            nextPage?: number;
+        }>;
+        listFounderSetups?(operationId: string, since: Date, limit: number, page: number): Promise<{
             authorizations: ExternalReference<'authorization'>[];
             nextPage?: number;
         }>;

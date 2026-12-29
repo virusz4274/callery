@@ -12,7 +12,7 @@ async function fixture(db: Db, owner: string, count = 3, dateKey: string | null 
     await db.collection('users').updateOne({ authSubject: owner }, { $setOnInsert: {
         authSubject: owner, disabled: false, planKey: 'starter', transcriptionUsed: 0,
         transcriptionAllocation: 100_000, transcriptionSettings: { autoTranscribe: true, defaultProvider: 'gemini' },
-        billingSettings: { allowOverage: false },
+        billingSettings: { usage: { transcription: false, storage: false, monthlyLimitMinor: 0 } },
         billingEntitlement: { source: 'admin', grantedAt: new Date() },
     } }, { upsert: true });
     const { importId } = await createTranscriptionImport(owner, db);

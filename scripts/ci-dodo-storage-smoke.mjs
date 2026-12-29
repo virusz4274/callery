@@ -49,7 +49,7 @@ export async function assertDodoIncludedStorage({ db, request, subject, token, s
   assert.equal(initial.localBilling?.customer.provider, 'dodo');
   assert.equal(initial.localBilling.state, 'active');
   assert.equal(initialStatus.usageReady, true);
-  assert.equal(initial.billingSettings.allowOverage, false);
+  assert.deepEqual(initial.billingSettings.usage, { storage: false, transcription: false, monthlyLimitMinor: 0 });
   assert.ok(initial.storageUsed + audio.length <= initial.localBilling.allowance.storageBytes);
   assert.equal(initialStatus.postpaidOverage.unpaidMinor, 0);
   assert.deepEqual(await listObjects(), [], 'The disposable bucket must be empty before the managed upload.');

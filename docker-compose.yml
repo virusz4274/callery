@@ -85,8 +85,8 @@ services:
     restart: "no"
 
   # Self-hosted MongoDB. Only starts with the selfhost profile:
-  #   docker compose --profile selfhost up -d
-  # then set MONGODB_URI=mongodb://mongo:27017/callery in .env.
+  #   Set MONGODB_URI=mongodb://mongo:27017/callery in .env first.
+  #   docker compose --profile selfhost up --build -d
   # Without the profile, the app uses whatever MONGODB_URI points at
   # (usually a MongoDB Atlas cluster) and this service stays down.
   #
@@ -169,8 +169,8 @@ services:
       - -c
       - |
         set -eu
-        mc alias set local http://minio:9000 "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY" >/dev/null
-        mc mb --ignore-existing "local/$R2_BUCKET_NAME"
+        mc alias set local http://minio:9000 "$$R2_ACCESS_KEY_ID" "$$R2_SECRET_ACCESS_KEY" >/dev/null
+        mc mb --ignore-existing "local/$$R2_BUCKET_NAME"
     restart: "no"
 
 volumes:

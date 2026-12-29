@@ -22,7 +22,7 @@ function renderPlan(user: ReturnType<typeof profile>) {
         canChoosePlan: user.billingStatus?.entitlement !== 'admin',
         canToggleOverage: user.billingStatus?.hasPaidAccount === true,
         needsBillingAttention: user.billingStatus?.needsAttention,
-        allowOverage: false, storageUsed: 1, storageAlloc: 100, storagePercent: 1,
+        storageUnlimited: user.storageUnlimited, storageUsed: 1, storageAlloc: 100, storagePercent: 1,
         transcribeUsed: 1, transcribeAlloc: 100, transcribePercent: 1,
         transcriptionUnlimited: user.transcriptionUnlimited,
         isLoadingPlans: false, isCheckingOut: false, isTogglingRules: false,
@@ -42,7 +42,7 @@ test('administrator-funded Internal displays unlimited transcription and no purc
     assert.match(markup, /Administrator funded/);
     assert.equal(user.transcriptionUnlimited, true);
     assert.match(markup, /no minute quota/);
-    assert.match(markup, /Unlimited/);
+    assert.match(markup, /1 B used · Unlimited/);
     assert.doesNotMatch(markup, /Pay per usage|Choose a plan|Allow pay per usage/);
 });
 

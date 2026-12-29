@@ -1,9 +1,12 @@
 import 'server-only';
+import { initialBillingSettings } from '@/lib/billing/usage-preferences';
 import type { Db, Filter } from 'mongodb';
 import { sameExternalReference, type LocalBillingAccount } from '@/lib/billing/local-account';
 import { providerPurchaseReceiptId, type VerifiedProviderPurchase } from '@/lib/billing/purchases';
 import { PaymentProviderError, type ExternalReference, type PaymentProviderAdapter, type PaymentSnapshot } from '@/lib/billing/providers/contract';
 import { assertBillingQuantity } from '@/lib/billing/amounts';
+import { initialCheckoutPrice } from '@/lib/billing/offer-catalog';
+import { storageAllowance } from '@/lib/billing/storage-addon';
 import { assertUsageTariff } from '@/lib/billing/usage-tariff';
 import { createPostpaidUsage } from '@/lib/billing/postpaid-usage';
 import type { User } from '@/lib/db/types';
@@ -46,12 +49,15 @@ async function activatePurchase(user: User, proof: VerifiedProviderPurchase, db:
         if (proof.purpose === 'subscription') await adapter?.postpaid?.revokeAuthorization(proof.authorization);
         throw new Error('The account is no longer eligible to activate this purchase.');
     }
-    const { planKey, displayName, catalogVersion, price, interval, tariffs, allowance, lifetimeUsageOffer, postpaid } = proof.terms;
+    const { planKey, displayName, catalogVersion, price, interval, tariffs, allowance, lifetimeUsageOffer, postpaid, initialStorageAddon } = proof.terms;
+    if (proof.purpose === 'subscription' ? planKey !== 'standard' && planKey !== 'pro' : planKey !== 'lifetime') {
+        throw new Error('This offer does not identify a supported billing plan.');
+    }
     const tier = proof.purpose === 'lifetime' ? 'lifetime' : 'recurring';
     assertUsageTariff(tariffs.storage);
     assertUsageTariff(tariffs.transcription);
     if (!sameExternalReference(proof.terms.offer, proof.offer) || proof.offerVersion !== catalogVersion
-        || price.amountMinor !== proof.price.amountMinor || price.currency.toUpperCase() !== proof.price.currency.toUpperCase()
+        || initialCheckoutPrice(proof.terms).amountMinor !== proof.price.amountMinor || price.currency.toUpperCase() !== proof.price.currency.toUpperCase()
         || tariffs.storage.kind !== 'storage' || tariffs.transcription.kind !== 'transcription'
         || tariffs.storage.usageTier !== tier || tariffs.transcription.usageTier !== tier
         || (proof.purpose === 'lifetime') !== (interval === 'lifetime')) throw new Error('The paid plan terms need review.');
@@ -63,6 +69,7 @@ async function activatePurchase(user: User, proof: VerifiedProviderPurchase, db:
     const now = new Date();
     const postpaidUsage = proof.purpose === 'subscription' ? createPostpaidUsage({
         contractId: proof.operationId, customer: proof.customer, offer: proof.offer, authorization: proof.authorization,
+        usagePlan: planKey === 'pro' ? 'pro' : 'standard',
         purchaseOperationId: proof.operationId, baseMinor: price.amountMinor, cycle: { start: proof.periodStart, end: proof.periodEnd },
     }) : undefined;
 
@@ -75,18 +82,19 @@ async function activatePurchase(user: User, proof: VerifiedProviderPurchase, db:
         ...(lifetimeUsageOffer ? { lifetimeUsageOffer } : {}),
         activatedAt: proof.purpose === 'subscription' ? proof.periodStart : now,
         ...(proof.purpose === 'subscription' ? {
-            paidThrough: { start: proof.periodStart, end: proof.periodEnd, payment: proof.payment }, cancelAtPeriodEnd: false,
+            paidThrough: { start: proof.periodStart, end: proof.periodEnd, payment: proof.payment,
+                ...(initialStorageAddon && { storageAddon: initialStorageAddon }) }, cancelAtPeriodEnd: false,
         } : {}),
     };
     const activated = await db.collection<User>(Collections.USERS).updateOne({
         ...(owner ? billingFence(user, owner) : {}), ...accountFence(user), planKey: user.planKey,
         ...(replacement ? { billingRecovery: user.billingRecovery ?? { $exists: false } } : {}),
     }, {
-        $set: { localBilling, planKey, storageAllocation: allowance.storageBytes,
+        $set: { localBilling, planKey, storageAllocation: storageAllowance(localBilling),
             transcriptionAllocation: allowance.transcriptionSeconds,
             ...(ledger && postpaidUsage ? { billingAccount: { ...ledger, postpaidUsage, revision: ledger.revision + 1 } } : {}),
             billingEntitlement: { source: proof.purpose, reference: proof.operationId, grantedAt: now },
-            transcriptionUsed: 0, storagePeakPeriodEnd: null, storagePeakUsed: user.storageUsed, 'billingSettings.allowOverage': false,
+            transcriptionUsed: 0, storagePeakPeriodEnd: null, storagePeakUsed: user.storageUsed, billingSettings: initialBillingSettings(),
             updatedAt: now },
         $unset: { billingRecovery: '' },
     });

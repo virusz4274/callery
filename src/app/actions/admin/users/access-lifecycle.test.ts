@@ -174,6 +174,25 @@ test('a paid contract blocks direct edits to quotas and usage without a success 
     assert.deepEqual(f.state.logged, []);
 });
 
+test('Internal limits cannot be capped through the numeric editor and expired grant usage edits target the current month', async t => {
+    const before = process.env.NEXT_PUBLIC_ENABLE_BILLING;
+    process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
+    t.after(() => { if (before === undefined) delete process.env.NEXT_PUBLIC_ENABLE_BILLING; else process.env.NEXT_PUBLIC_ENABLE_BILLING = before; });
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2028-04-02') });
+    const f = setup(), id = f.member._id.toString();
+    const users = f.memory.asDb().collection<User>('users'), key = { _id: f.member._id };
+    const grantedAt = new Date('2028-01-31');
+    await users.updateOne(key, { $set: { planKey: 'internal', billingEntitlement: { source: 'admin', grantedAt } } });
+    await assert.rejects(f.run(f.admin, () => updateUserLimitsMutation(id, { storageAllocation: 10, transcriptionAllocation: 10 })), /unlimited/);
+    await users.updateOne(key, { $set: { planKey: 'standard', grantTranscriptionStart: grantedAt, transcriptionUsed: 60 } });
+    const edit = (expected: number) => f.run(f.admin, () => updateUserUsageMutation(id, { transcriptionUsed: { expected, value: 30 } }));
+    await assert.rejects(edit(60), /Usage changed/);
+    await edit(0);
+    const member = await users.findOne(key);
+    assert.equal(member?.transcriptionUsed, 30);
+    assert.deepEqual(member?.grantTranscriptionStart, new Date('2028-03-31'));
+});
+
 test('a bootstrap administrator cannot be demoted until the deployment setting is removed', async t => {
     const f = setup(true);
     const previous = process.env.ADMIN_EMAILS;

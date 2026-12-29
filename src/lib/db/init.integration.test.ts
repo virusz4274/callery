@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { MongoClient, ObjectId } from 'mongodb';
+import { MANAGED_LAUNCH_OFFERS, MANAGED_STORAGE_PACKS } from '../../../shared/managed-launch-pricing';
 import type { Plan, SystemSettings } from './types';
 import { initializeDatabase } from './init';
 import { inspectInitialization } from './init/report';
@@ -48,17 +49,32 @@ test('standalone Mongo initialization is additive, read-only when requested, and
             await assert.rejects(initializeDatabase({ ...options, db: failedDb }), /Injected index creation failure/);
             assert.equal(await db.collection(Collections.PLANS).countDocuments(), 0);
             assert.equal(await db.collection(Collections.SYSTEM_SETTINGS).countDocuments(), 0);
-            await initializeDatabase(options);
+            await initializeDatabase({ ...options, managed: true });
             const plans = await db.collection<Plan>(Collections.PLANS).find({}).toArray();
             assert.equal(plans.length, 6);
             for (const expected of INSTALLATION_PLANS) {
                 const actual = plans.find(plan => plan.key === expected.key)!;
                 assert.equal(actual.price, expected.price); assert.deepEqual(actual.limits, expected.limits);
+                const offer = MANAGED_LAUNCH_OFFERS.find(row => row.key === actual.key);
+                if (offer) {
+                    assert.equal(actual.currency, 'USD');
+                    assert.equal(actual.price, offer.price);
+                    assert.deepEqual(actual.tariff, offer.tariff, `Missing or incorrect ${actual.key} usage rates.`);
+                } else {
+                    assert.equal(actual.price, 0);
+                    assert.equal(Object.hasOwn(actual, 'tariff'), false, `${actual.key} must not have a paid usage tariff.`);
+                }
+                if (offer?.interval === 'monthly') assert.deepEqual(actual.storagePacks, MANAGED_STORAGE_PACKS);
+                else assert.equal(Object.hasOwn(actual, 'storagePacks'), false, `${actual.key} must not have monthly storage packs.`);
             }
             const settings = (await db.collection<SystemSettings>(Collections.SYSTEM_SETTINGS).findOne({}))!;
             assert.ok(settings._id.equals(INITIAL_SYSTEM_SETTINGS_ID)); assert.equal(settings.transcriptionMultipliers, undefined);
             assert.equal(plans.find(plan => plan._id.equals(settings.defaultPlanId))?.key, 'free-trial');
-            for (const collection of ['billing_catalog_state', 'billing_catalog_bundles', 'billing_catalog_versions', 'billing_operations', 'billing_prepaid_topups', 'users']) {
+            const report = await inspectInitialization(db, Collections, true);
+            assert.deepEqual(report.plans.differences, []);
+            assert.equal(report.catalog, 'not-configured');
+            for (const collection of ['billing_offer_publications', 'billing_offer_pointers', 'billing_founder_sales',
+                'billing_provider_purchases', 'billing_provider_payment_claims', 'billing_usage_receipts', Collections.USERS]) {
                 assert.equal(await db.collection(collection).countDocuments(), 0, collection);
             }
         });
@@ -88,19 +104,25 @@ test('standalone Mongo initialization is additive, read-only when requested, and
                 }
             } finally { await concurrent.dropDatabase(); }
         });
-        await t.test('reruns preserve operator settings, mappings, paid history, snapshots and users', async () => {
-            await db.collection(Collections.PLANS).updateOne({ key: 'standard' }, { $set: { price: 17, 'limits.storage': 12345 } });
+        await t.test('reruns report and preserve edited tariffs, operator settings, paid history, snapshots and users', async () => {
+            const edited = { weightedMinute: 0.0625, storageGiB: 0.125 };
+            await db.collection<Plan>(Collections.PLANS).updateOne({ key: 'standard' }, {
+                $set: { price: 17, 'limits.storage': 12345, tariff: edited, 'storagePacks.0.amountMinor': 725 },
+            });
             await db.collection(Collections.SYSTEM_SETTINGS).updateOne({}, { $set: { maintenanceMode: true, transcriptionMultipliers: { gemini: 0.25 } } });
             const rows = { billing_offer_publications: { _id: 'published', immutable: true },
                 billing_provider_purchases: { _id: 'paid', status: 'paid' },
-                users: { _id: new ObjectId(), authSubject: 'existing', billingAccount: { prepaidFundedMicros: 5000000 } } };
+                users: { _id: new ObjectId(), authSubject: 'existing', billingAccount: { version: 2, revision: 4, receipts: {} },
+                    billingSettings: { usage: { transcription: true, storage: false, monthlyLimitMinor: 500 } } } };
             for (const [name, row] of Object.entries(rows)) await db.collection(name).insertOne(row as never);
             const watched = [...Object.keys(rows), Collections.PLANS, Collections.SYSTEM_SETTINGS];
             const snapshot = await Promise.all(watched.map(name => db.collection(name).find({}).sort({ _id: 1 }).toArray()));
             const dry = await initializeDatabase({ ...options, dryRun: true });
-            assert.ok(dry.plans.differences.some(plan => plan.key === 'standard' && plan.fields.includes('price')));
+            assert.deepEqual(dry.plans.differences.find(plan => plan.key === 'standard')?.fields.sort(), ['limits', 'price', 'storagePacks', 'tariff']);
             await initializeDatabase(options);
             assert.deepEqual(await Promise.all(watched.map(name => db.collection(name).find({}).sort({ _id: 1 }).toArray())), snapshot);
+            assert.deepEqual((await db.collection<Plan>(Collections.PLANS).findOne({ key: 'standard' }))?.tariff, edited);
+            assert.equal(await db.collection('billing_offer_pointers').countDocuments(), 0);
         });
         await t.test('duplicate settings and invalid defaults are reported without writes', async () => {
             const rows = db.collection<SystemSettings>(Collections.SYSTEM_SETTINGS), settings = (await rows.findOne({}))!;

@@ -135,14 +135,25 @@ async function expectLaunchPreview(page: Page) {
     await expect(page.getByText('Planned launch pricing', { exact: true })).toBeVisible();
     const plans = page.locator('.plan-grid article');
     await expect(plans).toHaveCount(3);
-    for (const { name, price } of [
-        { name: 'Standard', price: '$10 per month' },
-        { name: 'Pro', price: '$20 per month' },
+    for (const { name, price, storage } of [
+        { name: 'Standard', price: '$10 per month', storage: '20 GiB included' },
+        { name: 'Pro', price: '$20 per month', storage: '50 GiB included' },
         { name: 'Founder Lifetime Access', price: '$200 once + usage' },
     ]) {
         const heading = page.getByRole('heading', { name, exact: true });
         await expect(heading).toBeVisible();
-        await expect(plans.filter({ has: heading })).toContainText(price);
+        const card = plans.filter({ has: heading });
+        await expect(card).toContainText(price);
+        const packs = card.locator('.plan-inclusions > div').filter({ hasText: 'Optional storage packs' });
+        if (storage) {
+            await expect(card).toContainText(storage);
+            await expect(packs.locator('dd')).toHaveText([
+                '+50 GiB for $3/month', '+100 GiB for $6/month', '+250 GiB for $15/month',
+                '+500 GiB for $29/month', '+1 TiB for $58/month',
+            ]);
+        } else {
+            await expect(packs).toHaveCount(0);
+        }
     }
     await expect(page.locator('.trial-offer')).toHaveCount(0);
     await expect(page.locator('a[href^="https://app.getcallery.com/"]')).toHaveCount(0);
@@ -155,7 +166,7 @@ async function expectLaunchPreview(page: Page) {
     for (const { provider, rates } of [
         { provider: 'Soniox 1×', rates: ['$0.05', '$0.04', '$0.035'] },
         { provider: 'ElevenLabs 2×', rates: ['$0.10', '$0.08', '$0.07'] },
-        { provider: 'Gemini 3×', rates: ['$0.15', '$0.12', '$0.105'] },
+        { provider: 'Gemini 2×', rates: ['$0.10', '$0.08', '$0.07'] },
     ]) {
         const header = page.getByRole('rowheader', { name: provider, exact: true });
         const row = rateTable.getByRole('row').filter({ has: header });

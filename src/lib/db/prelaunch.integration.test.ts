@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { ObjectId } from 'mongodb';
 import { Collections, getMongoClient, getMongoDb } from '@/lib/mongodb';
+import { ONE_TIME_TRIAL } from '@/lib/installation-defaults';
+import { assertValidDefaultPlan } from './default-plan';
 import { createCoreIndexes } from './init/indexes';
 import { seedPlans, seedSystemSettings } from './init/seed';
 import { ensureUserProfile } from './users/ensure-profile';
@@ -37,13 +39,20 @@ test('fresh profiles, settings, contacts and export checkpoints use the current 
             assert.equal(await db.collection(Collections.SYSTEM_SETTINGS).countDocuments(), 0);
             await assert.rejects(seedSystemSettings(db, Collections), /Seed plans/);
             await createCoreIndexes(db, Collections);
-            await seedPlans(db, Collections);
-            await seedSystemSettings(db, Collections);
+            const seeded = await seedPlans(db, Collections);
+            assert.deepEqual([...seeded.created].sort(), ['custom', 'free-trial', 'internal', 'lifetime', 'pro', 'standard']);
+            assert.deepEqual(seeded.preserved, []);
+            assert.equal(await seedSystemSettings(db, Collections, true), 'created');
 
             const settings = await db.collection<SystemSettings>(Collections.SYSTEM_SETTINGS).findOne({});
             assert.ok(settings);
             const plan = await db.collection<Plan>(Collections.PLANS).findOne({ _id: settings.defaultPlanId });
             assert.equal(plan?.key, 'free-trial');
+            assert.equal(plan?.interval, 'trial');
+            const internal = await db.collection<Plan>(Collections.PLANS).findOne({ key: 'internal' });
+            assert.ok(internal?.isActive);
+            assert.throws(() => assertValidDefaultPlan(internal, true), /Free Trial/);
+            assert.equal(assertValidDefaultPlan(internal, false).key, 'internal');
             assert.equal(settings.allowSignups, true);
             assert.equal(settings.transcriptionMultipliers, undefined);
 
@@ -52,10 +61,14 @@ test('fresh profiles, settings, contacts and export checkpoints use the current 
                 transcriptionMultipliers: { soniox: 2, elevenlabs: 4 },
             });
             await createCoreIndexes(db, Collections);
-            await seedPlans(db, Collections);
-            await seedSystemSettings(db, Collections);
+            assert.deepEqual(await seedPlans(db, Collections), { created: [], preserved: seeded.created });
+            assert.equal(await seedSystemSettings(db, Collections, true), 'preserved');
             assert.equal(await db.collection(Collections.SYSTEM_SETTINGS).countDocuments(), 1);
             assert.equal(await db.collection(Collections.PLANS).countDocuments(), 6);
+            for (const collection of ['billing_offer_publications', 'billing_offer_pointers', 'billing_founder_sales',
+                'billing_provider_purchases', 'billing_provider_payment_claims']) {
+                assert.equal(await db.collection(collection).countDocuments(), 0, `Initialization must leave ${collection} empty.`);
+            }
             const repeated = await db.collection<SystemSettings>(Collections.SYSTEM_SETTINGS).findOne({});
             assert.equal(repeated?.maintenanceMode, true);
             assert.ok(repeated?.defaultPlanId.equals(settings.defaultPlanId));
@@ -79,7 +92,19 @@ test('fresh profiles, settings, contacts and export checkpoints use the current 
                 assert.deepEqual(user.notificationSettings, { activityDigest: 'weekly' });
                 assert.deepEqual(user.storageSettings, { deletionPolicy: 'never' });
                 assert.deepEqual(user.transcriptionSettings, { autoTranscribe: true });
-                assert.deepEqual(user.billingSettings, { allowOverage: false });
+                assert.deepEqual(user.billingSettings, { usage: { transcription: false, storage: false, monthlyLimitMinor: 0 } });
+                assert.equal(user.planKey, 'free-trial');
+                assert.equal(user.storageAllocation, ONE_TIME_TRIAL.storageBytes);
+                assert.equal(user.transcriptionAllocation, ONE_TIME_TRIAL.weightedSeconds);
+                assert.equal(user.billingEntitlement?.source, 'trial');
+                assert.ok(user.billingEntitlement.grantedAt instanceof Date);
+                assert.deepEqual(user.trialEndsAt, new Date(+user.billingEntitlement.grantedAt + ONE_TIME_TRIAL.durationDays * 86400_000));
+                assert.equal(user.localBilling, undefined);
+                assert.equal(user.billingAccount, undefined);
+                const returning = await ensureUserProfile(provider, `${provider}@example.com`, 'New User', undefined, true);
+                assert.equal(returning.wasCreated, false);
+                assert.deepEqual(returning.user.billingEntitlement, user.billingEntitlement);
+                assert.deepEqual(returning.user.trialEndsAt, user.trialEndsAt);
                 assert.equal(toUserResponse(user, 'Free Trial').googleSync.status, 'not_connected');
             }
         });

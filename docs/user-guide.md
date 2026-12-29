@@ -377,8 +377,8 @@ or transcription quotas. When billing is available, users can:
 
 - review the active plan
 - see storage and transcription usage
-- schedule an available storage pack on Standard or Pro
-- enable or disable overage on an eligible recurring plan
+- choose a storage pack at checkout or schedule a change on Standard or Pro
+- choose separate storage and transcription settings and a shared spending limit
 - open checkout or the available Dodo customer portal
 - review payment and usage history
 
@@ -400,10 +400,10 @@ defaults. Use the weights displayed in your app if they differ.
 | --- | ---: | ---: |
 | Soniox | 1× | 0.5 |
 | ElevenLabs | 2× | 1 |
-| Gemini | 3× | 1.5 |
+| Gemini | 2× | 1 |
 
-For example, at 3× the 16-second recording rounds to 30 seconds and uses
-90 weighted seconds. With one included minute left and overages enabled,
+For example, a 16-second Gemini recording rounds to 30 seconds and uses
+60 weighted seconds at 2×. With 30 included seconds left and overages enabled,
 only the remaining 30 weighted seconds count as extra usage. At a rate of
 $0.05 per weighted minute, that adds $0.025 before tax. Check **Your plan’s rates**
 under **Billing & Plans** for your actual price. An accepted recording keeps
@@ -427,15 +427,27 @@ already accrued while the remaining amount is still reserved.
 
 ### Payments and storage
 
-Free trials have fixed allowances. On a Standard or Pro plan, extra transcription and storage accumulate after you enable overages. Callery collects $8 each time unpaid usage reaches $8 before tax. The next monthly payment combines the base price and any remaining usage.
+The free trial lasts 30 days and includes 100 MiB of storage and 30 weighted
+transcription minutes in total. No credit card required. The allowance does
+not renew. At 2×, one 15-minute recording uses the full trial allowance.
 
-Lifetime customers pay once for access, then set up a payment method for transcription and retained storage charges from the first use. Callery collects $50 each time unpaid usage reaches $50 before tax. At monthly billing, balances of $8 or more are due, and smaller balances carry forward. Review the breakdown in **Billing & Plans**.
+On a paid plan, open **Billing & Plans** to choose extra transcription and extra storage separately. Both start off. Before saving, set a shared monthly limit in USD for additional usage. Early payments count toward that limit. Your plan and any prepaid storage pack are separate.
+
+New Standard and Pro subscriptions collect unpaid extra usage at $11 and $21 respectively, before tax. The charge can exceed the trigger if your last job takes you over it. The next monthly payment combines the plan, any storage pack and remaining usage. Extra storage is limited to 20 GiB beyond your paid capacity.
+
+Founder Lifetime covers access. Set up a payment method to use transcription and storage, billed from the first unit. Retained storage incurs a charge every month even if you upload nothing. Founder accounts pay quarterly or earlier when unpaid usage reaches $30 before tax. Founder storage is limited to $34 of usage per month, or 680 GiB at $0.05 per GiB. A large storage balance may require earlier payment before another month of storage. Balances below $1 carry forward until payable. Check **Billing & Plans** for the terms on your account.
 
 Storage charges use the highest retained storage above your allowance during
 the billing period. Deleting a recording frees space immediately and leaves
 the peak already reached for that period unchanged.
 
-In **Billing & Plans → Storage packs**, choose one pack for extra recording capacity. The monthly fee is included in your renewal, and the capacity becomes available after payment succeeds. You can use the pack with pay-per-use disabled, and you can schedule, change, or undo a pack change before renewal. If you remove a pack and keep your plan, existing recordings stay available. If you are above the new quota with pay-per-use disabled, free up space before uploading again.
+Standard and Pro customers can add one monthly pack at initial checkout. Check the total price and capacity before paying. Your pack adds storage without changing transcription minutes. It works with both extra usage switches off.
+
+In **Billing & Plans → Storage packs**, you can schedule a change for your next renewal or undo a scheduled change. The new capacity becomes available after payment succeeds. To reduce or remove a pack, first make sure your files and pending uploads fit the smaller allowance. New uploads must also fit a scheduled reduction.
+
+When enabling paid storage, review the charge for existing files and the estimated cost next month. Turning storage off preserves charges already earned. If your files exceed your coverage, watch for a 30-day recovery notice. In **Billing & Plans → Review recordings**, you can see the deadline and which files will be removed. Choose up to 1,000 recordings to keep within your storage allowance. Callery uses the remaining space for the newest uploads that fit. Save your choices, download other files you want, or restore coverage before the deadline. After the deadline, uncovered recordings are permanently removed once billing and pending work have been checked. With no covered storage, this can include every recording. Founder access stays active.
+
+If you cancel your subscription, paid access continues through the paid period. After cancellation is confirmed and billing is settled, you have at least 30 days to export your archive or restore coverage. Recordings and exports can be permanently deleted after the recovery deadline.
 
 ## Company Archives
 

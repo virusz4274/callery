@@ -3,6 +3,7 @@ import { Collections, getMongoDb } from '@/lib/mongodb';
 import type { User } from '@/lib/db/types';
 import { checkStorageAccess, checkUserAccess } from '@/lib/access-control';
 import { billingEnabled } from '@/lib/config';
+import { hasUnlimitedInternalAccess } from '@/lib/billing/funding-source';
 import { logger } from '@/lib/logger';
 import { ApiError } from './contracts';
 import { completeLocalUploadUsage, completeTrialUploadAfterLocalActivation, hasAcceptedTrialUpload, reserveLocalUploadUsage, releaseLocalUploadUsage } from '@/lib/billing-runtime/local-usage-ledger';
@@ -32,16 +33,17 @@ export async function reserveUpload(owner: string, id: string, bytes: number, da
     const reserved = Object.entries(user.uploadReservations || {}).reduce((sum, [key, size]) => sum + (key === id ? 0 : size), 0);
     const access = checkStorageAccess({ ...user, storageUsed: user.storageUsed + reserved }, bytes);
     if (!access.allowed) throw new ApiError(403, 'storage_quota_exceeded', access.reason || 'Storage quota exceeded.');
-    const quota = billingEnabled();
+    const quota = billingEnabled() && !hasUnlimitedInternalAccess(user, true);
     const result = await users.updateOne({
         authSubject: owner, disabled: { $ne: true }, 'softDelete.isDeleted': { $ne: true }, teamInvitationPending: { $ne: true },
         ...(billingEnabled() ? {
             localBilling: { $exists: false },
+            planKey: user.planKey,
             billingEntitlement: user.billingEntitlement ?? { $exists: false },
             trialEndsAt: user.trialEndsAt ?? { $exists: false },
             billingReview: user.billingReview ?? { $exists: false },
             billingRecovery: user.billingRecovery ?? { $exists: false },
-            'billingSettings.allowOverage': user.billingSettings.allowOverage,
+            billingSettings: user.billingSettings,
         } : {}),
         [`uploadReservations.${id}`]: { $exists: false }, [`uploadReceipts.${id}`]: { $exists: false },
         $expr: { $and: [

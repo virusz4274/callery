@@ -12,6 +12,11 @@ const source = fileURLToPath(new URL('../', import.meta.url));
 const astroManifest = JSON.parse(readFileSync(new URL('../node_modules/astro/package.json', import.meta.url), 'utf8'));
 const astroCli = fileURLToPath(new URL(`../node_modules/astro/${astroManifest.bin.astro}`, import.meta.url));
 const gibibyte = 1024 ** 3;
+const launchPacks = [
+    '+50 GiB for $3/month', '+100 GiB for $6/month', '+250 GiB for $15/month',
+    '+500 GiB for $29/month', '+1 TiB for $58/month',
+];
+const packLabels = (card: string) => card.match(/\+\d+ (?:GiB|TiB) for \$[\d.]+\/month/g);
 const proUsage = {
     providers: [
         { id: 'soniox', name: 'Soniox', multiplier: 2, usdPerMinute: '0.042' },
@@ -26,12 +31,15 @@ const lifetimeUsage = {
 const fixture = {
     version: 1, sourceAppOrigin: 'https://app.fixture-callery.com', generatedAt: '2026-11-12T00:00:00.000Z',
     pricing: {
-        trial: { key: 'free-trial', name: 'Free trial', description: 'Test-only trial.', price: 0,
-            currency: 'USD', durationDays: 14, storageBytes: 128 * 1024 ** 2, weightedMinutes: 15 },
+        trial: { key: 'free-trial', name: 'Free trial', description: 'No credit card required.', price: 0,
+            currency: 'USD', durationDays: 30, storageBytes: 100 * 1024 ** 2, weightedMinutes: 30 },
         plans: [
             { key: 'standard', name: 'Standard', description: 'Test-only Standard plan.', price: 12, currency: 'USD',
+                storagePacks: [{ storageBytes: 42 * gibibyte, amountMinor: 725 }],
                 interval: 'monthly', storageBytes: 4 * gibibyte, weightedMinutes: 90, available: true, usage: null },
             { key: 'pro', name: 'Pro', description: 'Test-only Pro plan.', price: 24, currency: 'USD', interval: 'monthly',
+                storagePacks: [[50, 300], [100, 600], [250, 1500], [500, 2900], [1024, 5800]]
+                    .map(([gib, amountMinor]) => ({ storageBytes: gib * gibibyte, amountMinor })),
                 storageBytes: 8 * gibibyte, weightedMinutes: 180, available: false, overageBilling: 'postpaid', usage: proUsage },
             { key: 'lifetime', name: 'Lifetime', description: 'Test-only Lifetime plan.', price: 175, currency: 'USD',
                 interval: 'lifetime', storageBytes: 0, weightedMinutes: 0, available: true, overageBilling: 'postpaid', usage: lifetimeUsage },
@@ -248,6 +256,10 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         const [standardCard, proCard, lifetimeCard] = planCards;
         assert.match(standardCard, /\$12/);
         assert.match(standardCard, /4 GiB/);
+        assert.match(renderedText(standardCard), /Optional storage packs \+42 GiB for \$7\.25\/month/);
+        assert.doesNotMatch(standardCard, /\+100 GiB|1 TiB/);
+        assert.deepEqual(packLabels(renderedText(proCard)), launchPacks);
+        assert.doesNotMatch(lifetimeCard, /Optional storage packs/);
         assert.match(standardCard, /90 weighted transcription minutes/);
         assert.match(standardCard, /Pay after you use extra storage or transcription when enabled/);
         assert.doesNotMatch(standardCard, /per extra weighted minute|per additional GiB/);
@@ -264,12 +276,12 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         assert.doesNotMatch(lifetimeText, /0 MiB|0 weighted transcription minutes/);
         const trial = /<(?:section|aside)\b[^>]*class="[^"]*\btrial-offer\b[^"]*"[^>]*>[\s\S]*?<\/(?:section|aside)>/.exec(pricing)?.[0];
         assert.ok(trial, 'The free trial belongs in a separate section');
-        assert.match(trial, /14 days/);
+        assert.match(renderedText(trial), /No credit card required\. \$0 for 30 days 100 MiB storage 30 weighted transcription minutes/);
         assert.ok(trial.includes(`href="${fixture.sourceAppOrigin}/signup"`));
         assert.ok(planCards.every(card => !/Free trial/i.test(card)));
         const usage = /<section\b[^>]*id="usage-rates"[^>]*>[\s\S]*?<\/section>/.exec(pricing)?.[0];
         assert.ok(usage);
-        assert.match(usage, /charge \$8 each time unpaid usage reaches \$8 before tax/);
+        assert.match(usage, /collect unpaid usage at \$11 on Standard or \$21 on Pro before tax/);
         assert.match(usage, /remaining balance is added to your monthly payment/);
         assert.match(usage, /per audio minute/i);
         assert.match(renderedText(usage), /per minute of audio, with the provider’s weight already applied/);
@@ -284,7 +296,7 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         assert.doesNotMatch(pricing, /\$(?:10|20|200)\b|Founder Lifetime Access/i,
             'Open pricing must use the published catalog instead of the preview');
         assert.match(pricing, /id="pricing-faq"/);
-        assert.match(pricing, /We charge \$50 each time unpaid usage reaches that amount before tax\. At monthly billing, balances of \$8 or more are due, and smaller balances carry forward\./);
+        assert.match(pricing, /We collect usage quarterly or when it reaches \$30 before tax\. Large storage balances may require earlier payment\. Balances below \$1 carry forward\./);
         assert.match(pricing, /If you close your account, we collect final usage balances of \$1 or more and waive smaller balances\./);
         const schemaText = /<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/.exec(pricing)![1];
         const application = JSON.parse(schemaText)['@graph'].find((node: { '@type': string }) => node['@type'] === 'SoftwareApplication');
@@ -313,13 +325,19 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         const previewHeadings = previews.map(card => /<h[23]\b[^>]*>([\s\S]*?)<\/h[23]>/.exec(card)?.[1].trim());
         assert.deepEqual(previewHeadings, ['Standard', 'Pro', 'Founder Lifetime Access']);
         const [standardPreview, proPreview, lifetimePreview] = previews.map(renderedText);
+        for (const preview of [standardPreview, proPreview]) {
+            assert.match(preview, /Optional storage packs/);
+            assert.deepEqual(packLabels(preview), launchPacks);
+            assert.doesNotMatch(preview, /\+42 GiB/);
+        }
+        assert.doesNotMatch(lifetimePreview, /Optional storage packs/);
         assert.match(standardPreview, /\$10\s*(?:per month|\/\s*mo(?:nth)?\b)/i);
-        assert.match(standardPreview, /\b10\s+GiB\b/i);
+        assert.match(standardPreview, /\b20 GiB included\b/);
         assert.match(standardPreview, /\b300\s+weighted(?: transcription)? minutes\b/i);
         assert.match(standardPreview, /\$0\.10 per additional GiB per month/);
         assert.match(standardPreview, /\$0\.05 per extra weighted minute/);
         assert.match(proPreview, /\$20\s*(?:per month|\/\s*mo(?:nth)?\b)/i);
-        assert.match(proPreview, /\b30\s+GiB\b/i);
+        assert.match(proPreview, /\b50 GiB included\b/);
         assert.match(proPreview, /\b600\s+weighted(?: transcription)? minutes\b/i);
         assert.match(proPreview, /\$0\.075 per additional GiB per month/);
         assert.match(proPreview, /\$0\.04 per extra weighted minute/);
@@ -337,7 +355,7 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         for (const { label, weight, rates } of [
             { label: 'Soniox', weight: '1×', rates: ['$0.05', '$0.04', '$0.035'] },
             { label: 'ElevenLabs', weight: '2×', rates: ['$0.10', '$0.08', '$0.07'] },
-            { label: 'Gemini', weight: '3×', rates: ['$0.15', '$0.12', '$0.105'] },
+            { label: 'Gemini', weight: '2×', rates: ['$0.10', '$0.08', '$0.07'] },
         ]) {
             const row = rateRows.find(row => row.includes(label));
             assert.ok(row, `${label} has a row with its planned rate`);

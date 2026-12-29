@@ -2,8 +2,8 @@
 import SiteLayout from '../layouts/SiteLayout.astro';
 import { appUrl, siteConfig, siteUrl } from '../lib/site';
 import { pricingSnapshot, formatPrice, formatStorage } from '../lib/pricing';
-import { LIFETIME_POSTPAID_MONTHLY_MINIMUM_MINOR, LIFETIME_POSTPAID_THRESHOLD_MINOR, POSTPAID_MINIMUM_MINOR, POSTPAID_THRESHOLD_MINOR } from '../../../shared/postpaid-terms';
-import { MANAGED_LAUNCH_OFFERS as plannedPlans, MANAGED_LAUNCH_WEIGHTS } from '../../../shared/managed-launch-pricing';
+import { FOUNDER_STORAGE_MAX_MINOR, POSTPAID_MINIMUM_MINOR, USAGE_TERMS } from '../../../shared/postpaid-terms';
+import { MANAGED_LAUNCH_OFFERS as plannedPlans, MANAGED_LAUNCH_WEIGHTS, MANAGED_STORAGE_PACKS } from '../../../shared/managed-launch-pricing';
 
 const pricing = siteConfig.comingSoon ? undefined : pricingSnapshot?.pricing;
 const plans = pricing?.plans ?? [];
@@ -25,9 +25,9 @@ const usd = (value: string) => {
   const [whole, fraction = ''] = value.split('.');
   return `$${whole}.${fraction.replace(/0+$/, '').padEnd(2, '0')}`;
 };
-const subscriptionUsagePayment = formatPrice(POSTPAID_THRESHOLD_MINOR / 100, 'USD');
-const lifetimeUsagePayment = formatPrice(LIFETIME_POSTPAID_THRESHOLD_MINOR / 100, 'USD');
-const monthlyUsageMinimum = formatPrice(LIFETIME_POSTPAID_MONTHLY_MINIMUM_MINOR / 100, 'USD');
+const standardTrigger = formatPrice(USAGE_TERMS.standard.thresholdMinor / 100, 'USD');
+const proTrigger = formatPrice(USAGE_TERMS.pro.thresholdMinor / 100, 'USD');
+const lifetimeUsagePayment = formatPrice(USAGE_TERMS.lifetime.thresholdMinor / 100, 'USD');
 const finalUsageMinimum = formatPrice(POSTPAID_MINIMUM_MINOR / 100, 'USD');
 const cadence = (interval: Plan['interval']) => interval === 'lifetime' ? 'once + usage' : 'per month';
 const storage = (plan: PlanDetails) => plan.storageBytes === null ? 'See plan details in Callery'
@@ -42,6 +42,8 @@ const usageBilling = (plan: Plan) => plan.interval === 'lifetime'
 // The preview uses launch defaults. Open pricing uses the validated app export.
 const cards = siteConfig.comingSoon ? plannedPlans.map(plan => ({
   ...plan,
+  storagePacks: plan.interval === 'monthly'
+    ? MANAGED_STORAGE_PACKS.map(({ storageBytes, amountMinor }) => ({ storageBytes, amountMinor })) : undefined,
   storageRate: formatPlannedRate(plan.tariff.storageGiB),
   transcriptionRate: formatPlannedRate(plan.tariff.weightedMinute),
 })) : plans.map(plan => {
@@ -66,7 +68,7 @@ const faqs = [
   },
   ...(hasSubscriptions ? [{
     question: 'How much storage can I keep?',
-    answer: 'A subscription includes space for the recordings you keep in your archive. Your transcription allowance resets each month. The included storage is the total capacity covered by your plan.',
+    answer: 'A subscription includes space for the recordings you keep in your archive. Your transcription allowance resets each month. Extra storage is optional and limited to 20 GiB beyond your plan and any pack.',
   }] : []),
   ...(siteConfig.comingSoon ? [{
     question: 'How will extra usage be billed?',
@@ -81,7 +83,7 @@ const faqs = [
     },
     {
       question: 'Can I still have storage charges on Lifetime?',
-      answer: `Yes. Keeping recordings in your archive can incur storage charges each month, even when you haven’t transcribed a new recording.${siteConfig.comingSoon ? '' : ` We charge ${lifetimeUsagePayment} each time unpaid usage reaches that amount before tax. At monthly billing, balances of ${monthlyUsageMinimum} or more are due, and smaller balances carry forward. If you close your account, we collect final usage balances of ${finalUsageMinimum} or more and waive smaller balances.`}`,
+      answer: `Yes. Keeping recordings in your archive can incur storage charges each month, even when you haven’t transcribed a new recording. Founder storage is limited to ${formatPrice(FOUNDER_STORAGE_MAX_MINOR / 100, 'USD')} of usage per month.${siteConfig.comingSoon ? '' : ` We collect usage quarterly or when it reaches ${lifetimeUsagePayment} before tax. Large storage balances may require earlier payment. Balances below ${finalUsageMinimum} carry forward. If you close your account, we collect final usage balances of ${finalUsageMinimum} or more and waive smaller balances.`}`,
     },
     {
       question: 'Can Lifetime usage prices change?',
@@ -152,6 +154,14 @@ const schema = {
                     <dd class="plan-rate">{plan.transcriptionRate} per {plan.interval === 'lifetime' ? 'weighted minute' : 'extra weighted minute'}</dd>
                   )}
                 </div>
+                {plan.interval === 'monthly' && plan.storagePacks?.length ? (
+                  <div>
+                    <dt>Optional storage packs</dt>
+                    {plan.storagePacks.map(pack => (
+                      <dd>+{pack.storageBytes === 1024 ** 4 ? '1 TiB' : formatStorage(pack.storageBytes)} for {formatPrice(pack.amountMinor / 100, plan.currency)}/month</dd>
+                    ))}
+                  </div>
+                ) : null}
               </dl>
               {'available' in plan && (
                 <>
@@ -226,7 +236,7 @@ const schema = {
         {hasSubscriptions && (
           <p>
             Pay the subscription base fee upfront. Included allowances apply first.
-            {` With extra usage enabled, we charge ${subscriptionUsagePayment} each time unpaid usage reaches ${subscriptionUsagePayment} before tax. The remaining balance is added to your monthly payment.`}
+            {` With extra usage enabled, we collect unpaid usage at ${standardTrigger} on Standard or ${proTrigger} on Pro before tax. The remaining balance is added to your monthly payment.`}
           </p>
         )}
         {hasLifetime && <p>Lifetime has a one-time access fee. Retained recordings can incur storage charges each month.</p>}
@@ -596,13 +606,13 @@ const schema = {
     .plan {
       display: grid;
       grid-template-rows: subgrid;
-      grid-row: span 7;
+      grid-row: span 8;
     }
 
     .plan-inclusions {
       display: grid;
       grid-template-rows: subgrid;
-      grid-row: span 2;
+      grid-row: span 3;
     }
   }
 

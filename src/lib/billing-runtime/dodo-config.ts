@@ -1,6 +1,6 @@
 import 'server-only';
 import type { Db } from 'mongodb';
-import { findPublishedOffer, readOfferPublication } from '@/lib/billing/offer-catalog';
+import { findPublishedOffer, initialStorageAddons, readOfferPublication } from '@/lib/billing/offer-catalog';
 import { PaymentProviderError, type ExternalReference, type PaymentProviderAdapter, type ProviderScope } from '@/lib/billing/providers/contract';
 import { createDodoAdapter, type DodoCollectionPolicy } from '@/lib/billing/providers/dodo';
 import type { User } from '@/lib/db/types';
@@ -22,10 +22,11 @@ export interface ConfiguredDodoRuntime {
 function collectionOffers(publication: Publication): Pick<DodoCollectionPolicy, 'lifetimeOffers' | 'postpaidOffers'> {
     const terms = publication.offers.map(offer => findPublishedOffer(publication, offer.planKey, offer.catalogVersion));
     const lifetimeOffers = terms.filter(term => term.interval === 'lifetime').map(({ offer, price }) => ({ offer, price }));
-    const postpaidOffers = terms.flatMap(({ offer, interval, price, lifetimeUsageOffer }) => interval === 'month'
-        ? [{ offer, price, interval: 'month' as const, mandateOnly: false }]
-        : lifetimeUsageOffer ? [{ offer: lifetimeUsageOffer, price: { currency: price.currency, amountMinor: 0 },
-            interval: 'month' as const, mandateOnly: true }] : []);
+    const postpaidOffers = terms.flatMap<DodoCollectionPolicy['postpaidOffers'][number]>(term => term.interval === 'month'
+        ? [{ offer: term.offer, price: term.price, interval: 'month', mandateOnly: false,
+            storageAddons: initialStorageAddons(term, publication.storageAddons) }]
+        : term.lifetimeUsageOffer ? [{ offer: term.lifetimeUsageOffer, price: { currency: term.price.currency, amountMinor: 0 },
+            interval: 'month', mandateOnly: true }] : []);
     return { lifetimeOffers, postpaidOffers };
 }
 
@@ -58,6 +59,14 @@ export async function loadConfiguredDodoRuntime(db: Db, settings: DodoSettings =
         ...collectionOffers(publication),
         customerPortalEnabled: settings.DODO_PAYMENTS_CUSTOMER_PORTAL_ENABLED === 'true',
         hasSavedLifetimeOffer: (customer, offer) => hasSavedLifetimeOffer(db, customer, offer),
+        hasSavedFounderGrant: async (operationId, founderSetupId, email, offer) => Boolean(await db.collection<User>(Collections.USERS).findOne({
+            email, 'localBilling.source': 'lifetime', 'localBilling.terms.postpaid': true,
+            'localBilling.feeWaiver.amountMinor': 20_000, 'localBilling.customer': { $exists: false },
+            'localBilling.lifetimeUsageCheckout.operationId': operationId,
+            'localBilling.lifetimeUsageCheckout.founderSetupId': founderSetupId,
+            'localBilling.lifetimeUsageOffer.provider': offer.provider, 'localBilling.lifetimeUsageOffer.id': offer.id,
+            'localBilling.lifetimeUsageOffer.environment': offer.environment, 'localBilling.lifetimeUsageOffer.merchantAccount': offer.merchantAccount,
+        }, { projection: { _id: 1 } })),
         beforeSubmit: async operation => {
             const active = await readOfferPublication(db, scope).catch(() => null);
             const current = readDodoConnectionSettings(settings);

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { ObjectId } from 'mongodb';
 
 import type { User } from '@/lib/db/types';
+import { weightedBlocks } from '@/lib/billing/catalog';
+import { ONE_TIME_TRIAL } from '@/lib/installation-defaults';
 import { contractFixture } from '@/test/billing-fixtures';
 
 async function getAccessControlTranscriptionModule() {
@@ -45,9 +47,7 @@ function createUser(overrides: Partial<User> = {}): User {
         totalContacts: 0,
         totalRecordings: 0,
         totalDuration: 0,
-        billingSettings: {
-            allowOverage: false,
-        },
+        billingSettings: { usage: { transcription: false, storage: false, monthlyLimitMinor: 0 } },
         ...overrides,
     };
 }
@@ -63,9 +63,7 @@ test('blocks paid users from exceeding transcription allocation when overage is 
 test('allows paid users to exceed transcription allocation when overage is enabled', async () => {
     const { checkTranscriptionAccess } = await getAccessControlTranscriptionModule();
     const result = checkTranscriptionAccess(createUser({
-        billingSettings: {
-            allowOverage: true,
-        },
+        billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } },
     }), 3601);
 
     assert.deepEqual(result, { allowed: true });
@@ -76,23 +74,25 @@ test('keeps free-tier transcription limits strict', async () => {
     const result = checkTranscriptionAccess(createUser({
         planKey: 'free-trial', localBilling: undefined,
         billingEntitlement: { source: 'trial', grantedAt: new Date('2026-01-01') },
-        transcriptionUsed: 3600,
-        transcriptionAllocation: 3600,
+        transcriptionUsed: ONE_TIME_TRIAL.weightedSeconds,
+        transcriptionAllocation: ONE_TIME_TRIAL.weightedSeconds,
     }), 1);
 
     assert.equal(result.allowed, false);
     assert.match(result.reason || '', /Free Trial/);
 });
 
-test('a blocked transcription still shows the final quarter minute available', async () => {
+test('the last quarter minute of trial time covers one 1× block but not a longer or 2× recording', async () => {
     const { checkTranscriptionAccess } = await getAccessControlTranscriptionModule();
     const user = createUser({
         planKey: 'free-trial', localBilling: undefined,
         billingEntitlement: { source: 'trial', grantedAt: new Date('2026-01-01') },
-        transcriptionUsed: 3585, transcriptionAllocation: 3600,
+        transcriptionUsed: 29 * 60 + 45, transcriptionAllocation: ONE_TIME_TRIAL.weightedSeconds,
     });
-    assert.match(checkTranscriptionAccess(user, 30).reason || '', /0\.25 min of weighted transcription time remaining/);
-    assert.deepEqual(checkTranscriptionAccess(user, 15), { allowed: true });
+    for (const blocks of [weightedBlocks(16, 1), weightedBlocks(1, 2)]) {
+        assert.match(checkTranscriptionAccess(user, blocks * 15).reason || '', /0\.25 min of weighted transcription time remaining/);
+    }
+    assert.deepEqual(checkTranscriptionAccess(user, weightedBlocks(1, 1) * 15), { allowed: true });
 });
 
 test('does not treat the legacy free alias as a canonical free-trial plan key', async () => {

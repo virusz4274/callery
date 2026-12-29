@@ -19,10 +19,10 @@ export const dodoFixture = Object.freeze({
 });
 
 const prices = new Map([
-  [dodoFixture.baseProductId, { recurring: true, amountMinor: 1000 }],
-  [dodoFixture.proProductId, { recurring: true, amountMinor: 1000 }],
-  [dodoFixture.lifetimeProductId, { recurring: false, amountMinor: 4000 }],
-  [dodoFixture.lifetimeUsageProductId, { recurring: true, amountMinor: 0 }],
+  [dodoFixture.baseProductId, { name: 'Standard', recurring: true, amountMinor: 1000 }],
+  [dodoFixture.proProductId, { name: 'Pro', recurring: true, amountMinor: 2000 }],
+  [dodoFixture.lifetimeProductId, { name: 'Founder access', recurring: false, amountMinor: 20000 }],
+  [dodoFixture.lifetimeUsageProductId, { name: 'Founder usage', recurring: true, amountMinor: 0 }],
 ]);
 const merchant = { business_id: dodoFixture.businessId, brand_id: dodoFixture.brandId };
 const customerIdFor = email => 'customer_' + email.slice(0, -'@acceptance.invalid'.length).replaceAll('-', '_');
@@ -60,7 +60,7 @@ function getOperation(metadata, purpose) {
 }
 
 function product(productId, config) {
-  return { ...merchant, product_id: productId, is_recurring: config.recurring, credit_entitlements: [], addons: [],
+  return { ...merchant, product_id: productId, name: config.name, archived: false, is_recurring: config.recurring, credit_entitlements: [], addons: [],
     price: { type: config.recurring ? 'recurring_price' : 'one_time_price', currency: 'USD', price: config.amountMinor,
       tax_inclusive: false, ...(config.recurring ? { payment_frequency_count: 1, payment_frequency_interval: 'Month',
         subscription_period_count: 10, subscription_period_interval: 'Year' } : {}) } };
@@ -161,10 +161,25 @@ async function history(stateDir, kind, search) {
   }))).filter(row => row && (!customer || row.customer.customer_id === customer)
     && (!authorization || row.subscription_id === authorization) && (!since || Date.parse(row.created_at) >= Date.parse(since))
     && (!status || row.status === status));
+  rows.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  return paginated(rows, search);
+}
+
+function paginated(rows, search) {
   const size = Number(search.get('page_size')), page = Number(search.get('page_number'));
   assert.ok(Number.isSafeInteger(size) && size > 0 && Number.isSafeInteger(page) && page >= 0);
-  rows.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   return Response.json({ items: rows.slice(page * size, (page + 1) * size) });
+}
+
+function productList(search) {
+  assert.deepEqual(search.getAll('brand_id'), [dodoFixture.brandId]);
+  assert.equal(search.get('archived'), 'false');
+  const rows = Array.from(prices, ([id, config]) => {
+    const { price } = product(id, config);
+    return { ...merchant, product_id: id, name: config.name, is_recurring: config.recurring, archived: false,
+      currency: price.currency, tax_inclusive: price.tax_inclusive, price: price.price, price_detail: price };
+  });
+  return paginated(rows, search);
 }
 
 export function createDodoFixtureFetch({ stateDir }, forward = globalThis.fetch) {
@@ -183,6 +198,7 @@ export function createDodoFixtureFetch({ stateDir }, forward = globalThis.fetch)
     const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
     const [, resource, id, operation] = url.pathname.split('/');
     const readBody = async () => JSON.parse(typeof init?.body === 'string' ? init.body : await request?.clone().text() ?? 'null');
+    if (method === 'GET' && url.pathname === '/products') return productList(url.searchParams);
     if (method === 'GET' && resource === 'products' && prices.has(id)) return Response.json(product(id, prices.get(id)));
     if (method === 'POST' && resource === 'checkouts' && !id) return startCheckout(stateDir, await readBody());
     if (method === 'GET' && !id && ['refunds', 'disputes'].includes(resource)) return Response.json({ items: [] });

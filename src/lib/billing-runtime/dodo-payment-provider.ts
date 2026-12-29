@@ -2,7 +2,7 @@ import 'server-only';
 import { type ExternalReference } from '@/lib/billing/providers/contract';
 import { startDodoPlanCheckout } from './customer-routing';
 import { assertConfiguredDodoScope, loadConfiguredDodoRuntime, type ConfiguredDodoRuntime } from './dodo-config';
-import { publicOffer } from './offer-views';
+import { visiblePlans } from './offer-views';
 import { startDodoReplacementCheckout } from './replacement-subscription';
 import type { LocalPaymentConnection } from './local-payment-connection';
 import type { LocalPaymentProvider } from './local-payment-providers';
@@ -13,20 +13,19 @@ export function dodoPaymentConnection(runtime: ConfiguredDodoRuntime | null, cus
 }
 
 export const dodoPaymentProvider: LocalPaymentProvider = {
-    start: async ({ subject, body, urls, database }) => startDodoPlanCheckout(subject, body.planKey, body.catalogVersion, urls, await database()),
+    start: async ({ subject, body, urls, database }) => startDodoPlanCheckout(
+        subject, body.planKey, body.catalogVersion, urls, await database(), loadConfiguredDodoRuntime, body.storageAddonVersion),
     replace: async ({ subject, body, urls, database }) => {
         const db = await database();
         return startDodoReplacementCheckout(db, await loadConfiguredDodoRuntime(db), subject, body.planKey, body.catalogVersion, urls);
     },
-    async readPublicPlans(db, strict) {
+    async readPublicPlans(db, strict, buyer) {
         const runtime = await loadConfiguredDodoRuntime(db);
         if (!runtime) {
             if (strict) throw new Error('Published pricing requires a configured Dodo connection.');
             return [];
         }
-        if (runtime.publication) return runtime.publication.offers.map(offer => ({
-            ...publicOffer(offer), isPurchasable: runtime.collectionStatus === 'ready',
-        })).sort((a, b) => a.price - b.price || a.name.localeCompare(b.name));
+        if (runtime.publication) return visiblePlans(db, runtime.publication, runtime.collectionStatus === 'ready', buyer);
         if (strict) throw new Error('Published pricing requires a Dodo offer catalog.');
         return [];
     },

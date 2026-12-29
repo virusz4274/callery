@@ -13,7 +13,7 @@ import {
   type MarketingPricing,
 } from '@/lib/marketing-pricing';
 import styles from '@/components/marketing/pricing.module.css';
-import { LIFETIME_POSTPAID_MONTHLY_MINIMUM_MINOR, LIFETIME_POSTPAID_THRESHOLD_MINOR, POSTPAID_MINIMUM_MINOR, POSTPAID_THRESHOLD_MINOR } from '../../shared/postpaid-terms';
+import { FOUNDER_STORAGE_MAX_MINOR, POSTPAID_MINIMUM_MINOR, USAGE_TERMS } from '../../shared/postpaid-terms';
 
 type PricingSectionProps = {
   pricing: MarketingPricing;
@@ -22,9 +22,9 @@ type PricingSectionProps = {
 
 const count = (value: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(value);
 const cadence = (interval: MarketingPlan['interval']) => interval === 'lifetime' ? 'once' : '/ month';
-const subscriptionUsagePayment = formatMarketingPrice(POSTPAID_THRESHOLD_MINOR / 100, 'USD');
-const lifetimeUsagePayment = formatMarketingPrice(LIFETIME_POSTPAID_THRESHOLD_MINOR / 100, 'USD');
-const monthlyUsageMinimum = formatMarketingPrice(LIFETIME_POSTPAID_MONTHLY_MINIMUM_MINOR / 100, 'USD');
+const standardTrigger = formatMarketingPrice(USAGE_TERMS.standard.thresholdMinor / 100, 'USD');
+const proTrigger = formatMarketingPrice(USAGE_TERMS.pro.thresholdMinor / 100, 'USD');
+const lifetimeUsagePayment = formatMarketingPrice(USAGE_TERMS.lifetime.thresholdMinor / 100, 'USD');
 const finalUsageMinimum = formatMarketingPrice(POSTPAID_MINIMUM_MINOR / 100, 'USD');
 
 function storageAllowance(plan: MarketingPlan) {
@@ -98,7 +98,7 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
               <ul className={styles.allowances}>
                 <li><Check aria-hidden="true" /><span>{formatMarketingStorage(pricing.trial.storageBytes)} storage included</span></li>
                 <li><Check aria-hidden="true" /><span>{count(pricing.trial.weightedMinutes)} weighted transcription minutes included</span></li>
-                <li><Check aria-hidden="true" /><span>No credit card needed</span></li>
+                <li><Check aria-hidden="true" /><span>Trial ends automatically</span></li>
               </ul>
             </article>
           )}
@@ -130,6 +130,15 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
                     {weightedMinute !== undefined && <span className={styles.planRate}>{formatUsageUsd(weightedMinute)} per {plan.interval === 'lifetime' ? 'weighted minute' : 'extra weighted minute'}</span>}
                   </span></li>
                   {!plan.usage && <li><Check aria-hidden="true" /><span>{extraUsage(plan)}</span></li>}
+                  {plan.interval === 'monthly' && plan.storagePacks?.length ? (
+                    <li><Check aria-hidden="true" /><span>Optional storage packs
+                      {plan.storagePacks.map((pack, index) => (
+                        <span key={index} className={styles.planRate}>
+                          +{formatMarketingStorage(pack.storageBytes)} for {formatMarketingPrice(pack.amountMinor / 100, plan.currency)}/month
+                        </span>
+                      ))}
+                    </span></li>
+                  ) : null}
                 </ul>
                 {checkoutError?.key === plan.key && <p className={styles.checkoutError} role="alert">{checkoutError.message}</p>}
               </article>
@@ -171,8 +180,8 @@ export function PricingSection({ pricing, salesEmail }: PricingSectionProps) {
         <section className={styles.usage} aria-labelledby="usage-heading">
           <div className={styles.sectionHeading}>
             <h2 id="usage-heading">Understand what you use.</h2>
-            {postpaidRecurring && <p>Subscription plans use included allowances first. With extra usage enabled, we charge {subscriptionUsagePayment} each time unpaid usage reaches that amount before tax. The remaining balance is added to your monthly payment.</p>}
-            {postpaidLifetime && <p>Lifetime usage is collected at {lifetimeUsagePayment} mid-cycle. At month-end, balances of {monthlyUsageMinimum} or more are due, and smaller balances carry forward. If you close your account, we collect final usage balances of {finalUsageMinimum} or more and waive smaller balances.</p>}
+            {postpaidRecurring && <p>Subscription plans use included allowances first. You can enable up to 20 GiB of extra storage beyond your plan and any pack. With extra usage enabled, we collect unpaid usage at {standardTrigger} on Standard or {proTrigger} on Pro before tax. The remaining balance is added to your monthly payment.</p>}
+            {postpaidLifetime && <p>Lifetime storage recurs monthly and is limited to {formatMarketingPrice(FOUNDER_STORAGE_MAX_MINOR / 100, 'USD')} of storage usage per month. We collect usage quarterly or when it reaches {lifetimeUsagePayment} before tax. Large storage balances may require earlier payment. Balances below {finalUsageMinimum} carry forward. If you close your account, we collect final usage balances of {finalUsageMinimum} or more and waive smaller balances.</p>}
           </div>
           <div className={styles.usageExplanation}>
             <p>Audio time is rounded up to the next 15 seconds. Your transcription choice changes how quickly included minutes are used.</p>

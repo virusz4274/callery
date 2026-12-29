@@ -156,6 +156,7 @@ Current admin action files:
 - `src/app/actions/admin-settings.ts`
 - `src/app/actions/admin-announcements.ts`
 - `src/app/actions/admin-plans.ts`
+- `src/app/actions/admin-local-offers.ts`
 - `src/app/actions/processing-queue.ts`
 - `src/app/actions/audit-log.ts`
 - `src/app/actions/admin/stats.ts`
@@ -173,6 +174,7 @@ Main admin capabilities:
 - company setup, employee invitations, and company archive queries
 - test email through the configured SMTP or Resend backend
 - plan CRUD
+- billing catalog review, product discovery, verified offer publication and Founder sales controls
 - announcement CRUD
 - system settings updates
 - [processing limits and provider review](admin-guide.md#review-a-provider-result) through `getProcessingQueueStatus`, `saveProcessingQueueLimits` and `reconcileProcessingQueueReview`
@@ -265,7 +267,8 @@ token. They are limited to 30 credential operations per owner per minute.
 
 | Method | Path | Purpose |
 | :--- | :--- | :--- |
-| `POST` | `/api/billing/checkout` | starts Dodo checkout for a published `planKey` and `catalogVersion`. Send `replacementSubscription: true` to start an eligible new monthly plan after closeout |
+| `GET` | `/api/public/pricing` | returns the public pricing snapshot, including available pack sizes and prices |
+| `POST` | `/api/billing/checkout` | starts checkout for a published offer, optionally with a storage pack |
 | `GET` | `/api/billing/purchases/[id]` | reads the signed-in customer's purchase status |
 | `POST` | `/api/billing/subscription/cancel` | requests subscription cancellation at renewal |
 | `POST` | `/api/billing/portal` | opens the current customer's available payment portal |
@@ -274,19 +277,91 @@ token. They are limited to 30 credential operations per owner per minute.
 | `GET` | `/api/billing/status` | returns billing and processing status, including postpaid balances, pending payments and itemized receipts where applicable |
 | `PATCH` | `/api/billing/settings` | updates overage consent, opens Lifetime usage setup, or confirms the exact amount of an eligible postpaid retry |
 | `PATCH` | `/api/billing/storage-addon` | schedules a storage pack change for the next paid Standard or Pro renewal |
+| `GET`, `PATCH` | `/api/billing/storage-recovery` | previews uncovered recordings or saves which recordings to keep first |
 | `POST` | `/api/billing/webhooks/dodo` | verifies and queues signed Dodo events |
 
-These routes are used by the billing-enabled app. Self-hosted installations keep
-billing disabled. Checkout returns a Callery `paymentOperation` ID for checking
-fulfillment.
+Self-hosted installations keep billing disabled. The public pricing endpoint
+returns `404` when billing is disabled and `503` when the snapshot cannot be
+produced. Customer routes require a signed-in account. Send an allowed app
+`Origin` for customer mutations. [Dodo webhooks](#dodo-webhook-delivery) use
+separate signature checks.
 
+#### Checkout
+
+Use the signed-in buyer's `getUpgradeablePlans()` result. Send the selected
+plan's `key` as `planKey` together with its `catalogVersion`. For an initial
+Standard or Pro purchase, optionally send one `storageAddonVersion` from
+`plan.storageAddons[].version`. Omit it for the base plan alone. Callery
+verifies the combined price before granting capacity. For an eligible new
+subscription after closeout, use `getUpgradeablePlans('replacement')` and
+send `replacementSubscription: true` without a pack.
+
+Checkout responds with `{ operationId, status, url? }` and HTTP `200` when a
+redirect URL is available or `202` otherwise. The optional same-origin
+`returnUrl` defaults to `/settings?tab=billing`. The return query parameter
+`paymentOperation` carries the operation ID. Check fulfillment through
+`GET /api/billing/purchases/[id]` using that ID before showing paid access.
+
+#### Paid usage and retries
+
+Read `postpaidOverage` from `GET /api/billing/status`. To update consent,
+send the complete `usage` object to `PATCH /api/billing/settings`. For example,
+the following enables only paid transcription with a USD 5 monthly limit.
+
+```json
+{ "usage": { "transcription": true, "storage": false, "monthlyLimitMinor": 500 } }
+```
+
+The two choices share one monthly limit in integer USD cents. It must be
+positive when either is enabled and may be zero when both are off. If
+`postpaidOverage.storagePreview` is present, show the current additional cost
+(`currentMicros`) and projected monthly cost (`monthlyMicros`) before enabling
+paid storage. Send the reviewed preview's `id` as `storageQuoteId` alongside
+`usage`. A changed quote or insufficient limit can return `409`. Reload status
+and review the new amounts before resubmitting.
+
+For Lifetime accounts with `requiresSetup`, enabling usage starts a separate
+card authorization. Follow the returned `url` when present and refresh billing
+status to check setup. For a failed charge, only offer a retry when
+`postpaidOverage.retry` is present. After confirmation, send that exact
+`{ operationId, amountMinor }` object as `postpaidRetry` in a separate settings
+request.
+
+Fields ending in `Micros` use millionths of a US dollar.
 `GET /api/billing/usage-statement` returns `reservedMicros` separately from
 `outstandingMicros`. For audio with a positive charge, `transcription` entries
 report `weightedSeconds` and the portion covered by `includedSeconds`.
 `transcription_released` records a released reservation. Its `amountMicros`
 does not add to the amount due.
 
-Eligible accounts receive a `storageAddons` object from billing status. It includes tier versions, capacity in bytes, monthly USD cents, the current selection, any scheduled change, and the renewal time. To schedule a change, send the chosen `version` or `null` for removal, `expectedRenewalAt` from `renewalAt`, and `expectedChangeId` from `scheduled.id` or `null`. After a successful response or conflict, reload billing status. The storage capacity changes when the renewal payment is confirmed.
+#### Storage packs and recovery
+
+Eligible accounts receive a `storageAddons` object from billing status. It
+lists available tiers with versions, capacity in bytes and monthly USD cents,
+plus the active pack and any scheduled change. To schedule a change, send
+`PATCH /api/billing/storage-addon` with the chosen
+`version` from `tiers` or `null` for removal, `expectedRenewalAt` from
+`renewalAt`, and `expectedChangeId` from `scheduled.id` or `null`. A reduction
+must accommodate retained files and staged uploads. Reload billing status
+after a successful response or conflict. Capacity changes when the renewal
+payment is confirmed.
+
+When `postpaidOverage.storageRecoveryDeadline` is present, fetch
+`GET /api/billing/storage-recovery`. The response contains `version`,
+`deadline`, `capacityBytes` and `files` in newest-upload-first order. Each
+file includes `id`, `name`, `bytes`, `createdAt`, `pinned` and `keep`. Files
+with `keep: false` are marked for removal after the deadline if coverage
+remains insufficient.
+
+Before the deadline, send `PATCH /api/billing/storage-recovery` with
+`{ version, pinned }` using the latest preview version (64 lowercase hex
+characters) and the full array of prioritized file IDs (24 lowercase hex
+characters each). Up to 1,000 distinct files may be pinned within the
+covered capacity. An empty array clears priorities. Callery keeps pinned
+files first, then the newest remaining files that fit. With zero capacity,
+no files fit. Saving returns an updated preview without deleting files.
+Malformed requests return `400`. On `409`, reload status and the review
+before making a new selection.
 
 ### Mobile Sync
 
@@ -330,7 +405,7 @@ ElevenLabs webhook bodies over 4 MiB are rejected earlier with `413`.
 | `GET` | `/api/cron/process-exports` | claims pending or stale export workers and cleans up expired archives |
 | `GET` | `/api/cron/cleanup-recordings` | enforces cleanup and retention rules |
 | `GET` | `/api/cron/process-ingestion` | recovers uploads and persisted transcription work |
-| `GET` | `/api/cron/process-usage` | reconciles payments and retries persisted usage delivery when billing is enabled |
+| `GET` | `/api/cron/process-usage` | reconciles payments, repairs usage receipts, issues recovery warnings and can claim eligible uncovered recordings for removal |
 | `GET` | `/api/cron/process-postpaid-usage` | reconciles and processes eligible charges and closeout when billing is enabled |
 | `GET` | `/api/cron/process-support` | sends queued support email and retries eligible failed deliveries on the managed service |
 | `GET` | `/api/cron/digest` | sends eligible weekly/monthly activity digests |
@@ -412,4 +487,6 @@ to `active`, `archived`, or `all`. The default is `active`.
 five minutes in company mode or one hour otherwise. API v1 download links have
 their separate five-minute lifetime.
 
-`GET /api/health` checks process/database readiness. `GET /api/cron/process-usage` reconciles managed payment events and repairs usage receipts. `GET /api/cron/process-postpaid-usage` runs postpaid collection and end-of-term settlement. See [scheduled jobs](cron-jobs.md).
+`GET /api/health` checks process/database readiness. The authenticated
+[cron routes](#cron) perform scheduled work, including payment collection
+and storage recovery. See [scheduled jobs](cron-jobs.md).

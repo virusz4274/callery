@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { PublicPlan } from '@/lib/billing/public-types';
+import { INSTALLATION_PLANS } from './installation-defaults';
 import {
     formatMarketingPrice,
     formatMarketingStorage,
@@ -28,7 +29,7 @@ function paidPlan(key = 'standard', overrides: Partial<PublicPlan> = {}): Public
     };
 }
 
-const trial = { key: 'free-trial', isActive: true, limits: { storage: 100 * 1024 ** 2, transcription: 10 * 60 } };
+const trial = INSTALLATION_PLANS.find(plan => plan.key === 'free-trial')!;
 
 test('marketing uses stable public plan names and curated copy instead of imported merchandising', () => {
     const pricing = projectMarketingPricing([
@@ -40,12 +41,24 @@ test('marketing uses stable public plan names and curated copy instead of import
     assert.equal(pricing.plans[0].currency, 'USD');
     assert.equal(pricing.plans[0].storageBytes, 2 * 1024 ** 3);
     assert.equal(pricing.trial?.storageBytes, 100 * 1024 ** 2);
-    assert.equal(pricing.trial?.weightedMinutes, 10);
+    assert.equal(pricing.trial?.weightedMinutes, 30);
     assert.equal(pricing.trial?.durationDays, 30);
+    assert.match(pricing.trial!.description, /No credit card required\./);
     const output = JSON.stringify(pricing);
     for (const internal of ['Sandbox', 'Internal', 'Pro-only', 'Unlimited', 'internal-db', 'minimumMarginBps', 'quantityUnit', 'internal-rate-version']) {
         assert.equal(output.includes(internal), false, internal);
     }
+});
+
+test('public storage packs use published monthly USD terms without private names and checkout identifiers', () => {
+    const large = { storageBytes: 1024 ** 4, amountMinor: 5800 };
+    const small = { storageBytes: 42 * 1024 ** 3, amountMinor: 725 };
+    const storagePacks = [{ ...large, name: 'private name', version: 'private-version' }, small,
+        { ...large, storageBytes: -1 }, { ...large, amountMinor: 0.5 }];
+    const pricing = projectMarketingPricing([paidPlan('standard', { storagePacks }),
+        paidPlan('pro', { storagePacks, currency: 'EUR' }), paidPlan('lifetime', { storagePacks })], null);
+    assert.deepEqual(pricing.plans.map(plan => plan.storagePacks), [[small, large], undefined, undefined]);
+    assert.equal(projectMarketingPricing([paidPlan()], null).plans[0].storagePacks, undefined);
 });
 
 test('unsupported, zero-price and malformed offers never become fake paid plans', () => {
@@ -77,7 +90,7 @@ test('zero allowances stay zero and missing or invalid allowances stay unknown',
 
 test('missing, inactive or invalid onboarding data never invents a free trial', () => {
     for (const source of [null, { ...trial, key: 'internal' }, { ...trial, isActive: false },
-        { ...trial, limits: { storage: -1, transcription: 600 } },
+        { ...trial, limits: { ...trial.limits, storage: -1 } },
         { ...trial, limits: { storage: 100, transcription: Number.NaN } }]) {
         assert.equal(projectMarketingPricing([], source).trial, null);
     }
@@ -145,5 +158,6 @@ test('public price and storage formatting preserves real prices and binary units
     assert.equal(formatMarketingPrice(250, 'USD'), '$250');
     assert.equal(formatMarketingStorage(100 * 1024 ** 2), '100 MiB');
     assert.equal(formatMarketingStorage(2 * 1024 ** 3), '2 GiB');
+    assert.equal(formatMarketingStorage(1024 ** 4), '1 TiB');
     assert.equal(formatMarketingStorage(0), '0 MiB');
 });

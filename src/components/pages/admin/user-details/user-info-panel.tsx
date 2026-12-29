@@ -45,10 +45,10 @@ export function UserInfoPanel({ user, teamMode = false }: UserInfoPanelProps) {
                     <div className="mb-1 flex flex-wrap justify-between gap-2">
                         <span className="text-small">Storage Usage</span>
                         <span className="text-small text-muted">
-                            {(user.storageUsed / 1024 ** 3).toFixed(2)} / {(user.storageAllocation / 1024 ** 3).toFixed(2)} GiB
+                            {(user.storageUsed / 1024 ** 3).toFixed(2)} GiB / {user.storageUnlimited ? 'Unlimited' : `${(user.storageAllocation / 1024 ** 3).toFixed(2)} GiB`}
                         </span>
                     </div>
-                    <SimpleProgress label="Storage usage" value={quotaPercent(user.storageUsed, user.storageAllocation)} />
+                    {!user.storageUnlimited && <SimpleProgress label="Storage usage" value={quotaPercent(user.storageUsed, user.storageAllocation)} />}
                 </div>
                 <div>
                     <div className="mb-1 flex flex-wrap justify-between gap-2">
@@ -58,7 +58,8 @@ export function UserInfoPanel({ user, teamMode = false }: UserInfoPanelProps) {
                         </span>
                     </div>
                     {!!user.transcriptionAllowanceReserved && <p className="text-sm text-muted">Pending jobs reserve another {user.transcriptionAllowanceReserved} weighted seconds.</p>}
-                    <SimpleProgress label="Transcription usage" value={user.transcriptionUnlimited ? 0 : quotaPercent(transcription, user.transcriptionAllocation)} />
+                    {user.grantTranscriptionRenewsAt && <p className="text-sm text-muted">Minutes refresh on <ClientFormattedDate date={user.grantTranscriptionRenewsAt} formatString="PPp" />.</p>}
+                    {!user.transcriptionUnlimited && <SimpleProgress label="Transcription usage" value={quotaPercent(transcription, user.transcriptionAllocation)} />}
                 </div>
             </Card.Content>
         </Card>

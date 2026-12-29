@@ -120,13 +120,15 @@ export function PlanFormBody({ editing, values, setField, errors }: PlanFormBody
                 <div className="mb-5 space-y-1">
                     <h3 className="text-lg font-bold text-foreground">Usage limits</h3>
                     <p id="plan-limits-help" className="text-sm leading-6 text-muted">
-                        Define the included storage and transcription allowance before overage rules apply.
+                        {values.key === 'internal'
+                            ? 'Storage and transcription are unlimited. File size, provider and concurrency limits still apply.'
+                            : 'Define the included storage and transcription allowance before overage rules apply.'}
                     </p>
                 </div>
 
-                <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                {values.key !== 'internal' && <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
                     <div className="flex flex-col gap-2">
-                        <Label htmlFor="plan-storageGB" className="text-sm font-medium">Storage (GB)</Label>
+                        <Label htmlFor="plan-storageGB" className="text-sm font-medium">Storage (GiB)</Label>
                         <Input
                             aria-label="Storage limit in gigabytes"
                             type="number" min={0} step="any"
@@ -141,16 +143,14 @@ export function PlanFormBody({ editing, values, setField, errors }: PlanFormBody
                         <Label htmlFor="plan-transcriptionMinutes" className="text-sm font-medium">Transcription (minutes)</Label>
                         <Input
                             aria-label="Transcription limit in minutes"
-                            disabled={values.key === 'internal'}
                             type="number" min={0} step="any"
                             id="plan-transcriptionMinutes" aria-invalid={!!errors.transcriptionMinutes} aria-describedby={`plan-limits-help${errors.transcriptionMinutes ? ' transcriptionMinutes-error' : ''}`} value={values.transcriptionMinutes}
                             onChange={(event) => setField('transcriptionMinutes', event.target.value)}
                             className="min-h-11 w-full"
                         />
                         <FieldError errors={errors} name="transcriptionMinutes" />
-                        {values.key === 'internal' && <p className="text-xs text-muted">Internal transcription is unlimited. Provider limits and spending circuit breakers still apply.</p>}
                     </div>
-                </div>
+                </div>}
             </Surface>
 
             <Surface variant="secondary" className="p-4">

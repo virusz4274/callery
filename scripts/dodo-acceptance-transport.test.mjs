@@ -30,9 +30,36 @@ function checkout(operationId, options = {}) {
     ...(product === dodoFixture.lifetimeProductId ? { metadata: { callery_operation_id: operationId, callery_purpose: 'lifetime' } } : {
       allowed_payment_method_types: ['credit', 'debit'], metadata: metadata(operationId, 'setup'),
       subscription_data: { on_demand: product === dodoFixture.lifetimeUsageProductId ? { mandate_only: true } : {
-        mandate_only: false, product_price: 1000, product_currency: 'USD' } },
+        mandate_only: false, product_price: product === dodoFixture.proProductId ? 2000 : 1000, product_currency: 'USD' } },
     }) };
 }
+
+test('product discovery requires the fixture brand and paginates the four active catalog choices', async t => {
+  const { request } = await fixture(t);
+  const query = new URLSearchParams({ archived: 'false', page_size: '2', page_number: '0' });
+  const list = () => request('/products?' + query).then(page => page.items);
+  await assert.rejects(list(), { code: 'ERR_ASSERTION' });
+  query.set('brand_id', 'another_brand');
+  await assert.rejects(list(), { code: 'ERR_ASSERTION' });
+  query.set('brand_id', dodoFixture.brandId);
+  const rows = await list();
+  assert.equal(rows.length, 2);
+  query.set('page_number', '1');
+  rows.push(...await list());
+  query.set('page_number', '2');
+  assert.deepEqual(await list(), []);
+  assert.deepEqual(rows.map(row => [row.product_id, row.is_recurring, row.price]), [
+    [dodoFixture.baseProductId, true, 1000], [dodoFixture.proProductId, true, 2000],
+    [dodoFixture.lifetimeProductId, false, 20000], [dodoFixture.lifetimeUsageProductId, true, 0],
+  ]);
+  for (const row of rows) {
+    const detail = await request('/products/' + row.product_id);
+    assert.equal(row.brand_id, dodoFixture.brandId);
+    assert.equal(detail.name, row.name);
+    assert.deepEqual(detail.price, row.price_detail);
+    assert.equal(detail.price.price, row.price);
+  }
+});
 
 test('the same saved authorization charges the exact upfront base, interim overage, and combined renewal', async t => {
   const { stateDir, request } = await fixture(t);
@@ -50,8 +77,8 @@ test('the same saved authorization charges the exact upfront base, interim overa
     product_price: principal, product_currency: 'USD', metadata: metadata(id, 'charge'),
     customer_balance_config: { allow_customer_credits_purchase: false, allow_customer_credits_usage: wallet },
   });
-  await assert.rejects(sendCharge(randomUUID(), 800, true));
-  for (const amountMinor of [800, 1300]) {
+  await assert.rejects(sendCharge(randomUUID(), 1100, true));
+  for (const amountMinor of [1100, 1300]) {
     const chargeId = randomUUID();
     await assert.rejects(settleDodoFixtureCharge(stateDir, chargeId), /production worker must submit/);
     const charge = await sendCharge(chargeId, amountMinor);
@@ -68,12 +95,24 @@ test('the same saved authorization charges the exact upfront base, interim overa
   await assert.rejects(sendCharge(randomUUID(), 1000));
 });
 
+test('Pro requires the higher upfront base price', async t => {
+  const { stateDir, request } = await fixture(t);
+  const operationId = randomUUID();
+  const body = checkout(operationId, { product: dodoFixture.proProductId });
+  const wrong = structuredClone(body);
+  wrong.subscription_data.on_demand.product_price = 1000;
+  await assert.rejects(request('/checkouts', 'POST', wrong), { code: 'ERR_ASSERTION' });
+  await request('/checkouts', 'POST', body);
+  const initial = await settleDodoFixtureCheckout(stateDir, operationId);
+  assert.equal(initial.total_amount - initial.tax, 2000);
+});
+
 test('Lifetime makes one ownership payment and separately saves a zero-value authorization', async t => {
   const { stateDir, request } = await fixture(t);
   const ownershipId = randomUUID();
   await request('/checkouts', 'POST', checkout(ownershipId, { product: dodoFixture.lifetimeProductId }));
   const ownership = await settleDodoFixtureCheckout(stateDir, ownershipId);
-  assert.equal(ownership.total_amount - ownership.tax, 4000);
+  assert.equal(ownership.total_amount - ownership.tax, 20000);
   assert.equal(ownership.subscription_id, null);
   const setupId = randomUUID();
   await request('/checkouts', 'POST', checkout(setupId, { product: dodoFixture.lifetimeUsageProductId, customer: ownership.customer.customer_id }));

@@ -43,7 +43,7 @@ function deferred() {
 
 async function recordingFixture(db: Db, owner: string, count: number, bulk = false) {
     await db.collection('users').insertOne({ authSubject: owner, disabled: false, planKey: 'starter', transcriptionUsed: 0,
-        transcriptionAllocation: 100_000, transcriptionSettings: { autoTranscribe: true, defaultProvider: 'gemini' }, billingSettings: { allowOverage: false } });
+        transcriptionAllocation: 100_000, transcriptionSettings: { autoTranscribe: true, defaultProvider: 'gemini' }, billingSettings: { usage: { transcription: false, storage: false, monthlyLimitMinor: 0 } } });
     const recordings = Array.from({ length: count }, (_, index): Recording => ({
         _id: new ObjectId(), authSubject: owner, contactId: null, contactName: null, phoneNumber: '', normalizedPhoneNumber: '',
         r2Key: `fixture/${owner}/${index}`, fileName: `call-${index}.mp3`, standardizedDisplayName: `Call ${index}`,

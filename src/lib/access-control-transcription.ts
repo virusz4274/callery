@@ -44,7 +44,7 @@ export function checkTranscriptionAccess(user: User, secondsToAdd: number): Acce
         return { allowed: true };
     }
 
-    const allowOverage = canUsePaidOverage(user);
+    const allowOverage = canUsePaidOverage(user, 'transcription');
     if (!allowOverage && newUsage > allocation) {
         const remaining = Math.max(0, allocation - currentUsage);
         return {

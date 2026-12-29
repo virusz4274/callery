@@ -45,9 +45,7 @@ function createUser(overrides: Partial<User> = {}): User {
         totalContacts: 0,
         totalRecordings: 0,
         totalDuration: 0,
-        billingSettings: {
-            allowOverage: false,
-        },
+        billingSettings: { usage: { transcription: false, storage: false, monthlyLimitMinor: 0 } },
         ...overrides,
     };
 }
@@ -63,9 +61,7 @@ test('blocks paid users from exceeding storage allocation when overage is disabl
 test('allows paid users to exceed storage allocation when overage is enabled', async () => {
     const { checkStorageAccess } = await getAccessControlStorageModule();
     const result = checkStorageAccess(createUser({
-        billingSettings: {
-            allowOverage: true,
-        },
+        billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } },
     }), 10);
 
     assert.deepEqual(result, { allowed: true });

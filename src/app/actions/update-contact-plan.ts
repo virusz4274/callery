@@ -1,5 +1,6 @@
 'use server';
 
+import { initialBillingSettings } from '@/lib/billing/usage-preferences';
 import { logger } from '@/lib/logger';
 
 import { logAdminAction } from '@/app/actions/audit-log';
@@ -9,6 +10,8 @@ import { Collections, getMongoDb } from '@/lib/mongodb';
 import { revalidatePath } from 'next/cache';
 import { billingFence, BillingBusyError, withBillingLease } from '@/lib/billing-runtime/account-lock';
 import { hasUnresolvedProviderPurchase } from '@/lib/billing/purchases';
+import { billingEnabled } from '@/lib/config';
+import { isInternalPlanKey } from '@/lib/plans';
 
 class PlanAssignmentError extends Error {}
 
@@ -17,6 +20,7 @@ export async function updateContactPlan(
     planKey: string
 ): Promise<{ success: boolean; message?: string }> {
     const admin = await requireCurrentAdmin();
+    if (typeof planKey !== 'string' || !planKey) return { success: false, message: 'Plan not found' };
 
     const db = await getMongoDb();
     const userObjectId = parseObjectId(userId, 'userId');
@@ -46,18 +50,27 @@ export async function updateContactPlan(
                 || !(current.trialEndsAt instanceof Date) || current.trialEndsAt <= new Date())) {
                 throw new PlanAssignmentError('The one-time Free Trial cannot be restarted through administrator plan assignment.');
             }
+            const recurring = billingEnabled() && !isInternalPlanKey(plan.key) && (plan.interval === 'monthly' || plan.interval === 'yearly');
+            const sameGrant = current.planKey === plan.key && current.billingEntitlement?.source === 'admin'
+                && current.billingEntitlement.reference !== 'selfhost-default-plan';
+            const now = new Date();
+            // Saving an existing grant must not restart the month or erase consumption.
+            const grantedAt = sameGrant ? current.billingEntitlement!.grantedAt : now;
             const updated = await db.collection<User>(Collections.USERS).updateOne(
-                { ...billingFence(current, owner), localBilling: { $exists: false } },
+                { ...billingFence(current, owner), localBilling: { $exists: false },
+                    grantTranscriptionStart: current.grantTranscriptionStart ?? { $exists: false } },
                 {
                     $set: {
                         planKey: plan.key,
                         storageAllocation: plan.limits.storage,
                         transcriptionAllocation: plan.limits.transcription,
-                        billingEntitlement: plan.key === 'free-trial' ? current.billingEntitlement : { source: 'admin', reference: admin._id.toString(), grantedAt: new Date() },
-                        'billingSettings.allowOverage': false,
-                        updatedAt: new Date(),
+                        billingEntitlement: plan.key === 'free-trial' ? current.billingEntitlement : { source: 'admin', reference: admin._id.toString(), grantedAt },
+                        ...(recurring && !sameGrant ? { grantTranscriptionStart: grantedAt, transcriptionUsed: 0 } : {}),
+                        ...(recurring && sameGrant && !current.grantTranscriptionStart ? { grantTranscriptionStart: grantedAt } : {}),
+                        billingSettings: initialBillingSettings(),
+                        updatedAt: now,
                     },
-                    ...(plan.key !== 'free-trial' ? { $unset: { billingRecovery: '' } } : {}),
+                    ...(plan.key !== 'free-trial' ? { $unset: { billingRecovery: '', ...(!recurring ? { grantTranscriptionStart: '' } : {}) } } : {}),
                 }
             );
             if (!updated.matchedCount) throw new PlanAssignmentError('Billing changed during plan assignment. Retry shortly.');

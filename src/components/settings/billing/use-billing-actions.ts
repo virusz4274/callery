@@ -1,3 +1,4 @@
+import type { UsagePreferences } from '@/lib/billing/usage-preferences';
 import { useState } from 'react';
 import { getUpgradeablePlans } from '@/app/actions/plans';
 import type { PostpaidOverageStatus, PublicPlan } from '@/lib/billing/public-types';
@@ -58,7 +59,7 @@ export function useBillingActions(toast: ToastFn, refreshBillingStatus?: () => v
     const handleUpgradeModal = () => loadAvailablePlans();
     const handleReplacementModal = () => loadAvailablePlans('replacement');
 
-    const handleCheckout = async (planKey: string, purpose?: 'replacement') => {
+    const handleCheckout = async (planKey: string, storageAddonVersion?: string, purpose?: 'replacement') => {
         setIsCheckingOut(true);
         try {
             const selectedPlan = availablePlans.find(plan => plan.key === planKey);
@@ -71,6 +72,7 @@ export function useBillingActions(toast: ToastFn, refreshBillingStatus?: () => v
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     planKey,
+                    ...(storageAddonVersion ? { storageAddonVersion } : {}),
                     catalogVersion: selectedPlan.catalogVersion,
                     ...(purpose === 'replacement' ? { replacementSubscription: true } : {}),
                     returnUrl: '/settings?tab=billing',
@@ -100,19 +102,22 @@ export function useBillingActions(toast: ToastFn, refreshBillingStatus?: () => v
             setIsCheckingOut(false);
         }
     };
-    const handleReplacementCheckout = (planKey: string) => handleCheckout(planKey, 'replacement');
+    const handleReplacementCheckout = (planKey: string) => handleCheckout(planKey, undefined, 'replacement');
 
-    const handleToggleOverage = async (newValue: boolean) => {
+    const handleToggleOverage = async (usage: UsagePreferences, storageQuoteId?: string) => {
         setIsTogglingRules(true);
         try {
             const response = await authFetch('/api/billing/settings', {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ allowOverage: newValue }),
+                body: JSON.stringify({ usage, storageQuoteId }),
             });
 
             const data: { error?: string; url?: string; operationId?: string } = await response.json();
-            if (!response.ok) throw new Error(data.error || 'Failed to update settings');
+            if (!response.ok) {
+                if (response.status === 409) refreshBillingStatus?.();
+                throw new Error(data.error || 'Failed to update settings');
+            }
             if (typeof data.url === 'string' && data.url) {
                 window.location.assign(data.url);
                 return;
@@ -124,11 +129,12 @@ export function useBillingActions(toast: ToastFn, refreshBillingStatus?: () => v
             }
 
             toast({
-                title: `Pay per usage ${newValue ? 'enabled' : 'disabled'}`,
+                title: 'Usage settings saved',
                 status: 'success',
             });
 
-            window.location.reload();
+            if (refreshBillingStatus) refreshBillingStatus();
+            else window.location.reload();
         } catch (error: unknown) {
             const message = error instanceof Error ? error.message : 'An unknown error occurred';
             toast({ title: 'Error', description: message, status: 'danger' });

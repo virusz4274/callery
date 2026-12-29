@@ -13,6 +13,9 @@ export function createWebsitePricingSnapshot(pricing: MarketingPricing, sourceAp
                 key: plan.key, name: plan.name, description: plan.description,
                 price: plan.price, currency: plan.currency, interval: plan.interval,
                 storageBytes: plan.storageBytes, weightedMinutes: plan.weightedMinutes,
+                ...(plan.storagePacks?.length ? {
+                    storagePacks: plan.storagePacks.map(({ storageBytes, amountMinor }) => ({ storageBytes, amountMinor })),
+                } : {}),
                 usage: plan.usage, available: Boolean(plan.checkout),
                 ...(plan.overageBilling ? { overageBilling: plan.overageBilling } : {}),
             })),

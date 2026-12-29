@@ -183,7 +183,7 @@ for (const outcome of ['unauthorized', 'error', 'success'] as const) {
   test(`checkout ${outcome} preserves the published offer contract without starting a real payment`, async ({ page }) => {
     await page.goto('/pricing');
     await expect(page.getByRole('button', { name: 'Theme mode', exact: true })).toBeVisible();
-    const choose = page.getByRole('button', { name: /^Choose (Standard|Pro|Lifetime)$/ }).first();
+    const choose = page.getByRole('button', { name: /^Choose (Standard|Pro|Founder Lifetime Access)$/ }).first();
     test.skip(await choose.count() === 0, 'The published catalog has no purchasable published offer.');
     const planKey = await choose.locator('xpath=ancestor::article').getAttribute('data-plan-key');
     expect(['standard', 'pro', 'lifetime']).toContain(planKey);

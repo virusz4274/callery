@@ -174,10 +174,7 @@ async function enqueue(deps: { db: Db; now?: () => Date }, event: ProviderEvent,
     catch (error) {
         if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 11000) throw error;
         const existing = await inbox(deps.db).findOne({ _id });
-        const comparableEvent = { ...event };
-        // Older inbox rows normalized the same event without its original name.
-        if (!existing?.event.providerEventType) delete comparableEvent.providerEventType;
-        if (!existing || existing.discoveryPartition !== discoveryPartition || !isDeepStrictEqual(existing.event, comparableEvent)) {
+        if (!existing || existing.discoveryPartition !== discoveryPartition || !isDeepStrictEqual(existing.event, event)) {
             throw new PaymentProviderError(discoveryPartition ? 'invalid_response' : 'invalid_webhook', 'The provider event conflicts with the saved delivery.');
         }
         return false;

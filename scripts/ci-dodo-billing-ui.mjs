@@ -74,5 +74,7 @@ export async function assertPaidDodoBillingUi(page, storedBytes) {
   await expect(charges.getByText('Unpaid usage before tax')).toBeVisible();
   await expect(charges.getByText('$0.00', { exact: true })).toBeVisible();
   await expect(charges.getByText('Includes $10.00 base price')).toBeVisible();
-  await expect(page.getByRole('switch', { name: 'Allow extra usage', exact: true })).not.toBeChecked();
+  for (const name of ['Allow extra transcription', 'Allow extra storage']) {
+    await expect(page.getByRole('switch', { name, exact: true })).not.toBeChecked();
+  }
 }

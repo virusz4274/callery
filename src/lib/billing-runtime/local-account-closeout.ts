@@ -1,4 +1,5 @@
 import 'server-only';
+import { initialBillingSettings } from '@/lib/billing/usage-preferences';
 import type { Db } from 'mongodb';
 import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { hasUnresolvedProviderPurchase } from '@/lib/billing/purchases';
@@ -46,7 +47,7 @@ export function financialAccountSnapshot(user: User): Partial<User> & Pick<User,
         const postpaidUsage = { ...user.billingAccount.postpaidUsage, nextCheckAt: new Date() };
         snapshot.billingAccount = { ...user.billingAccount, postpaidUsage };
     }
-    return { ...snapshot, _id: user._id, authSubject: user.authSubject, disabled: true, billingSettings: { allowOverage: false } };
+    return { ...snapshot, _id: user._id, authSubject: user.authSubject, disabled: true, billingSettings: initialBillingSettings() };
 }
 
 export async function retainFinancialSettlement(user: User, db: Db): Promise<void> {

@@ -1,21 +1,37 @@
-import { ObjectId, type Db } from 'mongodb';
+import { ObjectId, type Db, type Filter } from 'mongodb';
 import { mutateBillingAccount } from '@/lib/billing-runtime/account-ledger';
+import { BillingBusyError, withBillingLease } from '@/lib/billing-runtime/account-lock';
 import { deleteRecordingWithBillingProof } from '@/lib/billing-runtime/erased-usage-delivery';
 import { capturePostpaidStorageOpening } from '@/lib/billing-runtime/local-usage-ledger';
 import { recalculateContactStats } from '@/lib/db/contacts';
 import { removeRecordingDerivedData } from '@/lib/db/recording-derived-data';
-import type { AdminLog, Recording } from '@/lib/db/types';
+import type { AdminLog, Recording, User } from '@/lib/db/types';
 import { Collections } from '@/lib/mongodb';
 import { recordingRetentionCutoff } from '@/lib/db/recordings/retention';
 import { getTeamSettings } from '@/lib/team-settings';
 import { ApiError } from './contracts';
 import { IntegrationCollections, integrationDb } from './database';
+import type { IngestionJob } from './jobs';
 import { ingestionStorage } from './storage';
 import { requireScope, type ApiActor } from './tokens';
 import type { UploadSession } from './uploads';
 
 const deletionLeaseMs = 10 * 60_000;
 const deletionRetryMs = 60_000;
+
+/** A manual deletion can change which other files still fit. Serialize only
+ * the intent write with recovery selection, never the storage request. */
+async function claimOrdinaryDeletion<T>(db: Db, subject: string, write: () => Promise<T>): Promise<T | undefined> {
+    const recovering = await db.collection<User>(Collections.USERS).findOne({
+        authSubject: subject, storageRecovery: { $exists: true },
+    }, { projection: { _id: 1 } });
+    if (!recovering) return write();
+    try {
+        return await withBillingLease(db, subject, async user => user.storageRecovery?.removingAt ? undefined : write());
+    } catch (error) {
+        if (!(error instanceof BillingBusyError)) throw error;
+    }
+}
 
 export async function requestRecordingDeletion(actor: ApiActor, id: string, database?: Db) {
     requireScope(actor, 'recordings:delete');
@@ -32,12 +48,16 @@ export async function requestRecordingDeletion(actor: ApiActor, id: string, data
     if (recording?.apiDeletion) return { id, state: 'pending' as const };
     if (recording) await requireFinalized(db, recording);
     const now = new Date();
-    if (recording) await recordings.updateOne({ ...owned, apiDeletion: { $exists: false } }, {
-        $set: { apiDeletion: {
-            requestedAt: now, retryAt: now, auditId: new ObjectId(), actorId: actor.user._id.toHexString(),
-            actorEmail: actor.user.email, tokenId: actor.principal.credentialId,
-        }, updatedAt: now },
-    });
+    if (recording) {
+        const tokenId = actor.principal.credentialId;
+        const claim = await claimOrdinaryDeletion(db, owned.authSubject, () => recordings.updateOne({ ...owned, apiDeletion: { $exists: false } }, {
+            $set: { apiDeletion: {
+                requestedAt: now, retryAt: now, auditId: new ObjectId(), actorId: actor.user._id.toHexString(),
+                actorEmail: actor.user.email, tokenId,
+            }, updatedAt: now },
+        }));
+        if (!claim) throw new ApiError(409, 'storage_recovery_busy', 'Storage recovery is updating. Retry shortly.', 5);
+    }
     const pending = await recordings.findOne({ ...owned, apiDeletion: { $exists: true } }, { projection: { _id: 1 } });
     // Completed deletion, an unknown ID, and another owner's recording have
     // the same response, including after the recording document has gone away.
@@ -49,6 +69,53 @@ async function requireFinalized(db: Db, recording: Pick<Recording, 'ingestionId'
         .findOne({ _id: recording.ingestionId, state: { $in: ['initializing', 'uploading', 'finalizing'] } }, { projection: { _id: 1 } })) {
         throw new ApiError(409, 'upload_busy', 'The recording is still being finalized. Retry shortly.', 5);
     }
+}
+
+/** The caller holds the billing and export leases and has verified the uncovered
+ * bytes. Each successful claim is final. Leave erasure to upload maintenance
+ * after those leases are released. */
+export async function claimUncoveredRecordings(db: Db, subject: string, files: Array<{ _id: ObjectId; fileSize: number }>, now: Date): Promise<number> {
+    if (!subject || !files.length || !Number.isFinite(+now)) return 0;
+    const sizes = new Map<string, number>();
+    for (const { _id, fileSize } of files) {
+        if (!(_id instanceof ObjectId) || !Number.isSafeInteger(fileSize) || fileSize <= 0 || sizes.has(_id.toHexString())) return 0;
+        sizes.set(_id.toHexString(), fileSize);
+    }
+    const recordings = db.collection<Recording>(Collections.RECORDINGS);
+    const idle: Filter<Recording> = {
+        authSubject: subject, apiDeletion: { $exists: false },
+        transcriptionStatus: { $in: ['pending', 'completed', 'failed'] },
+        transcriptionQueuedJobId: { $exists: false }, transcriptionCompletionPending: { $exists: false },
+        'processingStatus.state': { $nin: ['running', 'needs_review'] },
+        $or: [{ processingLease: { $exists: false } }, { 'processingLease.kind': 'edit', 'processingLease.until': { $lte: now } }],
+    };
+    // Preflight the entire selection before committing its first irreversible row.
+    const rows = await recordings.find({ ...idle, _id: { $in: files.map(file => file._id) } },
+        { projection: { fileSize: 1, ingestionId: 1, r2Key: 1 } }).toArray();
+    if (rows.length !== files.length || rows.some(row => !row.r2Key || sizes.get(row._id.toHexString()) !== row.fileSize)) return 0;
+    const uploads = rows.flatMap(row => row.ingestionId ? [row.ingestionId] : []);
+    if (uploads.length && await db.collection<UploadSession>(IntegrationCollections.uploads).findOne({
+        _id: { $in: uploads }, state: { $in: ['initializing', 'uploading', 'finalizing'] },
+    }, { projection: { _id: 1 } })) return 0;
+    if (await db.collection<IngestionJob>(IntegrationCollections.jobs).findOne({
+        owner: subject, recordingId: { $in: [...sizes.keys()] }, state: { $in: ['pending', 'running', 'submitted', 'needs_review'] },
+    }, { projection: { _id: 1 } })) return 0;
+    if (await recordings.findOne({ authSubject: subject, apiDeletion: { $exists: true } }, { projection: { _id: 1 } })) return 0;
+
+    // Standalone MongoDB has no cross-document transaction. Preserve the
+    // caller's removal order and stop at the first lost comparison.
+    const selected = new Map(rows.map(row => [row._id.toHexString(), row]));
+    let claimed = 0;
+    for (const { _id, fileSize } of files) {
+        const row = selected.get(_id.toHexString())!;
+        const result = await recordings.updateOne({ ...idle, _id, fileSize, r2Key: row.r2Key, ingestionId: row.ingestionId ?? { $exists: false } }, {
+            $set: { apiDeletion: { channel: 'storage-recovery', actorId: 'system', actorEmail: '', auditId: new ObjectId(),
+                requestedAt: now, storageStartedAt: now, retryAt: now }, updatedAt: now },
+        });
+        if (!result.matchedCount) break;
+        claimed++;
+    }
+    return claimed;
 }
 
 type Source = { channel: 'browser'; actorId: string; actorEmail: string } | { channel: 'retention' };
@@ -72,8 +139,10 @@ export async function deleteSelectedRecording(db: Db, recording: Pick<Recording,
     const cutoff = source.channel === 'retention' ? await recordingRetentionCutoff(db, authSubject, now) : null;
     if (source.channel === 'retention' && !cutoff) return 'skipped';
     const intent = source.channel === 'browser' ? source : { ...source, actorId: 'system', actorEmail: '' };
-    const claim = await recordings.updateOne({ ...owned, apiDeletion: { $exists: false }, ...(cutoff && { recordedAt: { $lt: cutoff } }) },
-        { $set: { apiDeletion: { ...intent, requestedAt: now, retryAt: now, auditId: new ObjectId() }, updatedAt: now } });
+    const claim = await claimOrdinaryDeletion(db, authSubject, () => recordings.updateOne(
+        { ...owned, apiDeletion: { $exists: false }, ...(cutoff && { recordedAt: { $lt: cutoff } }) },
+        { $set: { apiDeletion: { ...intent, requestedAt: now, retryAt: now, auditId: new ObjectId() }, updatedAt: now } }));
+    if (!claim) return source.channel === 'retention' ? 'busy' : 'skipped';
     if (!claim.matchedCount) return 'skipped';
     const result = await processRecordingDeletions(db, 1, _id);
     return result.deleted ? 'deleted' : 'pending';
@@ -114,7 +183,11 @@ export async function processRecordingDeletions(db: Db, limit = 5, selected?: Ob
             if (await db.collection(Collections.USERS).findOne({ authSubject: owner }, { projection: { _id: 1 } })) {
                 await mutateBillingAccount(owner, async (account, user) => {
                     if (account.apiRecordingDeletions?.[id] || !await recordings.findOne(claimed, { projection: { _id: 1 } })) return;
-                    if (user.localBilling?.terms.postpaid) capturePostpaidStorageOpening(account, user, new Date());
+                    // Recovery removes bytes already outside the paid allowance.
+                    // Replaying cleanup must never create new billable opening stock.
+                    if (intent.channel !== 'storage-recovery' && user.localBilling?.terms.postpaid) {
+                        capturePostpaidStorageOpening(account, user, new Date());
+                    }
                     user.storageUsed = Math.max(0, (user.storageUsed ?? 0) - recording.fileSize);
                     user.totalRecordings = Math.max(0, (user.totalRecordings ?? 0) - 1);
                     user.totalDuration = Math.max(0, (user.totalDuration ?? 0) - recording.duration);

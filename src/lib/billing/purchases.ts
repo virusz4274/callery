@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Db } from 'mongodb';
 import { utcMonthBoundary } from './calendar';
 import type { LocalBillingOffer } from './local-account';
+import { initialCheckoutPrice } from './offer-catalog';
 import { matchesPostpaidAuthorization } from './postpaid-usage';
 import {
     assertProviderReference, PaymentProviderError, type CheckoutRequest, type ExternalReference, type Money,
@@ -167,12 +168,13 @@ function isPostpaidInitial(purchase: Purchase) {
 function matchesPurchaseOperation(purchase: Purchase, payment: PaymentSnapshot) {
     return isPostpaidInitial(purchase)
         ? payment.postpaidCorrelation?.purpose === 'setup' && payment.postpaidCorrelation.operationId === purchase._id
+            && payment.postpaidCorrelation.storageAddonVersion === purchase.terms.initialStorageAddon?.version
         : !payment.postpaidCorrelation && payment.correlation?.operationId === purchase._id && payment.correlation.purpose === purchase.purpose;
 }
 
 function verifyTerms(request: CheckoutRequest, terms: LocalBillingOffer, offerVersion: string) {
     if (terms.postpaid !== true || terms.catalogVersion !== offerVersion || !isSameReference(request.offer, terms.offer)
-        || !priceMatches(request.price, terms.price)
+        || !priceMatches(request.price, initialCheckoutPrice(terms))
         || (request.purpose === 'lifetime' ? terms.interval !== 'lifetime' : request.interval !== 'month' || terms.interval !== 'month')) {
         throw invalidPurchase('This purchase requires matching published postpaid offer terms.');
     }
@@ -232,6 +234,7 @@ export async function startProviderPurchase(
         const other = await purchases(db).findOne({ activeSlot });
         if (other) return purchaseStatus(other, isSameScope(other.scope, adapter.scope) && other.purpose === purpose
             && other.offerVersion === offerVersion && isSameReference(other.offer, request.offer) && priceMatches(other.price, request.price)
+            && other.terms.initialStorageAddon?.version === terms.initialStorageAddon?.version
             && other.terms.replacement?.sourceCoverage.endsAt === replacement?.sourceCoverage.endsAt
             && other.terms.replacement?.sourceCoverage.payment.id === replacement?.sourceCoverage.payment.id);
         throw new PaymentProviderError('uncertain', 'A concurrent purchase changed. Check billing before trying again.');
@@ -242,7 +245,10 @@ export async function startProviderPurchase(
     try {
         await deps.beforeCheckout?.();
         const result = isPostpaidInitial(purchase)
-            ? await adapter.postpaid!.startCheckout({ operationId: request.operationId, offer: request.offer, price: request.price,
+            ? await adapter.postpaid!.startCheckout({ operationId: request.operationId, offer: request.offer, price: terms.price,
+                ...(terms.initialStorageAddon && { initialStorageAddon: {
+                    version: terms.initialStorageAddon.version, amountMinor: terms.initialStorageAddon.amountMinor,
+                } }),
                 interval: 'month', customer: request.customer, returnUrl: request.returnUrl, cancelUrl: request.cancelUrl, mandateOnly: false })
             : await adapter.startCheckout(request);
         assertProviderReference(adapter.scope, 'checkout', result.checkout);
@@ -290,6 +296,18 @@ export async function findActiveProviderPurchase(subject: string, db: Db): Promi
     return purchase ? purchaseStatus(purchase) : null;
 }
 
+/** A sales change must not strand a previously issued checkout or expose a different purchase. */
+export async function findActiveFounderPurchase(subject: string, db: Db, terms: LocalBillingOffer) {
+    const purchase = await purchases(db).findOne({ subject, activeSlot: key([subject, 'base']), purpose: 'lifetime', status: UNRESOLVED });
+    return purchase && purchase.offerVersion === terms.catalogVersion && isSameReference(purchase.offer, terms.offer)
+        && priceMatches(purchase.price, terms.price) ? purchaseStatus(purchase) : null;
+}
+
+export function countActiveFounderPurchases(db: Db, scope: ProviderScope) {
+    return purchases(db).countDocuments({ purpose: 'lifetime', status: UNRESOLVED, activeSlot: { $exists: true },
+        'scope.provider': scope.provider, 'scope.merchantAccount': scope.merchantAccount, 'scope.environment': scope.environment });
+}
+
 /** A paid base purchase may retain its slot for idempotency. Only unresolved purchases block closeout. */
 export async function hasUnresolvedProviderPurchase(db: Db, subject: string): Promise<boolean> {
     return Boolean(await purchases(db).findOne({ subject, activeSlot: { $exists: true }, status: UNRESOLVED }, { projection: { _id: 1 } }));
@@ -312,7 +330,7 @@ async function verifyPurchase(
         payment: payment.payment, price: purchase.price,
     };
     const terms = purchase.terms;
-    if (!terms || payment.total.currency.toUpperCase() !== purchase.price.currency.toUpperCase()
+    if (!terms || !priceMatches(initialCheckoutPrice(terms), purchase.price) || payment.total.currency.toUpperCase() !== purchase.price.currency.toUpperCase()
         || payment.netMinor !== purchase.price.amountMinor || !Number.isSafeInteger(payment.total.amountMinor)
         || payment.total.amountMinor < purchase.price.amountMinor) throw invalidPurchase('The confirmed payment does not cover the published offer.');
     if (purpose === 'lifetime') {

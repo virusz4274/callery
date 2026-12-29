@@ -38,15 +38,15 @@ const ATLAS_SEARCH_INDEX_CONFIG = {
 
 export function printAtlasIndexInstructions() {
     logger.info('');
-    logger.info('📝 Note: For Atlas Search and Vector Search, create indexes manually in MongoDB Atlas UI:');
+    logger.info('Optional search indexes require separate setup. Ordinary keyword search works without them. See docs/setup-guide.md#search-setup.');
     logger.info('');
-    logger.info('1. Atlas Search Index (for keyword/full-text search):');
+    logger.info('1. Atlas Search index for full-text API search');
     logger.info('   - Index name: recordings_text_search');
     logger.info('   - Collection: recordings');
     logger.info('   - JSON Configuration:');
     logger.info(JSON.stringify(ATLAS_SEARCH_INDEX_CONFIG, null, 2));
     logger.info('');
-    logger.info('2. Atlas Vector Search Index (for semantic search):');
+    logger.info('2. MongoDB Vector Search index for semantic search');
     logger.info(`   - Index name: ${PASSAGE_VECTOR_INDEX}`);
     logger.info(`   - Collection: ${PASSAGES_COLLECTION}`);
     logger.info('   - JSON Configuration:');

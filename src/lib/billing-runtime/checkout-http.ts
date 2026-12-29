@@ -16,9 +16,10 @@ import { BillingBusyError } from './account-lock';
 const CheckoutBodySchema = z.strictObject({
     planKey: z.string().trim().min(1).max(100),
     catalogVersion: z.string().trim().min(1).max(200),
+    storageAddonVersion: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     replacementSubscription: z.literal(true).optional(),
     returnUrl: z.string().max(2048).optional(),
-});
+}).refine(body => !body.storageAddonVersion || (!body.replacementSubscription && ['standard', 'pro'].includes(body.planKey)));
 
 export interface CheckoutHttpDependencies {
     subject: (request: NextRequest) => Promise<string | null>;

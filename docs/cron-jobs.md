@@ -7,8 +7,8 @@ Cloudflare Workers use a [separate native schedule](cloudflare-workers.md#backgr
 | Endpoint | Schedule (UTC) | Work |
 | --- | --- | --- |
 | `/api/cron/process-exports` | Every 5 minutes | Generate/recover cached exports; delete expired archives and orphaned write intents |
-| `/api/cron/process-usage` | Every 5 minutes | Reconcile payments and reversals and repair usage receipts when billing is enabled |
-| `/api/cron/process-postpaid-usage` | Every minute | Reconcile eligible charges and account closeout when billing is enabled |
+| `/api/cron/process-usage` | Every 5 minutes | With billing enabled, reconcile payments and reversals, repair receipts, check storage coverage, send warnings and queue eligible removals after recovery deadlines |
+| `/api/cron/process-postpaid-usage` | Every minute | With billing enabled, account for retained storage, collect eligible usage charges and reconcile account closeout |
 | `/api/cron/process-ingestion` | Every 5 minutes | Recover uploads, process persisted transcription work, retry API recording deletion and object cleanup, and deliver outbound recording events |
 | `/api/cron/process-support` | Every 5 minutes | Recover queued email delivery when support intake is enabled |
 | `/api/cron/cleanup-recordings` | Daily at 03:00 | Apply recording retention and retry expired account cleanup |
@@ -41,7 +41,12 @@ digests if email is enabled. On Vercel, the scheduler sends the configured
 `CRON_SECRET` in the authorization header.
 [Vercel cron authorization](https://vercel.com/docs/schedules/cron-jobs/manage-cron-jobs#securing-cron-jobs)
 
-For a smoke check, load `CRON_SECRET` securely into the terminal environment and set `APP_ORIGIN` to your instance's origin. This endpoint returns 401 without the header. With billing disabled and the correct secret, it returns `{"billingEnabled":false}`.
+For a **billing-disabled** scheduler check, load `CRON_SECRET` securely into the terminal environment and set `APP_ORIGIN` to your instance's origin. This endpoint returns 401 without the header. With billing disabled and the correct secret, it returns `{"billingEnabled":false}`.
+
+**With billing enabled this request runs maintenance.** It can reconcile
+payments, start storage recovery, send warnings and queue recordings for
+removal when recovery expires. To check connectivity without running a job,
+use `GET /api/health` and inspect the scheduler logs.
 
 ```sh
 curl --fail --silent --show-error \

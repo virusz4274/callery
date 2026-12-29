@@ -2,6 +2,7 @@ import 'server-only';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { MAX_PAYMENT_PRINCIPAL_MINOR } from '../amounts';
+import type { StorageAddonTier } from '../storage-addon';
 import {
     assertProviderReference, externalReference, PaymentProviderError, type CheckoutRequest, type ExternalReference,
     type OperationCorrelation, type PaymentProviderAdapter, type PaymentReversal, type PaymentSnapshot, type PaymentStatus, type PostpaidCheckoutRequest,
@@ -25,6 +26,8 @@ const RefundList = z.object({ items: z.array(RefundIndex) });
 const DisputeList = z.object({ items: z.array(DisputeIndex) });
 const Product = z.object({
     product_id: ID, business_id: ID, brand_id: ID, is_recurring: z.boolean(), credit_entitlements: z.array(z.unknown()),
+    name: z.string().nullish(), archived: z.boolean().optional(), license_key_enabled: z.boolean().optional(),
+    digital_product_delivery: z.unknown().optional(),
     addons: z.array(ID).nullish(), entitlements: z.array(z.unknown()).optional(), pricing_mode: z.string().nullish(),
     price: z.object({
         type: z.string(), currency: Currency, price: Minor.optional(), tax_inclusive: z.boolean().nullish(),
@@ -32,9 +35,17 @@ const Product = z.object({
         discount: z.number().nullish(), discount_bps: z.number().nullish(), purchasing_power_parity: z.boolean().nullish(),
         pay_what_you_want: z.boolean().nullish(), payment_frequency_count: z.number().int().positive().optional(),
         payment_frequency_interval: z.string().optional(), trial_period_days: Minor.nullish(),
+        trial_amount: Minor.nullish(), trial_payment_method_optional: z.boolean().nullish(),
+        usage_threshold_amount: Minor.nullish(), usage_threshold_failure_action: z.string().nullish(),
         subscription_period_count: z.number().int().positive().optional(), subscription_period_interval: z.string().optional(),
     }),
 });
+const ProductIndex = z.object({
+    product_id: ID, business_id: ID, brand_id: ID, is_recurring: z.boolean(), archived: z.boolean().optional(),
+    currency: Currency.nullish(), price: Minor.nullish(), tax_inclusive: z.boolean().nullish(), pricing_mode: z.string().nullish(),
+    price_detail: z.object({ type: z.string(), price: Minor.nullish(), currency: Currency }).nullish(),
+});
+const ProductPage = z.object({ items: z.array(z.unknown()).max(100) });
 const Subscription = z.object({
     subscription_id: ID, brand_id: ID, customer: Customer, product_id: ID, on_demand: z.boolean(),
     status: z.string(), cancel_at_next_billing_date: z.boolean(), next_billing_date: Timestamp,
@@ -93,16 +104,28 @@ interface DodoConfiguration {
 
 export interface DodoCollectionPolicy {
     lifetimeOffers: Pick<CheckoutRequest, 'offer' | 'price'>[];
-    postpaidOffers: PostpaidOffer[];
+    postpaidOffers: (PostpaidOffer & { storageAddons?: StorageAddonTier[] })[];
     /** Portal actions also need to be restricted in the Dodo dashboard. */
     customerPortalEnabled?: boolean;
     hasSavedLifetimeOffer?: (customer: ExternalReference<'customer'>, offer: ExternalReference<'offer'>) => Promise<boolean>;
+    hasSavedFounderGrant?: (operationId: string, founderSetupId: string, email: string, offer: ExternalReference<'offer'>) => Promise<boolean>;
     beforeSubmit?: (operation: 'collection' | 'portal') => Promise<void>;
 }
 
 interface Transport {
     fetch?: typeof fetch;
     now?: () => number;
+}
+
+interface FixedPrice {
+    recurring: boolean;
+    amountMinor: number;
+}
+
+type FixedProduct = FixedPrice & { id: string; name: string | null };
+
+interface DodoCatalogReader {
+    listFixedProducts(prices: readonly FixedPrice[]): Promise<FixedProduct[]>;
 }
 
 function paymentStatus(status: string | null | undefined): PaymentStatus {
@@ -129,7 +152,12 @@ type PostpaidCorrelation = NonNullable<PaymentSnapshot['postpaidCorrelation']>;
 
 function readPostpaidCorrelation(metadata: z.infer<typeof Metadata>): PostpaidCorrelation | undefined {
     const id = ID.safeParse(metadata.callery_postpaid_operation_id), purpose = metadata.callery_postpaid_purpose;
-    if (id.success && (purpose === 'setup' || purpose === 'charge')) return { operationId: id.data, purpose };
+    // A later charge may inherit setup metadata. Its own immutable charge quote determines the current pack.
+    const version = purpose === 'setup' ? metadata.callery_storage_addon_version : undefined;
+    if (version !== undefined && (typeof version !== 'string' || !/^[a-f0-9]{64}$/.test(version))) return;
+    if (id.success && (purpose === 'setup' || purpose === 'charge')) {
+        return { operationId: id.data, purpose, ...(typeof version === 'string' ? { storageAddonVersion: version } : {}) };
+    }
 }
 
 function postpaidCorrelation(operationId: string, purpose: PostpaidCorrelation['purpose']) {
@@ -213,7 +241,7 @@ function verifyDodoWebhook(input: VerifyWebhookRequest, secret: Buffer, now: num
 
 /** REST transport for a Dodo merchant and brand. The application controls durable
  * operation claims, pricing checks, collection consent, and fulfillment. */
-export function createDodoAdapter(config: DodoConfiguration, transport: Transport = {}): PaymentProviderAdapter {
+export function createDodoAdapter(config: DodoConfiguration, transport: Transport = {}): PaymentProviderAdapter & DodoCatalogReader {
     const { merchantAccount, brandId, environment } = config;
     const scope = Object.freeze({ provider: 'dodo', merchantAccount, environment });
     const appOrigin = getUrl(config.appOrigin, 'invalid_request').origin;
@@ -250,13 +278,27 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
 
     async function assertPostpaidCheckoutPolicy(input: PostpaidCheckoutRequest) {
         const collection = assertNewCollection();
-        if (collection.postpaidOffers.some(approved => approved.offer.id === input.offer.id && approved.offer.kind === 'offer'
+        const approved = collection.postpaidOffers.find(approved => approved.offer.id === input.offer.id && approved.offer.kind === 'offer'
             && approved.offer.provider === scope.provider && approved.offer.merchantAccount === merchantAccount && approved.offer.environment === environment
             && approved.interval === input.interval
             && approved.mandateOnly === input.mandateOnly && approved.price.currency === input.price.currency
-            && approved.price.amountMinor === input.price.amountMinor)) return;
+            && approved.price.amountMinor === input.price.amountMinor);
+        const requested = input.initialStorageAddon;
+        if (requested) {
+            const tier = approved?.storageAddons?.find(pack => pack.version === requested.version && pack.amountMinor === requested.amountMinor);
+            if (!tier || input.mandateOnly || 'id' in input.customer || !/^[a-f0-9]{64}$/.test(tier.version)
+                || !Minor.safeParse(tier.amountMinor).success || !tier.amountMinor
+                || !Minor.safeParse(input.price.amountMinor + tier.amountMinor).success) {
+                throw new PaymentProviderError('unsupported', 'The initial storage pack is outside the verified publication.');
+            }
+            return tier;
+        }
+        if (approved) return;
         if (input.mandateOnly && input.interval === 'month' && input.price.currency === 'USD' && input.price.amountMinor === 0
             && 'id' in input.customer && await collection.hasSavedLifetimeOffer?.(input.customer, input.offer)) return;
+        if (input.mandateOnly && input.interval === 'month' && input.price.currency === 'USD' && input.price.amountMinor === 0
+            && input.founderSetupId && 'email' in input.customer
+            && await collection.hasSavedFounderGrant?.(input.operationId, input.founderSetupId, input.customer.email, input.offer)) return;
         throw new PaymentProviderError('unsupported', 'The Dodo postpaid offer is outside the verified publication.');
     }
 
@@ -328,10 +370,12 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
         assertIdentity(product.brand_id, brandId);
         const price = product.price;
         const priceType = recurring ? 'recurring_price' : 'one_time_price';
-        if (product.is_recurring !== recurring || price.type !== priceType || price.currency !== input.price.currency
+        if (product.archived || product.license_key_enabled || product.digital_product_delivery != null || product.pricing_mode != null
+            || product.is_recurring !== recurring || price.type !== priceType || price.currency !== input.price.currency
             || product.credit_entitlements.length || product.addons?.length || product.entitlements?.length
             || price.discount || price.discount_bps || price.purchasing_power_parity || price.trial_period_days
-            || price.meters?.length || (recurring && (product.pricing_mode != null || price.zero_amount_payment_method_optional))) {
+            || price.trial_amount || price.trial_payment_method_optional || price.zero_amount_payment_method_optional
+            || price.meters?.length || price.usage_threshold_amount != null || price.usage_threshold_failure_action != null) {
             throw new PaymentProviderError('invalid_request', 'The Dodo offer settings do not match this purchase.');
         }
         if (recurring) {
@@ -341,7 +385,7 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
             const term = price.subscription_period_count ?? 0;
             const termMonths = price.subscription_period_interval === 'Year' ? term * 12
                 : price.subscription_period_interval === 'Month' ? term : 0;
-            if (termMonths <= 1) throw new PaymentProviderError('invalid_request', 'The Dodo offer expires before it can renew.');
+            if (termMonths <= 1 || termMonths > 240) throw new PaymentProviderError('invalid_request', 'The Dodo offer has an invalid subscription term.');
         }
         if (price.tax_inclusive) {
             throw new PaymentProviderError('invalid_request', 'This purchase requires a Dodo product with a separate tax amount.');
@@ -349,6 +393,54 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
         if (price.pay_what_you_want || price.price !== input.price.amountMinor) {
             throw new PaymentProviderError('invalid_request', 'The Dodo offer has a different purchase amount.');
         }
+        return product;
+    }
+
+    // The active list omits credit and add-on settings. Check each candidate against the same
+    // authoritative detail record used by checkout and publication before offering it to an admin.
+    // https://docs.dodopayments.com/api-reference/products/get-products
+    // https://docs.dodopayments.com/api-reference/products/get-products-1
+    async function listFixedProducts(prices: readonly FixedPrice[]) {
+        const candidates = new Map<string, FixedPrice>();
+        const seen = new Set<string>();
+        const limit = 100;
+        for (let page = 0; ; page++) {
+            const query = pageQuery(limit, page);
+            query.set('brand_id', brandId);
+            query.set('archived', 'false');
+            const { items } = await request(ProductPage, `/products?${query}`);
+            const before = seen.size;
+            for (const item of items) {
+                const row = ProductIndex.safeParse(item).data;
+                if (!row) continue;
+                seen.add(row.product_id);
+                if (row.business_id !== merchantAccount || row.brand_id !== brandId || row.archived
+                    || row.tax_inclusive || row.pricing_mode != null || (row.currency != null && row.currency !== 'USD')) continue;
+                const price = row.price_detail;
+                if (price && (price.currency !== 'USD' || price.type !== (row.is_recurring ? 'recurring_price' : 'one_time_price'))) continue;
+                const match = prices.find(option => option.recurring === row.is_recurring
+                    && option.amountMinor === (price?.price ?? row.price) && (row.price == null || row.price === option.amountMinor));
+                if (match) candidates.set(row.product_id, match);
+            }
+            if (items.length < limit) break;
+            if (seen.size === before) throw new PaymentProviderError('invalid_response', 'Dodo product pagination did not advance.');
+        }
+        const products: FixedProduct[] = [];
+        const entries = [...candidates];
+        for (let i = 0; i < entries.length; i += 4) {
+            const batch = await Promise.all(entries.slice(i, i + 4).map(async ([id, price]) => {
+                try {
+                    const product = await verifyProduct({ offer: externalReference(scope, 'offer', id),
+                        price: { currency: 'USD', amountMinor: price.amountMinor } }, price.recurring);
+                    return { id, name: product.name ?? null, recurring: price.recurring, amountMinor: price.amountMinor };
+                } catch (error) {
+                    if (error instanceof PaymentProviderError && ['invalid_request', 'invalid_response'].includes(error.code)) return;
+                    throw error;
+                }
+            }));
+            for (const product of batch) if (product) products.push(product);
+        }
+        return products;
     }
 
     async function verifyLifetimeOffer(input: Pick<CheckoutRequest, 'offer' | 'price' | 'purpose' | 'interval'>) {
@@ -374,6 +466,7 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
     function postpaidAuthorization(row: z.infer<typeof Subscription>, allowOnHold = false) {
         const intent = readPostpaidCorrelation(row.metadata);
         const operationId = intent?.purpose === 'setup' ? intent.operationId : undefined;
+        const founderSetupId = operationId && ID.safeParse(row.metadata.callery_founder_setup_id).data;
         const eligibleStatus = row.status === 'active' || (allowOnHold && row.status === 'on_hold');
         const ready = Boolean(operationId && eligibleStatus && !row.cancel_at_next_billing_date && row.has_payment_method
             && row.billing_mode === 'normal' && row.quantity === 1 && row.currency === 'USD' && row.tax_inclusive === false
@@ -387,20 +480,22 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
             ...(authorizationEnded(row) ? { terminal: true as const } : {}),
             hasPaymentMethod: row.has_payment_method,
             ...(operationId ? { operationId } : {}),
+            ...(founderSetupId ? { founderSetupId } : {}),
             ...(row.created_at ? { createdAt: row.created_at } : {}),
         };
     }
 
-    async function listAuthorizations(customer: ExternalReference<'customer'>, since: Date | undefined, limit: number, page: number) {
+    async function listAuthorizations(customer: ExternalReference<'customer'> | { operationId: string }, since: Date | undefined, limit: number, page: number) {
         const query = pageQuery(limit, page);
-        const customerId = resourceId('customer', customer);
+        const customerId = 'id' in customer ? resourceId('customer', customer) : undefined;
         query.set('brand_id', brandId);
-        query.set('customer_id', customerId);
+        if (customerId) query.set('customer_id', customerId);
         if (since) query.set('created_at_gte', since.toISOString());
         const { items } = await request(SubscriptionList, `/subscriptions?${query}`);
         const authorizations = items.flatMap(row => {
-            assertIdentity(row.customer.customer_id, customerId);
-            const matches = row.metadata && readPostpaidCorrelation(row.metadata)?.purpose === 'setup';
+            if (customerId) assertIdentity(row.customer.customer_id, customerId);
+            const correlation = row.metadata && readPostpaidCorrelation(row.metadata);
+            const matches = correlation?.purpose === 'setup' && ('id' in customer || correlation.operationId === customer.operationId);
             return row.on_demand && matches ? [externalReference(scope, 'authorization', row.subscription_id)] : [];
         });
         return { authorizations, ...(items.length === limit ? { nextPage: page + 1 } : {}) };
@@ -456,6 +551,7 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
 
     return {
         scope,
+        listFixedProducts,
         catalog: { verifyOffer: verifyLifetimeOffer },
         postpaid: {
             verifyOffer: verifyPostpaidOffer,
@@ -463,18 +559,29 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
                 const product = resourceId('offer', input.offer);
                 const existing = 'id' in input.customer;
                 const customer = 'id' in input.customer ? { customer_id: resourceId('customer', input.customer) } : input.customer;
-                await assertPostpaidCheckoutPolicy(input);
+                const pack = await assertPostpaidCheckoutPolicy(input);
                 const returnUrl = checkUrl(input.returnUrl, appOrigin, 'invalid_request');
                 const cancelUrl = checkUrl(input.cancelUrl, appOrigin, 'invalid_request');
-                const metadata = postpaidCorrelation(input.operationId, 'setup');
+                if (input.founderSetupId && (existing || !input.mandateOnly || !ID.safeParse(input.founderSetupId).success)) {
+                    throw new PaymentProviderError('invalid_request', 'This Founder setup requires a new usage mandate.');
+                }
+                const metadata = { ...postpaidCorrelation(input.operationId, 'setup'),
+                    ...(input.founderSetupId && { callery_founder_setup_id: input.founderSetupId }),
+                    ...(pack && { callery_storage_addon_version: pack.version }) };
                 await beforeWrite(() => verifyPostpaidOffer(input));
                 await assertNewCollection().beforeSubmit?.('collection');
+                // Dodo forbids native add-ons for on-demand subscriptions. Its initial price override
+                // collects the full first period in one payment. Verify the base product independently.
+                // https://docs.dodopayments.com/developer-resources/ondemand-subscriptions
+                const initialMinor = input.price.amountMinor + (pack?.amountMinor ?? 0);
                 return startHostedCheckout({
                     product_cart: [{ product_id: product, quantity: 1 }], customer, billing_currency: 'USD', confirm: false,
                     feature_flags: { allow_currency_selection: false, allow_discount_code: false, always_create_new_customer: !existing },
                     return_url: returnUrl, cancel_url: cancelUrl, metadata, allowed_payment_method_types: ['credit', 'debit'],
                     subscription_data: { on_demand: input.mandateOnly ? { mandate_only: true } : {
-                        mandate_only: false, product_price: input.price.amountMinor, product_currency: 'USD',
+                        mandate_only: false, product_price: initialMinor, product_currency: 'USD',
+                        ...(pack && { product_description: 'Monthly plan $' + (input.price.amountMinor / 100).toFixed(2)
+                            + ' + ' + pack.name + ' storage $' + (pack.amountMinor / 100).toFixed(2) }),
                     } },
                 });
             },
@@ -483,6 +590,10 @@ export function createDodoAdapter(config: DodoConfiguration, transport: Transpor
             },
             listAuthorizations(customer, since, limit = 20, page = 0) {
                 return listAuthorizations(customer, since, limit, page);
+            },
+            listFounderSetups(operationId, since, limit, page) {
+                postpaidCorrelation(operationId, 'setup');
+                return listAuthorizations({ operationId }, since, limit, page);
             },
             listPayments({ authorization, operationId, ...input }) {
                 postpaidCorrelation(operationId, 'charge');

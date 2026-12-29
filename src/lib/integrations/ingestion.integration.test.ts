@@ -74,7 +74,7 @@ test('API token isolation, atomic quota, retryable ingestion and standalone reco
         });
         await t.test('concurrent quota reservations and counter receipts cannot overcount', async () => {
             process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
-            await db.collection(Collections.USERS).updateOne({ authSubject: owner }, { $set: { storageAllocation: 100, 'billingSettings.allowOverage': false,
+            await db.collection(Collections.USERS).updateOne({ authSubject: owner }, { $set: { storageAllocation: 100, billingSettings: { usage: { transcription: false, storage: false, monthlyLimitMinor: 0 } },
                 billingEntitlement: { source: 'admin', grantedAt: new Date() },
             } });
             const attempts = await Promise.allSettled([reserveUpload(owner, 'quota-a', 60, db), reserveUpload(owner, 'quota-b', 60, db)]);

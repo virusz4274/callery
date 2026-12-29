@@ -1,3 +1,5 @@
+import { checkStorageConsent, committedStorageBytes } from '@/lib/billing/storage-preview';
+import { usageEnabled, type UsagePreferences } from '@/lib/billing/usage-preferences';
 import type { Db } from 'mongodb';
 import type { User } from '@/lib/db/types';
 import { Collections } from '@/lib/mongodb';
@@ -6,14 +8,16 @@ import { lifetimeUsageCovers, localServiceCovers } from '@/lib/billing/local-acc
 import { ensureLocalPeriod, localUsageWindow, reduceLocalStorageHold, syncLocalStorage } from '@/lib/billing/local-usage';
 import { BillingSyncPendingError } from '@/lib/billing/local-usage-errors';
 import { assertBillingQuantity } from '@/lib/billing/amounts';
-import { postpaidUsageCovers } from '@/lib/billing/postpaid-usage';
+import { PostpaidUsageBlockedError, postpaidUsageCovers } from '@/lib/billing/postpaid-usage';
 import type { ProviderScope } from '@/lib/billing/providers/contract';
 import { mutateBillingAccount, type BillingAccount } from './account-ledger';
 import { BillingBusyError } from './account-lock';
 
-export function assertLocalBillingAdmission(user: User, at: Date) {
+export function assertLocalBillingAdmission(user: User, at: Date, account = user.billingAccount) {
     const contract = user.localBilling;
-    if (!contract || !localServiceCovers(contract, at) || !lifetimeUsageCovers(contract, at, user.billingAccount?.postpaidUsage)) {
+    const usage = account?.postpaidUsage;
+    if (user.storageRecovery?.removingAt || !contract || !localServiceCovers(contract, at) || !lifetimeUsageCovers(contract, at, usage)
+        || (usage && usage.usagePlan !== contract.terms.planKey)) {
         throw new BillingSyncPendingError('Paid service for this usage window is being confirmed.');
     }
     if (user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending || user.billingRecovery?.purgingAt
@@ -23,13 +27,14 @@ export function assertLocalBillingAdmission(user: User, at: Date) {
 
 /** Assess retained storage when opening a new usage window. */
 export function openLocalBillingPeriod(account: BillingAccount, user: User, at: Date) {
-    const contract = assertLocalBillingAdmission(user, at);
+    const contract = assertLocalBillingAdmission(user, at, account);
     const period = ensureLocalPeriod(account, contract, at);
     const opening = account.postpaidStorageOpening;
     const stock = Math.max(user.storageUsed || 0, opening && +opening.start === +period.start ? opening.bytes : 0);
     const accepted = Object.values(account.localUsage!.uploads).some(upload => upload.acceptedPeriodId === period.id);
-    syncLocalStorage(account, period, user.billingSettings.allowOverage || accepted ? stock : Math.min(stock, period.allowance.storageBytes),
-        user.billingSettings.allowOverage, false, true, at);
+    const storageEnabled = usageEnabled(user, 'storage');
+    syncLocalStorage(account, period, storageEnabled || accepted ? stock : Math.min(stock, period.allowance.storageBytes),
+        storageEnabled, false, at, user.billingSettings.usage.monthlyLimitMinor);
     if (opening && opening.start <= period.start) delete account.postpaidStorageOpening;
     user.transcriptionUsed = period.consumedSeconds;
     user.storagePeakUsed = period.storagePeakBytes;
@@ -37,7 +42,7 @@ export function openLocalBillingPeriod(account: BillingAccount, user: User, at: 
     return period;
 }
 
-export async function enableLocalOverage(db: Db, subject: string, contractId: string, leaseOwner: string, at = new Date()) {
+export async function enableLocalOverage(db: Db, subject: string, contractId: string, leaseOwner: string, at: Date, usage: UsagePreferences, storageQuoteId?: unknown) {
     await mutateBillingAccount(subject, (account, user) => {
         if (user.localBilling?.contractId !== contractId || account.postpaidUsage?.contractId !== contractId) {
             throw new BillingBusyError();
@@ -45,7 +50,8 @@ export async function enableLocalOverage(db: Db, subject: string, contractId: st
         if (!postpaidUsageCovers(account.postpaidUsage, at)) {
             throw new BillingSyncPendingError('Paid service for this usage window is being confirmed.');
         }
-        user.billingSettings.allowOverage = true;
+        checkStorageConsent(user, usage, storageQuoteId, at);
+        user.billingSettings = { usage };
         openLocalBillingPeriod(account, user, at);
     }, db, leaseOwner);
 }
@@ -53,7 +59,7 @@ export async function enableLocalOverage(db: Db, subject: string, contractId: st
 /** Save the opening stock before the first deletion can make it invisible to the worker. */
 export function capturePostpaidStorageOpening(account: BillingAccount, user: User, at: Date) {
     const contract = user.localBilling;
-    if (!contract?.terms.postpaid || !user.billingSettings.allowOverage || user.billingRecovery?.purgingAt) return;
+    if (!contract?.terms.postpaid || !usageEnabled(user, 'storage') || user.billingRecovery?.purgingAt || user.storageRecovery?.removingAt) return;
     const window = localUsageWindow(contract, at);
     if (!window || (account.localUsage?.periods[window.id]?.storagePeakBytes ?? 0) >= user.storageUsed) return;
     const billing = account.postpaidUsage;
@@ -65,7 +71,7 @@ export function capturePostpaidStorageOpening(account: BillingAccount, user: Use
 }
 
 function attachLocalUploadIntent(account: BillingAccount, user: User, id: string, bytes: number, at: Date) {
-    const contract = assertLocalBillingAdmission(user, at);
+    const contract = assertLocalBillingAdmission(user, at, account);
     const period = ensureLocalPeriod(account, contract, at);
     const local = account.localUsage!;
     const previous = local.uploads[id];
@@ -75,6 +81,14 @@ function attachLocalUploadIntent(account: BillingAccount, user: User, id: string
     if (!previous && reservations[id] !== undefined) throw new Error('An accepted upload belongs to its original entitlement.');
     if (!previous && Object.keys(reservations).length >= 10) throw new Error('The ten active upload limit was reached.');
     if (!previous && Object.values(reservations).reduce((sum, size) => sum + size, bytes) > 5 * 1024 ** 3) throw new Error('The staging byte limit was reached.');
+    const scheduled = contract.scheduledStorageAddon;
+    if (!previous && scheduled) {
+        const nextCapacity = contract.allowance.storageBytes + (scheduled.tier?.storageBytes ?? 0);
+        const projected = committedStorageBytes(user) + bytes;
+        if (nextCapacity < period.allowance.storageBytes && projected > nextCapacity) {
+            throw new PostpaidUsageBlockedError('This upload would exceed your scheduled storage capacity. Keep your current pack or free up space first.');
+        }
+    }
     local.uploads[id] = { bytes, acceptedPeriodId: previous?.acceptedPeriodId || period.id };
     reservations[id] = bytes;
     return period;
@@ -85,11 +99,14 @@ export async function reserveLocalUploadUsage(subject: string, id: string, bytes
     return mutateBillingAccount(subject, (account, user) => {
         if (user.uploadReceipts?.[id] || account.localUsage?.uploads[id]?.bytes === bytes) return;
         const period = openLocalBillingPeriod(account, user, at);
+        if (Object.keys(user.uploadReservations ?? {}).some(key => !account.localUsage!.uploads[key])) {
+            throw new BillingSyncPendingError('Finish or cancel your trial uploads before starting a paid upload.');
+        }
         if (Object.values(account.localUsage!.uploads).some(upload => upload.acceptedPeriodId !== period.id)) {
             throw new BillingSyncPendingError('Finish the uploads accepted in the previous billing window before starting another upload.');
         }
         if (attachLocalUploadIntent(account, user, id, bytes, at)) {
-            syncLocalStorage(account, period, user.storageUsed, user.billingSettings.allowOverage, false, false, at);
+            syncLocalStorage(account, period, user.storageUsed, usageEnabled(user, 'storage'), false, at, user.billingSettings.usage.monthlyLimitMinor);
         }
     }, db);
 }
@@ -145,7 +162,7 @@ export async function completeLocalUploadUsage(subject: string, id: string, byte
         user.storageUsed = assertBillingQuantity(user.storageUsed + bytes);
         delete local.uploads[id];
         delete user.uploadReservations[id];
-        syncLocalStorage(account, period, user.storageUsed, false, true, false, at);
+        syncLocalStorage(account, period, user.storageUsed, false, true, at);
         if (!user.storagePeakPeriodEnd || period.end >= user.storagePeakPeriodEnd) {
             user.storagePeakUsed = period.storagePeakBytes;
             user.storagePeakPeriodEnd = period.end;
@@ -164,8 +181,8 @@ export async function startPostpaidStorageWindows(db: Db, scope: ProviderScope, 
         'localBilling.customer.provider': scope.provider, 'localBilling.customer.environment': scope.environment,
         'localBilling.customer.merchantAccount': scope.merchantAccount,
         'localBilling.state': 'active', 'localBilling.terms.postpaid': true,
-        'billingSettings.allowOverage': true,
-        'billingRecovery': { $exists: false }, disabled: { $ne: true }, 'softDelete.isDeleted': { $ne: true },
+        'billingSettings.usage.storage': true,
+        'billingRecovery': { $exists: false }, 'storageRecovery.removingAt': { $exists: false }, disabled: { $ne: true }, 'softDelete.isDeleted': { $ne: true },
         $and: [
             { $or: [{ storageUsed: { $gt: 0 } }, { 'billingAccount.postpaidStorageOpening.bytes': { $gt: 0 } }] },
             { $or: [
@@ -186,9 +203,9 @@ export async function startPostpaidStorageWindows(db: Db, scope: ProviderScope, 
         try {
             await mutateBillingAccount(row.authSubject, (account, user) => {
                 const contract = user.localBilling;
-                if (contract && contract.customer.provider === scope.provider
+                if (contract?.customer && contract.customer.provider === scope.provider
                     && contract.customer.environment === scope.environment && contract.customer.merchantAccount === scope.merchantAccount
-                    && user.billingSettings.allowOverage) openLocalBillingPeriod(account, user, now);
+                    && usageEnabled(user, 'storage')) openLocalBillingPeriod(account, user, now);
             }, db);
             result.updated++;
         } catch {

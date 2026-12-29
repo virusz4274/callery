@@ -4,6 +4,7 @@ import { formatBytes } from './access-control-format';
 import { hasBillingIssue, isTrialExpired, isBillingEnabled, checkUserAccess, canUsePaidOverage } from './access-control-common';
 import { isFreeTrialPlanKey } from './plans';
 import { storageAllowance } from './billing/storage-addon';
+import { hasUnlimitedInternalAccess } from './billing/funding-source';
 
 export function checkStorageAccess(user: User, bytesToAdd: number): AccessResult {
     const account = checkUserAccess(user);
@@ -26,6 +27,7 @@ export function checkStorageAccess(user: User, bytesToAdd: number): AccessResult
     if (billingIssue) {
         return billingIssue;
     }
+    if (hasUnlimitedInternalAccess(user, true)) return { allowed: true };
 
     const currentUsage = user.storageUsed;
     const allocation = user.localBilling ? storageAllowance(user.localBilling) : user.storageAllocation;
@@ -42,11 +44,13 @@ export function checkStorageAccess(user: User, bytesToAdd: number): AccessResult
         return { allowed: true };
     }
 
-    const allowOverage = canUsePaidOverage(user);
+    const allowOverage = canUsePaidOverage(user, 'storage');
     if (!allowOverage && newUsage > allocation) {
         return {
             allowed: false,
-            reason: `Storage limit exceeded (${formatBytes(allocation)}). Enable 'Pay Per Usage' in settings to upload more.`,
+            reason: user.billingEntitlement?.source === 'admin'
+                ? `Storage limit reached (${formatBytes(allocation)}). Free up space or contact your administrator.`
+                : `Storage limit exceeded (${formatBytes(allocation)}). Enable 'Pay Per Usage' in settings to upload more.`,
         };
     }
 

@@ -57,7 +57,7 @@ test('a delivered transcription settles once from the financial outbox after era
         const now = new Date(), localBilling = contractFixture({ activatedAt: new Date(+now - 86_400_000),
             allowance: { storageBytes: 0, transcriptionSeconds: 0 } });
         const user = userFixture({ localBilling, billingAccount: postpaidLedgerFixture(localBilling, now),
-            billingSettings: { allowOverage: true }, storageUsed: 0 });
+            billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } }, storageUsed: 0 });
         const users = db.collection<User>(Collections.USERS);
         await users.insertOne(user);
         const receipt = await createTranscriptionReceipt(user, 'recording', 'attempt', 'soniox', undefined, 15, 1024, db);

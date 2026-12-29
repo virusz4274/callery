@@ -63,6 +63,20 @@ test('display contract rejects malformed prices, duplicate plans and checkout in
         pricing: { ...fixture.pricing, plans: [fixture.pricing.plans[0], fixture.pricing.plans[0]] } }).success, false);
 });
 
+test('storage packs have only a capacity and price on monthly USD plans', () => {
+    const pack = { storageBytes: 100 * 1024 ** 3, amountMinor: 600 };
+    const valid = (storagePacks: unknown[], change = {}) => websitePricingSchema.safeParse({
+        ...fixture, pricing: { ...fixture.pricing, plans: [{ ...fixture.pricing.plans[0], ...change, storagePacks }] },
+    }).success;
+    assert.equal(valid([pack]), true);
+    assert.equal(valid([pack], { key: 'lifetime', interval: 'lifetime' }), false);
+    assert.equal(valid([pack], { currency: 'EUR' }), false);
+    for (const change of [{ storageBytes: 0 }, { amountMinor: 0 }, { amountMinor: 1.5 }, { amountMinor: 2 ** 31 },
+        { name: 'private-name' }, { productId: 'private-product' }, { version: 'private-version' }, { key: 'private-id' }]) {
+        assert.equal(valid([{ ...pack, ...change }]), false);
+    }
+});
+
 test('sync rejects remote plain HTTP and origins containing credentials or paths', async () => {
     for (const from of ['http://remote.example.com', 'https://user:password@app.example.com', 'https://app.example.com/pricing']) {
         await assert.rejects(syncWebsitePricing({ from, fetcher: (async () => { throw new Error('Should not fetch'); }) as typeof fetch }));

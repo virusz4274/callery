@@ -9,7 +9,7 @@ import { checkTranscriptionAccess } from './access-control-transcription';
 const now = new Date('2026-11-01T00:00:00Z');
 function account(patch: Partial<User> = {}): User {
     return userFixture({ planKey: 'pro', billingEntitlement: { source: 'subscription', grantedAt: now },
-        billingSettings: { allowOverage: true }, storageUsed: 10, transcriptionUsed: 10, localBilling: contractFixture(), ...patch });
+        billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } }, storageUsed: 10, transcriptionUsed: 10, localBilling: contractFixture(), ...patch });
 }
 
 test('ended service, unresolved payments and uncovered periods block new usage while preserving archive access', () => {
@@ -23,7 +23,7 @@ test('ended service, unresolved payments and uncovered periods block new usage w
     }
     assert.equal(hasBillingIssue(account({ localBilling: contractFixture({ cancelAtPeriodEnd: true }) }), now), null);
     assert.equal(canUsePaidOverage(account()), true);
-    assert.equal(canUsePaidOverage(account({ billingSettings: { allowOverage: false } })), false);
+    assert.equal(canUsePaidOverage(account({ billingSettings: { usage: { transcription: false, storage: false, monthlyLimitMinor: 0 } } })), false);
     assert.equal(hasBillingIssue(account({ billingReview: { reason: 'ambiguous', createdAt: now } }), now)?.allowed, false);
 });
 

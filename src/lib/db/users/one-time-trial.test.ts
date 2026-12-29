@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { ObjectId } from 'mongodb';
 import type { User } from '../types';
-import { INSTALLATION_PLANS, ONE_TIME_TRIAL } from '@/lib/installation-defaults';
+import { INSTALLATION_PLANS } from '@/lib/installation-defaults';
 
 type Fixture = { user?: User; defaultPlan: typeof INSTALLATION_PLANS[number]; creations: number };
 const fixtureKey = Symbol.for('vosift.test.one-time-trial');
@@ -29,24 +29,25 @@ function setup(key = 'free-trial'): Fixture {
     return shared[fixtureKey] = { defaultPlan: structuredClone(INSTALLATION_PLANS.find(plan => plan.key === key)!), creations: 0 };
 }
 
-test('a trial grants ten weighted minutes and 100 MiB once, with a fixed 30-day deadline', async t => {
+test('a trial grants 30 weighted minutes and 100 MiB once, with a fixed 30-day deadline', async t => {
     t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2030-01-01T00:00:00Z') });
     const state = setup();
     const first = await ensureUserProfile('owned-trial', 'trial@example.invalid', 'Trial User', '', true);
     assert.equal(first.wasCreated, true);
-    assert.equal(first.user.transcriptionAllocation, ONE_TIME_TRIAL.weightedSeconds);
-    assert.equal(first.user.storageAllocation, ONE_TIME_TRIAL.storageBytes);
+    assert.equal(first.user.transcriptionAllocation, 30 * 60);
+    assert.equal(first.user.storageAllocation, 100 * 1024 ** 2);
+    assert.deepEqual(first.user.billingSettings.usage, { transcription: false, storage: false, monthlyLimitMinor: 0 });
     assert.equal(first.user.trialEndsAt?.toISOString(), '2030-01-31T00:00:00.000Z');
     assert.equal(first.user.billingEntitlement?.source, 'trial');
     assert.equal(first.user.localBilling, undefined);
     const deadline = first.user.trialEndsAt;
-    state.user = { ...first.user, _id: new ObjectId(), transcriptionUsed: 555, storageUsed: 1234 };
+    state.user = { ...first.user, _id: new ObjectId(), transcriptionUsed: 30 * 60, storageUsed: 1234 };
     t.mock.timers.setTime(Date.parse('2030-03-01T00:00:00Z'));
     for (const emailVerified of [false, true]) {
         const existing = await ensureUserProfile('owned-trial', 'trial@example.invalid', 'Trial User', '', emailVerified);
         assert.equal(existing.wasCreated, false);
         assert.equal(existing.user.trialEndsAt, deadline);
-        assert.equal(existing.user.transcriptionUsed, 555);
+        assert.equal(existing.user.transcriptionUsed, 30 * 60);
         assert.equal(existing.user.storageUsed, 1234);
     }
     assert.equal(state.creations, 1);

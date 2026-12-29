@@ -35,6 +35,8 @@ export function UserManagementTableRow({
     onRestoreUser,
 }: UserManagementTableRowProps) {
     const paid = user.billingStatus?.hasPaidAccount === true;
+    const fixedLimits = paid || user.storageUnlimited === true;
+    const storage = `${(user.storageUsed / 1024 ** 3).toFixed(2)} GiB / ${user.storageUnlimited ? 'Unlimited' : `${Number((user.storageAllocation / 1024 ** 3).toFixed(2))} GiB`}`;
     const transcription = user.billingStatus?.entitlement === 'subscription'
         ? user.transcriptionAllowanceUsed ?? user.transcriptionUsed : user.transcriptionUsed;
     const isSoftDeleted = user.softDelete?.isDeleted;
@@ -83,7 +85,7 @@ export function UserManagementTableRow({
                     <p className="break-all text-sm text-muted">{user.email}</p>
                     <dl className="mt-2 space-y-1 text-sm text-muted xl:hidden">
                         <div className="flex flex-wrap gap-x-2"><dt>Plan:</dt><dd>{user.planName}</dd></div>
-                        <div className="flex flex-wrap gap-x-2"><dt>Storage:</dt><dd>{(user.storageUsed / 1024 ** 3).toFixed(2)} / {(user.storageAllocation / 1024 ** 3).toFixed(2)} GiB</dd></div>
+                        <div className="flex flex-wrap gap-x-2"><dt>Storage:</dt><dd>{storage}</dd></div>
                         <div className="flex flex-wrap gap-x-2"><dt>Transcription:</dt><dd>{formatWeightedMinutes(transcription)} / {user.transcriptionUnlimited ? 'Unlimited' : formatWeightedMinutes(user.transcriptionAllocation)}</dd></div>
                         <div className="flex flex-wrap gap-x-2"><dt>Last active:</dt><dd>{user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleDateString() : 'Never'}</dd></div>
                     </dl>
@@ -101,8 +103,7 @@ export function UserManagementTableRow({
                 </div>
                 <div className="text-right">
                     <p className="flex min-h-11 items-center justify-end font-medium">
-                        {(user.storageUsed / (1024 * 1024 * 1024)).toFixed(2)} /{' '}
-                        {Number((user.storageAllocation / 1024 ** 3).toFixed(2))} GiB
+                        {storage}
                     </p>
                 </div>
                 <div className="text-right">
@@ -141,11 +142,11 @@ export function UserManagementTableRow({
                                 {user.role === 'admin' ? 'Demote to User' : 'Promote to Admin'}
                             </Dropdown.Item>
 
-                            <Dropdown.Item id="edit_limits" isDisabled={paid} onAction={() => onEditLimits(user)}>
+                            <Dropdown.Item id="edit_limits" isDisabled={fixedLimits} onAction={() => onEditLimits(user)}>
                                 Edit Limits
                             </Dropdown.Item>
 
-                            <Dropdown.Item id="limits" isDisabled={paid} onAction={() => onResetLimits(user)}>
+                            <Dropdown.Item id="limits" isDisabled={fixedLimits} onAction={() => onResetLimits(user)}>
                                 Set 5 GiB and 60 min
                             </Dropdown.Item>
 
@@ -181,8 +182,8 @@ export function UserManagementTableRow({
                                 <Button variant="secondary" className="h-auto min-h-11 whitespace-normal py-3" isDisabled={paid} onPress={() => act(() => onManagePlan(user))}>Manage Plan</Button>
                                 <Button variant="secondary" className="h-auto min-h-11 whitespace-normal py-3" isDisabled={paid} onPress={() => act(() => onEditUsage(user))}>Adjust Usage</Button>
                                 <Button variant="secondary" className="h-auto min-h-11 whitespace-normal py-3" onPress={() => act(() => onToggleRole(user))}>{user.role === 'admin' ? 'Demote to User' : 'Promote to Admin'}</Button>
-                                <Button variant="secondary" className="h-auto min-h-11 whitespace-normal py-3" isDisabled={paid} onPress={() => act(() => onEditLimits(user))}>Edit Limits</Button>
-                                <Button variant="secondary" className="h-auto min-h-11 whitespace-normal py-3" isDisabled={paid} onPress={() => act(() => onResetLimits(user))}>Set 5 GiB and 60 min</Button>
+                                <Button variant="secondary" className="h-auto min-h-11 whitespace-normal py-3" isDisabled={fixedLimits} onPress={() => act(() => onEditLimits(user))}>Edit Limits</Button>
+                                <Button variant="secondary" className="h-auto min-h-11 whitespace-normal py-3" isDisabled={fixedLimits} onPress={() => act(() => onResetLimits(user))}>Set 5 GiB and 60 min</Button>
                                 {!isSoftDeleted && <Button variant={user.disabled ? 'secondary' : 'danger-soft'} className="h-auto min-h-11 whitespace-normal py-3" onPress={() => act(() => onToggleStatus(user))}>{user.disabled ? 'Enable User' : 'Disable User'}</Button>}
                                 <Button variant={isSoftDeleted ? 'secondary' : 'danger-soft'} className="h-auto min-h-11 whitespace-normal py-3" onPress={() => act(() => isSoftDeleted ? onRestoreUser(user) : onDeleteUser(user))}>{isSoftDeleted ? 'Restore User' : 'Delete User'}</Button>
                             </div>

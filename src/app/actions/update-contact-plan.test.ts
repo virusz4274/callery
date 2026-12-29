@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { ObjectId } from 'mongodb';
+import { INSTALLATION_PLANS } from '@/lib/installation-defaults';
 import { MemoryBillingDatabase, userFixture, planFixture } from '@/test/billing-fixtures';
 
 const key = Symbol.for('vosift.test.admin-plan-assignment');
@@ -28,7 +29,8 @@ function setup() {
     const user = userFixture({ trialEndsAt: new Date(Date.now() + 86400_000), transcriptionUsed: 75, storageUsed: 321 });
     memory.collection('users').values.push(user as unknown as Record<string, unknown>);
     memory.collection('plans').values.push(planFixture({ key: 'internal', limits: { storage: 1024 ** 4, transcription: 99999 * 60 } }) as unknown as Record<string, unknown>);
-    memory.collection('plans').values.push(planFixture({ key: 'free-trial', limits: { storage: 100 * 1024 ** 2, transcription: 600 } }) as unknown as Record<string, unknown>);
+    const trial = INSTALLATION_PLANS.find(plan => plan.key === 'free-trial')!;
+    memory.collection('plans').values.push(planFixture(trial) as unknown as Record<string, unknown>);
     return { memory, id: user._id.toString(), state: shared[key] };
 }
 
@@ -48,7 +50,36 @@ test('Internal assignment clears an unstarted recovery clock while preserving pa
     assert.equal(updated.trialEndsAt!.getTime(), originalEnd);
     assert.equal(updated.billingRecovery, undefined);
     assert.equal(updated.storageAllocation, 1024 ** 4);
+    assert.equal(updated.role, 'user');
+    assert.equal(updated.grantTranscriptionStart, undefined);
     assert.equal(state.audits.length, 1);
+});
+
+test('a recurring grant starts its own allowance, preserves bytes, and reselecting it never restarts the month', async t => {
+    const before = process.env.NEXT_PUBLIC_ENABLE_BILLING;
+    process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
+    t.after(() => { if (before === undefined) delete process.env.NEXT_PUBLIC_ENABLE_BILLING; else process.env.NEXT_PUBLIC_ENABLE_BILLING = before; });
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2028-01-31T10:00:00Z') });
+    for (const interval of ['monthly', 'yearly'] as const) {
+        const { memory, id } = setup();
+        memory.collection('plans').values.push({ ...planFixture({ key: 'custom', interval, limits: { storage: 800, transcription: 90 } }) });
+        assert.equal((await updateContactPlan(id, 'custom')).success, true);
+        const user = memory.user();
+        const anchor = new Date();
+        assert.deepEqual(user.grantTranscriptionStart, anchor);
+        assert.equal(user.transcriptionUsed, 0);
+        assert.equal(user.storageUsed, 321);
+        assert.equal(user.storageAllocation, 800);
+        user.transcriptionUsed = 30;
+        t.mock.timers.tick(60_000);
+        assert.equal((await updateContactPlan(id, 'custom')).success, true);
+        assert.deepEqual(memory.user().billingEntitlement?.grantedAt, anchor);
+        assert.deepEqual(memory.user().grantTranscriptionStart, anchor);
+        assert.equal(memory.user().transcriptionUsed, 30);
+        assert.equal((await updateContactPlan(id, 'internal')).success, true);
+        assert.equal(memory.user().grantTranscriptionStart, undefined);
+        assert.equal(memory.user().storageUsed, 321);
+    }
 });
 
 test('admin plan assignment respects active billing leases and irreversible purge claims', async () => {

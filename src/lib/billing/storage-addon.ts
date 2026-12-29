@@ -10,6 +10,11 @@ export interface StorageAddonTier {
     amountMinor: number;
 }
 
+/** Display by capacity without changing the key order used to verify catalog hashes. */
+export function compareStoragePacks(a: Pick<StorageAddonTier, 'storageBytes' | 'amountMinor'>, b: Pick<StorageAddonTier, 'storageBytes' | 'amountMinor'>) {
+    return a.storageBytes - b.storageBytes || a.amountMinor - b.amountMinor;
+}
+
 export interface ScheduledStorageAddon {
     id: string;
     effectiveAt: Date;

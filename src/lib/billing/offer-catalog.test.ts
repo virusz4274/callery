@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MemoryBillingDatabase } from '@/test/billing-fixtures';
+import { testProductIds, MemoryBillingDatabase } from '@/test/billing-fixtures';
 import { findPublishedOffer, managedLaunchOfferDraft, offerPublicationInput, prepareOfferPublication, publishOfferCatalog, readOfferPublication } from './offer-catalog';
 
 const scope = { provider: 'dodo', merchantAccount: 'account-a', environment: 'test' } as const;
@@ -15,18 +15,26 @@ const input = {
     bindings: [{ key: 'standard', productId: originalOfferId }],
 };
 
+test('fresh catalogs require real product selections and reject unknown billing plans', () => {
+    assert.throws(() => prepareOfferPublication(managedLaunchOfferDraft(), scope), /valid offers/);
+    const unsupported = managedLaunchOfferDraft(testProductIds);
+    const renamed = { ...unsupported, offers: unsupported.offers.map(row => row.key === 'pro' ? { ...row, key: 'other' } : row),
+        bindings: unsupported.bindings.map(row => row.key === 'pro' ? { ...row, key: 'other' } : row) };
+    assert.throws(() => prepareOfferPublication(renamed, scope), /Standard or Pro/);
+});
+
 test('the Admin starter proves all launch amounts, allowances and independent usage rates', () => {
-    const draft = prepareOfferPublication(managedLaunchOfferDraft(), scope);
+    const draft = prepareOfferPublication(managedLaunchOfferDraft(testProductIds), scope);
     assert.deepEqual(draft.offers.map(offer => ({
         key: offer.planKey, amountMinor: offer.price.amountMinor, ...offer.allowance,
         storageRate: offer.tariffs.storage.unitAmountDecimal,
         transcriptionRate: offer.tariffs.transcription.unitAmountDecimal,
     })), [
         { key: 'lifetime', amountMinor: 20000, storageBytes: 0, transcriptionSeconds: 0, storageRate: '0.005', transcriptionRate: '0.875' },
-        { key: 'pro', amountMinor: 2000, storageBytes: 30 * 1024 ** 3, transcriptionSeconds: 600 * 60, storageRate: '0.0075', transcriptionRate: '1' },
-        { key: 'standard', amountMinor: 1000, storageBytes: 10 * 1024 ** 3, transcriptionSeconds: 300 * 60, storageRate: '0.01', transcriptionRate: '1.25' },
+        { key: 'pro', amountMinor: 2000, storageBytes: 50 * 1024 ** 3, transcriptionSeconds: 600 * 60, storageRate: '0.0075', transcriptionRate: '1' },
+        { key: 'standard', amountMinor: 1000, storageBytes: 20 * 1024 ** 3, transcriptionSeconds: 300 * 60, storageRate: '0.01', transcriptionRate: '1.25' },
     ]);
-    assert.equal(draft.offers[0].lifetimeUsageProductId, 'replace-with-lifetime-usage-product');
+    assert.equal(draft.offers[0].lifetimeUsageProductId, testProductIds.lifetimeUsage);
     assert.equal(new Set([...draft.bindings.map(binding => binding.productId), draft.offers[0].lifetimeUsageProductId]).size, 4);
 });
 
@@ -106,11 +114,11 @@ test('Dodo pricing pins independent usage tariffs and a separate Lifetime author
 test('storage packs version their terms independently and preserve existing catalog identity', async () => {
     const small = { key: 'archive-100', name: '100 GiB', storageBytes: 100 * 1024 ** 3, amountMinor: 400 };
     const large = { key: 'archive-500', name: '500 GiB', storageBytes: 500 * 1024 ** 3, amountMinor: 1200 };
-    const legacy = prepareOfferPublication(input, scope);
-    assert.deepEqual(prepareOfferPublication({ ...input, storageAddons: [] }, scope), legacy);
+    const withoutPacks = prepareOfferPublication(input, scope);
+    assert.deepEqual(prepareOfferPublication({ ...input, storageAddons: [] }, scope), withoutPacks);
     const draft = prepareOfferPublication({ ...input, storageAddons: [large, small] }, scope);
-    assert.notEqual(draft._id, legacy._id);
-    assert.deepEqual(draft.bindings, legacy.bindings);
+    assert.notEqual(draft._id, withoutPacks._id);
+    assert.deepEqual(draft.bindings, withoutPacks.bindings);
     assert.deepEqual(draft, prepareOfferPublication({ ...input, storageAddons: [small, large] }, scope));
     assert.deepEqual(offerPublicationInput(draft).storageAddons, [small, large]);
     const reviewed = prepareOfferPublication({ ...input, storageAddons: [small, { ...large, amountMinor: 1600 }] }, scope);

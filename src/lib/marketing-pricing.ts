@@ -1,4 +1,5 @@
 import type { PublicPlan } from '@/lib/billing/public-types';
+import { compareStoragePacks } from '@/lib/billing/storage-addon';
 import type { Plan } from '@/lib/db/types/plan';
 
 export type MarketingPlanKey = 'standard' | 'pro' | 'lifetime';
@@ -29,6 +30,7 @@ export type MarketingPlan = {
     currency: string;
     interval: PublicPlan['interval'];
     storageBytes: number | null;
+    storagePacks?: PublicPlan['storagePacks'];
     weightedMinutes: number | null;
     usage: MarketingUsagePricing | null;
     checkout: { catalogVersion: string } | null;
@@ -84,7 +86,7 @@ export function projectMarketingPricing(paidPlans: PublicPlan[], trialPlan: Tria
     const weightedMinutes = allowance(trialPlan ? trialPlan.limits.transcription / 60 : undefined);
     const trial: MarketingTrial | null = trialPlan?.key === 'free-trial' && trialPlan.isActive
         && storageBytes !== null && weightedMinutes !== null ? {
-            key: 'free-trial', name: 'Free trial', description: 'Try your own recordings for 30 days before choosing a paid plan.',
+            key: 'free-trial', name: 'Free trial', description: 'Try your own recordings for 30 days. No credit card required.',
             price: 0, currency: 'USD', durationDays: 30, storageBytes, weightedMinutes,
         } : null;
 
@@ -97,8 +99,15 @@ export function projectMarketingPricing(paidPlans: PublicPlan[], trialPlan: Tria
         const checkout = plan.isPurchasable === true && plan.catalogVersion
             ? { catalogVersion: plan.catalogVersion } : null;
         const overageBilling = plan.overageBilling;
+        const storagePacks = plan.interval === 'monthly' && plan.currency.toUpperCase() === 'USD'
+            ? (plan.storagePacks ?? []).filter(pack => Number.isSafeInteger(pack.storageBytes) && pack.storageBytes > 0
+                && Number.isSafeInteger(pack.amountMinor) && pack.amountMinor > 0)
+                .map(({ storageBytes, amountMinor }) => ({ storageBytes, amountMinor }))
+                .sort(compareStoragePacks)
+            : [];
         return [{ key, ...publicPlans[key], price: plan.price, currency: plan.currency.toUpperCase(), interval: plan.interval,
             storageBytes: allowance(plan.storageBytes), weightedMinutes: allowance(plan.weightedMinutes),
+            ...(storagePacks.length ? { storagePacks } : {}),
             usage: usagePricing(plan), checkout, ...(overageBilling ? { overageBilling } : {}) }];
     });
     return { trial, plans };
@@ -116,6 +125,7 @@ export function formatUsageUsd(value: string): string {
 
 export function formatMarketingStorage(bytes: number): string {
     if (bytes === 0) return '0 MiB';
+    if (bytes === 1024 ** 4) return '1 TiB';
     const gib = bytes / 1024 ** 3;
     if (gib >= 1) return `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(gib)} GiB`;
     return `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(bytes / 1024 ** 2)} MiB`;

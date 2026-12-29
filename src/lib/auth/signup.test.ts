@@ -3,6 +3,7 @@ import test from 'node:test';
 import { MongoClient, ObjectId, type Db } from 'mongodb';
 import { Collections } from '@/lib/mongodb';
 import { INITIAL_SYSTEM_SETTINGS_ID } from '@/lib/db/system-settings-singleton';
+import { INSTALLATION_PLANS } from '@/lib/installation-defaults';
 import { MemoryBillingDatabase } from '@/test/billing-fixtures';
 import { createAuth } from './server';
 import { checkAuthEmailConfiguration } from './email-policy';
@@ -57,7 +58,8 @@ test('email signup checks availability before account lookup and keeps recipient
     settings.values[0].allowSignups = true;
     assert.equal((await post()).status, 503, 'a missing onboarding plan blocks creation');
     assert.equal(users.values.length, 0);
-    await memory.collection(Collections.PLANS).insertOne({ _id: planId, key: 'free-trial', isActive: true, limits: { transcription: 600, storage: 1024 } });
+    const trial = INSTALLATION_PLANS.find(plan => plan.key === 'free-trial')!;
+    await memory.collection(Collections.PLANS).insertOne({ _id: planId, ...trial });
 
     // Missing provider settings must fail for every address before creating
     // credentials. No network is needed or permitted for these checks.

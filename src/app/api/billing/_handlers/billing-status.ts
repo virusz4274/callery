@@ -7,15 +7,18 @@ import { findActiveProviderPurchase } from '@/lib/billing/purchases';
 import { usagePricePresentation as localUsagePricing } from '@/lib/billing/usage-presentation';
 import type { User } from '@/lib/db/types';
 import { lifetimeUsageCovers, localServiceCovers, sameExternalReference } from '@/lib/billing/local-account';
+import { retainedStoragePreview } from '@/lib/billing/storage-preview';
 import { MICROS_PER_CENT } from '@/lib/billing/catalog';
-import { postpaidThresholdMinor, postpaidUsageCovers, samePostpaidCycle, type PostpaidReceipt } from '@/lib/billing/postpaid-usage';
+import { currentLocalUsagePeriod, monthlyUsageMicros } from '@/lib/billing/local-usage';
+import { nextUsageInvoiceAt } from '@/lib/billing/postpaid-collection';
+import { collectionThreshold, postpaidUsageCovers, samePostpaidCycle, type PostpaidReceipt } from '@/lib/billing/postpaid-usage';
 import type { PaymentProviderAdapter } from '@/lib/billing/providers/contract';
 import { assertConfiguredDodoScope, loadConfiguredDodoRuntime } from '@/lib/billing-runtime/dodo-config';
 import { readReplacementSubscription, readRetiredPostpaidReceipts } from '@/lib/billing-runtime/replacement-subscription';
 import type { PostpaidOverageStatus } from '@/lib/billing/public-types';
 import { storageAddonsStatus } from '@/lib/billing-runtime/storage-addon';
 import { storageAddonForRenewal } from '@/lib/billing/storage-addon';
-import { finalPostpaidChargeMinor, LIFETIME_POSTPAID_MONTHLY_MINIMUM_MINOR } from '../../../../../shared/postpaid-terms';
+import { finalPostpaidChargeMinor, POSTPAID_MINIMUM_MINOR, USAGE_TERMS } from '../../../../../shared/postpaid-terms';
 
 async function postpaidOverageStatus(user: User, local: NonNullable<User['localBilling']>, retired: PostpaidReceipt[], adapter?: PaymentProviderAdapter): Promise<PostpaidOverageStatus> {
     const state = user.billingAccount?.postpaidUsage, pending = state?.pending;
@@ -25,9 +28,11 @@ async function postpaidOverageStatus(user: User, local: NonNullable<User['localB
         : state && !state.closedAt && baseMinor ? storageAddonForRenewal(local, state.cycle)?.storageAddon : undefined;
     const nextStorageAddonMinor = renewalPack?.amountMinor ?? 0;
     const unpaidMinor = Math.floor((state?.outstandingMicros ?? 0) / MICROS_PER_CENT);
+    const plan = local.source === 'lifetime' ? 'lifetime' : local.terms.planKey === 'pro' ? 'pro' : 'standard';
+    const period = currentLocalUsagePeriod(user.billingAccount, local);
     const nextChargeMinor = pending?.kind === 'renewal' || pending?.kind === 'final' ? pending.amountMinor
         : local.source === 'subscription' && local.cancelAtPeriodEnd ? finalPostpaidChargeMinor(unpaidMinor)
-        : local.source === 'lifetime' && unpaidMinor < LIFETIME_POSTPAID_MONTHLY_MINIMUM_MINOR ? 0 : baseMinor + nextStorageAddonMinor + unpaidMinor;
+        : local.source === 'lifetime' && unpaidMinor < POSTPAID_MINIMUM_MINOR ? 0 : baseMinor + nextStorageAddonMinor + unpaidMinor;
     const receipts = [...new Map([...retired, ...Object.values(state?.receipts ?? {})]
         .map(receipt => [receipt.operationId, receipt])).values()].sort((a, b) => +b.paidAt - +a.paidAt);
     let actionUrl: string | undefined;
@@ -41,16 +46,21 @@ async function postpaidOverageStatus(user: User, local: NonNullable<User['localB
             && ['failed', 'canceled', 'action_required'].includes(payment.status)) actionUrl = payment.customerActionUrl;
     }
     return {
-        enabled: Boolean(state && !state.closedAt && user.billingSettings.allowOverage),
+        storagePreview: retainedStoragePreview(user),
+        ...(user.storageRecovery?.contractId === local.contractId ? { storageRecoveryDeadline: user.storageRecovery.purgeAt.toISOString() } : {}),
+        ...(requiresSetup && local.lifetimeUsageCheckout?.url ? { canResumeSetup: true } : {}),
+        ...(local.feeWaiver ? { feeWaived: true } : {}),
+        usage: local.lifetimeUsageCheckout?.usage ?? user.billingSettings.usage,
+        monthlyCommittedMinor: period ? Math.ceil(monthlyUsageMicros(user.billingAccount!.localUsage!, period) / MICROS_PER_CENT) : 0,
         ...(requiresSetup ? { requiresSetup: true } : {}),
         ...(local.lifetimeUsageCheckout && !local.lifetimeUsageCheckout.reviewRequired ? { setupPending: true } : {}),
         ...(state?.issue || local.lifetimeUsageCheckout?.reviewRequired || (state && !postpaidUsageCovers(state) && !state.closedAt)
             ? { usageNeedsAttention: true } : {}),
         ...(state?.issue ? { issue: state.issue } : local.lifetimeUsageCheckout?.reviewRequired ? { issue: 'payment_unverified' } : {}),
-        unpaidMinor, thresholdMinor: postpaidThresholdMinor(local.source === 'lifetime'), baseMinor,
+        unpaidMinor, thresholdMinor: state ? collectionThreshold(state) : USAGE_TERMS[plan].thresholdMinor, baseMinor,
         nextChargeMinor,
         ...(nextStorageAddonMinor ? { nextStorageAddonMinor } : {}),
-        ...(state && !state.closedAt ? { nextChargeAt: state.cycle.end.toISOString() } : {}),
+        ...(state && !state.closedAt ? { nextChargeAt: nextUsageInvoiceAt(state).toISOString() } : {}),
         ...(pending ? { pendingMinor: pending.amountMinor } : {}),
         ...(state?.finalWriteOff ? { waivedMinor: Math.floor(state.finalWriteOff.micros / MICROS_PER_CENT) } : {}),
         ...(pending?.retryable && state?.issue === 'payment_failed' ? { retry: { operationId: pending.operationId, amountMinor: pending.amountMinor } } : {}),
@@ -75,7 +85,7 @@ export async function GET(req: NextRequest) {
         const usageReady = Boolean(local && paidAccess && !user.billingRecovery && !hasBlockingBillingReview(user.billingReview)
             && lifetimeUsageCovers(local, new Date(), user.billingAccount?.postpaidUsage));
         const runtime = await loadConfiguredDodoRuntime(db).then(configured => {
-            assertConfiguredDodoScope(configured, local?.customer);
+            assertConfiguredDodoScope(configured, local?.customer ?? local?.offer);
             return configured;
         }).catch(() => null);
         const postpaidOverage = local ? await postpaidOverageStatus(user, local, await readRetiredPostpaidReceipts(db, user.authSubject), runtime?.adapter) : undefined;
@@ -98,7 +108,7 @@ export async function GET(req: NextRequest) {
             postpaidOverage,
             storageAddons: storageAddonsStatus(user, runtime),
             usagePricing: local ? localUsagePricing(tier, local.tariffs) : undefined,
-            capabilities: { portal: Boolean(local && runtime?.adapter.customerPortal) },
+            capabilities: { portal: Boolean(local?.customer && runtime?.adapter.customerPortal) },
             subscription: local?.source === 'subscription'
                 ? { paidThrough: local.paidThrough?.end, cancelAtPeriodEnd: local.cancelAtPeriodEnd } : undefined,
         }, { headers: { 'Cache-Control': 'private, no-store' } });

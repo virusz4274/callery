@@ -1,11 +1,14 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
 import type { Db, Filter } from 'mongodb';
-import { MICROS_PER_CENT } from '@/lib/billing/catalog';
+import { committedStorageBytes } from '@/lib/billing/storage-preview';
+import { quoteUsageQuantity } from '@/lib/billing/usage-tariff';
+import { usageEnabled } from '@/lib/billing/usage-preferences';
+import { MICROS_PER_CENT, storageMilliGiB } from '@/lib/billing/catalog';
 import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
 import { sameExternalReference } from '@/lib/billing/local-account';
 import { nextPostpaidCollection } from '@/lib/billing/postpaid-collection';
-import { matchesPostpaidAuthorization, matchesPostpaidOwner, samePostpaidCycle, type PostpaidCharge, type PostpaidCycle, type PostpaidReceipt,
+import { matchesPostpaidAuthorization, matchesPostpaidOwner, samePostpaidCycle, validUsagePlan, type PostpaidCharge, type PostpaidCycle, type PostpaidReceipt,
     type PostpaidUsage } from '@/lib/billing/postpaid-usage';
 import { assertProviderReference, PaymentProviderError, type ExternalReference, type PaymentProviderAdapter,
     type PaymentSnapshot, type ProviderScope } from '@/lib/billing/providers/contract';
@@ -31,9 +34,10 @@ function scopeFilter(scope: ProviderScope): Filter<User> {
 
 function accountOwns(user: User, state: PostpaidUsage) {
     const account = user.localBilling;
-    return account?.terms.postpaid === true && account.contractId === state.contractId && sameExternalReference(account.customer, state.customer)
+    return account?.terms.postpaid === true && validUsagePlan(state) && state.usagePlan === account.terms.planKey
+        && account.contractId === state.contractId && sameExternalReference(account.customer, state.customer)
         && sameExternalReference(account.source === 'lifetime' ? account.lifetimeUsageOffer : account.offer, state.offer)
-        && (account.source === 'lifetime' ? state.baseMinor === 0 : state.baseMinor > 0 && account.terms.price.amountMinor === state.baseMinor
+        && (account.source === 'lifetime' ? state.usagePlan === 'lifetime' : state.usagePlan !== 'lifetime' && account.terms.price.amountMinor === state.baseMinor
             && account.terms.price.currency === 'USD' && Boolean(account.paidThrough && samePostpaidCycle(account.paidThrough, state.cycle)));
 }
 
@@ -421,6 +425,13 @@ export async function retryPostpaidCollection(db: Db, adapter: PaymentProviderAd
     });
 }
 
+function nextStorageCost(user: User, state: PostpaidUsage) {
+    const contract = user.localBilling;
+    if (state.usagePlan !== 'lifetime' || !contract || !usageEnabled(user, 'storage')) return 0;
+    const retained = Math.max(committedStorageBytes(user), user.billingAccount?.postpaidStorageOpening?.bytes ?? 0);
+    return quoteUsageQuantity(contract.tariffs.storage, storageMilliGiB(retained)).ceilingMicros;
+}
+
 async function sweepAccount(db: Db, adapter: PaymentProviderAdapter, subject: string, now: Date, allowNewCharges: boolean, erased: boolean) {
     await withBillingLease(db, subject, async user => {
         const state = user.billingAccount?.postpaidUsage;
@@ -447,7 +458,7 @@ async function sweepAccount(db: Db, adapter: PaymentProviderAdapter, subject: st
         }
 
         const closing = closingAccount(user, state, now, erased);
-        const action = (!closing || !awaitingAcceptedWork(user, state)) ? nextPostpaidCollection(state, now, closing) : undefined;
+        const action = (!closing || !awaitingAcceptedWork(user, state)) ? nextPostpaidCollection(state, now, closing, undefined, closing ? 0 : nextStorageCost(user, state)) : undefined;
         const postpaid = adapter.postpaid!;
         if (action?.kind === 'advance') {
             await mutateBillingAccount(subject, ledger => {
@@ -465,7 +476,7 @@ async function sweepAccount(db: Db, adapter: PaymentProviderAdapter, subject: st
             if (!current || !matchesPostpaidOwner(current, state) || !samePostpaidCycle(current.cycle, state.cycle) || !canWork(latest, current, erased)) return;
             const exiting = closingAccount(latest, current, now, erased);
             const next = (!exiting || !awaitingAcceptedWork(latest, current)) && nextPostpaidCollection(current, now, exiting,
-                latest.localBilling && storageAddonForRenewal(latest.localBilling, current.cycle));
+                latest.localBilling && storageAddonForRenewal(latest.localBilling, current.cycle), exiting ? 0 : nextStorageCost(latest, current));
             if (!next && !exiting && current.cycle.end > now) {
                 current.nextCheckAt = current.cycle.end;
                 return;

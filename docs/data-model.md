@@ -40,9 +40,9 @@ Important fields:
 - `storageSettings`
 - `billingSettings`
 - `storageUsed`, `storageAllocation`, `storagePeakUsed`, `storagePeakPeriodEnd`
-- `transcriptionUsed`, `transcriptionAllocation`
+- `transcriptionUsed`, `transcriptionAllocation`, `grantTranscriptionStart`
 - `totalContacts`, `totalRecordings`, `totalDuration`
-- `billingEntitlement`, `billingReview`, `billingRecovery`
+- `billingEntitlement`, `billingReview`, `billingRecovery`, `storageRecovery`
 - `localBilling` for the scoped Dodo customer, paid service terms, and allowance
 - `billingAccount`, `billingLease`, `postpaidStorageCheckAt`
 - `trialEndsAt`, `lastLoginAt`
@@ -62,10 +62,26 @@ atomically and preserve their siblings. Google credentials and subscription
 details remain optional until the corresponding service is connected.
 Free Trial has a nonrenewing `trial` plan interval and one `trialEndsAt` deadline
 30 days after its original grant. Existing-profile login does not reset that
-deadline or consumption. `UserResponse.transcriptionUnlimited` is derived for
-the Internal plan in self-hosted mode and requires a verified Internal
-entitlement in managed mode. It does not overwrite usage counters or authorize
-customer payments.
+deadline or consumption. The profile derives `storageUnlimited` and
+`transcriptionUnlimited` from the Internal plan. Managed accounts also require
+an administrator grant. Usage counters still record actual bytes and weighted
+seconds. Neither a zero allocation nor the administrator role grants unlimited use.
+
+For recurring administrator grants, `grantTranscriptionStart` identifies the
+month counted by `transcriptionUsed`. Minutes renew on the original grant
+anniversary in UTC. The profile reports the next boundary in
+`grantTranscriptionRenewsAt`. Retained bytes carry over unchanged.
+
+For a fully settled cancellation, `billingRecovery.endedContractId` binds the
+recovery window to the expired subscription. `finalWarningAt` records the final
+in-app notice. A verified replacement clears the recovery window.
+
+For active contracts, `storageRecovery` holds the contract ID, deadline,
+warnings and customer priorities. The final notice records the protected
+selection in `protectedHash`. A changed selection needs a new warning or
+a saved customer choice. `removingAt` blocks new usage while the recording
+worker handles durable `apiDeletion` requests with channel `storage-recovery`.
+The worker preserves account ownership, billing proof and covered files.
 
 For paid accounts, `transcriptionUsed` counts delivered weighted seconds in the
 current usage period, including overage. The profile response derives
@@ -104,7 +120,7 @@ storageSettings: {
 }
 
 billingSettings: {
-  allowOverage: boolean;
+  usage: { transcription: boolean; storage: boolean; monthlyLimitMinor: number };
 }
 ```
 
@@ -212,10 +228,15 @@ Important fields:
 - `name`, `description`
 - `price`, `currency`, `interval`
 - `limits.storage`, `limits.transcription`
+- `tariff.weightedMinute`, `tariff.storageGiB` on Standard, Pro and Founder Lifetime, in USD per weighted minute and per GiB of monthly peak storage
+- `storagePacks` on Standard and Pro, with `storageBytes` and monthly `amountMinor` in USD cents
 - `features`
 - `isActive`
 
-`system_settings.defaultPlanId` determines the onboarding default.
+`system_settings.defaultPlanId` determines the onboarding default. The dry run lists
+new paid templates under `plans.pricingToInsert`. Reruns report pricing differences
+and preserve saved plans. Editing or assigning a template does not authorize
+charges or change a published offer.
 
 ### `system_settings`
 
@@ -515,10 +536,12 @@ by payment flows.
 | Collection or field | Purpose |
 | --- | --- |
 | `billing_offer_publications`, `billing_offer_pointers` | Versioned offer snapshots and the active publication scoped to the Dodo business and mode |
+| `billing_founder_sales` | Founder sale mode (closed by default) and unused account invitations scoped to the Dodo business and environment. Changing modes clears unused invitations. A started checkout remains in the purchase journal. |
+| `users.localBilling.feeWaiver` | Administrator, reason, approval date, published offer and waived amount for a Founder gift. Gifts have no initial payment. A verified usage mandate binds the customer after consent. |
 | `users.localBilling` | Verified provider references, paid-through dates and storage pack, scheduled storage pack change, allowances, tariffs, and Lifetime usage setup |
 | `users.billingAccount` | Revision-fenced usage reservations, periods, receipts, and postpaid collection state |
 | `users.billingAccount.localUsage` | Per-period allowances, delivered usage, tariff accumulators, audio reservations and staged uploads |
-| `users.billingAccount.postpaidUsage` | Scoped Dodo authorization, monthly billing boundary, reserved exposure, earned unpaid usage, pending collection and payment allocations |
+| `users.billingAccount.postpaidUsage` | Scoped Dodo authorization, required usage plan, monthly usage boundary, reserved exposure, earned unpaid usage, pending collection and payment allocations |
 | `billing_provider_attempts` | Original transcription receipt, provider references and available provider usage evidence |
 | `billing_local_erased_audio` | Durable delivery evidence for removed recordings awaiting or completing settlement |
 | `billing_provider_purchases`, `billing_provider_payment_claims` | Recoverable purchase requests and unique verified payment claims |

@@ -117,12 +117,14 @@ optional overrides. Values must be finite and positive; fractions such as
 Managed installations display the effective weights for Soniox, ElevenLabs, and
 Gemini as read-only values. Set them in `TRANSCRIPTION_PRICING_JSON` using
 positive whole numbers for weighted 15-second billing blocks. The managed
-defaults are Soniox 1×, ElevenLabs 2× and Gemini 3×. Callery rounds each
+defaults are Soniox 1×, ElevenLabs 2× and Gemini 2×. Callery rounds each
 recording up to 15-second blocks before applying the weight. For example,
-16 seconds at 3× uses 90 weighted seconds, shown as 1.5 min. Accepted work
+16 seconds at 2× uses 60 weighted seconds, shown as 1 min. Accepted work
 keeps its original weight, including when enrichment resumes.
 
-Self-hosted onboarding may reference any existing active plan. The app verifies
+Both [initialization modes](setup-guide.md#initialize-the-database) start with
+Free Trial on a fresh database. Managed billing requires it to stay active and
+selected as the default. Self-hosted onboarding may reference any existing active plan. The app verifies
 the default when saving settings or creating a profile. Existing profiles keep
 their assigned plans.
 Plan assignments and usage counters remain available for administration with

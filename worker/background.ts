@@ -155,12 +155,11 @@ async function runMaintenanceTask(task: MaintenanceTask, bindings: CalleryWorker
             return result.processed + result.retried + result.review >= 10;
         }
         case 'billing': {
-            const [{ processLocalBillingMaintenance }, { dodoPaymentProvider }, { processArchiveRecovery }] = await Promise.all([
-                import('@/lib/billing-runtime/billing-maintenance'), import('@/lib/billing-runtime/dodo-payment-provider'), import('@/lib/billing-runtime/archive-recovery'),
+            const [{ processLocalBillingMaintenance }, { dodoPaymentProvider }] = await Promise.all([
+                import('@/lib/billing-runtime/billing-maintenance'), import('@/lib/billing-runtime/dodo-payment-provider'),
             ]);
             const db = await getMongoDb();
             const result = await processLocalBillingMaintenance(db, [dodoPaymentProvider.loadWorker]);
-            await processArchiveRecovery(db);
             if (result.status >= 500) throw new Error('Billing maintenance did not complete.');
             return false;
         }

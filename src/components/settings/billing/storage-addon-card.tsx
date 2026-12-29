@@ -8,6 +8,10 @@ type StorageAddons = NonNullable<BillingAccountStatus['storageAddons']>;
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const monthlyPrice = (minor: number) => `${usd.format(minor / 100)}/month`;
 const dateLabel = (date: string) => new Date(date).toLocaleDateString();
+function packLabel(pack: StorageAddons['tiers'][number]) {
+    const size = formatBytes(pack.storageBytes);
+    return pack.name === size ? `${size} extra` : `${pack.name} · ${size} extra`;
+}
 
 export function StorageAddonCard({ addons, storageUsed, onRefresh }: {
     addons: StorageAddons;
@@ -23,6 +27,8 @@ export function StorageAddonCard({ addons, storageUsed, onRefresh }: {
     const choices = canSelect ? tiers.filter(tier => tier.version !== active?.version && tier.version !== scheduledVersion) : [];
     const selected = choices.find(tier => tier.version === version);
     const busy = saving || saved;
+    const selectedCapacity = selected && addons.baseBytes + selected.storageBytes;
+    const tooSmall = selectedCapacity !== undefined && selectedCapacity < addons.effectiveBytes && storageUsed > selectedCapacity;
     const scheduledLimit = scheduled ? addons.baseBytes + (scheduled.tier?.storageBytes ?? 0) : undefined;
 
     async function changePack(nextVersion: string | null) {
@@ -50,7 +56,7 @@ export function StorageAddonCard({ addons, storageUsed, onRefresh }: {
                 {formatBytes(addons.effectiveBytes)} total storage, including {formatBytes(addons.baseBytes)} from your plan.
             </p>
             {active && <p className="text-sm">
-                <span className="font-medium">{active.name}</span> · {formatBytes(active.storageBytes)} extra · {monthlyPrice(active.amountMinor)} before tax
+                <span className="font-medium">{packLabel(active)}</span> · {monthlyPrice(active.amountMinor)} before tax
             </p>}
         </div>
 
@@ -64,13 +70,13 @@ export function StorageAddonCard({ addons, storageUsed, onRefresh }: {
                 <time dateTime={scheduled.effectiveAt}>{dateLabel(scheduled.effectiveAt)}</time>.
             </p>}
             {scheduledLimit !== undefined && storageUsed > scheduledLimit && <p className="text-muted">
-                Your recordings stay available. With pay per use off, new uploads need room within {formatBytes(scheduledLimit)}.
+                Your files exceed your scheduled capacity. Free up space or keep your current pack before renewal.
             </p>}
         </div>}
 
         {choices.length > 0 && <form className="space-y-3 border-t border-border pt-3" onSubmit={event => {
             event.preventDefault();
-            if (selected && !busy) void changePack(selected.version);
+            if (selected && !tooSmall && !busy) void changePack(selected.version);
         }}>
             <fieldset className="space-y-1" disabled={busy}>
                 <legend className="text-sm font-medium">Choose a pack for your next renewal</legend>
@@ -79,8 +85,7 @@ export function StorageAddonCard({ addons, storageUsed, onRefresh }: {
                         <input type="radio" name="storage-pack" checked={version === tier.version} value={tier.version}
                             onChange={() => setVersion(tier.version)} className="size-4 shrink-0 accent-accent" />
                         <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                            <span className="min-w-0 break-words"><span className="font-medium">{tier.name}</span>{' '}
-                                <span className="text-muted">· {formatBytes(tier.storageBytes)} extra</span></span>
+                            <span className="min-w-0 break-words font-medium">{packLabel(tier)}</span>
                             <span className="tabular-nums">{monthlyPrice(tier.amountMinor)}</span>
                         </span>
                     </label>)}
@@ -89,14 +94,20 @@ export function StorageAddonCard({ addons, storageUsed, onRefresh }: {
             <p className="text-sm text-muted">
                 Capacity starts after payment on renewal. Prices are before tax and renew monthly with your plan.
             </p>
-            <Button type="submit" variant="primary" isDisabled={!selected || busy} isPending={saving}>Schedule pack</Button>
+            {selectedCapacity !== undefined && <p role="status" className="text-sm">
+                {formatBytes(selectedCapacity)} total at renewal. {tooSmall && 'Free up space before selecting this smaller pack.'}
+            </p>}
+            <Button type="submit" variant="primary" isDisabled={!selected || tooSmall || busy} isPending={saving}>Schedule pack</Button>
         </form>}
 
         {canManage && (scheduled || active) && <div className="flex flex-wrap gap-2">
             {scheduled && <Button variant="secondary" isDisabled={busy} onPress={() => void changePack(active?.version ?? null)}>
                 Undo scheduled change
             </Button>}
-            {active && (!scheduled || scheduled.tier) && <Button variant="secondary" isDisabled={busy} onPress={() => void changePack(null)}>
+            {active && (!scheduled || scheduled.tier) && storageUsed > addons.baseBytes && <p className="text-sm text-muted">
+                To remove this pack, reduce storage to {formatBytes(addons.baseBytes)} including pending uploads.
+            </p>}
+            {active && (!scheduled || scheduled.tier) && <Button variant="secondary" isDisabled={busy || storageUsed > addons.baseBytes} onPress={() => void changePack(null)}>
                 Remove at renewal
             </Button>}
         </div>}

@@ -5,6 +5,7 @@ import { Button, Card } from '@heroui/react';
 import { useRouter } from 'next/navigation';
 import { publishLocalOffers, type getLocalOfferReview } from '@/app/actions/admin-local-offers';
 import { formatBytes } from '@/components/settings/billing/format';
+import { DodoProductPicker, parseCatalogEditor } from './dodo-product-picker';
 import { formatUsageUsd } from '@/lib/marketing-pricing';
 
 type Review = NonNullable<Awaited<ReturnType<typeof getLocalOfferReview>>>;
@@ -17,13 +18,22 @@ export function LocalOffersPanel({ review }: { review: Review }) {
     const [error, setError] = useState('');
     const [message, setMessage] = useState('');
     const [pending, startTransition] = useTransition();
+    const catalog = parseCatalogEditor(input);
+    const complete = catalog && catalog.offers.every(offer => catalog.bindings.some(row => row.key === offer.key && row.productId.trim())
+        && (offer.key !== 'lifetime' || offer.lifetimeUsageProductId?.trim()));
+    function edit(value: string) {
+        setInput(value);
+        setReviewed(false);
+        setError('');
+        setMessage('');
+    }
 
     return <Card className="space-y-5 p-5 sm:p-6">
         <div>
             <h2 className="text-lg font-semibold">Dodo {review.environment} catalog</h2>
-            <p className="mt-2 max-w-3xl text-sm text-muted">Link each Callery plan to its Dodo product, then verify and publish the terms to approve them for checkout. Lifetime uses a separate zero-price monthly product to save a payment method. Checkout opens when collection is enabled.</p>
+            <p className="mt-2 max-w-3xl text-sm text-muted">Load compatible products from the connected brand. Choose a product for each plan and a separate payment authorization for Founder usage. Publishing verifies each selection with Dodo.</p>
         </div>
-        {review.offers.length > 0 ? <div className="space-y-2">
+        {review.offers.length > 0 && <div className="space-y-2">
             <h3 className="text-sm font-semibold">Published offer terms</h3>
             <ul className="divide-y divide-border border-y border-border text-sm">
                 {review.offers.map(offer => <li key={offer.key} className="grid gap-x-4 gap-y-1 py-3 sm:grid-cols-[1fr_auto]">
@@ -37,7 +47,7 @@ export function LocalOffersPanel({ review }: { review: Review }) {
                     <span className="text-xs text-muted sm:col-span-2">Catalog units in USD cents · {offer.transcriptionRate} per weighted 15 seconds · {offer.storageRate} per milliGiB</span>
                 </li>)}
             </ul>
-        </div> : <p className="text-sm text-muted">The editor contains a starter draft. Published terms appear here after verification and publication.</p>}
+        </div>}
         {review.storageAddons.length > 0 && <div className="space-y-2">
             <h3 className="text-sm font-semibold">Published storage packs</h3>
             <ul className="divide-y divide-border border-y border-border text-sm">
@@ -49,6 +59,7 @@ export function LocalOffersPanel({ review }: { review: Review }) {
         </div>}
         <form className="space-y-3" onSubmit={event => {
             event.preventDefault();
+            if (!complete || !reviewed || pending) return;
             setError(''); setMessage('');
             startTransition(async () => {
                 try {
@@ -61,19 +72,21 @@ export function LocalOffersPanel({ review }: { review: Review }) {
                 }
             });
         }}>
-            <label htmlFor="local-offers" className="block text-sm font-medium">Offer terms, product bindings, and storage packs</label>
-            <textarea id="local-offers" aria-describedby="local-offers-help" rows={12} value={input}
-                onChange={event => { setInput(event.target.value); setReviewed(false); }}
-                className="w-full rounded-xl border border-border bg-default p-3 font-mono text-xs" spellCheck={false} disabled={pending} />
-            <div id="local-offers-help" className="space-y-1 text-sm text-muted">
-                <p>{review.activeId ? 'Review each product binding and rate before publishing.' : 'Replace all four example product IDs and review the rates before publishing.'}</p>
-                <p>For Standard and Pro packs, add a <code>storageAddons</code> array with a <code>key</code>, <code>name</code>, <code>storageBytes</code>, and monthly <code>amountMinor</code> in USD cents for each pack.</p>
-            </div>
+            {catalog ? <DodoProductPicker catalog={catalog} scope={review.reviewScope} disabled={pending} onChange={edit} />
+                : <p className="text-sm text-danger" role="alert">Check the catalog format in the advanced editor.</p>}
+            <details className="py-2">
+                <summary className="cursor-pointer text-sm font-medium">Advanced catalog settings</summary>
+                <label htmlFor="local-offers" className="mt-3 block text-sm font-medium">Offer terms, product bindings, and storage packs</label>
+                <p id="local-offers-help" className="my-2 text-sm text-muted">Prices use USD cents. Storage uses bytes. Editing this draft updates the selections above.</p>
+                <textarea id="local-offers" aria-describedby="local-offers-help" rows={12} value={input}
+                    onChange={event => edit(event.target.value)}
+                    className="w-full rounded-xl border border-border bg-default p-3 font-mono text-xs" spellCheck={false} disabled={pending} />
+            </details>
             <label className="flex items-start gap-3 text-sm">
-                <input type="checkbox" className="mt-1" checked={reviewed} onChange={event => setReviewed(event.target.checked)} disabled={pending} />
+                <input type="checkbox" className="mt-1" checked={reviewed} onChange={event => setReviewed(event.target.checked)} disabled={!complete || pending} />
                 I reviewed the offer amounts, allowances, usage rates, product bindings, and storage pack terms.
             </label>
-            <Button type="submit" variant="primary" isDisabled={!reviewed || pending}>Verify and publish {review.environment} catalog</Button>
+            <Button type="submit" variant="primary" isDisabled={!complete || !reviewed || pending} isPending={pending}>Verify and publish {review.environment} catalog</Button>
         </form>
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         {message && <p role="status" className="text-sm text-success">{message}</p>}

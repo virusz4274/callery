@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { INTERNAL_STORAGE_EXPENSES, recordInternalStorageExpense } from './internal-storage-expenses';
 
-test('Internal storage observations preserve 1 TiB access and the physical monthly peak', async () => {
+test('Internal storage observations preserve legacy allocations and track the physical monthly peak', async () => {
     const memory = new MemoryBillingDatabase(), user = userFixture({ planKey: 'internal', storageAllocation: 1024 ** 4,
         storageUsed: 1024 ** 3, billingEntitlement: { source: 'admin', grantedAt: new Date() } });
     await recordInternalStorageExpense(user, memory.asDb(), new Date('2026-10-22'));

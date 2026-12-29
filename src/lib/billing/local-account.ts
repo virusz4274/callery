@@ -21,18 +21,23 @@ export interface LocalBillingOffer {
     tariffs: UsageTariffPair;
     allowance: { storageBytes: number; transcriptionSeconds: number };
     postpaid: true;
+    /** Paid for the first period only. Subsequent renewals use the confirmed paidThrough pack. */
+    initialStorageAddon?: StorageAddonTier;
     lifetimeUsageOffer?: ExternalReference<'offer'>;
     replacement?: ReplacementSubscriptionCheckout;
 }
 
-export interface LocalBillingAccount {
+interface BillingContract {
     version: 1;
     contractId: string;
-    source: 'subscription' | 'lifetime';
     state: 'active' | 'ended' | 'review';
-    customer: ExternalReference<'customer'>;
     lifetimeUsageOffer?: ExternalReference<'offer'>;
-    lifetimeUsageCheckout?: { operationId: string; startedAt: Date; checkout?: ExternalReference<'checkout'>; url?: string; nextCheckAt?: Date; reviewRequired?: true };
+    lifetimeUsageCheckout?: {
+        confirmedStorageBytes: number;
+        usage: import('../../../shared/postpaid-terms').UsagePreferences;
+        operationId: string; startedAt: Date; checkout?: ExternalReference<'checkout'>; url?: string;
+        founderSetupId?: string; nextCheckAt?: Date; reviewRequired?: true;
+    };
     cancelAtPeriodEnd?: boolean;
     reversalReviews?: Record<string, {
         payment: ExternalReference<'payment'>;
@@ -44,13 +49,31 @@ export interface LocalBillingAccount {
     terms: Pick<LocalBillingOffer, 'planKey' | 'displayName' | 'catalogVersion' | 'price' | 'interval' | 'postpaid'>;
     paidThrough?: { start: Date; end: Date; payment: ExternalReference<'payment'>; storageAddon?: StorageAddonTier };
     scheduledStorageAddon?: ScheduledStorageAddon;
-    initialPayment: ExternalReference<'payment'>;
     activatedAt: Date;
     /** One-time Lifetime ownership begins before the separate usage authorization. */
     usageAnchorAt?: Date;
     tariffs: UsageTariffPair;
     allowance: LocalBillingOffer['allowance'];
 }
+
+export interface PurchasedBillingAccount extends BillingContract {
+    source: 'subscription' | 'lifetime';
+    customer: ExternalReference<'customer'>;
+    initialPayment: ExternalReference<'payment'>;
+    feeWaiver?: never;
+}
+
+/** An administrator's grant is independent of any payment or receipt. The customer
+ * is bound only after the recipient completes a verified zero-dollar mandate. */
+export interface GiftedFounderAccount extends BillingContract {
+    source: 'lifetime';
+    feeWaiver: { approvedBy: string; approvedAt: Date; reason: string; amountMinor: 20000; publicationId: string };
+    lifetimeUsageOffer: ExternalReference<'offer'>;
+    customer?: ExternalReference<'customer'>;
+    initialPayment?: never;
+}
+
+export type LocalBillingAccount = PurchasedBillingAccount | GiftedFounderAccount;
 
 export function lifetimeUsageCovers(account: LocalBillingAccount, at = new Date(), postpaid?: PostpaidUsage) {
     if (account.source !== 'lifetime') return true;

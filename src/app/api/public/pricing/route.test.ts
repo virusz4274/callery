@@ -7,9 +7,10 @@ import { projectMarketingPricing } from '@/lib/marketing-pricing';
 import { createPublicPricingHandler } from './handler';
 import type { MarketingPricing } from '@/lib/marketing-pricing';
 
+const storagePacks = [{ storageBytes: 42 * 1024 ** 3, amountMinor: 725, name: 'private name', version: 'private-version', productId: 'private-product' }];
 const fixture: MarketingPricing = { trial: null, plans: [{
     key: 'standard', name: 'Standard', description: 'An example public plan.', price: 12, currency: 'USD', interval: 'monthly',
-    storageBytes: 1024, weightedMinutes: 60, usage: null,
+    storageBytes: 1024, weightedMinutes: 60, usage: null, storagePacks,
     checkout: { catalogVersion: 'private-catalog-version' }, overageBilling: 'postpaid',
 }] };
 
@@ -23,6 +24,7 @@ test('pricing export contains only safe display fields and the configured app or
     const body = JSON.parse(text);
     assert.equal(body.pricing.plans[0].available, true);
     assert.equal(body.pricing.plans[0].overageBilling, 'postpaid');
+    assert.deepEqual(body.pricing.plans[0].storagePacks, [{ storageBytes: 42 * 1024 ** 3, amountMinor: 725 }]);
     assert.equal(body.sourceAppOrigin, 'https://app.example.com');
 });
 

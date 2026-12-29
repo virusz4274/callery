@@ -15,10 +15,10 @@ function UsageMeter({ label, value, description, percent, icon: Icon }: {
     label: string;
     value: string;
     description: string;
-    percent: number;
+    percent?: number;
     icon: typeof FileAudio2;
 }) {
-    const tone = percent > 90 ? 'bg-danger' : 'bg-primary';
+    const tone = percent !== undefined && percent > 90 ? 'bg-danger' : 'bg-primary';
 
     return (
         <div className="rounded-xl border border-default-200/80 bg-background p-4">
@@ -33,11 +33,11 @@ function UsageMeter({ label, value, description, percent, icon: Icon }: {
                     </div>
                     <div className="flex items-end justify-between gap-3">
                         <p className="text-lg font-semibold tracking-[-0.03em] text-foreground">{value}</p>
-                        <p className="text-xs font-medium uppercase tracking-[0.16em] text-default-400">{Math.min(percent, 100).toFixed(0)}% used</p>
+                        {percent !== undefined && <p className="text-xs font-medium uppercase tracking-[0.16em] text-default-400">{Math.min(percent, 100).toFixed(0)}% used</p>}
                     </div>
-                    <div className="h-2.5 overflow-hidden rounded-full bg-default-100">
+                    {percent !== undefined && <div className="h-2.5 overflow-hidden rounded-full bg-default-100">
                         <div className={`h-full rounded-full transition-all duration-500 ${tone}`} style={{ width: `${Math.min(percent, 100)}%` }} />
-                    </div>
+                    </div>}
                 </div>
             </div>
         </div>
@@ -74,14 +74,14 @@ export function UsageStorageCard({
                         label="Transcription usage"
                         value={unlimited ? `${usedMinutes} · Unlimited` : lifetime ? usedMinutes : `${usedMinutes} / ${formatWeightedMinutes(transcriptionAllocationSeconds)}`}
                         description={unlimited ? 'Cumulative weighted minutes. Provider request limits still apply.' : lifetime ? 'Weighted minutes billed at your usage rates.' : userProfile?.planKey === 'free-trial' ? 'Weighted minutes used in your one-time trial.' : 'Included weighted minutes consumed in this usage window.'}
-                        percent={transcriptionPercentage}
+                        percent={unlimited ? undefined : transcriptionPercentage}
                         icon={FileAudio2}
                     />
                     <UsageMeter
                         label="Storage usage"
-                        value={lifetime ? formatBytes(storageUsed) : `${formatBytes(storageUsed)} / ${formatBytes(storageAllocation)}`}
+                        value={userProfile?.storageUnlimited ? `${formatBytes(storageUsed)} · Unlimited` : lifetime ? formatBytes(storageUsed) : `${formatBytes(storageUsed)} / ${formatBytes(storageAllocation)}`}
                         description="Cloud storage used across your archive."
-                        percent={storagePercentage}
+                        percent={userProfile?.storageUnlimited ? undefined : storagePercentage}
                         icon={Database}
                     />
                 </div>

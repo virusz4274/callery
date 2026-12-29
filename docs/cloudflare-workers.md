@@ -33,9 +33,26 @@ finish. The lifecycle test covers deferred callbacks and failure handling.
 The Worker entry point is `worker/index.ts`, with bindings defined in
 `cloudflare.config.ts`. Keep `NEXT_PUBLIC_ENABLE_BILLING=false` for a
 self-hosted build. Set the public app origin before building and make MongoDB
-and private S3-compatible storage reachable from the Worker. Run
-`pnpm db:init --dry-run` and `pnpm db:init` against the intended database from
-a controlled Node environment, following the [setup guide](setup-guide.md).
+and private S3-compatible storage reachable from the Worker. Deployment does
+not initialize MongoDB. Supply the same named `MONGODB_URI` to a separate
+Node process before building. Do not pass the URI to the Worker build.
+
+```sh
+: "${MONGODB_URI:?Supply the selected database URI}"
+NEXT_PUBLIC_ENABLE_BILLING=false pnpm db:init --dry-run
+```
+
+Confirm `mode: self-hosted`, `catalog: disabled` and no errors or conflicts
+in the [initialization report](setup-guide.md#initialize-the-database).
+Then apply and verify using the same database.
+
+```sh
+NEXT_PUBLIC_ENABLE_BILLING=false pnpm db:init
+NEXT_PUBLIC_ENABLE_BILLING=false pnpm db:init --dry-run
+```
+
+For AI search, [create the vector index](setup-guide.md#search-setup) on
+this database using the same embedding dimensions as the Worker.
 
 ### Build settings and runtime secrets
 
@@ -88,7 +105,7 @@ See below for optional Google, push and Sentry bindings.
 The build passes `TRANSCRIPTION_PRICING_JSON` through as a text binding.
 [Self-hosted defaults and saved overrides](setup-guide.md#self-hosted-transcription-weights)
 differ from the billing-enabled defaults of Soniox 1×, ElevenLabs 2× and
-Gemini 3×. Billing-enabled overrides require positive whole numbers. A new
+Gemini 2×. Billing-enabled overrides require positive whole numbers. A new
 weight applies to newly accepted work. Existing jobs keep their original terms.
 
 For a Worker that connects to Dodo, enable managed billing and native

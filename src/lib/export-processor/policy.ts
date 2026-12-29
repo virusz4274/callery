@@ -84,7 +84,7 @@ export async function assertFreshExportWindow(subject: string, db: Db, now = new
 
 export async function reserveExportBudget(subject: string, snapshot: ExportSourceSnapshot, db: Db, requester = subject): Promise<ExportBudget | undefined> {
     const account = await db.collection<User>(Collections.USERS).findOne({ authSubject: subject });
-    if (!account || (account.disabled && requester === subject) || account.softDelete?.isDeleted || account.billingRecovery?.purgingAt || account.billingRecovery?.purgedAt) throw new Error('This archive is being removed; generation is unavailable.');
+    if (!account || (account.disabled && requester === subject) || account.softDelete?.isDeleted || account.billingRecovery?.purgingAt || account.billingRecovery?.purgedAt || account.storageRecovery?.removingAt) throw new Error('This archive is being removed; generation is unavailable.');
     if (account.disabled) {
         // The caller has already resolved this retained archive through team policy.
         const [actor, settings] = await Promise.all([

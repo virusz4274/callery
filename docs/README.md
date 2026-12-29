@@ -5,6 +5,8 @@ Use these guides to install, maintain, and develop Callery. The public website p
 ## Start Here
 
 - [Self-hosting Setup Guide](setup-guide.md) covers a fresh Node.js or Docker Compose install, database and object storage provisioning, and first-run checks.
+- [Database initialization](setup-guide.md#initialize-the-database) explains how to check the deployment mode, seeded plans and signup settings.
+- [Search setup](setup-guide.md#search-setup) covers built-in keyword search and optional MongoDB Vector Search.
 - [User Guide](user-guide.md): end-user workflow across recordings, contacts, files, sharing, settings, support, and the web PWA
 - [Small Team Setup and Recovery](small-team-setup.md): self-host company archives, invitations, access removal, and complete deployment backups
 - [Transcription Batches](transcription-batches.md): bulk imports, saved batches, processing limits, and failure recovery

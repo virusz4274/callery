@@ -11,7 +11,13 @@ import type { SeedCollections } from './seed';
 import { INITIAL_SYSTEM_SETTINGS_ID } from '../system-settings-singleton';
 
 export interface InitializationReport {
-    plans: { create: string[]; preserve: string[]; differences: { key: string; fields: string[] }[] };
+    mode: 'self-hosted' | 'managed';
+    plans: {
+        create: string[];
+        pricingToInsert: Pick<Plan, 'key' | 'price' | 'currency' | 'interval' | 'limits' | 'tariff' | 'storagePacks'>[];
+        preserve: string[];
+        differences: { key: string; fields: string[] }[];
+    };
     settings: 'create' | 'preserve' | 'conflict';
     indexes: Awaited<ReturnType<typeof inspectInitializationIndexes>>;
     catalog: 'disabled' | 'not-configured' | 'published' | 'invalid';
@@ -21,7 +27,8 @@ export interface InitializationReport {
 
 /** Read local initialization state without creating records or contacting a provider. */
 export async function inspectInitialization(db: Db, collections: Parameters<typeof inspectInitializationIndexes>[1] & SeedCollections, managed: boolean): Promise<InitializationReport> {
-    const report: InitializationReport = { plans: { create: [], preserve: [], differences: [] }, settings: 'create',
+    const report: InitializationReport = { mode: managed ? 'managed' : 'self-hosted',
+        plans: { create: [], pricingToInsert: [], preserve: [], differences: [] }, settings: 'create',
         indexes: await inspectInitializationIndexes(db, collections), catalog: managed ? 'not-configured' : 'disabled', warnings: [], errors: [] };
     const rows = await db.collection<Plan>(collections.PLANS).find({}).toArray();
     const duplicateKeys = [...new Set(rows.filter((row, index) => rows.findIndex(other => other.key === row.key) !== index).map(row => row.key))];
@@ -35,11 +42,20 @@ export async function inspectInitialization(db: Db, collections: Parameters<type
         const current = rows.find(row => row.key === expected.key);
         if (!current) {
             report.plans.create.push(expected.key);
+            if (expected.tariff) {
+                const { key, price, currency, interval, limits, tariff, storagePacks } = expected;
+                report.plans.pricingToInsert.push(structuredClone({ key, price, currency, interval, limits, tariff,
+                    ...(storagePacks ? { storagePacks } : {}) }));
+            }
             if (rows.some(row => row.name === expected.name)) report.errors.push(`The missing ${expected.key} template name belongs to another plan. Resolve that conflict explicitly.`);
             continue;
         }
         report.plans.preserve.push(expected.key);
-        const fields = Object.keys(expected).filter(key => !isDeepStrictEqual(current[key as keyof Plan], expected[key as keyof typeof expected]));
+        // Also report paid terms on a template that should have none.
+        const compared = new Set(Object.keys(expected) as (keyof typeof expected)[]);
+        compared.add('tariff');
+        compared.add('storagePacks');
+        const fields = [...compared].filter(key => !isDeepStrictEqual(current[key], expected[key]));
         if (fields.length) report.plans.differences.push({ key: expected.key, fields });
     }
     const settings = await db.collection<SystemSettings>(collections.SYSTEM_SETTINGS).find({}).limit(2).toArray();

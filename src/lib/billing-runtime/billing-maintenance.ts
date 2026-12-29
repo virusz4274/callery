@@ -7,6 +7,9 @@ import { processLocalAccountCloseouts } from './local-account-closeout';
 import { reconcilePaymentProvider } from './reconciliation';
 import { repairTranscriptionReceipts } from './repair-transcription-receipts';
 import { billingWorkerScopeKey, type LoadLocalBillingWorkerConnection, type LocalBillingWorkerConnection } from './worker-connection';
+import { processArchiveRecovery } from './archive-recovery';
+import { processUncoveredRemovals } from './storage-recovery-removal';
+import { processStorageRecovery } from './storage-recovery';
 
 async function loadWorkerConnections(db: Db, loaders: readonly LoadLocalBillingWorkerConnection[]) {
     const loaded = await Promise.allSettled(loaders.map(async load => load(db)));
@@ -29,7 +32,11 @@ async function loadWorkerConnections(db: Db, loaders: readonly LoadLocalBillingW
 async function reconcileConnection(db: Db, { adapter, collectionStatus }: LocalBillingWorkerConnection) {
     try {
         const result = await reconcilePaymentProvider(db, adapter);
-        return { enabled: true, environment: adapter.scope.environment, collectionStatus, ...result } as const;
+        const storageRecovery = await processStorageRecovery(db, adapter.scope).catch(() => {
+            logger.error('Storage coverage check failed');
+            return { failed: 1 } as const;
+        });
+        return { enabled: true, environment: adapter.scope.environment, collectionStatus, ...result, storageRecovery } as const;
     } catch {
         logger.error('Local provider billing reconciliation failed');
         return { enabled: true, failed: true } as const;
@@ -51,6 +58,14 @@ export async function processLocalBillingMaintenance(db: Db, loaders: readonly L
         return { failed: 1 } as const;
     });
     const local = { repaired, erasedUsage, provider, localCloseout };
-    const status = providerFailed || localCloseout.failed || erasedUsage.failed ? 503 : 200;
-    return { local, status };
+    const healthy = !providerFailed && !localCloseout.failed && !erasedUsage.failed;
+    const recovery = await processArchiveRecovery(db, 50, undefined, healthy ? connections : []);
+    const storageFailed = runs.some(run => 'storageRecovery' in run && run.storageRecovery?.failed);
+    const clean = healthy && !storageFailed && !recovery.failed && runs.every(run => 'events' in run
+        && !run.events.retried && !run.events.review && !run.purchases.failed && !run.reversals.failed
+        && !run.postpaidSetup.failed && !run.reversalDiscovery.failed);
+    const removals = clean ? await Promise.all(connections.map(connection =>
+        processUncoveredRemovals(db, connection).catch(() => ({ failed: 1, claimed: 0 })))) : [];
+    const status = healthy && !storageFailed && !removals.some(result => result.failed) ? 200 : 503;
+    return { local, status, recovery, removals };
 }

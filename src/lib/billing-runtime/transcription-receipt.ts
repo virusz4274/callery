@@ -1,3 +1,4 @@
+import { usageEnabled } from '@/lib/billing/usage-preferences';
 import type { Db } from 'mongodb';
 import type { User } from '@/lib/db/types';
 import { getMongoDb } from '@/lib/mongodb';
@@ -6,6 +7,8 @@ import type { TranscriptionResult } from '@/services/transcription/types';
 import { MANAGED_USAGE_POLICY_VERSION, assertManagedTranscriptionLimits, weightedBlocks, usagePricingTier, type UsagePricingTier } from '@/lib/billing/catalog';
 import { currentLocalUsagePeriod, reserveLocalAudio } from '@/lib/billing/local-usage';
 import { resolveFundingSource } from '@/lib/billing/funding-source';
+import { hasBlockingBillingReview } from '@/lib/billing/financial-review';
+import { getTranscriptionAllowanceReserved, getTranscriptionAllowanceUsed, grantTranscriptionPeriod } from '@/lib/transcription/quota-policy';
 import { buildPreflightExecutionLimits } from '@/lib/transcription/ai-work-plan';
 import { getExecutionPolicy, prepareExecutionPolicy, closeExecutionPolicy, type ExecutionPolicySnapshot } from '@/lib/transcription/execution-policy';
 import { AI_PROMPT_VERSION } from '@/services/ai/prompts';
@@ -53,7 +56,9 @@ export function heldTranscriptionSeconds(user: User, recordingId: string, attemp
             ? hold.consumedSeconds : 0;
     }
     const hold = ledger?.includedAudio?.[key];
-    return hold?.id === id && !hold.releasedAt ? hold.consumedSeconds : 0;
+    const period = grantTranscriptionPeriod(user);
+    return hold?.id === id && !hold.releasedAt && (!period || hold.acceptedAt >= period.start && hold.acceptedAt < period.end)
+        ? hold.consumedSeconds : 0;
 }
 
 /** The dispatcher has fenced this attempt before it could reach the transcription provider. */
@@ -115,7 +120,7 @@ export async function createTranscriptionReceipt(user: User, recordingId: string
                 if (!latest.localBilling || latest.localBilling.contractId !== user.localBilling?.contractId) throw new Error('Billing changed before provider submission. Retry with the current plan.');
                 const period = openLocalBillingPeriod(account, latest, acceptedAt);
                 previous = reserveLocalAudio(account, period, { id, consumedSeconds: configuredSeconds(), acceptedAt,
-                    executionPolicy, allowOverage: latest.billingSettings.allowOverage });
+                    executionPolicy, allowOverage: usageEnabled(latest, 'transcription'), monthlyLimitMinor: latest.billingSettings.usage.monthlyLimitMinor });
             }
             const period = account.localUsage?.periods[previous.periodId];
             if (!period) throw new Error('The accepted local usage period is unavailable.');
@@ -140,12 +145,21 @@ export async function createTranscriptionReceipt(user: User, recordingId: string
                     throw new Error('The original transcription attempt has already settled or been released.');
                 }
                 if (latest.localBilling || latest.disabled || latest.softDelete?.isDeleted || latest.teamInvitationPending
-                    || latest.billingRecovery?.purgingAt || resolveFundingSource(latest, true) !== fundingSource
+                    || latest.billingRecovery?.purgingAt || hasBlockingBillingReview(latest.billingReview) || resolveFundingSource(latest, true) !== fundingSource
+                    || latest.billingEntitlement?.source === 'admin' && latest.billingEntitlement.grantedAt > acceptedAt
                     || fundingSource === 'trial' && (!latest.trialEndsAt || latest.trialEndsAt <= acceptedAt)) {
                     throw new Error('The entitlement changed before processing. Retry with the current plan.');
                 }
                 const seconds = configuredSeconds();
-                const pending = Object.values(account.includedAudio ?? {}).reduce((total, row) => total + (row.releasedAt ? 0 : row.consumedSeconds), 0);
+                const period = grantTranscriptionPeriod(latest, acceptedAt);
+                if (period) {
+                    if (latest.grantTranscriptionStart && latest.grantTranscriptionStart > period.start) {
+                        throw new Error('The transcription allowance renewed. Retry in the current period.');
+                    }
+                    latest.transcriptionUsed = getTranscriptionAllowanceUsed(latest, acceptedAt);
+                    latest.grantTranscriptionStart = period.start;
+                }
+                const pending = getTranscriptionAllowanceReserved({ ...latest, billingAccount: account }, acceptedAt);
                 if (fundingSource !== 'internal' && latest.transcriptionUsed + pending + seconds > latest.transcriptionAllocation) {
                     throw new Error('Included transcription quota is exhausted.');
                 }
@@ -239,8 +253,11 @@ export async function settleCanonicalTranscription(subject: string, receipt: Tra
             throw new Error('The included transcription reservation is unavailable.');
         }
         delete account.includedAudio![key];
-        // Trial work accepted before purchase does not consume the new paid allowance.
-        if (!user.localBilling) user.transcriptionUsed = money(user.transcriptionUsed + receipt.consumedSeconds);
+        // A late callback still produces a receipt, without charging a later grant month or a paid allowance.
+        const period = grantTranscriptionPeriod(user);
+        if (!user.localBilling && (!period || receipt.acceptedAt >= period.start && receipt.acceptedAt < period.end)) {
+            user.transcriptionUsed = money(user.transcriptionUsed + receipt.consumedSeconds);
+        }
         return account.receipts[key] = { id: receipt.id, consumedSeconds: receipt.consumedSeconds,
             includedSeconds: receipt.consumedSeconds, chargedMicros: 0, acceptedAt: receipt.acceptedAt, periodId: `included:${subject}` };
     }, db);

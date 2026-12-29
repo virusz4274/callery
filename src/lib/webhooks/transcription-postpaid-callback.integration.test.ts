@@ -72,7 +72,7 @@ test('signed ElevenLabs delivery accrues weighted postpaid overage once after th
                 payment: basePayment, receiptId: providerPurchaseReceiptId(basePayment), price: terms.price,
                 periodStart: paidStart, periodEnd: paidEnd, authorization,
             }, db);
-            await users.updateOne({ _id: owner._id }, { $set: { 'billingSettings.allowOverage': true } });
+            await users.updateOne({ _id: owner._id }, { $set: { billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } } } });
 
             const _id = new ObjectId(), recordingId = _id.toHexString(), jobId = 'paid-job', attemptId = 'paid-attempt', resultId = 'paid-provider-result';
             const receipt = await createTranscriptionReceipt(await readUser(), recordingId, attemptId, 'elevenlabs',

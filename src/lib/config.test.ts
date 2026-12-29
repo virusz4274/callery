@@ -101,10 +101,11 @@ async function withConfiguration(values: Record<string, string | undefined>, wor
 
 test('managed transcription weights use whole weighted blocks and fall back to the managed defaults', async () => {
     await withConfiguration({ NEXT_PUBLIC_ENABLE_BILLING: 'true', TRANSCRIPTION_PRICING_JSON: undefined }, () => {
-        assert.deepEqual(transcriptionPricing(), { soniox: 1, gemini: 3, elevenlabs: 2 });
+        assert.deepEqual(transcriptionPricing(), { soniox: 1, gemini: 2, elevenlabs: 2 });
+        assert.equal(weightedBlocks(16, transcriptionPricing().gemini), 4);
         assert.equal(weightedBlocks(61, transcriptionPricing().elevenlabs), 10);
         process.env.TRANSCRIPTION_PRICING_JSON = '{"elevenlabs":4,"openai_compat":0.1}';
-        assert.deepEqual(transcriptionPricing(), { soniox: 1, gemini: 3, elevenlabs: 4 });
+        assert.deepEqual(transcriptionPricing(), { soniox: 1, gemini: 2, elevenlabs: 4 });
         assert.equal(weightedBlocks(61, transcriptionPricing().elevenlabs), 20);
         for (const invalid of [0.5, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER + 1]) {
             process.env.TRANSCRIPTION_PRICING_JSON = JSON.stringify({ elevenlabs: invalid });

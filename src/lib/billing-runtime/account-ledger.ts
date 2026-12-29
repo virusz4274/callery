@@ -63,7 +63,6 @@ export async function mutateBillingAccount<T>(subject: string, change: (account:
         }
         const originalTranscriptionUsed = user.transcriptionUsed;
         const originalStorageAllocation = user.storageAllocation;
-        const originalOverageConsent = user.billingSettings?.allowOverage;
         const account = getBillingAccount(user);
         const uploadFields = ['uploadReservations', 'uploadReceipts', 'storageUsed', 'storagePeakUsed', 'storagePeakPeriodEnd', 'totalRecordings', 'totalDuration'] as const;
         const previousUploadFields = uploadFields.map(field => structuredClone(user[field]));
@@ -72,8 +71,8 @@ export async function mutateBillingAccount<T>(subject: string, change: (account:
         // authority used by admission so a new hold, revocation or tariff wins.
         const authority = user as unknown as Record<string, unknown>;
         const admissionFence = Object.fromEntries(['storageUsed', 'billingEntitlement', 'billingReview', 'disabled', 'softDelete', 'billingSettings',
-            'storageAllocation', 'transcriptionAllocation', 'transcriptionUsed', 'localBilling', 'trialEndsAt',
-            'teamInvitationPending', 'billingRecovery',
+            'planKey', 'storageAllocation', 'transcriptionAllocation', 'transcriptionUsed', 'grantTranscriptionStart', 'localBilling', 'trialEndsAt',
+            'teamInvitationPending', 'billingRecovery', 'storageRecovery',
             ...(user.localBilling || account.localUsage ? uploadFields : [])].map(field => [field, authority[field] === undefined ? { $exists: false } : structuredClone(authority[field])]));
         await compactAccount(account, subject, db);
         const leaseFence = leaseOwner ? billingFence(user, leaseOwner) : {};
@@ -81,7 +80,6 @@ export async function mutateBillingAccount<T>(subject: string, change: (account:
         const uploadUpdates = Object.fromEntries(uploadFields.flatMap((field, index) => isDeepStrictEqual(user[field], previousUploadFields[index]) ? [] : [[field, user[field]]]));
         const uploadFence = Object.fromEntries(uploadFields.flatMap((field, index) => Object.hasOwn(uploadUpdates, field)
             ? [[field, previousUploadFields[index] === undefined ? { $exists: false } : previousUploadFields[index]]] : []));
-        const overageConsent = user.billingSettings?.allowOverage;
         const revision = account.revision;
         account.revision++;
         const updated = await db.collection<User>(collection).updateOne({ _id: user._id,
@@ -92,8 +90,10 @@ export async function mutateBillingAccount<T>(subject: string, change: (account:
         }, { $set: { billingAccount: account, updatedAt: new Date(), ...uploadUpdates,
             ...(user.localBilling && !isDeepStrictEqual(user.localBilling, admissionFence.localBilling) ? { localBilling: user.localBilling } : {}),
             ...(user.transcriptionUsed !== originalTranscriptionUsed ? { transcriptionUsed: user.transcriptionUsed } : {}),
+            ...(user.grantTranscriptionStart && !isDeepStrictEqual(user.grantTranscriptionStart, admissionFence.grantTranscriptionStart)
+                ? { grantTranscriptionStart: user.grantTranscriptionStart } : {}),
             ...(user.storageAllocation !== originalStorageAllocation ? { storageAllocation: user.storageAllocation } : {}),
-            ...(overageConsent !== originalOverageConsent ? { 'billingSettings.allowOverage': overageConsent } : {}),
+            ...(user.billingSettings && !isDeepStrictEqual(user.billingSettings, admissionFence.billingSettings) ? { billingSettings: user.billingSettings } : {}),
         } });
         if (updated.matchedCount) return result;
     }

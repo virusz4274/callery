@@ -1,6 +1,6 @@
 import { MongoServerError, ObjectId, type Db } from 'mongodb';
 import type { Plan, User } from '@/lib/db/types';
-import type { LocalBillingAccount } from '@/lib/billing/local-account';
+import type { PurchasedBillingAccount } from '@/lib/billing/local-account';
 import { externalReference } from '@/lib/billing/providers/contract';
 import type { UsagePricingTier } from '@/lib/billing/catalog';
 import { createUsageTariffSnapshot, type UsageTariffPair } from '@/lib/billing/usage-tariff';
@@ -127,7 +127,7 @@ export function userFixture(overrides: Partial<User> = {}): User {
         timezone: 'UTC', notificationSettings: { activityDigest: 'off' }, transcriptionSettings: { autoTranscribe: false },
         storageSettings: { deletionPolicy: 'never' }, storageUsed: 100, storagePeakUsed: 100, transcriptionUsed: 60,
         storageAllocation: 1000, transcriptionAllocation: 1000, totalContacts: 0, totalDuration: 0, totalRecordings: 0,
-        billingSettings: { allowOverage: false }, billingEntitlement: { source: 'trial', grantedAt: joinedAt },
+        billingSettings: { usage: { transcription: false, storage: false, monthlyLimitMinor: 0 } }, billingEntitlement: { source: 'trial', grantedAt: joinedAt },
         trialEndsAt: new Date('2099-01-01T00:00:00.000Z'), googleSync: { status: 'not_connected' },
         ...overrides,
     };
@@ -143,7 +143,7 @@ export function fixtureUsageTariffs(tier: UsagePricingTier = 'recurring', catalo
     };
 }
 
-export function contractFixture(overrides: Partial<LocalBillingAccount> = {}): LocalBillingAccount {
+export function contractFixture(overrides: Partial<PurchasedBillingAccount> = {}): PurchasedBillingAccount {
     const scope = { provider: 'dodo', merchantAccount: 'test-merchant', environment: 'test' } as const;
     const customer = externalReference(scope, 'customer', 'test-customer');
     const payment = externalReference(scope, 'payment', 'test-payment');
@@ -166,11 +166,19 @@ export function planFixture(overrides: Partial<Plan> = {}): Plan {
     };
 }
 
-export function postpaidLedgerFixture(contract: LocalBillingAccount, at = new Date()) {
+export function postpaidLedgerFixture(contract: PurchasedBillingAccount, at = new Date()) {
     const account = getBillingAccount({});
     const cycle = localUsageWindow(contract, at)!;
     const authorization = externalReference(contract.customer, 'authorization', 'test-authorization');
-    account.postpaidUsage = createPostpaidUsage({ contractId: contract.contractId, customer: contract.customer, offer: contract.offer,
-        authorization, purchaseOperationId: contract.contractId, baseMinor: contract.terms.price.amountMinor, cycle });
+    const usagePlan = contract.terms.planKey;
+    if (usagePlan !== 'standard' && usagePlan !== 'pro' && usagePlan !== 'lifetime') throw new Error('Invalid paid fixture plan');
+    account.postpaidUsage = createPostpaidUsage({ usagePlan,
+        contractId: contract.contractId, customer: contract.customer, offer: contract.offer,
+        authorization, purchaseOperationId: contract.contractId, baseMinor: contract.source === 'lifetime' ? 0 : contract.terms.price.amountMinor, cycle });
     return account;
 }
+
+export const testProductIds = {
+    standard: 'test-standard-product', pro: 'test-pro-product',
+    lifetime: 'test-lifetime-product', lifetimeUsage: 'test-usage-product',
+} as const;

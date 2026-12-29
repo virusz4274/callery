@@ -104,7 +104,7 @@ export function ManagePlanDialog({ user, isOpen, onClose, plans }: ManagePlanDia
                       </div>
                       <div>
                         <div className="text-xs font-semibold uppercase text-muted">Storage allocation</div>
-                        <div className="mt-2 text-2xl font-bold text-foreground">{displayStorage} GB</div>
+                        <div className="mt-2 text-2xl font-bold text-foreground">{selectedPlanKey === 'internal' ? 'Unlimited' : `${displayStorage} GiB`}</div>
                         <p className="mt-1 text-sm text-muted">Applied automatically from the selected plan.</p>
                       </div>
                     </div>
@@ -117,7 +117,10 @@ export function ManagePlanDialog({ user, isOpen, onClose, plans }: ManagePlanDia
                       <div>
                         <div className="text-xs font-semibold uppercase text-muted">Transcription quota</div>
                         <div className="mt-2 text-2xl font-bold text-foreground">{selectedPlanKey === 'internal' ? 'Unlimited' : `${displayTranscription} min`}</div>
-                        <p className="mt-1 text-sm text-muted">Plan-defined allowance before custom overrides.</p>
+                        <p className="mt-1 text-sm text-muted">{selectedPlanKey === 'internal' ? 'Provider limits still apply.'
+                          : selectedPlanDetails?.interval === 'monthly' || selectedPlanDetails?.interval === 'yearly'
+                            ? 'Minutes refresh monthly. Stored recordings carry over.'
+                            : 'Plan-defined allowance before custom overrides.'}</p>
                       </div>
                     </div>
                   </Surface>

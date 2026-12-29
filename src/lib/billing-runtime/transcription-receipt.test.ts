@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
-import { contractFixture, fixtureUsageTariffs, MemoryBillingDatabase, postpaidLedgerFixture, userFixture } from '@/test/billing-fixtures';
+import { testProductIds, contractFixture, fixtureUsageTariffs, MemoryBillingDatabase, postpaidLedgerFixture, userFixture } from '@/test/billing-fixtures';
 import { AdminUsageEditSchema } from '@/lib/admin-validation';
 import { checkTranscriptionAccess } from '@/lib/access-control-transcription';
 import { getTranscriptionAllowanceReserved, getTranscriptionAllowanceUsed } from '@/lib/transcription/quota-policy';
@@ -24,7 +24,7 @@ function fixture(overrides: Partial<User> = {}) {
     return { db, memory, create };
 }
 
-function useManagedPricing(t: TestContext) {
+function useManagedPricing(t: TestContext, weights: Record<string, number> = { elevenlabs: 5 }) {
     const previous = {
         NEXT_PUBLIC_ENABLE_BILLING: process.env.NEXT_PUBLIC_ENABLE_BILLING,
         TRANSCRIPTION_PRICING_JSON: process.env.TRANSCRIPTION_PRICING_JSON,
@@ -36,7 +36,7 @@ function useManagedPricing(t: TestContext) {
         }
     });
     process.env.NEXT_PUBLIC_ENABLE_BILLING = 'true';
-    process.env.TRANSCRIPTION_PRICING_JSON = '{"elevenlabs":5}';
+    process.env.TRANSCRIPTION_PRICING_JSON = JSON.stringify(weights);
     return () => { delete process.env.TRANSCRIPTION_PRICING_JSON; };
 }
 
@@ -52,17 +52,17 @@ for (const paid of [false, true]) test(`only the active ${paid ? 'paid' : 'trial
     assert.equal(heldTranscriptionSeconds(memory.user(), 'recording', 'first'), 0);
 });
 
-test('a managed ElevenLabs receipt keeps its original weight when new receipts switch to 2×', async t => {
-    const switchToTwo = useManagedPricing(t);
+for (const [provider, originalWeight] of [['elevenlabs', 5], ['gemini', 3]] as const) test(`a managed ${provider} receipt keeps its original weight when new receipts switch to 2×`, async t => {
+    const switchToTwo = useManagedPricing(t, { [provider]: originalWeight });
     const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 0 } });
-    const { db, memory } = fixture({ localBilling: contract, billingSettings: { allowOverage: true },
+    const { db, memory } = fixture({ localBilling: contract, billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } },
         billingAccount: postpaidLedgerFixture(contract) });
-    const create = (attempt: string, duration = 15) => createTranscriptionReceipt(memory.user(), 'recording', attempt, 'elevenlabs', undefined, duration, 500, db);
+    const create = (attempt: string, duration = 15) => createTranscriptionReceipt(memory.user(), 'recording', attempt, provider, undefined, duration, 500, db);
 
     const original = await create('original');
-    assert.equal(original.multiplier, 5);
-    assert.equal(original.consumedSeconds, 75);
-    assert.equal(original.retailMicros, 12500);
+    assert.equal(original.multiplier, originalWeight);
+    assert.equal(original.consumedSeconds, 15 * originalWeight);
+    assert.equal(original.retailMicros, 2500 * originalWeight);
 
     switchToTwo();
     assert.deepEqual(await create('original'), original);
@@ -71,14 +71,17 @@ test('a managed ElevenLabs receipt keeps its original weight when new receipts s
     assert.equal(next.multiplier, 2);
     assert.equal(next.consumedSeconds, 30);
     assert.equal(next.retailMicros, 5000);
-    assert.equal(next.retailMicros / 2, original.retailMicros / 5);
+    assert.equal(next.retailMicros / 2, original.retailMicros / originalWeight);
+    await settleCanonicalTranscription('owner', { ...original, readyAt: new Date() }, db);
+    assert.equal(memory.user().billingAccount!.receipts[ledgerKey(original.id)].chargedMicros, original.retailMicros);
+    assert.equal(memory.user().billingAccount!.postpaidUsage!.reservedMicros, next.retailMicros);
 });
 
 for (const funding of ['included', 'postpaid']) test(`interrupted ${funding} acceptance preserves its original weight`, async t => {
     const switchToTwo = useManagedPricing(t);
     const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 0 } });
     const { db, memory } = fixture(funding === 'postpaid'
-        ? { localBilling: contract, billingSettings: { allowOverage: true }, billingAccount: postpaidLedgerFixture(contract) }
+        ? { localBilling: contract, billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } }, billingAccount: postpaidLedgerFixture(contract) }
         : { transcriptionAllocation: 75 });
     const create = () => createTranscriptionReceipt(memory.user(), 'recording', 'interrupted', 'elevenlabs', undefined, 15, 500, db);
     const publish = t.mock.method(memory.collection('billing_provider_attempts'), 'updateOne', async () => { throw new Error('Interrupted receipt write'); });
@@ -113,6 +116,36 @@ test('grants keep their cap and Internal access supports explicitly unlimited in
     assert.equal(receipt.executionPolicy.fundingSource, 'internal');
     await settleCanonicalTranscription('owner', receipt, internal.db);
     assert.equal(internal.memory.user().transcriptionUsed, 15);
+    internal.memory.user().billingReview = { reason: 'payment_dispute', createdAt: new Date() };
+    await assert.rejects(internal.create('review'), /entitlement changed/);
+});
+
+test('a finite recurring grant renews minutes once and a late delivery counts only in its accepted month', async t => {
+    useManagedPricing(t);
+    const grantedAt = new Date('2028-01-31T10:00:00Z');
+    const february = new Date('2028-02-29T10:00:00Z');
+    t.mock.timers.enable({ apis: ['Date'], now: new Date(+february - 1) });
+    const { db, memory, create } = fixture({ planKey: 'standard', storageUsed: 500,
+        billingEntitlement: { source: 'admin', grantedAt }, grantTranscriptionStart: grantedAt });
+    const first = await create('first');
+    await settleCanonicalTranscription('owner', first, db);
+    const pending = await create('late');
+    await assert.rejects(create('blocked'), /quota is exhausted/);
+    assert.equal(getTranscriptionAllowanceReserved(memory.user()), 15);
+    t.mock.timers.tick(1);
+    assert.equal(checkTranscriptionAccess(memory.user(), 30).allowed, true);
+    assert.equal(getTranscriptionAllowanceReserved(memory.user()), 0);
+    assert.equal(heldTranscriptionSeconds(memory.user(), 'recording', 'late'), 0);
+    const attempts = await Promise.allSettled(['feb-one', 'feb-two', 'feb-three'].map(create));
+    const receipts = attempts.flatMap(attempt => attempt.status === 'fulfilled' ? [attempt.value] : []);
+    assert.equal(receipts.length, 2);
+    assert.deepEqual(memory.user().grantTranscriptionStart, february);
+    await Promise.all([pending, pending, ...receipts].map(receipt => settleCanonicalTranscription('owner', receipt, db)));
+    assert.equal(Object.keys(memory.user().billingAccount!.receipts).length, 4);
+    assert.equal(memory.user().transcriptionUsed, 30);
+    assert.equal(memory.user().storageUsed, 500);
+    assert.equal(memory.user().billingAccount?.postpaidUsage, undefined);
+    assert.equal(checkTranscriptionAccess(memory.user(), 1).allowed, false);
 });
 
 test('a cancelled admission releases its included quota and cannot be admitted afterward', async () => {
@@ -140,7 +173,7 @@ test('settling accepted trial work after Dodo activation leaves the new paid quo
 
 test('postpaid transcription and storage each accrue on successful delivery', async () => {
     const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 15 } });
-    const { db, memory } = fixture({ localBilling: contract, billingSettings: { allowOverage: true },
+    const { db, memory } = fixture({ localBilling: contract, billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } },
         billingAccount: postpaidLedgerFixture(contract) });
     const receipt = await createTranscriptionReceipt(memory.user(), 'recording', 'postpaid', 'soniox', undefined, 45, 500, db);
     assert.equal(receipt.includedSeconds, 15);
@@ -155,13 +188,13 @@ test('postpaid transcription and storage each accrue on successful delivery', as
     const account = memory.user().billingAccount!;
     assert.equal(account.postpaidUsage?.reservedMicros, 0);
     assert.equal(account.postpaidUsage?.outstandingMicros, 5200);
-    memory.user().billingSettings.allowOverage = false;
+    memory.user().billingSettings = { usage: { transcription: false, storage: false, monthlyLimitMinor: 0 } };
     await assert.rejects(createTranscriptionReceipt(memory.user(), 'other-recording', 'unapproved', 'soniox', undefined, 15, 500, db), /allowance is exhausted/);
 });
 
 test('a removed recording keeps one verified delivery through a settlement failure and an erased account', async t => {
     const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 0 } });
-    const { db, memory, create } = fixture({ localBilling: contract, billingSettings: { allowOverage: true },
+    const { db, memory, create } = fixture({ localBilling: contract, billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } },
         billingAccount: postpaidLedgerFixture(contract) });
     const receipt = await create('removed'), deliveryId = ledgerKey(receipt.id);
     assert.equal(receipt.readyAt, undefined);
@@ -198,7 +231,7 @@ test('a removed recording keeps one verified delivery through a settlement failu
 
 test('a failed callback for a removed recording releases its reservation without earning usage', async () => {
     const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 0 } });
-    const { db, memory, create } = fixture({ localBilling: contract, billingSettings: { allowOverage: true },
+    const { db, memory, create } = fixture({ localBilling: contract, billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } },
         billingAccount: postpaidLedgerFixture(contract) });
     await create('failed-removed');
     assert.equal(await settleRemovedRecording('owner', 'recording', 'soniox', 'failed-removed', false, db), true);
@@ -225,7 +258,7 @@ test('available time excludes active included holds without reporting them as co
 
 test('a released hold reduces pending exposure and only delivered work can turn it into overage', async () => {
     const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 30 } });
-    const { memory, db, create } = fixture({ localBilling: contract, billingSettings: { allowOverage: true },
+    const { memory, db, create } = fixture({ localBilling: contract, billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } },
         billingAccount: postpaidLedgerFixture(contract) });
     const first = await create('first');
     const pending = await create('still-pending');
@@ -251,17 +284,17 @@ test('a released hold reduces pending exposure and only delivered work can turn 
 
 test('managed overage and threshold collection depend only on successful weighted deliveries', async t => {
     useManagedPricing(t)();
-    const { offers } = prepareOfferPublication(managedLaunchOfferDraft(), {
+    const { offers } = prepareOfferPublication(managedLaunchOfferDraft(testProductIds), {
         provider: 'dodo', merchantAccount: 'test-merchant', environment: 'test',
     });
-    for (const plan of ['standard', 'pro']) for (const [provider, weight] of [['soniox', 1], ['elevenlabs', 2], ['gemini', 3]] as const) {
+    for (const plan of ['standard', 'pro']) for (const [provider, weight] of [['soniox', 1], ['elevenlabs', 2], ['gemini', 2]] as const) {
         const offer = offers.find(item => item.planKey === plan)!;
         const contract = contractFixture({ allowance: offer.allowance, tariffs: offer.tariffs,
             terms: { ...contractFixture().terms, planKey: plan, price: offer.price, catalogVersion: offer.catalogVersion } });
-        const weightedMinutes = provider === 'gemini' ? 90 : 180;
+        const weightedMinutes = provider === 'gemini' ? 30 * weight : 240;
         const price = weightedMinutes * (plan === 'standard' ? 50_000 : 40_000);
         for (const bothSucceed of [false, true]) for (const overageFirst of [false, true]) {
-            const { db, memory } = fixture({ localBilling: contract, billingSettings: { allowOverage: true },
+            const { db, memory } = fixture({ localBilling: contract, billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } },
                 billingAccount: postpaidLedgerFixture(contract) });
             const accept = (id: string, minutes: number, source = 'soniox') =>
                 createTranscriptionReceipt(memory.user(), id, id, source, undefined, minutes * 60, 500, db);
@@ -293,18 +326,24 @@ test('managed overage and threshold collection depend only on successful weighte
             assert.equal(state.reservedMicros, 0);
             assert.equal(state.outstandingMicros, bothSucceed ? price : 0);
             assert.equal(nextPostpaidCollection(state, new Date(), false)?.kind,
-                bothSucceed && price >= 8_000_000 ? 'threshold' : undefined);
+                bothSucceed && price >= (plan === 'standard' ? 11_000_000 : 21_000_000) ? 'threshold' : undefined);
             const billed = account.receipts[ledgerKey(extra.id)];
             assert.equal(billed.chargedMicros, state.outstandingMicros);
             assert.equal(billed.includedSeconds, bothSucceed ? 0 : extra.consumedSeconds);
             assert.equal(account.receipts[ledgerKey(included.id)]?.chargedMicros, bothSucceed ? 0 : undefined);
+            if (plan === 'pro' && bothSucceed && weightedMinutes === 240) {
+                await deliver(await accept('cross-pro-threshold', 300));
+                const charge = nextPostpaidCollection(memory.user().billingAccount!.postpaidUsage!, new Date(), false);
+                assert.ok(charge?.kind === 'threshold');
+                assert.equal(charge.amountMinor, 2160);
+            }
         }
     }
 });
 
 test('partial excess stays itemized through duplicate callbacks, cancellation and a period change', async () => {
     const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 30 } });
-    const { memory, db, create } = fixture({ localBilling: contract, billingSettings: { allowOverage: true },
+    const { memory, db, create } = fixture({ localBilling: contract, billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } },
         billingAccount: postpaidLedgerFixture(contract) });
     const first = await create('first');
     await create('cancel');
@@ -341,7 +380,7 @@ test('partial excess stays itemized through duplicate callbacks, cancellation an
 test('an interrupted admission resumes its quoted weight and price after its live hold was reduced', async t => {
     const switchToTwo = useManagedPricing(t);
     const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 75 } });
-    const { memory, db } = fixture({ localBilling: contract, billingSettings: { allowOverage: true },
+    const { memory, db } = fixture({ localBilling: contract, billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } },
         billingAccount: postpaidLedgerFixture(contract) });
     const accept = (id: string) => createTranscriptionReceipt(memory.user(), 'recording', id, 'elevenlabs', undefined, 15, 500, db);
     const first = await accept('earlier');
@@ -350,7 +389,7 @@ test('an interrupted admission resumes its quoted weight and price after its liv
     publish.mock.restore();
     switchToTwo();
     await releaseTranscriptionReservation('owner', first, db);
-    memory.user().billingSettings.allowOverage = false;
+    memory.user().billingSettings = { usage: { transcription: false, storage: false, monthlyLimitMinor: 0 } };
     const resumed = await accept('interrupted');
     assert.equal(resumed.multiplier, 5);
     assert.equal(resumed.includedSeconds, 0);
@@ -364,7 +403,7 @@ test('an interrupted admission resumes its quoted weight and price after its liv
 
 test('custom included seconds spanning multiple deliveries round a partial block only once', async () => {
     const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 35 } });
-    const { memory, db, create } = fixture({ localBilling: contract, billingSettings: { allowOverage: true },
+    const { memory, db, create } = fixture({ localBilling: contract, billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } },
         billingAccount: postpaidLedgerFixture(contract) });
     const longer = (id: string) => createTranscriptionReceipt(memory.user(), 'recording', id, 'soniox', undefined, 30, 500, db);
     const first = await longer('first'), partial = await create('partial'), third = await create('third'), fourth = await longer('fourth');
@@ -379,7 +418,7 @@ test('custom included seconds spanning multiple deliveries round a partial block
 test('a split delivery uses the shared fraction of a microdollar only once', async () => {
     const contract = contractFixture({ allowance: { storageBytes: 100, transcriptionSeconds: 30 },
         tariffs: fixtureUsageTariffs('recurring', 'test-offer', { transcription: '0.25005' }) });
-    const { memory, db, create } = fixture({ localBilling: contract, billingSettings: { allowOverage: true },
+    const { memory, db, create } = fixture({ localBilling: contract, billingSettings: { usage: { transcription: true, storage: true, monthlyLimitMinor: 10000 } },
         billingAccount: postpaidLedgerFixture(contract) });
     const first = await create('first'), second = await create('second');
     const split = await createTranscriptionReceipt(memory.user(), 'recording', 'split', 'soniox', undefined, 30, 500, db);

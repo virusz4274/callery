@@ -1,3 +1,4 @@
+import { usageEnabled } from './billing/usage-preferences';
 import { publicEnv } from './public-env';
 import type { User } from './db/types';
 import type { AccessResult } from './access-control-types';
@@ -36,6 +37,6 @@ export function hasBillingIssue(user: User, now = new Date()): AccessResult | nu
         : blocked('Your billing entitlement needs verification. Contact support before starting new usage.');
 }
 
-export function canUsePaidOverage(user: User): boolean {
-    return Boolean(user.localBilling && user.billingSettings.allowOverage && !hasBillingIssue(user));
+export function canUsePaidOverage(user: User, resource: 'transcription' | 'storage' = 'transcription'): boolean {
+    return Boolean(user.localBilling && usageEnabled(user, resource) && !hasBillingIssue(user));
 }

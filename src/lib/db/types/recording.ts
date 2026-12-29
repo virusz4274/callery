@@ -32,7 +32,7 @@ export interface Recording {
         actorId: string;
         actorEmail: string;
         tokenId?: string;
-        channel?: 'browser' | 'retention';
+        channel?: 'browser' | 'retention' | 'storage-recovery';
         storageStartedAt?: Date;
     };
     retentionRetryAt?: Date;

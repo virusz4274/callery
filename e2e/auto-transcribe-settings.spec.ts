@@ -8,12 +8,12 @@ test.use({ serviceWorkers: 'block' });
 const initialProfile: UserResponse = {
     id: 'settings-fixture', email: 'settings@example.com', name: 'Settings Fixture',
     firstName: 'Settings', lastName: 'Fixture', phoneNumber: '', role: 'user', timezone: 'Asia/Calcutta',
-    planKey: 'lifetime', planName: 'Lifetime', createdAt: '2026-01-01T00:00:00Z',
+    planKey: 'lifetime', planName: 'Founder Lifetime Access', createdAt: '2026-01-01T00:00:00Z',
     notificationSettings: { activityDigest: 'monthly' },
     storageSettings: { deletionPolicy: '3m' }, storageUsed: 0, storageAllocation: 1024 ** 3,
     transcriptionUsed: 0, transcriptionAllocation: 3600,
     transcriptionSettings: { autoTranscribe: true, defaultProvider: 'gemini', defaultModel: 'configured-model' },
-    billingSettings: { allowOverage: false }, totalRecordings: 0,
+    billingSettings: { usage: { storage: false, transcription: false, monthlyLimitMinor: 0 } }, totalRecordings: 0,
     googleSync: { status: 'not_connected', hasRefreshToken: false },
 };
 

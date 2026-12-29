@@ -1,7 +1,8 @@
 import { UsagePriceExamples } from '@/components/usage-price-examples';
 import type { BillingAccountStatus, PostpaidOverageStatus } from '@/lib/billing/public-types';
 import { Button } from '@heroui/react';
-import { LIFETIME_POSTPAID_MONTHLY_MINIMUM_MINOR, POSTPAID_MINIMUM_MINOR } from '../../../../shared/postpaid-terms';
+import { POSTPAID_MINIMUM_MINOR } from '../../../../shared/postpaid-terms';
+import { StorageRecovery } from './storage-recovery';
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const money = (minor: number) => usd.format(minor / 100);
@@ -31,9 +32,11 @@ export function PostpaidUsageCard({ status, overage, lifetime, onRefresh, onPort
     const { retry, actionUrl } = overage;
     const needsAttention = Boolean(overage.issue || overage.usageNeedsAttention || retry || actionUrl);
     const ending = status.subscription?.cancelAtPeriodEnd;
-    const showMonthlyEstimate = overage.nextChargeMinor > 0;
+    const showEstimate = overage.nextChargeMinor > 0;
     return <section aria-label={lifetime ? 'Usage charges' : 'Extra usage charges'} className="space-y-4 rounded-xl border border-border p-5">
         <h4 className="font-semibold">{lifetime ? 'Usage charges' : 'Extra usage charges'}</h4>
+        {overage.storageRecoveryDeadline && <StorageRecovery key={overage.storageRecoveryDeadline}
+            deadline={overage.storageRecoveryDeadline} onRefresh={onRefresh} />}
         {overage.setupPending && <div className="flex flex-wrap items-center gap-2 text-sm" role="status">
             <p>Usage billing setup is awaiting confirmation.</p>
             {onRefresh && <Button size="sm" variant="secondary" onPress={onRefresh}>Check setup status</Button>}
@@ -62,27 +65,29 @@ export function PostpaidUsageCard({ status, overage, lifetime, onRefresh, onPort
                 <dt className="text-muted">{overage.issue === 'payment_failed' ? 'Payment to resolve before tax' : 'Payment awaiting confirmation before tax'}</dt>
                 <dd className="font-medium tabular-nums">{money(overage.pendingMinor)}</dd>
             </div> : overage.nextChargeAt && <div>
-                {showMonthlyEstimate ? <>
+                {showEstimate ? <>
                     <dt className="text-muted">Estimated payment on <time dateTime={overage.nextChargeAt}>{date(overage.nextChargeAt)}</time></dt>
                     <dd className="font-medium tabular-nums">{money(overage.nextChargeMinor)} before tax</dd>
                     {overage.baseMinor > 0 && <dd className="text-muted">Includes {money(overage.baseMinor)} base price</dd>}
                     {Boolean(overage.nextStorageAddonMinor) && <dd className="text-muted">Includes {money(overage.nextStorageAddonMinor ?? 0)} storage pack</dd>}
                 </> : <>
-                    <dt className="text-muted">{ending ? 'Final usage check' : 'Next monthly billing check'}</dt>
+                    <dt className="text-muted">{lifetime ? 'Next quarterly billing check' : ending ? 'Final usage check' : 'Next monthly billing check'}</dt>
                     <dd className="font-medium"><time dateTime={overage.nextChargeAt}>{date(overage.nextChargeAt)}</time></dd>
                 </>}
             </div>}
         </dl>}
         <p className="text-sm text-muted">
             {lifetime ? 'You pay for the storage and transcription you use.' : 'Callery uses your included allowances first.'}{' '}
-            We charge {money(overage.thresholdMinor)} each time unpaid usage reaches that amount before tax.{' '}
-            {lifetime ? `At monthly billing, balances of ${money(LIFETIME_POSTPAID_MONTHLY_MINIMUM_MINOR)} or more are due, and smaller balances carry forward.` : ending ? `Final balances below ${money(POSTPAID_MINIMUM_MINOR)} are waived.` : 'Remaining usage is added to your monthly plan payment.'}
+            We collect unpaid usage when it reaches {money(overage.thresholdMinor)} before tax.{' '}
+            {lifetime
+                ? `Remaining usage is due quarterly. Balances under ${money(POSTPAID_MINIMUM_MINOR)} carry forward. Large storage balances may be collected earlier to cover the next month.`
+                : ending ? `Final balances below ${money(POSTPAID_MINIMUM_MINOR)} are waived.` : 'Remaining usage is added to your monthly plan payment.'}
         </p>
         {status.usagePricing && <div className="space-y-2">
             <h5 className="text-sm font-semibold">Your plan’s rates</h5>
             <UsagePriceExamples pricing={status.usagePricing} />
             {status.usagePricing.ready && <p className="text-sm text-muted">
-                {lifetime ? 'Storage charges use your highest retained storage during the billing period.' : 'Storage charges use your highest retained storage above your allowance during the billing period.'}
+                {lifetime ? 'Storage charges use your highest retained storage each month.' : 'Storage charges use your highest retained storage above your allowance during the billing period.'}
             </p>}
         </div>}
         {overage.receipts.length > 0 && <div className="space-y-1 border-t border-border pt-3">
@@ -90,7 +95,7 @@ export function PostpaidUsageCard({ status, overage, lifetime, onRefresh, onPort
             <ul className="divide-y divide-border text-sm">
                 {overage.receipts.map(receipt => <li key={receipt.operationId} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-2">
                     <div>
-                        <p className="font-medium">{receiptLabels[receipt.kind]}</p>
+                        <p className="font-medium">{lifetime && receipt.kind === 'renewal' ? 'Usage settlement' : receiptLabels[receipt.kind]}</p>
                         <p className="text-muted"><time dateTime={receipt.paidAt}>{date(receipt.paidAt)}</time>{receipt.reversal && <> · {reversalLabels[receipt.reversal] ?? 'Under review'}</>}</p>
                     </div>
                     <p className="text-right font-medium tabular-nums">{money(receipt.grossMinor)}</p>

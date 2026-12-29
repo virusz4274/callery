@@ -1,23 +1,24 @@
-import { Button, Card, Chip, Switch } from '@heroui/react';
+import { Card, Chip } from '@heroui/react';
 import { Sparkles, WalletCards } from 'lucide-react';
 import { UpgradePlanModal } from './upgrade-plan-modal';
 import { UsageProgressBar } from './usage-progress-bar';
 import { formatWeightedMinutes } from '@/lib/utils/billing';
 import { formatBytes } from './format';
-import type { PublicPlan } from '@/lib/billing/public-types';
-import { formatMarketingPrice } from '@/lib/marketing-pricing';
-import { postpaidThresholdMinor } from '../../../../shared/postpaid-terms';
+import type { PublicPlan, PostpaidOverageStatus } from '@/lib/billing/public-types';
+import type { UsagePreferences } from '@/lib/billing/usage-preferences';
+import type { UsagePricePresentation } from '@/lib/billing/usage-presentation';
+import { UsageControls } from './usage-controls';
 
 type CurrentPlanCardProps = {
     planName: string;
     isTrial: boolean;
     canChoosePlan: boolean;
     canToggleOverage: boolean;
-    allowOverage: boolean;
-    requiresUsageBillingSetup?: boolean;
-    overageThresholdMinor?: number;
+    overage?: PostpaidOverageStatus;
+    pricing?: UsagePricePresentation;
+    storageUnlimited?: boolean;
+    grantRenewsAt?: string;
     isLifetime?: boolean;
-    ending?: boolean;
     operatorFunded?: boolean;
     needsBillingAttention?: boolean;
     storageUsed: number;
@@ -33,8 +34,8 @@ type CurrentPlanCardProps = {
     isTogglingRules: boolean;
     availablePlans: PublicPlan[];
     onUpgradeOpen: () => void;
-    onCheckout: (planKey: string) => void;
-    onToggleOverage: (newValue: boolean) => void;
+    onCheckout: (planKey: string, storageAddonVersion?: string) => void;
+    onToggleOverage: (usage: UsagePreferences, storageQuoteId?: string) => void;
 };
 
 export function CurrentPlanCard({
@@ -42,11 +43,11 @@ export function CurrentPlanCard({
     isTrial,
     canChoosePlan,
     canToggleOverage,
-    allowOverage,
-    requiresUsageBillingSetup = false,
-    overageThresholdMinor,
+    overage,
+    pricing,
+    storageUnlimited,
+    grantRenewsAt,
     isLifetime = false,
-    ending = false,
     operatorFunded = false,
     needsBillingAttention = false,
     storageUsed,
@@ -65,8 +66,6 @@ export function CurrentPlanCard({
     onCheckout,
     onToggleOverage,
 }: CurrentPlanCardProps) {
-    const thresholdMinor = overageThresholdMinor ?? postpaidThresholdMinor(isLifetime);
-    const usagePayment = formatMarketingPrice(thresholdMinor / 100, 'USD');
     const usedMinutes = formatWeightedMinutes(transcribeUsed);
     return (
         <Card>
@@ -113,14 +112,15 @@ export function CurrentPlanCard({
                         <div className="space-y-4">
                             <UsageProgressBar
                                 label="Storage usage"
-                                usedLabel={isLifetime ? formatBytes(storageUsed) : `${formatBytes(storageUsed)} / ${formatBytes(storageAlloc)}`}
-                                percent={storagePercent}
+                                usedLabel={storageUnlimited ? `${formatBytes(storageUsed)} used · Unlimited` : isLifetime ? formatBytes(storageUsed) : `${formatBytes(storageUsed)} / ${formatBytes(storageAlloc)}`}
+                                percent={storageUnlimited ? 0 : storagePercent}
                             />
                             <UsageProgressBar
                                 label="Weighted transcription minutes"
                                 usedLabel={transcriptionUnlimited ? `${usedMinutes} used · Unlimited` : isLifetime ? usedMinutes : `${usedMinutes} / ${formatWeightedMinutes(transcribeAlloc)}`}
                                 percent={transcriptionUnlimited ? 0 : transcribePercent}
                             />
+                            {grantRenewsAt && <p className="text-sm text-muted">Minutes refresh on <time dateTime={grantRenewsAt}>{new Date(grantRenewsAt).toLocaleDateString()}</time>.</p>}
                             {!transcriptionUnlimited && transcribeReserved > 0 && <p className="text-sm text-muted">
                                 Pending jobs reserve another {transcribeReserved} weighted seconds of included time.
                             </p>}
@@ -130,36 +130,10 @@ export function CurrentPlanCard({
 
                 </div>
 
-                {canToggleOverage && (
-                    <div className="rounded-xl border border-border bg-background p-4 sm:p-5">
-                        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                            <div className="space-y-2">
-                                <div className="flex items-center gap-2">
-                                    <h4 className="font-semibold text-foreground">{isLifetime ? 'Lifetime usage billing' : 'Pay for extra usage'}</h4>
-                                </div>
-                                <p className="max-w-2xl text-sm leading-6 text-muted">
-                                    {isLifetime
-                                        ? `Use a saved payment method for storage and transcription. We charge ${usagePayment} each time unpaid usage reaches that amount before tax.`
-                                        : ending ? `After your included allowances, we charge each time unpaid usage reaches ${usagePayment} before tax. The final usage check applies when your subscription ends.`
-                                        : `After your included allowances, we charge your saved card each time unpaid usage reaches ${usagePayment} before tax. The remaining balance is added to your monthly payment. Usage already incurred remains payable if you turn this off.`}
-                                </p>
-                            </div>
-
-                            {requiresUsageBillingSetup ? <Button onPress={() => onToggleOverage(true)} isPending={isTogglingRules}>Set up usage billing</Button> : <Switch
-                                aria-label={isLifetime ? 'Allow Lifetime usage billing' : 'Allow extra usage'}
-                                isSelected={allowOverage}
-                                onChange={(nextValue) => onToggleOverage(nextValue)}
-                                isDisabled={isTogglingRules}
-                            >
-                                <Switch.Content className="min-h-11 min-w-11 justify-center">
-                                    <Switch.Control className={allowOverage ? 'bg-success' : 'bg-default-200'}>
-                                        <Switch.Thumb />
-                                    </Switch.Control>
-                                </Switch.Content>
-                            </Switch>}
-                        </div>
-                    </div>
-                )}
+                {canToggleOverage && overage && <UsageControls
+                    key={JSON.stringify([overage.usage, overage.setupPending])}
+                    status={overage} pricing={pricing} lifetime={isLifetime} pending={isTogglingRules} onSave={onToggleOverage}
+                />}
             </Card.Content>
         </Card>
     );

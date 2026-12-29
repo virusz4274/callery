@@ -1,7 +1,7 @@
 import { MANAGED_LAUNCH_WEIGHTS } from '../../../shared/managed-launch-pricing';
 
 /** Managed provider and model allowlist, including the default weights. */
-export const MANAGED_USAGE_POLICY_VERSION = '2026-12-10-v6';
+export const MANAGED_USAGE_POLICY_VERSION = '2026-12-29-v7';
 export const MANAGED_TRANSCRIPTION_PROVIDERS = {
     soniox: { multiplier: MANAGED_LAUNCH_WEIGHTS.soniox, model: 'stt-async-v6', maximumAudioSeconds: 18_000, maximumFileBytes: 2_147_483_648 },
     gemini: { multiplier: MANAGED_LAUNCH_WEIGHTS.gemini, model: 'gemini-3.5-transcribe', maximumAudioSeconds: 1800, maximumFileBytes: 2_147_483_648 },

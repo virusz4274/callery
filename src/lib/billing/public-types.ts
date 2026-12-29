@@ -15,6 +15,8 @@ export type PublicPlan = {
     isPurchasable?: boolean;
     catalogVersion?: string;
     storageBytes?: number;
+    storagePacks?: Pick<StorageAddonTier, 'storageBytes' | 'amountMinor'>[];
+    storageAddons?: StorageAddonTier[];
     weightedMinutes?: number;
     usagePricing?: UsagePricePresentation;
     overageBilling?: 'postpaid';
@@ -52,7 +54,12 @@ export type UsageStatementResponse = {
 };
 
 export type PostpaidOverageStatus = {
-    enabled: boolean;
+    feeWaived?: boolean;
+    storagePreview?: { id: string; currentMicros: number; monthlyMicros: number };
+    storageRecoveryDeadline?: string;
+    canResumeSetup?: boolean;
+    usage: import('../../../shared/postpaid-terms').UsagePreferences;
+    monthlyCommittedMinor?: number;
     requiresSetup?: boolean;
     setupPending?: boolean;
     usageNeedsAttention?: boolean;

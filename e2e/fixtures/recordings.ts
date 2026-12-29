@@ -14,12 +14,12 @@ audio.writeUInt16LE(8, 34); audio.write('data', 36); audio.writeUInt32LE(audio.l
 export const profile: UserResponse = {
     id: 'transcription-fixture', email: 'transcription@example.com', name: 'Transcription Fixture',
     firstName: 'Transcription', lastName: 'Fixture', phoneNumber: '', role: 'user', timezone: 'UTC',
-    planKey: 'lifetime', planName: 'Lifetime', createdAt: '2026-01-01T00:00:00Z',
+    planKey: 'lifetime', planName: 'Founder Lifetime Access', createdAt: '2026-01-01T00:00:00Z',
     notificationSettings: { activityDigest: 'off' },
     storageSettings: { deletionPolicy: 'never' }, storageUsed: 0, storageAllocation: 1024 ** 3,
     transcriptionUsed: 0, transcriptionAllocation: 3600,
     transcriptionSettings: { autoTranscribe: false, defaultProvider: 'gemini' },
-    billingSettings: { allowOverage: false }, totalRecordings: 1,
+    billingSettings: { usage: { storage: false, transcription: false, monthlyLimitMinor: 0 } }, totalRecordings: 1,
     googleSync: { status: 'completed', hasRefreshToken: false },
 };
 

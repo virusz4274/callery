@@ -28,8 +28,16 @@ export interface User {
     billingAccount?: import('@/lib/billing-runtime/account-ledger').BillingAccount;
     localBilling?: import('@/lib/billing/local-account').LocalBillingAccount;
     localRenewalCheckedAt?: Date;
-    billingRecovery?: { startedAt: Date; purgeAt: Date; warnings: number[]; purgingAt?: Date; purgedAt?: Date; exportJobId?: string };
+    billingRecovery?: {
+        startedAt: Date; purgeAt: Date; warnings: number[]; purgingAt?: Date; purgedAt?: Date; exportJobId?: string;
+        endedContractId?: string; finalWarningAt?: Date;
+    };
     billingRecoveryCheckedAt?: Date;
+    storageRecovery?: {
+        contractId: string; startedAt: Date; purgeAt: Date; warnings: number[];
+        pinned?: string[]; finalWarningAt?: Date; protectedHash?: string; removingAt?: Date; lastAttemptAt?: Date;
+    };
+    storageRecoveryCheckedAt?: Date;
     _id: ObjectId;
     authSubject: string;
     email: string;
@@ -67,6 +75,8 @@ export interface User {
     storagePeakPeriodEnd?: Date | null;
     postpaidStorageCheckAt?: Date;
     transcriptionUsed: number;
+    /** Opening date of the current administrator-granted monthly minutes counter. */
+    grantTranscriptionStart?: Date;
     transcriptionAllocation: number;
     totalContacts: number;
     totalRecordings: number;
@@ -75,7 +85,7 @@ export interface User {
 
     // Billing Settings
     billingSettings: {
-        allowOverage: boolean;
+        usage: import('../../../../shared/postpaid-terms').UsagePreferences;
     };
 
     billingEntitlement?: BillingEntitlement;
@@ -148,7 +158,9 @@ export interface UserResponse {
     };
     storageUsed: number;
     storageAllocation: number;
+    storageUnlimited?: boolean;
     transcriptionUsed: number;
+    grantTranscriptionRenewsAt?: string;
     /** Successful included allowance only; total weighted usage stays separate. */
     transcriptionAllowanceUsed?: number;
     transcriptionAllowanceReserved?: number;
@@ -161,7 +173,7 @@ export interface UserResponse {
         defaultModel?: string;
     };
     billingSettings: {
-        allowOverage: boolean;
+        usage: import('../../../../shared/postpaid-terms').UsagePreferences;
     };
     billingStatus?: {
         recoveryDeadline?: string;

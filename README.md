@@ -50,15 +50,22 @@ Start from a [tagged source release](https://github.com/virusz4274/callery/relea
     For a new installation, copy `.env.example` to `.env`; preserve an existing
     deployment's file. Follow the native self-host profile comments to
     configure MongoDB, private object storage, auth, and optional integrations.
+    Keep `NEXT_PUBLIC_ENABLE_BILLING=false` for self-hosting.
     [Service setup instructions](docs/setup-guide.md)
 
 3.  **Initialize the Database**:
     ```bash
     pnpm run db:init --dry-run
-    pnpm run db:init
     ```
-    Check the target database before applying changes. Confirm the default
-    plan is active before [opening signup](docs/setup-guide.md#signup-and-email-recovery).
+    Check the target database and look for `"mode": "self-hosted"` and
+    `"catalog": "disabled"` in the [initialization report](docs/setup-guide.md#initialize-the-database).
+    Once those checks pass, apply the changes.
+    ```bash
+    pnpm run db:init
+    pnpm run db:init --dry-run
+    ```
+    Confirm the second preview reports preserved settings and no missing plans
+    or indexes before [opening signup](docs/setup-guide.md#signup-and-email-recovery).
 
 4.  **Run the development server**:
     ```bash
@@ -91,12 +98,15 @@ docker compose --profile selfhost up --build -d
 docker compose --profile selfhost ps -a
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Compose initializes MongoDB
-and creates the private MinIO bucket before starting the app. For external
-MongoDB and storage, initialize the database and start the app and scheduler
-with the [external services recipe](docs/setup-guide.md#external-mongodb-and-storage).
-The app health check verifies the server and database. Test upload, playback,
-and transcription after setup.
+Compose initializes MongoDB and creates the private MinIO bucket before
+starting the app. Check that `db-init` and `minio-init` both exited with code 0,
+then open [http://localhost:3000](http://localhost:3000). App health checks
+MongoDB connectivity only. For audio-only storage, disable automatic
+transcription in **Settings → Processing** before the first upload. Test upload
+and playback, then test transcription if configured. [First sign-in checks](docs/setup-guide.md#first-sign-in-and-deployment-check)
+
+For external MongoDB and storage, initialize the database and start the app
+and scheduler with the [external services recipe](docs/setup-guide.md#external-mongodb-and-storage).
 
 Ports bind to loopback by default. Put an HTTPS reverse proxy or tunnel in front of the app and any local storage endpoint browsers need to reach. Configure SMTP or Resend before opening signup to other people. [Remote access and external storage](docs/setup-guide.md)
 

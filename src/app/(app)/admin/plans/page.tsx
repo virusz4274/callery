@@ -5,6 +5,7 @@ import { PlansList } from '@/components/admin/plans-list';
 import { AdminPageShell } from '@/components/admin/admin-page-shell';
 import { getLocalOfferReview } from '@/app/actions/admin-local-offers';
 import { LocalOffersPanel } from '@/components/admin/local-offers-panel';
+import { FounderSalesPanel } from '@/components/admin/founder-sales-panel';
 
 export default async function PlansPage() {
     const admin = await getCurrentAdmin();
@@ -34,7 +35,13 @@ export default async function PlansPage() {
                 },
             ]}
         >
-            <div className="space-y-6">{localOffers && <LocalOffersPanel review={localOffers} />}<PlansList initialPlans={plans} /></div>
+            <div className="space-y-6">
+                {localOffers && <>
+                    <FounderSalesPanel review={localOffers} />
+                    <LocalOffersPanel key={localOffers.reviewScope} review={localOffers} />
+                </>}
+                <PlansList initialPlans={plans} />
+            </div>
         </AdminPageShell>
     );
 }

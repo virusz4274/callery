@@ -24,8 +24,16 @@ transcription, AI search, email delivery and Google integrations as needed.
   `corepack enable pnpm` or use `corepack pnpm` in place of `pnpm`.
 
 The bundled MongoDB version is 8.0.38. It supports ordinary recording and
-contact search. Semantic search requires a MongoDB deployment with Vector
-Search and the [passage index](#search-setup).
+contact search. For semantic search, choose a [search-enabled MongoDB deployment](#search-setup)
+before importing recordings. Callery has no Qdrant integration.
+
+| Installation | When to initialize MongoDB | Background work |
+| --- | --- | --- |
+| Bundled Compose | The `selfhost` profile runs `db-init` on startup. Check both setup containers before signup. | Included `cron` service |
+| Compose with external services | Run the one-shot `db-init` container or use Node before starting the app. | Enable the `scheduler` profile |
+| Native Node.js | Run `pnpm run db:init` before starting the app. | Configure an [HTTP scheduler](cron-jobs.md) |
+
+These three paths work without Cloudflare Queues or a payment account.
 
 ## Prepare the checkout and environment
 
@@ -103,8 +111,9 @@ maintained S3-compatible service such as Cloudflare R2 or AWS S3.
    ```
 
    Compose starts MongoDB and MinIO, initializes the database and creates the
-   bucket, then starts the app and scheduler. Expect `db-init` and `minio-init`
-   to exit successfully after completing their work. If startup fails, inspect
+   bucket. Check that `db-init` and `minio-init` each show `Exited (0)`,
+   `app` is healthy and `cron` is running. Check these results before signup
+   even if the app already responds. If startup fails, inspect
    `docker compose --profile selfhost logs db-init minio-init app cron`.
 4. Open `http://localhost:3000/signup`, sign up with the address you set in
    `ADMIN_EMAILS`, and run the [first sign-in and upload checks](#first-sign-in-and-deployment-check).
@@ -122,12 +131,25 @@ first. For Atlas and R2, follow the [cluster](#create-a-mongodb-atlas-cluster)
 and [bucket](#create-a-cloudflare-r2-bucket) creation steps. Use the resulting
 settings in `.env` and set `NEXT_PUBLIC_APP_URL` to `http://localhost:3000` or
 your deployed app's HTTPS origin. The app container must be able to reach both
-services. These commands build the one-shot initialization image, run it without
-the bundled services, then start the app and scheduler.
+services. First build the one-shot initialization image and preview the changes
+without starting the bundled services.
 
 ```bash
 docker compose --profile selfhost run --build --rm --no-deps db-init pnpm run db:init --dry-run
+```
+
+Review the [initialization report](#initialize-the-database). Confirm the
+target and mode, then initialize and repeat the preview.
+
+```bash
 docker compose --profile selfhost run --rm --no-deps db-init
+docker compose --profile selfhost run --rm --no-deps db-init pnpm run db:init --dry-run
+```
+
+Once there are no missing plans or ordinary indexes, start the app and scheduler.
+If you initialized and verified the database on the host, start here.
+
+```bash
 docker compose --profile scheduler up --build -d
 docker compose --profile scheduler ps -a
 ```
@@ -137,9 +159,6 @@ bucket before the first upload. Keep `NEXT_PUBLIC_ENABLE_BILLING=false` for
 self-hosting. When changing public configuration, rebuild with `--build`.
 Compose reads runtime settings from the deployment's `.env` file, which is
 excluded from the Docker build context.
-
-If you initialized the external database with `pnpm run db:init` on the host,
-run only the last two Compose commands.
 
 The initialization container must also reach MongoDB. If a local MongoDB
 server cannot be reached from that container, run initialization on the host
@@ -155,7 +174,18 @@ install dependencies, initialize the database, and start the dev server.
 ```bash
 pnpm install --frozen-lockfile
 pnpm run db:init --dry-run
+```
+
+Review the [initialization report](#initialize-the-database) before applying.
+
+```bash
 pnpm run db:init
+pnpm run db:init --dry-run
+```
+
+Confirm no missing plans or indexes remain. For development, run
+
+```bash
 pnpm run dev
 ```
 
@@ -224,21 +254,47 @@ and collections during initialization.
 
 ### Initialize the database
 
-Run initialization against the same database the app uses. The bundled
-Compose profile runs it at startup. For external services, follow the
-[Compose](#external-mongodb-and-storage) or [native Node.js](#quickstart-self-host-without-docker)
-steps before the first signup.
+There is one initializer. Its only CLI option is `--dry-run`. The Node CLI
+reads the process environment first and fills missing settings from the root
+`.env`. Use the same named database as the app, for example `/callery` before
+the URI query string. An omitted database name can send writes to `test`.
+Check for exported environment variables overriding the intended settings.
 
-1. `pnpm run db:init --dry-run` checks connectivity and reports missing indexes,
-   installation records and configuration conflicts without writing to MongoDB.
-2. `pnpm run db:init` adds missing ordinary indexes, plan templates and shared
-   settings. Rerun it on upgrades. It preserves existing configuration and
-   accounts. Resolve any reported conflicts, such as duplicate settings or a
-   broken default plan reference, before retrying.
+| `NEXT_PUBLIC_ENABLE_BILLING` | Report `mode` | Onboarding and catalog checks |
+| --- | --- | --- |
+| `false` or unset | `self-hosted` | Any active default plan is valid. The catalog field reads `disabled`. |
+| `true` | `managed` | The active Free Trial must be the default. The initializer checks the saved offer catalog for the configured payment environment. |
+
+Only the exact string `true` enables billing. Set the same value for
+initialization, app build and runtime. Compose profiles select services.
+The billing setting selects the checks. Switching the setting does not
+convert accounts or rewrite an existing default plan.
+
+1. For an external database, preview with `pnpm run db:init --dry-run` or the
+   [one-shot container](#external-mongodb-and-storage). Check `mode`, `catalog`,
+   `errors` and `indexes.conflicts` before continuing. Both error lists should
+   be empty. Resolve a conflicting index, duplicate settings or an invalid
+   default plan before retrying.
+2. An empty database should show `settings` as `create` and six keys in
+   `plans.create` — `free-trial`, `standard`, `pro`, `lifetime`, `internal`
+   and `custom`. Both modes include three priced templates in
+   `plans.pricingToInsert`. These are [installation defaults](data-model.md#plans).
+   Seeding them creates no purchase, payment authorization or published offer.
+3. Apply with `pnpm run db:init` or the one-shot container. This creates missing
+   ordinary indexes, plans and shared settings. The bundled Compose profile
+   already performs this step. Inspect its output with
+   `docker compose --profile selfhost logs db-init`.
+4. Repeat the dry run. Expect `settings` to be `preserve`, with empty
+   `plans.create`, `plans.pricingToInsert` and `indexes.missing`. Existing
+   settings and plans are preserved on reruns. Review `plans.differences` for
+   local customizations. The [optional search indexes](#search-setup) are
+   checked separately.
 
 Email signup requires saved system settings and an active **Default Plan**
 even with billing disabled. Fresh installations allow signups and use the
-Free Trial template. Self-hosts can select any active plan in **Admin → Settings**.
+Free Trial template. Its one-time allowance is 30 weighted transcription
+minutes and 100 MiB of storage for 30 days. Self-hosts can select any active
+plan in **Admin → Settings**.
 With billing disabled, plan allowances and trial deadlines do not restrict uploads
 or transcription.
 
@@ -564,6 +620,34 @@ servers must be reachable from the app container. They are not bundled here.
 
 ## Search setup
 
+Choose one path for either billing mode.
+
+- **Keyword search only.** Complete database initialization, upload a small
+  recording and search by filename. The bundled Compose setup supports this
+  path without an embedding key or a vector database.
+- **AI search by meaning.** Use MongoDB Atlas with Vector Search or a
+  [self-managed search deployment](https://www.mongodb.com/docs/search/self-managed/current/).
+  The app stores and queries passages in MongoDB. A Qdrant server cannot
+  supply this index. The bundled MongoDB container runs without `mongot`.
+
+For AI search, complete the steps below before importing the library.
+
+1. Configure [text AI](#text-ai-summaries-transliteration-embeddings) and the
+   dimension count. For the Gemini example in `.env.example`, set
+   `AI_PROVIDER=gemini`, supply `GOOGLE_GENERATIVE_AI_API_KEY` securely, and
+   use `GEMINI_MODEL_EMBEDDING=gemini-embedding-2` with
+   `SEARCH_EMBEDDING_DIMENSIONS=3072`. Confirm that your account has model
+   access. Keep the same model and width for indexing and querying.
+2. [Initialize the named database](#initialize-the-database). The initializer
+   creates the `recording_passages` collection through its ordinary indexes.
+   Supply the same model and dimensions to the CLI if using its printed JSON.
+3. Create the [passage vector index](#required-passage-vector-index) in that
+   database. Wait for it to become queryable. The separate
+   [full-text index](#optional-full-text-index) is optional.
+4. Start the app and its [scheduled work](cron-jobs.md). Verify the index in
+   Admin, then test a transcript using the [readiness checks](#verify-readiness-and-stored-embeddings).
+   A real transcription or embedding request can incur provider charges.
+
 Ordinary recording and contact searches query MongoDB before pagination, within
 the authenticated account. Recording text search covers transcript text,
 summaries, contact names, numbers, filenames and tags; contacts search covers
@@ -573,10 +657,7 @@ tries the optional full-text index before regex fallback.
 
 AI search combines lexical matches with vectors from the complete saved
 transcript, divided into overlapping passages. Each passage keeps its source
-segment references and real timestamps when available. MongoDB Vector Search
-is required for meaning-based retrieval. Atlas supplies it; self-managed search
-requires a separate `mongot` deployment, which is not bundled in Compose.
-Ordinary MongoDB continues to support explicitly labelled keyword results.
+segment references and real timestamps when available.
 
 ### Required passage vector index
 
@@ -590,9 +671,12 @@ different width, set the index's `numDimensions` to match. Then regenerate the
 saved passage vectors so both queries and passages use the new model.
 [Google embedding migration](https://aistudio.google.com/docs/embeddings#migration)
 
-In the application's MongoDB database, create a Vector Search index named
-`recording_passages_vector_search` on `recording_passages`. Use this definition
-for the default profile, replacing 3072 with your configured dimension:
+In Atlas, open **Search & Vector Search** for the cluster. Choose **Create
+Search Index**, select **Vector Search** and use the JSON editor. Choose the
+database named in `MONGODB_URI` and the `recording_passages` collection.
+Name the index `recording_passages_vector_search`. If it already exists, check
+its definition before making changes. Paste the JSON below, replacing
+`3072` with your embedding width. Keep every filter field.
 
 ```json
 {
@@ -610,11 +694,26 @@ for the default profile, replacing 3072 with your configured dimension:
 }
 ```
 
-`pnpm db:init` creates ordinary indexes and prints the vector definition.
-In Atlas, go to **Search & Vector Search** for the cluster, select the
-application database and `recording_passages` collection, and create a
-**Vector Search** index from the definition above. Wait until it is queryable.
+In Atlas, review and create the index. Follow the
 [MongoDB Vector Search setup](https://www.mongodb.com/docs/vector-search/indexes/vector-search-type/)
+for your deployment.
+
+**Shell alternative.** On a [compatible deployment](https://www.mongodb.com/docs/manual/reference/method/db.collection.createSearchIndex/)
+with Vector Search enabled, save the JSON above as `callery-vector-index.json`.
+Start `mongosh` in that directory with an account allowed to create search
+indexes. Check `db.getName()` against the app's database name before running
+this command. Skip it if you already created the index in Atlas.
+
+```javascript
+db.recording_passages.createSearchIndex(
+  "recording_passages_vector_search",
+  "vectorSearch",
+  JSON.parse(require("fs").readFileSync("callery-vector-index.json", "utf8"))
+)
+```
+
+Wait until the index is [queryable](#verify-readiness-and-stored-embeddings)
+before testing AI search. A successful create command starts the index build.
 
 Passage indexing runs as checkpointed enrichment after transcription. Saved vectors and
 provider receipts are stored outside the recording document. Partial indexing
@@ -676,8 +775,10 @@ this full-text mapping.
 ### Verify readiness and stored embeddings
 
 **Admin → Dashboard → Semantic search** checks the index readiness and configured
-width without making a paid provider request. `/api/health` remains a database
-connectivity check. In `mongosh`, inspect the application's database:
+width without making a paid provider request. Expect **Operational**.
+`/api/health` checks connectivity only. In `mongosh`, first confirm that
+`db.getName()` matches the database in the app's `MONGODB_URI`. Run these
+read-only checks there.
 
 ```javascript
 db.recording_passages.aggregate([
@@ -689,6 +790,13 @@ db.recording_passages.aggregate([
   { $group: { _id: { profile: "$profileId", dimensions: { $size: "$vector" } }, passages: { $sum: 1 } } }
 ]).toArray()
 ```
+
+The first query should return the named index with `queryable: true`. Check
+its `latestDefinition.fields` against the definition above. An empty second
+result is normal before the first transcript is indexed. After indexing a
+sample, look for a positive passage count and the configured dimension.
+If the index is queryable but there are no passages, check the embedding key,
+the model, the scheduled jobs and **Index saved transcripts**.
 
 Then test a paraphrase of a detail inside a completed recording, including a
 detail omitted from its summary. Verify its excerpt, timestamp, contact/date
