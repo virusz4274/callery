@@ -14,6 +14,7 @@ const tableOfContents = headings.filter(({ depth }) => depth === 2 || depth === 
 const showTableOfContents = tableOfContents.length >= 5;
 const documentGroups = documentationGroups.map(group => ({ group, entries: documentationPages.filter(entry => entry.group === group) }));
 const pageUrl = siteUrl(`/docs/${page.slug}`);
+const markdown = `/docs/${page.slug}.md`;
 const sourceUrl = `${siteConfig.repositoryUrl}/blob/main/docs/${page.slug}.md`;
 const schema = [
   {
@@ -39,7 +40,7 @@ const schema = [
 ];
 ---
 
-<SiteLayout title={page.title} description={page.description} type="article" schema={schema}>
+<SiteLayout title={page.title} description={page.description} type="article" schema={schema} {markdown}>
   <div class="container documentation-shell">
     <nav class="breadcrumb" aria-label="Breadcrumb">
       <a href="/">Home</a><span aria-hidden="true">/</span>
@@ -64,7 +65,8 @@ const schema = [
       </aside>
       <article class="documentation-article" aria-label={page.title}>
         <header class="documentation-title"><slot name="title" /></header>
-        <div class="documentation-toolbar"><a href={sourceUrl}>View source on GitHub</a></div>
+        <div class="documentation-toolbar"><a href={markdown}>View Markdown</a><a href={sourceUrl}>View source on GitHub</a></div>
+        {page.slug === 'user-guide' && !siteConfig.comingSoon && <p>For new calls, <a class="text-link" href="/phone-compatibility#android-backup">set up automatic backup on Android</a>. Use the web uploader for older files.</p>}
         <details class="mobile-doc-navigation">
           <summary>Browse documentation</summary>
           <nav aria-label="Documentation">

@@ -1,218 +1,419 @@
 ---
-// Short fictional excerpts for the website only. No recordings or app connection.
+// All names, filenames and excerpts in this local demonstration are fictional.
 const calls = [
   {
-    name: 'Maya', date: 'Nov 8, 2026', at: 134, duration: 504, keyword: 'delivery',
+    name: 'Maya', date: 'Yesterday', file: 'Call Maya_261228_103000.m4a', length: '8:24',
+    keyword: 'delivery', audio: '/demo/maya.mp3', duration: 6,
     excerpt: 'We moved the delivery to Friday at 10 am. I’ll be there to let them in.',
   },
   {
-    name: 'Alex', date: 'Nov 7, 2026', at: 429, duration: 726, keyword: 'price',
+    name: 'Alex', date: 'Last year', file: 'Call Alex_251107_174500.m4a', length: '12:06',
+    keyword: 'price', audio: '/demo/alex.mp3', duration: 6,
     excerpt: 'The price is $480 for both rooms. That includes the paint and supplies.',
   },
   {
-    name: 'Sam', date: 'Nov 6, 2026', at: 285, duration: 378, keyword: 'deadline',
+    name: 'Sam', date: 'Last week', file: 'Call Sam_261222_140000.m4a', length: '6:18',
+    keyword: 'deadline', audio: '/demo/sam.mp3', duration: 4,
     excerpt: 'We’ve moved the deadline for the proofs to noon on Monday.',
   },
 ];
-const time = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-const heights = [
-  5, 9, 14, 7, 18, 28, 15, 10, 6, 9, 22, 35, 44, 30, 17, 26, 12, 7, 5, 10, 15, 8, 22, 39,
-  25, 16, 32, 49, 37, 26, 13, 20, 7, 5, 12, 14, 6, 9, 23, 37, 17, 28, 19, 10, 5, 8, 15, 7,
-  6, 12, 22, 39, 26, 35, 47, 33, 25, 15, 26, 10, 8, 5, 9, 14, 7, 5, 16, 26, 20, 11, 17, 10,
-  5, 6, 12, 20, 13, 31, 47, 26, 35, 15, 9, 22, 14, 7, 9, 16, 8, 4, 6, 13, 27, 15, 8, 5,
-];
+const first = calls[0];
+const [before, after] = first.excerpt.split(first.keyword);
 ---
-<div class="archive-demo">
-  <div class="folder-tab">
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M3 10v4m4.5-8v12M12 3v18m4.5-13v8M21 10v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-    </svg>
-    <label for="sample-query">Search three fictional calls</label>
-    <span>Fictional call excerpt</span>
-  </div>
-  <div class="archive-window">
-    <div class="search-controls">
-      <div class="search-field">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="1.8"/>
-          <path d="m16 16 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+<div id="try-demo" class="archive-demo">
+  <div class="folder" aria-hidden="true">
+    <span>Recordings / Call</span>
+    {calls.map((call, index) => (
+      <div class:list={['file', { current: index === 0 }]} hidden={index > 1}>
+        <svg width="17" height="21" viewBox="0 0 18 22" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
+          <path d="M2 1h9l5 5v15H2ZM11 1v5h5M6 12v3m3-6v9m3-7v5"/>
         </svg>
-        <input id="sample-query" type="search" value={calls[0].keyword} placeholder="Name or phrase" autocomplete="off" spellcheck="false" />
-        <button type="button" class="clear" aria-label="Clear search">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-          </svg>
-        </button>
+        <span>{call.file}</span><small>{call.length}</small>
       </div>
-      <div class="suggestions">
-        Try
-        {calls.map(call => <button type="button" data-term={call.keyword}>{call.keyword}</button>)}
-      </div>
+    ))}
+  </div>
+
+  <div class="recording">
+    <div class="heading">
+      <strong><img src="/brand/callery-wordmark.png" alt="" width="24" height="21" />My recordings</strong>
+      <span>Fictional example</span>
     </div>
-    <div class="results">
-      <div class="pagination" hidden>
-        <span></span>
-        <button type="button" aria-label="Next matching call">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="m9 5 7 7-7 7" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-          </svg>
-        </button>
+    <div class="content">
+      <div id="demo-search" hidden>
+        <div class="controls">
+          <div class="search-field">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="1.8"/>
+              <path d="m16 16 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+            <input type="search" aria-label="Search three fictional calls" placeholder="Name or phrase" autocomplete="off" spellcheck="false" />
+            <button type="button" class="clear" aria-label="Clear search">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+            </button>
+          </div>
+          <button type="button" class="close" aria-label="Close search">Close</button>
+        </div>
+        <div class="suggestions">
+          Try {calls.map(call => <button type="button">{call.keyword}</button>)}
+        </div>
       </div>
-      <div role="status" aria-atomic="true">
-        {calls.map((call, index) => {
-          const position = call.at / call.duration;
-          const bars = heights.map((_, i) => {
-            const height = heights[(i + index * 32) % heights.length];
-            return `M${i * 5 + 2.5} ${(54 - height) / 2}v${height}`;
-          });
-          const split = Math.round(position * bars.length);
-          return (
-            <div class="call" aria-hidden={index > 0}>
-              <div class="caller">
-                <span aria-hidden="true">{call.name[0]}</span>
-                <div><strong>{call.name}</strong>{call.date}</div>
-              </div>
-              <blockquote>“{call.excerpt}”</blockquote>
-              <div class="timeline" role="img" aria-label={`Excerpt at ${time(call.at)} of ${time(call.duration)}`} style={`--position: ${position * 100}%`}>
-                <svg viewBox="0 0 480 54" preserveAspectRatio="none" stroke-width="3" stroke-linecap="round" aria-hidden="true">
-                  <path d={bars.slice(0, split).join('')} stroke="currentColor" />
-                  <path d={bars.slice(split).join('')} stroke="#bbcff2" />
-                </svg>
-                <span aria-hidden="true">0:00</span>
-                <strong>{time(call.at)}</strong>
-                <span>{time(call.duration)}</span>
-              </div>
-            </div>
-          );
-        })}
+      <div class="result" role="status" aria-atomic="true">
+        <div class="caller">
+          <span class="avatar" aria-hidden="true">{first.name[0]}</span>
+          <strong>{first.name}</strong>
+          <span class="date">{first.date}</span>
+        </div>
+        <blockquote>“{before}<mark>{first.keyword}</mark>{after}”</blockquote>
         <p class="empty" hidden>No match in these three excerpts. Try “delivery”, “price” or “deadline”.</p>
       </div>
+      <div class="chooser" hidden>
+        <select aria-label="Choose a sample call" autocomplete="off">
+          {calls.map(({ date, name, keyword, excerpt, audio, duration }) => (
+            <option data-name={name} data-keyword={keyword} data-excerpt={excerpt} data-audio={audio} data-duration={duration}>{date}</option>
+          ))}
+        </select>
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="m5 8 5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <button type="button" class="next" aria-label="Next matching call" hidden>
+        <span></span>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="m9 5 7 7-7 7" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <div class="player" hidden>
+        <audio preload="none"></audio>
+        <button type="button" class="play" aria-label="Play excerpt">
+          <svg width="19" height="19" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path class="triangle" d="M5 3.8Q5 2.4 6.2 3.1l11 6.1q1.3.8 0 1.6l-11 6.1Q5 17.6 5 16.2Z"/>
+            <path class="pause" d="M4 3h4v14H4zm8 0h4v14h-4z"/>
+          </svg>
+        </button>
+        <svg class="wave" viewBox="0 0 390 48" preserveAspectRatio="none" stroke-linecap="round" stroke-width="3.2" aria-hidden="true">
+          <path stroke="#b9cff4" />
+          <path class="progress" stroke="currentColor" />
+        </svg>
+        <span><strong>0:00</strong> / <span class="duration"></span></span>
+      </div>
+      <p role="alert" hidden>Couldn’t play this excerpt. Check your connection and try again.</p>
     </div>
   </div>
 </div>
 
 <script>
+  import { setupPlayer } from './demoPlayer';
+
   const demo = document.querySelector<HTMLElement>('.archive-demo')!;
-  const input = demo.querySelector('input')!;
-  const clear = demo.querySelector<HTMLButtonElement>('.clear')!;
-  const pages = demo.querySelector<HTMLElement>('.pagination')!;
+  const trigger = document.querySelector<HTMLButtonElement>('[aria-controls="demo-search"]')!;
+  const search = demo.querySelector<HTMLElement>('#demo-search')!;
+  const input = search.querySelector('input')!;
+  const clear = search.querySelector<HTMLButtonElement>('.clear')!;
+  const chooser = demo.querySelector<HTMLElement>('.chooser')!;
+  const select = chooser.querySelector('select')!;
+  const next = demo.querySelector<HTMLButtonElement>('.next')!;
   const empty = demo.querySelector<HTMLElement>('.empty')!;
-  const normalize = (text: string) => text.toLowerCase().replaceAll('’', "'").replaceAll('\u00a0', ' ');
-  const calls = Array.from(demo.querySelectorAll<HTMLElement>('.call'), element => ({
-    element,
-    fields: Array.from(element.querySelectorAll('.caller strong, blockquote'), field => ({
-      field, text: field.textContent, normalized: normalize(field.textContent),
-    })),
+  const caller = demo.querySelector<HTMLElement>('.caller')!;
+  const date = caller.querySelector<HTMLElement>('.date')!;
+  const quote = demo.querySelector('blockquote')!;
+  const player = setupPlayer(demo);
+  const files = demo.querySelectorAll<HTMLElement>('.file');
+  const calls = Array.from(select.options, (option, index) => ({
+    index, date: option.text, name: option.dataset.name!, keyword: option.dataset.keyword!,
+    excerpt: option.dataset.excerpt!, audio: option.dataset.audio!, duration: Number(option.dataset.duration),
   }));
   let matches = calls;
-  let index = 0;
+  let position = 0;
+
+  const normalize = (text: string) => text.toLowerCase().replaceAll('’', "'").replaceAll('\u00a0', ' ');
+
+  function highlight(field: HTMLElement, text: string, term: string) {
+    const normalized = normalize(text);
+    let from = 0;
+    field.replaceChildren();
+    while (term) {
+      const start = normalized.indexOf(term, from);
+      if (start < 0) break;
+      const mark = document.createElement('mark');
+      mark.textContent = text.slice(start, start + term.length);
+      field.append(text.slice(from, start), mark);
+      from = start + term.length;
+    }
+    field.append(text.slice(from));
+  }
 
   function showMatch() {
-    empty.hidden = matches.length > 0;
-    pages.hidden = matches.length < 2;
-    pages.querySelector('span')!.textContent = `${index + 1} of ${matches.length}`;
-    calls.forEach(call => { call.element.setAttribute('aria-hidden', String(call !== matches[index])); });
+    const call = matches[position];
+    empty.hidden = Boolean(call);
+    caller.hidden = quote.hidden = !call;
+    next.hidden = matches.length < 2;
+    next.querySelector('span')!.textContent = `${position + 1} of ${matches.length}`;
+    player.setClip(call);
+    if (!call) return;
+
+    select.selectedIndex = call.index;
+    files.forEach((file, i) => {
+      file.classList.toggle('current', i === call.index);
+      file.hidden = i !== call.index && i !== (call.index === 0 ? 1 : 0);
+    });
+    caller.querySelector('.avatar')!.textContent = call.name[0];
+    date.hidden = search.hidden || !next.hidden;
+    date.textContent = call.date;
+    const term = normalize(input.value.trim());
+    highlight(caller.querySelector('strong')!, call.name, term);
+    highlight(quote, `“${call.excerpt}”`, term);
   }
 
-  function search() {
+  function filterCalls() {
     const term = normalize(input.value.trim());
     clear.hidden = !input.value;
-    index = 0;
-    matches = calls.filter(call => call.fields.some(({ normalized }) => normalized.includes(term)));
-    for (const call of matches) {
-      for (const { field, text, normalized } of call.fields) {
-        let from = 0;
-        field.replaceChildren();
-        while (term) {
-          const start = normalized.indexOf(term, from);
-          if (start < 0) break;
-          const mark = document.createElement('mark');
-          mark.textContent = text.slice(start, start + term.length);
-          field.append(text.slice(from, start), mark);
-          from = start + term.length;
-        }
-        field.append(text.slice(from));
-      }
-    }
+    position = 0;
+    matches = calls.filter(call => [call.name, call.excerpt].some(text => normalize(text).includes(term)));
     showMatch();
   }
 
-  pages.querySelector('button')!.addEventListener('click', () => {
-    index = (index + 1) % matches.length;
+  function chooseDate() {
+    const call = calls[select.selectedIndex];
+    input.value = call.keyword;
+    clear.hidden = false;
+    position = 0;
+    matches = [call];
+    showMatch();
+  }
+
+  function setSearchOpen(open: boolean) {
+    search.hidden = !open;
+    chooser.hidden = open;
+    trigger.setAttribute('aria-expanded', String(open));
+    chooseDate();
+    if (open) {
+      input.focus({ preventScroll: true });
+      input.select();
+      const recording = demo.querySelector<HTMLElement>('.recording')!;
+      if (recording.offsetHeight + 120 > window.innerHeight) {
+        search.scrollIntoView({ block: 'start' });
+      } else {
+        recording.scrollIntoView({ block: 'nearest' });
+      }
+    } else {
+      if (location.hash === '#try-demo') history.replaceState(null, '', location.pathname + location.search);
+      trigger.focus();
+    }
+  }
+
+  trigger.addEventListener('click', () => setSearchOpen(Boolean(search.hidden)));
+  search.querySelector('.close')!.addEventListener('click', () => setSearchOpen(false));
+  demo.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !search.hidden) {
+      event.preventDefault();
+      setSearchOpen(false);
+    }
+  });
+  select.addEventListener('change', chooseDate);
+  next.addEventListener('click', () => {
+    position = (position + 1) % matches.length;
     showMatch();
   });
-  input.addEventListener('input', search);
+  input.addEventListener('input', filterCalls);
   clear.addEventListener('click', () => {
     input.value = '';
     input.focus();
-    search();
+    filterCalls();
   });
-  demo.querySelectorAll<HTMLButtonElement>('[data-term]').forEach(button => {
+  search.querySelectorAll('.suggestions button').forEach(button => {
     button.addEventListener('click', () => {
-      input.value = button.dataset.term!;
-      search();
+      input.value = button.textContent;
+      filterCalls();
     });
   });
-  search();
+
+  chooseDate();
+  chooser.hidden = trigger.hidden = false;
+  document.querySelector<HTMLElement>('.demo-fallback')!.hidden = true;
+  function followDemoLink() {
+    if (location.hash === '#try-demo') setSearchOpen(true);
+  }
+  // Let fragment navigation finish before moving focus inside the demo.
+  if (document.readyState === 'complete') followDemoLink();
+  else window.addEventListener('load', () => requestAnimationFrame(followDemoLink), { once: true });
+  window.addEventListener('hashchange', followDemoLink);
 </script>
 
 <style>
   .archive-demo {
-    --inset: clamp(18px, 2.4vw, 32px);
-    container-type: inline-size;
+    --inset: 1.625rem;
+    position: relative;
     min-width: 0;
-    filter: drop-shadow(0 18px 24px rgb(21 54 110 / .13));
+    padding-top: 8.5rem;
+    color: var(--muted);
+    font-size: .875rem;
+    font-weight: 500;
   }
 
-  .folder-tab {
-    position: relative;
-    isolation: isolate;
+  [hidden] { display: none !important; }
+
+  .folder {
+    position: absolute;
+    top: 1.75rem;
+    right: 3%;
+    width: 84%;
+    transform: rotate(3.5deg);
+    border: 1px solid #c7dcfc;
+    border-radius: 0 13px 12px 12px;
+    padding: .75rem 1.125rem 2rem;
+    color: #465f86;
+    background: var(--blue-light);
+    font-size: .8125rem;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .folder > span {
+    position: absolute;
+    bottom: 100%;
+    left: -1px;
+    padding-inline: .9375rem;
+    border: inherit;
+    border-bottom: 0;
+    border-radius: 11px 11px 0 0;
+    background: inherit;
+    font-size: .75rem;
+    font-weight: 650;
+    line-height: 2.0625rem;
+  }
+
+  .file {
     display: flex;
     align-items: center;
-    gap: 10px;
-    width: fit-content;
-    max-width: calc(100% - 32px);
-    padding: .875rem 16px .875rem var(--inset);
-    border-radius: 16px 10px 0 0;
-    background: var(--blue);
-    color: var(--white);
-    font-size: .9375rem;
-    font-weight: 700;
-    line-height: 1.4;
+    gap: .6875rem;
+    height: 2.6875rem;
+    border-top: 1px solid #d5e4fa;
   }
 
-  .folder-tab label { cursor: text; }
-  .folder-tab span { display: none; }
+  .file.current { order: -1; border-top: 0; }
+  .file span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file svg { flex: none; color: var(--blue); }
+  .file small { margin-left: auto; font-size: .75rem; }
 
-  .folder-tab::after {
-    content: '';
-    position: absolute;
-    z-index: -1;
-    inset: 0 -26px 0 auto;
-    width: 40px;
-    border-top-right-radius: 12px;
-    background: var(--blue);
-    transform-origin: bottom;
-    transform: skew(24deg);
-  }
-
-  .archive-window {
+  .recording {
     position: relative;
-    padding: var(--inset);
-    border-radius: 0 16px 16px 16px;
+    scroll-margin-bottom: 1rem;
     background: var(--white);
+    border-radius: 16px;
+    border: 1px solid #cbdcf6;
+    box-shadow: 0 24px 45px -20px rgb(23 55 89 / .16);
   }
 
-  .archive-window::before {
-    content: '';
+  .heading,
+  .heading strong,
+  .controls,
+  .search-field,
+  .suggestions,
+  .next,
+  .caller,
+  .player {
+    display: flex;
+    align-items: center;
+  }
+
+  .heading {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    padding: .5rem calc(var(--inset) - 2px);
+    min-height: 3.6875rem;
+    border-bottom: 1px solid #e3ebf7;
+    font-size: .8125rem;
+  }
+
+  .heading strong {
+    gap: .625rem;
+    color: var(--ink);
+    font-size: .9375rem;
+    font-weight: 750;
+  }
+
+  .heading img {
+    width: 24px;
+    height: 21px;
+    object-fit: cover;
+    object-position: left;
+  }
+
+  .content {
+    display: grid;
+    container-type: inline-size;
+    grid-template-columns: minmax(0, 1fr);
+    padding: calc(var(--inset) - 2px) var(--inset) var(--inset);
+  }
+
+  .result, .chooser, .next { grid-area: 2 / 1; }
+  .chooser, .next { place-self: start end; }
+  .chooser { position: relative; }
+
+  select {
+    appearance: none;
+    cursor: pointer;
+    min-height: 2.75rem;
+    padding: 0 1.375rem 0 .25rem;
+    font: inherit;
+    color: var(--blue-hover);
+    background: none;
+    border: 0;
+    text-align: right;
+  }
+
+  .chooser svg {
     position: absolute;
-    z-index: -1;
-    inset: -1.625rem .75rem 50% 0;
-    border-radius: 0 16px 0 0;
-    background: #bad6ff;
+    right: 0;
+    top: calc(50% - 8px);
+    color: var(--blue-hover);
+    pointer-events: none;
   }
 
-  .archive-window button {
+  select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  select:hover { text-decoration: underline; text-underline-offset: .25em; }
+
+  .caller {
+    flex-wrap: wrap;
+    gap: .6875rem;
+    min-height: 2.75rem;
+  }
+
+  .caller strong { font-size: 1rem; color: var(--ink); }
+  .date { margin-left: auto; }
+
+  .avatar {
+    display: grid;
+    place-items: center;
+    width: 2.125rem;
+    height: 2.125rem;
+    border-radius: 50%;
+    background: var(--blue-light);
+    color: var(--blue-hover);
+    font-weight: 700;
+  }
+
+  blockquote {
+    margin: .9375rem 0 1.5625rem;
+    max-width: 41ch;
+    color: var(--ink);
+    font-size: clamp(1.1875rem, 1.68vw, 1.5625rem);
+    font-weight: 550;
+    line-height: 1.5;
+    letter-spacing: -.025em;
+    text-wrap: pretty;
+  }
+
+  .result :global(mark) {
+    background: #ffefaf;
+    color: inherit;
+    border-radius: 4px;
+    box-shadow: 2px 0 #ffefaf, -2px 0 #ffefaf;
+  }
+
+  button {
     min-height: 2.75rem;
     padding: 0;
     border: 0;
@@ -221,17 +422,47 @@ const heights = [
     font-weight: 700;
   }
 
-  .archive-window button:hover {
-    color: var(--blue-hover);
+  button:hover { color: var(--blue-hover); }
+
+  .player {
+    grid-row: 3;
+    gap: 1rem;
+    font-size: .8125rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
 
+  .play {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 2.875rem;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--blue);
+    color: var(--white);
+  }
+
+  .play:hover { color: var(--white); background: var(--blue-hover); }
+  .play[aria-busy="true"] { cursor: progress; background: var(--blue-hover); }
+  .play:not(.playing) .pause, .playing .triangle { display: none; }
+  .wave { width: 0; flex: 1; height: 2.875rem; }
+  .wave, .player strong { color: var(--blue); }
+  [role="alert"] { grid-row: 4; margin: .75rem 0 0; color: var(--ink); }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .playing + .wave .progress { transition: clip-path .24s linear; }
+  }
+
+  #demo-search { grid-row: 1; margin-bottom: .75rem; }
+  .controls { gap: 1rem; }
   .search-field {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding-inline: 16px 4px;
-    border: 1px solid #9bafcc;
-    border-radius: 9px;
+    flex: 1;
+    min-width: 0;
+    gap: .625rem;
+    border: 1px solid var(--field-border);
+    border-radius: 8px;
+    padding-inline: .75rem 0;
     color: var(--blue);
   }
 
@@ -243,162 +474,87 @@ const heights = [
   .search-field input {
     min-width: 0;
     flex: 1;
-    height: 3.125rem;
+    height: 2.75rem;
     padding: 0;
     border: 0;
     outline: none;
     background: transparent;
     color: var(--ink);
     caret-color: var(--blue);
-    font-size: 1.0625rem;
+    font-size: 1rem;
     font-weight: 600;
   }
 
-  .search-field input::placeholder { color: var(--muted); }
   .search-field input::-webkit-search-cancel-button { display: none; }
-  .search-field button,
-  .pagination button { width: 44px; }
-  .search-field button { color: var(--muted); }
-  button svg { display: block; margin-inline: auto; }
-
-  .suggestions,
-  .pagination {
-    display: flex;
-    align-items: center;
-    color: var(--muted);
-    font-size: .875rem;
-  }
+  .clear { width: 2.75rem; color: var(--muted); }
+  .clear svg { display: block; margin-inline: auto; }
 
   .suggestions {
     flex-wrap: wrap;
-    gap: 0 1.125rem;
-    padding-block: .125rem .5rem;
+    gap: 0 1rem;
+    padding-block: .125rem;
     border-bottom: 1px solid var(--line);
   }
 
-  .suggestions button {
-    text-decoration: underline;
-    text-underline-offset: .25em;
-    text-decoration-thickness: 1px;
-  }
-
+  .suggestions button { text-decoration: underline; text-underline-offset: .25em; }
   .suggestions button:hover { text-decoration-thickness: 2px; }
-  .pagination[hidden] { display: none; }
-  .pagination { position: absolute; inset: 0 -.75rem auto auto; }
-  .results { position: relative; margin-top: 1.25rem; }
+  .next { gap: .375rem; }
+  .empty { margin: 1rem auto; max-width: 36ch; text-align: center; }
 
-  /* Reserve the tallest excerpt so the search field stays put while typing. */
-  [role="status"] { display: grid; }
-  .call, .empty { grid-area: 1 / 1; }
-  .call { display: grid; grid-template-rows: auto 1fr auto; }
-  .call[aria-hidden="true"] { visibility: hidden; }
-
-  .caller {
-    display: flex;
-    align-items: center;
-    gap: .75rem;
-    color: var(--muted);
-    font-size: .8125rem;
-    line-height: 1.5;
-  }
-
-  .caller > span {
-    display: grid;
-    place-items: center;
-    width: 2.75rem;
-    height: 2.75rem;
-    border-radius: 50%;
-    background: var(--blue-light);
-    color: var(--blue);
-    font-size: 1.125rem;
-    font-weight: 750;
-  }
-
-  .caller strong {
-    display: block;
-    font-size: 1rem;
-    color: var(--ink);
-  }
-
-  blockquote {
-    margin: 1rem 0 1.5rem;
-    font-size: clamp(1.125rem, 1.65vw, 1.4375rem);
-    font-weight: 550;
-    line-height: 1.5;
-    letter-spacing: -.015em;
-    text-wrap: pretty;
-  }
-
-  .call :global(mark) {
-    background: #cce0ff;
-    color: inherit;
-    border-radius: 4px;
-  }
-
-  .timeline {
-    position: relative;
-    display: flex;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: .25rem;
-    color: var(--muted);
-    font-size: .8125rem;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .timeline svg {
-    width: 100%;
-    height: 3rem;
-    color: var(--blue);
-  }
-
-  .timeline strong { color: var(--blue); }
-  .timeline::before {
-    content: '';
-    position: absolute;
-    left: var(--position);
-    height: 3rem;
-    border-left: 2px solid currentColor;
-    color: var(--blue);
-  }
-
-  @container (min-width: 18rem) {
-    .timeline strong {
-      position: absolute;
-      bottom: 0;
-      left: var(--position);
-      transform: translateX(-50%);
-    }
-  }
-
-  .empty {
-    display: grid;
-    align-items: center;
-    margin: 0;
-    max-width: 38ch;
-    margin-inline: auto;
-    text-align: center;
-  }
-
-  .empty[hidden] { display: none; }
-
-  @media (scripting: none) {
-    .search-controls, .folder-tab label { display: none; }
-    .folder-tab span { display: block; }
-    .results { margin-top: 0; }
-  }
+  /* Keep the field still while switching between short results and no matches. */
+  .content:has(#demo-search:not([hidden])) .result { min-height: 11rem; }
 
   @media (max-width: 800px) {
-    .archive-demo { width: min(100%, 35rem); }
-    .folder-tab { font-size: .875rem; padding-block: .625rem; }
-    .search-field input { height: 2.875rem; font-size: 1rem; }
-    .results { margin-top: .875rem; }
-    .suggestions { padding-bottom: .125rem; column-gap: .875rem; }
-    blockquote { margin-block: .75rem 1.25rem; }
+    .archive-demo {
+      --inset: 1.125rem;
+      width: min(100%, 33.75rem);
+      padding-top: 4.875rem;
+      font-size: .8125rem;
+    }
+
+    .folder { top: 1.5625rem; width: 89%; padding: .375rem .8125rem 1.625rem; font-size: .75rem; }
+    .folder > span { line-height: 1.8125rem; padding-inline: .75rem; font-size: .6875rem; }
+    .file { height: 2.375rem; gap: .5rem; }
+    .file small { font-size: .6875rem; }
+    .file:not(.current) { display: none; }
+
+    .heading { min-height: 3.0625rem; font-size: .75rem; }
+    .heading strong { font-size: .875rem; gap: .4375rem; }
+    .heading img { width: 20px; height: 18px; }
+    .content { padding-block: .75rem 1.25rem; }
+    .caller { gap: .5625rem; }
+    .caller strong { font-size: .9375rem; }
+    .avatar { width: 1.875rem; height: 1.875rem; }
+    blockquote { margin: .5625rem 0 1.0625rem; font-size: 1.1875rem; }
+    .player { gap: .625rem; font-size: .75rem; }
+    .play { width: 2.75rem; }
+    .wave { height: 2.25rem; }
+    .content:has(#demo-search:not([hidden])) .result { min-height: 9.5rem; }
   }
 
-  @container (max-width: 16rem) {
-    .folder-tab svg, .search-field > svg, .caller > span { display: none; }
-    .pagination { position: static; justify-content: end; margin-right: -12px; }
+  @media (max-width: 389px) {
+    blockquote { font-size: 1.125rem; }
+    .suggestions { column-gap: .75rem; }
+  }
+
+  @media (max-width: 370px) {
+    .archive-demo { --inset: .875rem; padding-top: 4.3125rem; }
+    .heading { min-height: 2.8125rem; }
+    .file { font-size: .6875rem; height: 2.1875rem; }
+    .file small, .search-field > svg { display: none; }
+    .content { padding-block: .5rem .875rem; }
+    .controls { gap: .5rem; }
+    blockquote { font-size: 1.0625rem; margin-block: .3125rem .75rem; line-height: 1.42; }
+  }
+
+  /* Leave separate lines for the date and caller at large text sizes. */
+  @container (width < 13rem) {
+    .chooser, .next { grid-row: 2; justify-self: start; }
+    .result { grid-row: 3; }
+    .player { grid-row: 4; flex-wrap: wrap; justify-content: space-between; }
+    [role="alert"] { grid-row: 5; }
+    .wave, .search-field > svg { display: none; }
+    .controls { flex-wrap: wrap; gap: 0 .5rem; }
+    .search-field { min-width: min(100%, 8rem); }
   }
 </style>

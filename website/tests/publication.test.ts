@@ -59,6 +59,9 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         }
         await cp(path.join(source, '../shared'), path.join(temporary, 'shared'), { recursive: true });
         await cp(path.join(source, '../deployment'), path.join(temporary, 'deployment'), { recursive: true });
+        for (const file of ['src/lib/utils/filename-parser.ts', 'src/lib/upload-audio-support.ts']) {
+            await cp(path.join(source, '..', file), path.join(temporary, file));
+        }
         await mkdir(path.join(temporary, 'docs'));
         for (const page of documentationPages) {
             await cp(path.join(source, `../docs/${page.slug}.md`), path.join(temporary, `docs/${page.slug}.md`));
@@ -91,10 +94,17 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         const html = await readFile(path.join(destination, 'dist/index.html'), 'utf8');
         assert.match(html, /name="robots" content="index, follow/);
         assert.ok(html.includes('https://app.fixture-callery.com/signup'));
+        assert.match(html, /Back up new recordings automatically on Android or import older calls/);
+        assert.doesNotMatch(html, /launching soon|doesn’t automatically sync your phone/i);
+        const homeGraph = JSON.parse(/<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/.exec(html)![1])['@graph'];
+        const software = homeGraph.find((node: { '@type': string }) => node['@type'] === 'SoftwareApplication');
+        assert.deepEqual(software.operatingSystem, ['Web', 'Android']);
+        assert.match(software.featureList.join(' '), /automatic backup.*selected Android folder/);
+        assert.match(await readFile(path.join(destination, 'dist/phone-compatibility.html'), 'utf8'), /id="android-backup"/);
         assert.ok(html.includes('https://www.fixture-callery.com/social-preview.png'));
         assert.match(html, /<title>Call Recording Archive &amp; Transcript Search \| Callery<\/title>/);
         const homepageHeading = /<h1\b[^>]*>([\s\S]*?)<\/h1>/.exec(html)![1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
-        assert.match(homepageHeading, /Archive years of call recordings\.\s*Find what was said\./);
+        assert.equal(homepageHeading.trim(), 'Find what was said on yesterday’s call. Or last year’s.');
         for (const screenshot of ['upload', 'library', 'transcript']) {
             assert.ok(html.includes(`data-product-screenshot="${screenshot}"`), `Homepage must show the real ${screenshot} screenshot`);
         }
@@ -110,6 +120,16 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         assert.equal(sitemap.includes('/404'), false);
         assert.ok(sitemap.includes('/search-call-recordings'));
         assert.ok(sitemap.includes('/pricing'), 'Open pricing should be discoverable when its catalog is valid');
+        const discovery = await readFile(path.join(destination, 'dist/llms.txt'), 'utf8');
+        assert.doesNotMatch(discovery, /unpublished-vivo-guide|private-business|\.example\b/);
+        assert.doesNotMatch(sitemap, /\.md<|\/llms\.txt/);
+        for (const slug of ['insurance-agents', 'small-business']) {
+            const route = `/use-cases/${slug}`;
+            const story = await readFile(path.join(destination, `dist${route}.html`), 'utf8');
+            assert.ok(story.includes(`https://www.fixture-callery.com/social/${slug}.png`));
+            assert.ok(html.includes(`href="${route}"`) && sitemap.includes(route) && discovery.includes(route));
+            assert.match(story, /Fictional calls/);
+        }
         const searchPage = await readFile(path.join(destination, 'dist/search-call-recordings.html'), 'utf8');
         assert.match(searchPage, /data-product-screenshot="(?:search|transcript)"/);
         assert.match(searchPage, /indexed|indexing/i);
@@ -118,13 +138,20 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         assert.ok(samsungLanding.includes('href="/search-call-recordings"'));
         const docsIndex = await readFile(path.join(destination, 'dist/docs.html'), 'utf8');
         for (const page of documentationPages) {
+            const markdown = await readFile(path.join(destination, `dist/docs/${page.slug}.md`), 'utf8');
+            assert.match(markdown, /^# /);
+            assert.ok(discovery.includes(`https://www.fixture-callery.com/docs/${page.slug}.md`));
             assert.ok(docsIndex.includes(`/docs/${page.slug}`));
             assert.ok(sitemap.includes(`/docs/${page.slug}`));
             const document = await readFile(path.join(destination, `dist/docs/${page.slug}.html`), 'utf8');
             assert.equal((document.match(/<h1\b/g) || []).length, 1, `${page.slug} must have one title`);
+            assert.ok(document.includes(`rel="alternate" type="text/markdown" href="https://www.fixture-callery.com/docs/${page.slug}.md"`));
             assert.match(document, /application\/ld\+json/);
             assert.ok(document.length > 12_000, `${page.slug} must include its full content`);
         }
+        const integrationMarkdown = await readFile(path.join(destination, 'dist/docs/integration-api.md'), 'utf8');
+        assert.ok(integrationMarkdown.includes('](https://www.fixture-callery.com/docs/mcp-platforms)'));
+        await assert.rejects(readFile(path.join(destination, 'dist/docs/billing.md')));
         const integrationDocs = await readFile(path.join(destination, 'dist/docs/integration-api.html'), 'utf8');
         assert.ok(integrationDocs.includes('href="/docs/mcp-platforms"'));
         assert.match(integrationDocs, /<!--email_off-->[\s\S]*file=@call\.wav[\s\S]*<!--\/email_off-->/,
@@ -163,10 +190,8 @@ test('offline publication preserves content and enforces launch, pricing, and pr
             assert.ok(callout.includes(`https://www.fixture-callery.com/guides/${file.slice(0, -5)}`),
                 `${file} must copy its actual published guide URL`);
             assert.ok(callout.includes('https://www.fixture-callery.com/guides/set-up-call-recording-with-ai'));
-            assert.match(callout, /Do not instruct me to root/);
-            assert.match(callout, /Do not download, sideload, or install external APKs/);
-            assert.match(callout, /install-existing fails.*stop/);
-            assert.match(callout, /does not need unrestricted write access/);
+            assert.doesNotMatch(callout, /Do not instruct me to root/, 'The full AI prompt stays outside the static article');
+            assert.match(callout, /data-context=/);
         }
         const xiaomi = await readFile(path.join(destination, 'dist/guides/enable-call-recording-xiaomi-hyperos.html'), 'utf8');
         const xiaomiText = xiaomi.replace(/<[^>]*>/g, '');
@@ -383,6 +408,10 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         }
         const comingSoonHome = await readFile(path.join(destination, 'dist/index.html'), 'utf8');
         assert.match(comingSoonHome, /Launching soon/);
+        assert.match(comingSoonHome, /Try the demo/);
+        assert.match(comingSoonHome, /Check my phone/);
+        assert.doesNotMatch(comingSoonHome, /Callery for Android|android-backup|Create account/);
+        assert.doesNotMatch(await readFile(path.join(destination, 'dist/phone-compatibility.html'), 'utf8'), /id="android-backup"/);
         assert.ok(comingSoonHome.includes('https://www.youtube.com/watch?v=Z4hJoVGuXgw'));
         assert.ok(comingSoonHome.includes('href="/self-host"'));
         assert.match(comingSoonHome, /name="robots" content="index, follow/);
@@ -412,6 +441,11 @@ test('offline publication preserves content and enforces launch, pricing, and pr
         assert.doesNotMatch(await readFile(path.join(destination, 'dist/_headers'), 'utf8'), /X-Robots-Tag: noindex, nofollow/);
         assert.ok((await readFile(path.join(destination, 'dist/sitemap-0.xml'), 'utf8')).includes('https://getcallery.com/docs'));
         assert.equal(productionHtml.includes('https://www.fixture-callery.com'), false);
+        buildProduction({ SITE_LAUNCH_STAGE: 'open', SITE_INDEXABLE: 'false' });
+        const launchReview = await readFile(path.join(destination, 'dist/index.html'), 'utf8');
+        assert.match(launchReview, /name="robots" content="noindex, nofollow"/);
+        assert.ok(launchReview.includes('href="https://app.getcallery.com/signup"'));
+        assert.match(await readFile(path.join(destination, 'dist/pricing.html'), 'utf8'), /View current plans/);
         assert.throws(() => buildProduction({ SITE_LAUNCH_STAGE: 'open' }), /Command failed/);
         await writeFile(savedPricing, JSON.stringify(fixture));
         assert.throws(() => buildProduction({ SITE_LAUNCH_STAGE: 'open' }), /Command failed/);

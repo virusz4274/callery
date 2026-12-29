@@ -9,6 +9,10 @@ const published = new Map(documentationPages.map(page => [`/docs/${page.slug}.md
 
 /** Keep a single Markdown source usable both on GitHub and on the public site. */
 export function rewriteDocumentationLink(href: string, sourcePath: string): string {
+    return resolveDocumentationLink(href, path.relative(repositoryRoot, sourcePath).split(path.sep).join('/'));
+}
+
+export function resolveDocumentationLink(href: string, source: string): string {
     if (!href || href.startsWith('#')) return href;
     const githubPrefix = `${repository}/blob/main/`;
     if (href.startsWith(githubPrefix)) {
@@ -17,7 +21,6 @@ export function rewriteDocumentationLink(href: string, sourcePath: string): stri
         return local ? `${local}${url.search}${url.hash}` : href;
     }
     if (/^(?:[a-z][a-z\d+.-]*:|\/)/i.test(href)) return href;
-    const source = path.relative(repositoryRoot, sourcePath).split(path.sep).join('/');
     if (!source.startsWith('docs/') || !source.endsWith('.md')) return href;
     const resolved = new URL(href, `https://repository.invalid/${source}`);
     const destination = published.get(resolved.pathname) ?? `${repository}/blob/main${resolved.pathname}`;

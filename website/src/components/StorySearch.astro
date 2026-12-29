@@ -1,0 +1,257 @@
+---
+interface Props {
+  calls: { name: string; date: string; time: string; excerpt: string; clip?: 'renewal' | 'maya' | 'alex' }[];
+  selectable?: boolean;
+  keyword: string;
+  suggestions: string[];
+}
+const { calls, selectable = false, keyword, suggestions } = Astro.props;
+const first = calls.find(call => call.excerpt.includes(keyword))!;
+const months = [...new Set(calls.map(call => call.date.split(' ')[1]))];
+const names = [...new Set(calls.map(call => call.name))];
+---
+<section class="story-search" id="sample" aria-label="Search fictional recordings">
+  <header>
+    <strong>Sample transcript</strong>
+    <span>Fictional calls · Synthetic audio</span>
+  </header>
+  <div class="tools" hidden>
+    {selectable && (
+      <details>
+        <summary>Choose calls to transcribe</summary>
+        <p>This simulation uses prepared transcripts. Select which calls to include in the search.</p>
+        <div class="filters">
+          <label>Caller
+            <select>
+              <option value="">All callers</option>
+              {names.map(name => <option selected={name === first.name}>{name}</option>)}
+            </select>
+          </label>
+          <label>Month
+            <select>
+              <option value="">All months</option>
+              {months.map(month => <option>{month}</option>)}
+            </select>
+          </label>
+        </div>
+        {calls.map(call => (
+          <label class="choice">
+            <input type="checkbox" checked />
+            {call.name} · {call.date}
+          </label>
+        ))}
+        <p class="no-calls" hidden>No calls in this month. Try all months.</p>
+      </details>
+    )}
+    <label class="search">
+      <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round">
+        <circle cx="10" cy="10" r="7" /><path d="m16 16 5 5"/>
+      </svg>
+      <input type="search" value={keyword} placeholder="Caller, date or phrase" aria-label="Search sample calls" autocomplete="off" />
+    </label>
+    <div class="shortcuts">
+      Try
+      {suggestions.map(term => <button type="button">{term}</button>)}
+    </div>
+    <p role="status"></p>
+  </div>
+  {calls.map(call => (
+    <div class="passage" hidden={call !== first} data-name={call.name} data-date={call.date} data-clip={call.clip}>
+      <div class="who">
+        <strong>{call.name}</strong>
+        <span>{call.date}</span>
+        <span class="stamp">At {call.time}</span>
+      </div>
+      <blockquote>{call.excerpt}</blockquote>
+      {call.clip && (
+        <Fragment>
+          <audio aria-label={`Excerpt from ${call.name}’s call`} controls preload="none" src={`/demo/${call.clip}.mp3`}></audio>
+          <div class="player" hidden>
+            <audio preload="none"></audio>
+            <button type="button" class="play" aria-label="Play excerpt">
+              <svg width="19" height="19" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                <path class="triangle" d="M5 3.8Q5 2.4 6.2 3.1l11 6.1q1.3.8 0 1.6l-11 6.1Q5 17.6 5 16.2Z" />
+                <path class="pause" d="M4 3h4v14H4zm8 0h4v14h-4z" />
+              </svg>
+            </button>
+            <svg class="wave" viewBox="0 0 390 48" preserveAspectRatio="none" stroke-linecap="round" stroke-width="3.2" aria-hidden="true">
+              <path stroke="#b9cff4" />
+              <path class="progress" stroke="currentColor" />
+            </svg>
+            <span><strong>0:00</strong> / <span class="duration"></span></span>
+          </div>
+          <p role="alert" hidden>Couldn’t play this excerpt. Check your connection and try again.</p>
+        </Fragment>
+      )}
+    </div>
+  ))}
+</section>
+
+<script>
+  import { setupPlayer } from './demoPlayer';
+
+  const demo = document.querySelector<HTMLElement>('.story-search')!;
+  const tools = demo.querySelector<HTMLElement>('.tools')!;
+  const search = tools.querySelector<HTMLInputElement>('input[type="search"]')!;
+  const status = tools.querySelector<HTMLElement>('[role="status"]')!;
+  const [caller, month] = tools.querySelectorAll('select');
+  const choices = tools.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+  const clips = {
+    maya: { index: 0, duration: 6 },
+    alex: { index: 1, duration: 6 },
+    renewal: { index: 3, duration: 9 },
+  };
+  const calls = Array.from(demo.querySelectorAll<HTMLElement>('.passage'), (row, i) => {
+    const fallback = row.querySelector<HTMLAudioElement>('audio[controls]');
+    const quote = row.querySelector('blockquote')!;
+    const clip = fallback ? { ...clips[row.dataset.clip as keyof typeof clips], audio: fallback.src } : undefined;
+    fallback?.remove();
+    const player = clip ? setupPlayer(row) : undefined;
+    return { row, player, name: row.dataset.name!, date: row.dataset.date!, quote, text: quote.textContent!, clip, choice: choices[i] };
+  });
+
+  function filter() {
+    const query = search.value.toLowerCase().trim();
+    let available = 0;
+    let selected = 0;
+    let matches = 0;
+    for (const { row, name, date, text, clip, quote, choice, player } of calls) {
+      const included = (!caller?.value || caller.value === name) && (!month?.value || date.endsWith(month.value));
+      if (choice) choice.closest('label')!.hidden = !included;
+      if (included) available++;
+      const active = included && (!choice || choice.checked);
+      if (active) selected++;
+      const start = text.toLowerCase().indexOf(query);
+      row.hidden = !active || (start < 0 && !name.toLowerCase().includes(query) && !date.toLowerCase().includes(query));
+      player?.setClip(row.hidden ? undefined : clip);
+      if (row.hidden) continue;
+      matches++;
+      quote.textContent = text;
+      if (query && start >= 0) {
+        const mark = document.createElement('mark');
+        mark.textContent = text.slice(start, start + query.length);
+        quote.replaceChildren(text.slice(0, start), mark, text.slice(start + query.length));
+      }
+    }
+    const empty = tools.querySelector<HTMLElement>('.no-calls');
+    if (empty) empty.hidden = available > 0;
+    status.textContent = !selected ? 'Choose at least one call to search.'
+      : !matches ? 'No match. Try a different word or clear the search.'
+      : `${matches} of ${selected} sample ${selected === 1 ? 'call' : 'calls'}`;
+  }
+
+  tools.addEventListener('input', filter);
+  tools.querySelectorAll('button').forEach(button => {
+    button.addEventListener('click', () => {
+      search.value = button.textContent!;
+      filter();
+    });
+  });
+  demo.addEventListener('play', event => {
+    demo.querySelectorAll('audio').forEach(audio => {
+      if (audio !== event.target) audio.pause();
+    });
+  }, true);
+  filter();
+  demo.querySelector('header strong')!.textContent = 'Try a search';
+  tools.hidden = false;
+</script>
+
+<style>
+  .story-search {
+    --inset: clamp(1rem, 2.2vw, 1.875rem);
+    min-width: 0;
+    border-radius: 1rem;
+    background: var(--white);
+    box-shadow: 0 .75rem 3.25rem -.75rem rgb(25 77 153 / .22);
+    color: var(--muted);
+    font-size: .875rem;
+  }
+  [hidden] { display: none !important; }
+  header, .who, .search, .shortcuts, .player, .choice {
+    display: flex;
+    align-items: center;
+  }
+  header {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .125rem .5rem;
+    padding: .875rem var(--inset);
+    border-radius: 1rem 1rem 0 0;
+    background: var(--blue-light);
+    font-size: .8125rem;
+  }
+  header strong, .who strong { color: var(--ink); font-size: 1rem; }
+  .tools { padding: 1rem var(--inset) .875rem; }
+  .tools p { margin-bottom: .625rem; }
+  .tools p[role="status"] { margin-bottom: 0; font-size: .8125rem; }
+  details { margin-bottom: .625rem; }
+  summary { padding-block: .5rem; color: var(--blue-hover); font-weight: 700; }
+  summary:hover, .shortcuts button:hover { text-decoration: underline; text-underline-offset: .25em; }
+  .filters { display: grid; grid-template-columns: 1fr 1fr; gap: .875rem; margin-bottom: .5rem; }
+  .filters label { min-width: 0; font-size: .8125rem; }
+  select, .search input {
+    width: 100%;
+    min-width: 0;
+    border: 1px solid var(--field-border);
+    border-radius: .5rem;
+    min-height: 2.875rem;
+    background: var(--white);
+    color: var(--ink);
+    font: inherit;
+    font-size: 1rem;
+    padding-inline: .5rem;
+  }
+  .search { position: relative; }
+  .search svg { position: absolute; left: .875rem; pointer-events: none; }
+  .search input { padding-inline-start: 2.75rem; caret-color: var(--blue); }
+  input:focus-visible, select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  select, .choice, input[type="checkbox"] { cursor: pointer; }
+  .choice { gap: .75rem; min-height: 2.75rem; color: var(--ink); }
+  input[type="checkbox"] { width: 1.125rem; height: 1.125rem; accent-color: var(--blue); }
+  .shortcuts { flex-wrap: wrap; column-gap: .875rem; }
+  button { padding: 0; border: 0; background: none; font-weight: 700; }
+  .shortcuts button { min-height: 2.75rem; color: var(--blue-hover); }
+  .passage { padding: 1rem var(--inset) var(--inset); }
+  .tools:not([hidden]) ~ .passage { border-top: 1px solid var(--line); }
+  .who { gap: .625rem; flex-wrap: wrap; }
+  .stamp { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+  blockquote {
+    margin: .75rem 0 0;
+    max-width: 42ch;
+    color: var(--ink);
+    font-size: clamp(1.125rem, 1.65vw, 1.5rem);
+    font-weight: 550;
+    line-height: 1.5;
+    letter-spacing: -.025em;
+    text-wrap: pretty;
+  }
+  .passage :global(mark) { background: #ffefaf; color: inherit; border-radius: 3px; }
+  audio[controls] { width: 100%; margin-top: 1rem; }
+  .player {
+    gap: .875rem;
+    margin-top: 1rem;
+    font-size: .8125rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .play {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 2.875rem;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--blue);
+    color: var(--white);
+  }
+  .play:hover { background: var(--blue-hover); }
+  .play[aria-busy="true"] { cursor: progress; background: var(--blue-hover); }
+  .play:not(.playing) .pause, .playing .triangle { display: none; }
+  .wave { width: 0; flex: 1; height: 2.875rem; }
+  .wave, .player strong { color: var(--blue); }
+  [role="alert"] { margin: .75rem 0 0; color: var(--ink); }
+  @media (prefers-reduced-motion: no-preference) {
+    .playing + .wave .progress { transition: clip-path .24s linear; }
+  }
+</style>

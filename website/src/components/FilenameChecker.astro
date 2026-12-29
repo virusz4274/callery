@@ -1,0 +1,172 @@
+---
+import { checkFilename } from '../lib/filename-checker';
+
+const examples = [
+  { label: 'Maya', filename: 'Call Maya_261228_103000.m4a' },
+  { label: 'Alex', filename: 'Call Alex_251107_174500.m4a' },
+  { label: 'Renamed', filename: 'recording001.m4a' },
+  { label: 'AMR', filename: 'Call Maya_261228_103000.amr' },
+];
+const first = examples[0].filename;
+const preview = checkFilename(first);
+---
+
+<section id="check-filename" aria-labelledby="checker-title">
+  <div class="checker-body">
+    <h2 id="checker-title">Check a recording filename</h2>
+    <div class="controls" hidden>
+      <p id="filename-hint">Paste a name with its extension. The checker runs in your browser and sends no filename or audio.</p>
+      <div class="field">
+        <input type="text" aria-label="Recording filename" aria-describedby="filename-hint"
+          autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off"
+          value={first} placeholder="Paste a filename" enterkeyhint="done" />
+        <button type="button" aria-label="Clear filename">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="m6 6 12 12m0-12L6 18" />
+          </svg>
+        </button>
+      </div>
+      <div class="examples">
+        <span>Fictional examples</span>
+        {examples.map(({ label, filename }) => (
+          <button type="button" data-example={filename} aria-pressed={filename === first}>{label}</button>
+        ))}
+      </div>
+    </div>
+    <p class="fallback">Fictional example <code>{first}</code>
+      <a class="text-link" href="/phone-compatibility#filename-patterns">Compare your filename with the supported patterns</a>
+    </p>
+  </div>
+  <div class="result" role="status" aria-atomic="true">
+    <dl>
+      <div><dt>Caller</dt><dd><bdi>{preview.details?.caller}</bdi></dd></div>
+      <div><dt>Call date</dt><dd>{preview.details?.date}</dd></div>
+    </dl>
+    <p>{preview.message}</p>
+  </div>
+</section>
+
+<script>
+  import { checkFilename } from '../lib/filename-checker';
+
+  const checker = document.querySelector<HTMLElement>('#check-filename')!;
+  const input = checker.querySelector('input')!;
+  const examples = checker.querySelectorAll<HTMLButtonElement>('[data-example]');
+  const clear = checker.querySelector<HTMLButtonElement>('.field button')!;
+  const result = checker.querySelector('dl')!;
+  const caller = result.querySelector('bdi')!;
+  const date = result.querySelectorAll('dd')[1];
+  const message = checker.querySelector<HTMLElement>('.result p')!;
+
+  function update() {
+    const check = checkFilename(input.value);
+    result.hidden = !check.details;
+    caller.textContent = check.details?.caller ?? '';
+    date.textContent = check.details?.date ?? '';
+    message.textContent = check.message;
+    clear.hidden = !input.value;
+    for (const example of examples) {
+      example.setAttribute('aria-pressed', String(input.value === example.dataset.example));
+    }
+  }
+
+  for (const example of examples) {
+    example.addEventListener('click', () => {
+      input.value = example.dataset.example!;
+      update();
+    });
+  }
+  clear.addEventListener('click', () => {
+    input.value = '';
+    update();
+    input.focus();
+  });
+  input.addEventListener('focus', () => {
+    if (checker.querySelector('[aria-pressed="true"]')) input.select();
+  });
+  input.addEventListener('input', update);
+  checker.querySelector<HTMLElement>('.fallback')!.hidden = true;
+  checker.querySelector<HTMLElement>('.controls')!.hidden = false;
+</script>
+
+<style>
+  #check-filename {
+    --inset: clamp(1rem, 2.4vw, 2rem);
+    min-width: 0;
+    overflow-wrap: anywhere;
+    border: 1px solid var(--line);
+    background: var(--white);
+    border-radius: 1.25rem;
+    box-shadow: 0 1rem 3.5rem rgb(21 37 65 / 7%);
+  }
+  [hidden] { display: none; }
+  .checker-body { padding: var(--inset) var(--inset) .875rem; }
+  h2 { font-size: clamp(1.375rem, 2vw, 1.75rem); letter-spacing: -.035em; margin-bottom: .625rem; }
+  p { font-size: .9375rem; line-height: 1.6; margin: 0; }
+  .fallback code { display: block; margin-block: 1rem; color: var(--ink); }
+  .field {
+    display: flex;
+    align-items: center;
+    margin: 1.125rem 0 .5rem;
+    border: 1px solid var(--field-border);
+    border-radius: .625rem;
+  }
+  .field:focus-within { outline: 2px solid var(--blue); outline-offset: 1px; }
+  input {
+    width: 100%;
+    min-width: 0;
+    height: 3.25rem;
+    padding: 0 0 0 .875rem;
+    background: transparent;
+    border: none;
+    color: var(--ink);
+    outline: none;
+    font-weight: 600;
+    font-size: 1rem;
+  }
+  button {
+    background: transparent;
+    color: var(--blue);
+    border: none;
+    padding: 0;
+    min-height: 2.75rem;
+    font-weight: 700;
+  }
+  button:hover { color: var(--blue-hover); }
+  .field button { display: grid; place-items: center; min-width: 2.75rem; color: var(--muted); }
+  .field button[hidden], .result dl[hidden] { display: none; }
+  .field button:focus-visible { outline-offset: -4px; border-radius: .5rem; }
+  .examples {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0 .875rem;
+    font-size: .875rem;
+    color: var(--muted);
+    padding-top: .25rem;
+  }
+  .examples button { min-width: 2.5rem; }
+  .examples button:hover, [aria-pressed="true"] { text-decoration: underline; text-underline-offset: .3em; }
+  [aria-pressed="true"] { color: var(--ink); }
+  .result {
+    min-height: 9rem;
+    border-radius: 0 0 1.25rem 1.25rem;
+    background: var(--blue-light);
+    padding: 1.25rem var(--inset);
+  }
+  .result dl {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(7.25rem, 1fr);
+    gap: .5rem;
+    margin: 0 0 .75rem;
+  }
+  dt { color: var(--muted); font-size: .875rem; }
+  dd { margin: 0; font-size: clamp(1rem, 1.5vw, 1.25rem); font-weight: 750; line-height: 1.4; }
+  @media (max-width: 58rem) {
+    .examples span { flex-basis: 100%; }
+  }
+  @media (max-width: 24rem) {
+    .examples { column-gap: .625rem; }
+    .examples button { min-width: 2rem; }
+  }
+</style>

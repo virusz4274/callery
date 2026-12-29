@@ -1,25 +1,28 @@
 ---
 import ProductScreenshot from './ProductScreenshot.astro';
+import { siteConfig } from '../lib/site';
 
 const steps = [
   {
     kind: 'upload',
     title: 'Upload the original files',
-    description: 'Copy recordings from your phone without renaming them. Keep a separate backup and upload a few files first.',
-    href: '/guides/backup-and-organize-android-call-recordings',
-    link: 'Back up Android recordings',
+    description: siteConfig.comingSoon
+      ? 'Upload a call you just finished or try a few files from a backup. Keep the original filenames and a separate copy.'
+      : 'Add older calls in your browser, keeping the original filenames. On Android, choose a folder to back up new recordings automatically.',
+    href: siteConfig.comingSoon ? '/guides/backup-and-organize-android-call-recordings' : '/phone-compatibility#android-backup',
+    link: siteConfig.comingSoon ? 'Back up Android recordings' : 'Set up Android backup',
   },
   {
     kind: 'library',
     title: 'Browse by caller and date',
-    description: 'Callery reads names and dates from recognized filenames. Check the details and play a call before adding the rest.',
-    href: '/phone-compatibility#filename-patterns',
-    link: 'Check filename recognition',
+    description: 'In this web example, Call Maya Rao_261020_103000.m4a becomes a call with Maya Rao on 20 October 2026. Unrecognized names may show an unknown caller and the upload time.',
+    href: '/phone-compatibility#check-filename',
+    link: 'Try a filename',
   },
   {
     kind: 'transcript',
     title: 'Search and listen back',
-    description: 'Search transcripts for a phrase. When timestamps are available, jump to that moment in the original audio.',
+    description: 'Choose which calls to transcribe. Search for a phrase and, when timestamps are available, jump to that moment in the original audio.',
     href: '/search-call-recordings',
     link: 'Explore keyword and AI search',
   },
@@ -30,7 +33,7 @@ const steps = [
     <div class="section-intro">
       <h2 id="workflow-title">How Callery works</h2>
       <p>
-        Your phone records the calls. In Callery, you can organize and play them without a transcript. <a class="text-link" href="/docs/user-guide">Read the user guide</a>
+        Your phone records the calls. In Callery, you can organize and play them without a transcript. <a class="text-link" href={siteConfig.demoUrl}>Watch the video</a> or <a class="text-link" href="/docs/user-guide">read the user guide</a>.
       </p>
     </div>
     <div class="steps">

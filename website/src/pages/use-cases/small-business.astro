@@ -1,0 +1,46 @@
+---
+import CallStory from '../../components/CallStory.astro';
+import StorySearch from '../../components/StorySearch.astro';
+import { siteConfig } from '../../lib/site';
+
+const faqs = [
+  { question: 'Do I need a new business number?', answer: 'No. Keep your number and your dialer. Your phone or calling app needs to make the recordings and give you access to the files.' },
+  { question: 'Can I use recordings from an old phone?', answer: 'Yes, if you can copy the audio. Callery accepts MP3, WAV, M4A, MP4 and WebM. Keep the original filenames so Callery can read caller and date information where available.' },
+  { question: 'Can I listen without transcribing?', answer: 'Yes. If you remember quoting on 7 November, filter by the customer and that date, then play the recording. To search for spoken words like “supplies”, transcribe the call first.' },
+  { question: 'Can staff upload calls for me to review?', answer: 'A self-hosted company archive lets staff upload their own calls and administrators retrieve company recordings. Individual accounts do not provide this shared access.' },
+  { question: 'How do I take my recordings with me?', answer: 'Request an archive export and download it while you have access. It includes original audio, available transcripts, call details and a browser viewer. Open the downloaded copy and check a few recordings before closing the account.' },
+];
+---
+<CallStory
+  slug="small-business"
+  title="Search Customer Call Recordings for Small Businesses"
+  description="Find a customer’s quote, delivery time or change of plan in a saved call. Search transcripts and replay the exact words before replying."
+  socialAlt="A search for price in Callery finds Alex’s $480 quote for two rooms, including paint and supplies."
+  headline="Did the quote include paint and supplies?"
+  introduction="You quoted Alex for two rooms. The latest call was about scheduling. Search these sample calls for “price” to hear what the estimate covered."
+  guide="Bring customer calls from an old phone"
+  questions="Using Callery for a small business"
+  {faqs}
+>
+  <StorySearch slot="example" keyword="price" suggestions={['price', 'Alex', 'delivery']} calls={[
+    { name: 'Alex', date: '10 November', time: '01:38', excerpt: 'Thursday works for us. I’ll move the furniture out on Wednesday night.' },
+    { name: 'Alex', date: '7 November', time: '07:09', clip: 'alex', excerpt: 'The price is $480 for both rooms. That includes the paint and supplies.' },
+    { name: 'Maya', date: '6 November', time: '02:34', clip: 'maya', excerpt: 'We moved the delivery to Friday at 10 am. I’ll be there to let them in.' },
+  ]} />
+  <Fragment slot="context">
+    <p>Alex’s quote was on 7 November, three days before the scheduling call. For a change of plan, try “delivery” to hear when Maya will be there instead.</p>
+    <a href="/guides/backup-and-organize-android-call-recordings">Move recordings off an Android phone</a>
+  </Fragment>
+  <Fragment slot="steps">
+    <li><strong>Copy three originals first.</strong> Try a recent call, an older estimate and a follow-up. Preserve filenames and keep a separate backup.</li>
+    <li><strong>Check the import.</strong> On the web, open Transcription → Bulk import. Check the caller and date on all three recordings and make sure you can hear both sides.</li>
+    <li><strong>Bring the rest over.</strong> Bulk import holds the recordings for later, even if regular uploads transcribe automatically. You can listen while deciding which calls need transcripts.</li>
+    <li><strong>Choose the calls that matter.</strong> Pick a date group, select the estimates and review the provider and weighted minutes before starting. <a href="/docs/transcription-batches">See how transcription batches work</a>.</li>
+    {!siteConfig.comingSoon && <li><strong>Keep up with new work.</strong> Turn on <a href="/phone-compatibility#android-backup">Android backup</a> for an accessible recording folder. New calls and older imports appear in the same library. Android may delay uploads.</li>}
+  </Fragment>
+  <Fragment slot="resources">
+    <p>Your host stores the audio. Transcription can send recordings to a separate service. Check which services your host uses before adding customer calls.</p>
+    <a href="/self-host">Compare hosting options</a><br />
+    <a href="/docs/small-team-setup">Set up a company archive</a>
+  </Fragment>
+</CallStory>

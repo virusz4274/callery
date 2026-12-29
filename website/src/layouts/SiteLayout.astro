@@ -10,28 +10,61 @@ interface Props {
   type?: 'website' | 'article';
   schema?: Record<string, unknown> | Record<string, unknown>[];
   noIndex?: boolean;
+  socialImage?: string;
+  socialAlt?: string;
+  markdown?: string;
   guideCategory?: 'setup' | 'import';
 }
-const { title, seoTitle, description, type = 'website', schema = [], noIndex = false, guideCategory } = Astro.props;
+const { title, seoTitle, description, type = 'website', schema = [], noIndex = false, guideCategory, markdown,
+  socialImage = '/social-preview.png', socialAlt = 'Callery — Organize your call recordings. Find what was said.' } = Astro.props;
 const pagePath = Astro.url.pathname.replace(/\/index\.html$/, '/').replace(/\.html$/, '').replace(/\/$/, '') || '/';
 const canonical = siteUrl(pagePath);
 const activeNavigation = guideCategory === 'setup' ? '/call-recording' : guideCategory === 'import' ? '/guides' : pagePath;
 const pageTitle = `${seoTitle ?? title} | Callery`;
+const supplied = Array.isArray(schema) ? schema : [schema];
+const isPage = (node: Record<string, unknown>) => ['WebPage', 'FAQPage', 'CollectionPage'].includes(String(node['@type']));
+const page = {
+  '@type': 'WebPage', '@id': `${canonical}#webpage`, name: title, description, url: canonical,
+  inLanguage: 'en', isPartOf: { '@id': siteUrl('/#website') },
+  primaryImageOfPage: siteUrl(socialImage),
+};
 const nodes = [
   { '@type': 'Organization', '@id': siteUrl('/#organization'), name: 'Callery', url: siteUrl('/'), logo: siteUrl('/brand/callery-logo.png'), sameAs: [siteConfig.repositoryUrl] },
   { '@type': 'WebSite', '@id': siteUrl('/#website'), name: 'Callery', url: siteUrl('/'), publisher: { '@id': siteUrl('/#organization') } },
-  ...(Array.isArray(schema) ? schema : [schema]),
+  ...(!supplied.some(isPage) ? [page] : []),
+  ...supplied.map(node => {
+    if (isPage(node)) return { ...page, ...node };
+    if (node['@type'] === 'SoftwareApplication') return { '@id': siteUrl('/#software'), publisher: { '@id': siteUrl('/#organization') }, ...node };
+    return node;
+  }),
+  ...(pagePath !== '/' && !noIndex && !supplied.some(node => node['@type'] === 'BreadcrumbList') ? [{
+    '@type': 'BreadcrumbList', itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: siteUrl('/') },
+      { '@type': 'ListItem', position: 2, name: title, item: canonical },
+    ],
+  }] : []),
 ];
 const navigation = [
   { href: '/#how-it-works', label: 'How it works' },
-  { href: '/search-call-recordings', label: 'Search call recordings', mobileOnly: true },
+  { label: 'Use cases', links: [
+    { href: '/search-call-recordings', label: 'Search call recordings' },
+    { href: '/use-cases/insurance-agents', label: 'Insurance follow-ups' },
+    { href: '/use-cases/small-business', label: 'Small business quotes' },
+    { href: '/guides/backup-and-organize-android-call-recordings', label: 'Changing phones' },
+  ] },
   { href: '/phone-compatibility', label: 'Phone compatibility' },
-  { href: '/call-recording', label: 'Call recording setup' },
-  { href: '/guides', label: 'Import guides' },
-  { href: '/docs', label: 'Documentation', mobileOnly: true },
+  { label: 'Guides', links: [
+    { href: '/call-recording', label: 'Call recording setup' },
+    { href: '/guides', label: 'Import guides' },
+    ...(siteConfig.comingSoon ? [] : [{ href: '/phone-compatibility#android-backup', label: 'Android backup' }]),
+    { href: '/samsung-call-recording-organizer', label: 'Samsung recordings' },
+    { href: '/docs', label: 'Documentation' },
+    { href: '/support', label: 'Help and support' },
+  ] },
   { href: '/pricing', label: 'Pricing' },
   { href: '/self-host', label: 'Self-hosting' },
 ];
+const mobileLinks = navigation.flatMap(item => item.links ?? [item]);
 ---
 <!doctype html>
 <html lang="en">
@@ -43,6 +76,7 @@ const navigation = [
     <meta name="robots" content={siteConfig.indexable && !noIndex ? 'index, follow, max-image-preview:large' : 'noindex, nofollow'} />
     <meta name="theme-color" content="#0058f4" />
     <link rel="canonical" href={canonical} />
+    {markdown && <link rel="alternate" type="text/markdown" href={siteUrl(markdown)} />}
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16x16.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png" />
@@ -54,12 +88,13 @@ const navigation = [
     <meta property="og:url" content={canonical} />
     <meta property="og:site_name" content="Callery" />
     <meta property="og:locale" content="en_US" />
-    <meta property="og:image" content={siteUrl('/social-preview.png')} />
-    <meta property="og:image:alt" content="Callery — Organize your call recordings. Find what was said." />
+    <meta property="og:image" content={siteUrl(socialImage)} />
+    <meta property="og:image:alt" content={socialAlt} />
+    <meta name="twitter:image:alt" content={socialAlt} />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={pageTitle} />
     <meta name="twitter:description" content={description} />
-    <meta name="twitter:image" content={siteUrl('/social-preview.png')} />
+    <meta name="twitter:image" content={siteUrl(socialImage)} />
     <script type="application/ld+json" set:html={serializeJsonLd({ '@context': 'https://schema.org', '@graph': nodes })} />
   </head>
   <body>
@@ -68,13 +103,20 @@ const navigation = [
       <div class="container header-inner">
         <a class="brand" href="/" aria-label="Callery home"><img src="/brand/callery-wordmark.png" width="408" height="111" alt="" decoding="async" /></a>
         <nav class="desktop-navigation" aria-label="Main navigation">
-          {navigation.filter(link => !link.mobileOnly).map(link => <a href={link.href} aria-current={activeNavigation === link.href ? 'page' : undefined}>{link.label}</a>)}
+          {navigation.map(item => item.links ? (
+            <details class="navigation-group">
+              <summary class:list={{ active: item.links.some(link => link.href === activeNavigation) }}>
+                {item.label}<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+              </summary>
+              <div>{item.links.map(link => <a href={link.href} aria-current={activeNavigation === link.href ? 'page' : undefined}>{link.label}</a>)}</div>
+            </details>
+          ) : <a href={item.href} aria-current={activeNavigation === item.href ? 'page' : undefined}>{item.label}</a>)}
         </nav>
         <div class="header-actions">{siteConfig.comingSoon ? <LaunchStatus small /> : <><a class="login-link" href={appUrl('/login')}>Log in</a><a class="button button-small" href={appUrl('/signup')}>Get started</a></>}</div>
         <details class="mobile-navigation">
           <summary aria-label="Navigation menu"><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span></summary>
           <nav aria-label="Mobile navigation">
-            {navigation.map(link => <a href={link.href} aria-current={activeNavigation === link.href ? 'page' : undefined}>{link.label}</a>)}
+            {mobileLinks.map(link => <a href={link.href} aria-current={activeNavigation === link.href ? 'page' : undefined}>{link.label}</a>)}
             {!siteConfig.comingSoon && <a href={appUrl('/login')}>Log in</a>}
           </nav>
         </details>
@@ -85,15 +127,15 @@ const navigation = [
       <div class="container">
         <div class="footer-top">
           <div class="footer-about"><a class="brand" href="/"><img src="/brand/callery-wordmark.png" width="408" height="111" alt="Callery" loading="lazy" decoding="async" /></a><p>Your calls hold a lot.<br />Keep the parts that matter close.</p></div>
-          <nav aria-label="Product"><h2>Callery</h2><a href="/pricing">Plans and pricing</a><a href="/search-call-recordings">Search call recordings</a><a href="/phone-compatibility">Phone compatibility</a><a href="/self-host">Self-hosting</a><a href="/changelog">Updates</a></nav>
+          <nav aria-label="Product"><h2>Callery</h2><a href="/pricing">Plans and pricing</a><a href="/search-call-recordings">Search call recordings</a><a href="/phone-compatibility">Phone compatibility</a><a href="/self-host">Self-hosting</a><a href="/use-cases/insurance-agents">Insurance agents</a><a href="/use-cases/small-business">Small businesses</a></nav>
           <nav aria-label="Resources"><h2>Resources</h2><a href="/call-recording">Call recording setup</a><a href="/guides">Import guides</a><a href="/docs">Documentation</a><a href="/developers">Developers</a><a href="/support">Help and support</a><a href={siteConfig.repositoryUrl}>Source on GitHub</a></nav>
-          <nav aria-label="Legal"><h2>Information</h2><a href="/privacy-policy">Privacy policy</a><a href="/terms-of-service">Terms of service</a><a href={`${siteConfig.repositoryUrl}/blob/main/LICENSE`}>AGPL-3.0 license</a></nav>
+          <nav aria-label="Legal"><h2>Information</h2><a href="/changelog">Updates</a>{siteConfig.playStoreUrl && <a href={siteConfig.playStoreUrl}>Get Callery on Google Play</a>}<a href="/docs/user-guide">User guide</a><a href="/privacy-policy">Privacy policy</a><a href="/terms-of-service">Terms of service</a><a href={`${siteConfig.repositoryUrl}/blob/main/LICENSE`}>AGPL-3.0 license</a></nav>
         </div>
         <div class="footer-bottom"><span>Callery. A home for your recorded conversations.</span><span>{siteConfig.comingSoon ? 'Managed hosting is launching soon. Free to self-host now.' : 'Managed for you. Open source, too.'}</span></div>
       </div>
     </footer>
     <script>
-      document.querySelectorAll<HTMLDetailsElement>('.mobile-navigation').forEach(menu => {
+      document.querySelectorAll<HTMLDetailsElement>('.mobile-navigation, .navigation-group').forEach(menu => {
         menu.addEventListener('keydown', event => {
           if (menu.open && event.key === 'Escape') {
             menu.open = false;
@@ -120,6 +162,51 @@ const navigation = [
   gap: clamp(1rem, 2vw, 2rem);
   margin-right: 0;
 }
+
+.navigation-group {
+  position: relative;
+}
+
+.navigation-group summary {
+  display: flex;
+  align-items: center;
+  gap: .375rem;
+  min-height: 2.75rem;
+  font-size: .875rem;
+  font-weight: 650;
+  list-style: none;
+  color: var(--muted);
+}
+
+.navigation-group summary::-webkit-details-marker { display: none; }
+.navigation-group[open] svg { transform: rotate(180deg); }
+
+.navigation-group[open] summary,
+.navigation-group summary.active,
+.navigation-group summary:hover {
+  color: var(--blue);
+}
+
+.navigation-group div {
+  position: absolute;
+  inset: calc(100% + .5rem) auto auto -1.25rem;
+  width: 16rem;
+  padding: .5rem;
+  border-radius: 1rem;
+  background: var(--white);
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 32px rgb(21 37 65 / .12);
+}
+
+.navigation-group div a {
+  width: 100%;
+  padding: .5rem .75rem;
+  border-radius: .5rem;
+  color: var(--ink);
+}
+
+.navigation-group a:hover,
+.navigation-group a:focus-visible { background: var(--blue-light); }
 
 .desktop-navigation a,
 .login-link {

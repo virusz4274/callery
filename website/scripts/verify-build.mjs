@@ -39,7 +39,7 @@ function locations(xml) {
 }
 
 /** Verify the emitted publication, without reading the application's environment files. */
-export async function verifyBuild(directory = defaultDirectory, { launchStage = process.env.SITE_LAUNCH_STAGE ?? 'coming-soon' } = {}) {
+export async function verifyBuild(directory = defaultDirectory, { launchStage = process.env.SITE_LAUNCH_STAGE ?? 'open' } = {}) {
     assert.ok(['coming-soon', 'open'].includes(launchStage), 'Unknown website launch stage.');
     const files = await filesWithin(directory);
     const htmlFiles = files.filter(file => file.endsWith('.html'));

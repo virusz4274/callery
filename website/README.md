@@ -24,7 +24,7 @@ Pass these values through the command's environment or your hosting build settin
 | --- | --- |
 | `SITE_URL` | Public marketing origin, such as the purchased main domain. |
 | `PUBLIC_APP_URL` | Public app origin used for signup, login, pricing, support, and API links when the launch stage is `open`. |
-| `SITE_LAUNCH_STAGE` | `coming-soon` (default) or `open`. Other values, including an explicitly empty value, fail the build. |
+| `SITE_LAUNCH_STAGE` | Development and generic builds default to `open`. The production wrapper defaults to `coming-soon`. Only those two values are accepted. |
 | `SITE_INDEXABLE` | `true` allows production indexing. Generic builds default to non-indexable; the production wrapper defaults to `true`, with an explicit `false` override. |
 
 Unset origins use reserved `.example` addresses for local development. An indexable build rejects placeholder/local origins and requires separate public HTTPS website and app origins. Cloudflare Pages branch previews remain non-indexable even when the production environment enables indexing.
@@ -34,7 +34,16 @@ The managed production domains are committed in [`../deployment/production.json`
 - Website: `https://getcallery.com`
 - App: `https://app.getcallery.com`
 
-Build the deployable website with that profile:
+Review the coordinated Android and web launch locally with the public domains and indexing disabled. This build shows signup, login and Android backup. Without a saved pricing catalog it links to the app for current plans.
+
+```bash
+SITE_LAUNCH_STAGE=open SITE_INDEXABLE=false pnpm website:build:production
+pnpm website:test:browser
+```
+
+To include a direct install link, set `SITE_GOOGLE_PLAY_URL` to the verified public app listing URL at build time. It must use the Google Play app details path with a single `id` parameter. The Android setup guide remains available without the URL in open builds. Coming-soon builds omit the install link.
+
+Build the prelaunch website with that profile:
 
 ```bash
 pnpm website:build:production
@@ -114,11 +123,15 @@ The guide index, guide detail routes, and sitemap omit drafts. Never publish an 
 
 The homepage and search explainer use four privacy-cleaned real-app PNGs committed in `src/assets/screenshots/`: `upload-queue.png`, `library-demo.png`, `search-delivery.png`, and `hero-transcript.png`. Astro produces responsive image assets from these sources. Website builds and isolated publication tests use these committed copies and do not require the local video package. Keep captions identifying the fictional demonstration data. The homepage walkthrough pairs each step with its corresponding screenshot.
 
-The homepage search example uses three short fictional excerpts in `src/components/ArchiveDemo.astro`. It matches names and phrases locally in the browser. It does not query the app, play audio, or simulate AI search. Without JavaScript, the first excerpt remains visible.
+These stills originated in the product-introduction demo. Its application screenshots were cleaned to remove the operator portrait and sidebar footer before packaging. The sidebar wordmark was updated in the existing images when the Callery brand changed. The three demonstration recordings use fictional audio generated with ElevenLabs. The hero transcript's eight segments are actual Gemini output; the three demo summaries were prepared editorially to match that audio. Do not present those summary shots as evidence of successful generated summaries. The website assets exclude the video’s original audio and private captures. New captures must use synthetic data and be reviewed before publication. Do not add unverified language coverage, provider no-training guarantees, encryption-at-rest claims, or instant background upload guarantees. The open site describes opt-in backup of new recordings from a selected Android folder. Confirm the flow against the release app before publication.
 
-These stills originated in the product-introduction demo. Its application screenshots were cleaned to remove the operator portrait and sidebar footer before packaging. The sidebar wordmark was updated in the existing images when the Callery brand changed. The three demonstration recordings use fictional audio generated with ElevenLabs. The hero transcript's eight segments are actual Gemini output; the three demo summaries were prepared editorially to match that audio. Do not present those summary shots as evidence of successful generated summaries. No demo audio or original private captures are included in the website assets. New captures must use synthetic data and be reviewed before publication. Do not add unverified language coverage, provider no-training guarantees, encryption-at-rest claims, or a mobile auto-sync commitment.
+The homepage demo searches three fictional names and excerpts in the browser. It never sends queries to the app or a search provider. The four MP3s in `public/demo/` use OpenAI Sound stock voices reading the scripts in `src/components/ArchiveDemo.astro` and `src/pages/use-cases/insurance-agents.astro`. They contain no customer recordings. Playback loads only the selected clip on demand. If a clip changes, update its transcript and duration where it appears, including the use cases, and regenerate its waveform peaks. With JavaScript disabled, the first excerpt is readable and the video walkthrough remains linked.
+
+The filename checker imports the application’s parser and audio support list directly. It uses a text field and never sends filenames or audio. The pricing estimator reads verified public plan rates on open, indexable builds. Preview and coming-soon examples use the labelled planned terms. They assume paid extra usage is enabled, use one transcription provider and exclude tax and individual call rounding.
 
 ## Public documentation
+
+The build generates `/llms.txt` from public product routes, published guides and the documentation registry. Each registered document has a Markdown alternate at `/docs/<slug>.md` with an HTTP canonical link to the HTML page. Keep alternate files out of the sitemap. No directory scan is used to select public Markdown.
 
 `/docs` publishes the user guide, setup guides, transcription batches, integration API, MCP setup, API reference, recording filename reference, and release instructions directly from the repository's `docs/` Markdown. The explicit registry in `src/lib/documentation.ts` controls publication and navigation. Public technical references and self-host operator guides stay in this repository. First-party operations runbooks and business planning live in the private repository.
 

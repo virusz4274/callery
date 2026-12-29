@@ -1,5 +1,6 @@
 ---
 import PolicyLayout from '../layouts/PolicyLayout.astro';
+import { siteConfig } from '../lib/site';
 const sections = [
   {
     title: '1. Introduction',
@@ -37,4 +38,11 @@ const sections = [
   },
 ];
 ---
-<PolicyLayout title="Privacy Policy" description="How Callery handles account details, uploaded recordings, and service information." {sections} />
+<PolicyLayout title="Privacy Policy" description="How Callery handles account details, uploaded recordings, and service information." {sections}>
+  <aside class="callout" aria-label="Product help">
+    <h2>Check your recording settings</h2>
+    {!siteConfig.comingSoon && <p>When you enable <a href="/phone-compatibility#android-backup">Android backup</a>, new recordings in your chosen folder upload to your account.</p>}
+    <p>You can store and replay audio without transcription. If enabled, transcription and AI features can send audio or text to configured providers. Check your processing settings and ask your host which services it uses.</p>
+    <a class="text-link" href="/docs/user-guide#exports">How to export your recordings</a>
+  </aside>
+</PolicyLayout>

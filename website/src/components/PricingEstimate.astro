@@ -1,0 +1,239 @@
+---
+import { estimate, scenarios, type EstimatePlan } from '../lib/pricing-estimate';
+
+interface Props {
+  plans: EstimatePlan[];
+  preview: boolean;
+  comingSoon: boolean;
+}
+
+const { plans, preview, comingSoon } = Astro.props;
+const sample = scenarios[1];
+const selected = plans.find(plan => plan.key === sample.plan) ?? plans[0];
+const initial = estimate(selected, selected.providers[0].id, sample.storage, sample.minutes);
+---
+
+<section id="estimate" class="container estimate" aria-labelledby="estimate-title" data-plans={JSON.stringify(plans)}>
+  <div class="inputs">
+    <h2 id="estimate-title">Estimate your monthly cost</h2>
+    <p>{preview
+      ? 'These examples use estimated launch rates. Check Callery for current prices and availability.'
+      : 'Try an example or enter your own storage and transcription needs.'}</p>
+    <noscript><p>Showing an example for occasional transcription. Enable JavaScript to change the amounts.</p></noscript>
+    <fieldset disabled aria-label="Estimate settings">
+      <div class="examples" role="group" aria-label="Usage examples">
+        {scenarios.map((item, index) => (
+          <button type="button" data-scenario={index} aria-pressed={item === sample}>{item.label}</button>
+        ))}
+      </div>
+      <div class="fields">
+        <label>
+          Storage kept (GiB)
+          <input id="estimate-storage" type="number" inputmode="decimal" min="0" step="any" value={sample.storage} />
+        </label>
+        <label>
+          Minutes to transcribe
+          <input id="estimate-minutes" type="number" inputmode="decimal" min="0" step="any" value={sample.minutes} />
+        </label>
+        <label>
+          Plan
+          <select id="estimate-plan">
+            {plans.map(plan => <option value={plan.key} selected={plan === selected}>{plan.name}</option>)}
+          </select>
+        </label>
+        <label>
+          Provider
+          <select id="estimate-provider">
+            {selected.providers.map(provider => <option value={provider.id}>{provider.name} ({provider.weight}×)</option>)}
+          </select>
+        </label>
+      </div>
+    </fieldset>
+  </div>
+  <div class="receipt">
+    <div role="status" aria-atomic="true">
+      <h3>{preview || comingSoon ? 'Sample launch estimate' : 'Estimated cost'} in USD</h3>
+      <p class="total" hidden={!initial.total}><strong>{initial.total}</strong> per month</p>
+      <dl>
+        {initial.lines?.map(([name, price]) => <div><dt>{name}</dt><dd>{price}</dd></div>)}
+      </dl>
+      <p class="details">{initial.error ?? initial.details}</p>
+    </div>
+    <details>
+      <summary>How we estimate costs</summary>
+      <p>Enter the most audio you’ll keep at once during the month. One GiB is 1,024 MiB. For subscriptions, we compare extra storage with the available packs and include the lowest-cost combination that fits. You choose your pack in Callery.</p>
+      <p>Only count audio you’ll transcribe this month. Each recording rounds up to the next 15 seconds before the provider’s weight applies. For example, a 16-second call at 2× uses one weighted minute.</p>
+      <p>Estimates use the minutes you enter, before tax. They assume paid usage is enabled where needed. Your spending limits, rounding for individual calls and payment schedule can affect the final bill.</p>
+    </details>
+  </div>
+</section>
+
+<script>
+  import { estimate, scenarios, type EstimatePlan } from '../lib/pricing-estimate';
+
+  const root = document.querySelector<HTMLElement>('#estimate[data-plans]');
+  if (root) {
+    const plans: EstimatePlan[] = JSON.parse(root.dataset.plans!);
+    const settings = root.querySelector('fieldset')!;
+    const plan = root.querySelector<HTMLSelectElement>('#estimate-plan')!;
+    const provider = root.querySelector<HTMLSelectElement>('#estimate-provider')!;
+    const storage = root.querySelector<HTMLInputElement>('#estimate-storage')!;
+    const minutes = root.querySelector<HTMLInputElement>('#estimate-minutes')!;
+    const presets = root.querySelectorAll<HTMLButtonElement>('[data-scenario]');
+    const total = root.querySelector<HTMLElement>('.total')!;
+    const lines = root.querySelector('dl')!;
+    const details = root.querySelector<HTMLElement>('.details')!;
+    const selected = () => plans.find(option => option.key === plan.value)!;
+
+    function updateProviders() {
+      const previous = provider.value;
+      provider.replaceChildren(...selected().providers.map(({ name, weight, id }) =>
+        new Option(name + ' (' + weight + '×)', id, false, id === previous)));
+    }
+
+    function render() {
+      const result = estimate(selected(), provider.value, storage.valueAsNumber, minutes.valueAsNumber);
+      total.hidden = !result.total;
+      total.querySelector('strong')!.textContent = result.total ?? '';
+      lines.replaceChildren(...(result.lines ?? []).map(([name, amount]) => {
+        const row = document.createElement('div');
+        const label = document.createElement('dt');
+        const price = document.createElement('dd');
+        label.textContent = name;
+        price.textContent = amount;
+        row.append(label, price);
+        return row;
+      }));
+      details.textContent = result.error ?? result.details;
+      provider.disabled = minutes.valueAsNumber === 0;
+      [storage, minutes].forEach(input => {
+        input.setAttribute('aria-invalid', String(!Number.isFinite(input.valueAsNumber) || !input.validity.valid));
+      });
+    }
+
+    presets.forEach((button, index) => button.addEventListener('click', () => {
+      const scenario = scenarios[index];
+      plan.value = (plans.find(option => option.key === scenario.plan) ?? plans[0]).key;
+      updateProviders();
+      provider.selectedIndex = 0;
+      storage.valueAsNumber = scenario.storage;
+      minutes.valueAsNumber = scenario.minutes;
+      presets.forEach(preset => preset.setAttribute('aria-pressed', String(preset === button)));
+      render();
+    }));
+    settings.addEventListener('input', event => {
+      if (event.target === plan) updateProviders();
+      presets.forEach(preset => preset.setAttribute('aria-pressed', 'false'));
+      render();
+    });
+    settings.disabled = false;
+    updateProviders();
+    render();
+  }
+</script>
+
+<style>
+  .estimate {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    margin-bottom: clamp(2rem, 4vw, 3.5rem);
+    background: var(--white);
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .inputs, .receipt {
+    padding: clamp(1.25rem, 3vw, 2.75rem);
+    min-width: 0;
+  }
+  h2 {
+    font-size: clamp(1.4rem, 2.35vw, 2rem);
+    letter-spacing: -.035em;
+    margin-bottom: .5rem;
+  }
+  p { font-size: .9375rem; line-height: 1.55; margin-bottom: 0; }
+  fieldset { min-width: 0; border: 0; padding: 0; margin: 1.25rem 0 0; }
+  .examples {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem 1.5rem;
+    margin-bottom: 1.25rem;
+    border-bottom: 1px solid var(--line);
+  }
+  button {
+    background: transparent;
+    padding: .5rem 0;
+    min-height: 44px;
+    color: var(--muted);
+    font-size: .9375rem;
+    font-weight: 700;
+    border: 0;
+    border-bottom: 2px solid transparent;
+  }
+  button:hover, button[aria-pressed='true'] { color: var(--blue); border-color: currentColor; }
+  .fields { display: grid; gap: 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  label {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: .375rem;
+    font-size: .875rem;
+    font-weight: 700;
+    line-height: 1.4;
+  }
+  input, select {
+    width: 100%;
+    min-width: 0;
+    font: inherit;
+    font-size: 1rem;
+    font-weight: 600;
+    min-height: 46px;
+    padding: .5rem .75rem;
+    border-radius: 7px;
+    border: 1px solid var(--field-border);
+    background: var(--white);
+    color: var(--ink);
+    caret-color: var(--blue);
+    text-overflow: ellipsis;
+  }
+  input:focus-visible, select:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+  input:hover, select:hover { border-color: var(--blue); }
+  :is(input, select):disabled { background: var(--archive); color: var(--muted); cursor: default; }
+  input[aria-invalid='true'] { border-color: #a12835; }
+  .receipt {
+    background: var(--blue-light);
+    border-radius: 0 var(--radius) var(--radius) 0;
+  }
+  h3 { font-size: 1.0625rem; letter-spacing: -.02em; margin-bottom: .625rem; }
+  .total { color: var(--ink); font-weight: 650; }
+  strong {
+    display: inline-block;
+    font-size: clamp(2.2rem, 4.2vw, 3.75rem);
+    letter-spacing: -.04em;
+    line-height: 1.2;
+    font-weight: 650;
+    color: var(--blue-hover);
+  }
+  dl { margin: 1rem 0; font-size: .9375rem; }
+  dl :global(div) { display: flex; justify-content: space-between; gap: 1rem; padding-block: .35rem; border-bottom: 1px solid #c4d6f2; }
+  dl :global(dd) { font-weight: 700; margin: 0; }
+  .receipt p:not(.total) { color: #394f70; }
+  details { margin-top: .5rem; }
+  summary { color: var(--blue-hover); padding: .625rem 0; font-size: .925rem; font-weight: 700; }
+  summary:hover { text-decoration: underline; text-underline-offset: .2em; }
+  details p + p { margin-top: .875rem; }
+  @media (max-width: 760px) {
+    .estimate { grid-template-columns: minmax(0, 1fr); }
+    .receipt { border-radius: 0 0 var(--radius) var(--radius); }
+    .examples { justify-content: space-between; gap: .25rem .5rem; margin-bottom: 1rem; }
+    .fields { gap: .875rem .75rem; }
+    fieldset { margin-top: .75rem; }
+    input, select { padding-inline: .5rem; }
+    button { font-size: .875rem; }
+  }
+  @media (max-width: 359px) {
+    .inputs, .receipt { padding: 1rem; }
+    button { font-size: .8125rem; }
+  }
+</style>

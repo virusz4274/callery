@@ -6,12 +6,17 @@ import { appUrl, siteConfig } from '../lib/site';
   <article class="container reading-page prose developer-page">
     <header class="page-heading">
       <h1>Connect your tools to Callery.</h1>
-      <p>Use Callery’s recording API to bring call history, transcripts, and conversation search into your CRM, app, or internal tool.</p>
+      <p>Send a saved recording from your CRM with the recording API. Use MCP to let an approved AI assistant search the transcripts in your account.</p>
     </header>
     <div class="actions">
       <a class="button" href="/docs/integration-api">Read the integration guide</a>
       {siteConfig.comingSoon ? <a class="button button-secondary" href="/docs/api-reference">Read the API reference</a> : <a class="button button-secondary" href={appUrl('/api/v1/openapi.json')}>Open the live OpenAPI schema</a>}
     </div>
+    <nav class="integration-links" aria-label="Integration examples">
+      <a class="text-link" href="/docs/integration-api#mobile-restart-and-crm-synchronization">Sync recordings</a>
+      <a class="text-link" href="/docs/mcp-platforms">Connect an AI assistant</a>
+      <a class="text-link" href="/docs/small-team-setup">Set up a company archive</a>
+    </nav>
     <div class="developer-topics">
       <section>
         <h2>Build call history into your CRM</h2>
@@ -54,6 +59,19 @@ import { appUrl, siteConfig } from '../lib/site';
 
 .page-heading p {
   margin-bottom: 0;
+}
+
+.integration-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.35rem;
+  margin-top: .875rem;
+}
+.integration-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  font-size: .9375rem;
 }
 
 .developer-topics {

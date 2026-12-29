@@ -1,0 +1,48 @@
+---
+import CallStory from '../../components/CallStory.astro';
+import StorySearch from '../../components/StorySearch.astro';
+import { siteConfig } from '../../lib/site';
+
+const faqs = [
+  { question: 'Can I bring in last year’s recordings?', answer: 'Yes. Copy the original files from your phone or backup and upload them on the web. Check the dates on a few calls first. An unfamiliar filename can leave the caller unknown and show the upload date.' },
+  { question: 'What if the filename has a number but no name?', answer: 'A recognized filename can supply a phone number. Search for that number and compare it with your contact records before relying on a name match.' },
+  { question: 'Which services receive client audio?', answer: 'Your host stores the recordings. When you transcribe a call, the configured transcription service receives the audio. Other enabled features can send text for summaries or search. Self-hosting can still involve external providers. Check your host’s settings before uploading client files.' },
+  { question: 'Can another agent see my calls?', answer: 'An individual account gives colleagues no automatic access. In a self-hosted company archive, agents work with their own uploads and company administrators can retrieve recordings across the agency.' },
+  { question: 'How long does an agency keep recordings?', answer: 'In a self-hosted company archive, an administrator sets retention. Timed policies use the recording date, so older imports may already be due for deletion. Review the policy before importing and download any exports you need before leaving the service.' },
+];
+---
+<CallStory
+  slug="insurance-agents"
+  title="Call Recording Archive for Insurance Agents"
+  description="Organize saved client calls by caller and date. Search a renewal transcript and replay the conversation to check when a client asked you to call back."
+  socialAlt="Callery finds the call where Nina moves her renewal follow-up from 12 May to 15 May."
+  headline="Was the renewal call set for 12 or 15 May?"
+  introduction="Nina mentioned both dates. As her insurance agent, you have three saved calls to check. Search for “renewal” in Callery and hear which morning she asked you to call back."
+  guide="How to check a client’s callback date"
+  questions="Before you upload client calls"
+  {faqs}
+>
+  <StorySearch slot="example" selectable keyword="renewal" suggestions={['renewal', 'email', 'Nina']} calls={[
+    { name: 'Nina', date: '8 May', time: '03:21', clip: 'renewal', excerpt: 'We talked about May twelfth for the renewal. Let’s make it May fifteenth instead. Call me that morning.' },
+    { name: 'Nina', date: '3 May', time: '01:04', excerpt: 'Could you send me the details by email? I’ll check my calendar.' },
+    { name: 'Nina', date: '27 April', time: '02:15', excerpt: 'I’m going away in May. Can we talk before I leave?' },
+    { name: 'Eli', date: '25 April', time: '00:41', excerpt: 'I’ve got the email. Thanks for sending that over.' },
+  ]} />
+  <Fragment slot="context">
+    <p>In Nina’s call on 8 May, the first date you hear is the old one. Listen a few seconds longer and you’ll hear her move the callback to the morning of 15 May.</p>
+    <a href="/search-call-recordings">Explore transcript search</a>
+  </Fragment>
+  <Fragment slot="steps">
+    <li><strong>Keep the original filenames.</strong> Callery reads the caller and call date from <a href="/phone-compatibility#filename-patterns">recognized names</a>. Your dialer makes the recording.</li>
+    <li><strong>Confirm the caller.</strong> Check the number against your client record. Narrow the date range to the week or month you spoke.</li>
+    <li><strong>Listen or transcribe.</strong> You can play a recording without a transcript. To search the words, transcribe the likely calls and try a term such as “renewal”.</li>
+    <li><strong>Check the surrounding words.</strong> A timed transcript lets you jump to the passage. Replay names and dates before updating your notes.</li>
+    <li><strong>Check who can open an export.</strong> It can include the original audio, transcripts and call details. Keep the download where only authorized people can access it.</li>
+  </Fragment>
+  <Fragment slot="resources">
+    <p>Confirm you have permission to store and process these calls. Check the arrangement with your agency before choosing a host.</p>
+    <a href="/privacy-policy">Read the privacy policy</a><br />
+    <a href="/docs/small-team-setup">Set up a self-hosted agency archive</a>
+    {!siteConfig.comingSoon && <><br /><a href="/phone-compatibility#android-backup">Back up new calls on Android</a></>}
+  </Fragment>
+</CallStory>

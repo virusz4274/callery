@@ -10,12 +10,19 @@ function configuredOrigin(value: string | undefined, fallback: string, name: str
 }
 
 const preview = process.env.CF_PAGES === '1' && process.env.CF_PAGES_BRANCH !== 'main';
-const launchStage = process.env.SITE_LAUNCH_STAGE ?? 'coming-soon';
+// Develop against the full launch experience. The production wrapper sets its own stage.
+const launchStage = process.env.SITE_LAUNCH_STAGE ?? 'open';
 if (launchStage !== 'coming-soon' && launchStage !== 'open') {
     throw new Error('SITE_LAUNCH_STAGE must be coming-soon or open.');
 }
 
+const playStoreUrl = launchStage === 'open' ? process.env.SITE_GOOGLE_PLAY_URL || undefined : undefined;
+if (playStoreUrl && !/^https:\/\/play\.google\.com\/store\/apps\/details\?id=[a-zA-Z]\w*(?:\.[a-zA-Z]\w*)+$/.test(playStoreUrl)) {
+    throw new Error('SITE_GOOGLE_PLAY_URL must be the public Google Play listing URL with only an id parameter.');
+}
+
 export const siteConfig = {
+    playStoreUrl,
     name: 'Callery',
     origin: configuredOrigin(process.env.SITE_URL, 'https://callery.example', 'SITE_URL'),
     appOrigin: configuredOrigin(process.env.PUBLIC_APP_URL, 'https://app.callery.example', 'PUBLIC_APP_URL'),

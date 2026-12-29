@@ -7,15 +7,16 @@ const config = pathToFileURL(fileURLToPath(new URL('../src/lib/site.ts', import.
 const script = `await import(${JSON.stringify(config)})`;
 const printConfig = `const {siteConfig}=await import(${JSON.stringify(config)}); console.log(JSON.stringify(siteConfig))`;
 
-function readConfig(environment: Record<string, string> = {}): { launchStage: string; indexable: boolean } {
+function readConfig(environment: Record<string, string> = {}): { launchStage: string; indexable: boolean; playStoreUrl?: string } {
     return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', printConfig], {
         env: { PATH: process.env.PATH, ...environment }, encoding: 'utf8', stdio: 'pipe',
     }));
 }
 
-test('launch stage defaults safely and accepts only the two supported states', () => {
-    assert.equal(readConfig().launchStage, 'coming-soon');
+test('local development defaults to a non-indexable open site and accepts both supported stages', () => {
+    assert.equal(readConfig().launchStage, 'open');
     assert.equal(readConfig().indexable, false);
+    assert.equal(readConfig({ SITE_LAUNCH_STAGE: 'coming-soon' }).launchStage, 'coming-soon');
     assert.equal(readConfig({ SITE_LAUNCH_STAGE: 'open' }).launchStage, 'open');
     for (const stage of ['preview', 'OPEN', 'true', '']) {
         assert.throws(() => readConfig({ SITE_LAUNCH_STAGE: stage }), /Command failed/);
@@ -40,5 +41,15 @@ test('indexed website configuration rejects placeholder, private, and malformed 
             env: { PATH: process.env.PATH, SITE_URL: origin, PUBLIC_APP_URL: 'https://app.fixture-callery.com', SITE_INDEXABLE: 'true' },
             stdio: 'pipe',
         }), /Command failed/);
+    }
+});
+
+test('Android installation links are optional, open-stage only and confined to Google Play', () => {
+    const url = 'https://play.google.com/store/apps/details?id=com.example.fixture';
+    assert.equal(readConfig().playStoreUrl, undefined);
+    assert.equal(readConfig({ SITE_GOOGLE_PLAY_URL: url }).playStoreUrl, url);
+    assert.equal(readConfig({ SITE_GOOGLE_PLAY_URL: url, SITE_LAUNCH_STAGE: 'coming-soon' }).playStoreUrl, undefined);
+    for (const invalid of [url.replace('play.google.com', 'example.com'), url + '&other=value', url.replace('https:', 'http:')]) {
+        assert.throws(() => readConfig({ SITE_GOOGLE_PLAY_URL: invalid }));
     }
 });

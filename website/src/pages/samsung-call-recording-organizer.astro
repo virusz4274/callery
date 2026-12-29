@@ -1,55 +1,108 @@
 ---
+import FilenameChecker from '../components/FilenameChecker.astro';
+import ProductScreenshot from '../components/ProductScreenshot.astro';
 import SiteLayout from '../layouts/SiteLayout.astro';
-import { appUrl, siteConfig } from '../lib/site';
+import { appUrl, siteConfig, siteUrl } from '../lib/site';
+
+const title = 'Samsung call recording organizer for your computer';
+const description = siteConfig.comingSoon
+  ? 'Organize Samsung call recordings by caller and date in your PC or Mac browser. Check an original filename, search transcripts and replay the audio.'
+  : 'Back up new Samsung call recordings on Android and import older calls on your PC or Mac. Check a filename, organize by caller and date, and search transcripts.';
+const schema = { '@type': 'WebPage', name: title, url: siteUrl('/samsung-call-recording-organizer'), description };
 ---
-<SiteLayout title="Samsung call recording organizer for your computer" seoTitle="Samsung Call Recording Organizer" description="Organize existing Samsung call recordings by contact and date. Keep original audio, add transcripts, and find old conversations in Callery on your PC or Mac.">
-  <article class="container reading-page prose samsung-page">
-    <header class="page-heading">
+<SiteLayout title={title} seoTitle="Samsung Call Recording Organizer" description={description} schema={schema}>
+  <header class="container split samsung-intro">
+    <div>
       <h1>Organize Samsung call recordings.</h1>
-      <p>Move from a folder of audio filenames to conversations organized by contact and date. Open Callery in your PC or Mac browser to listen, review transcripts, and find the details you remember.</p>
-    </header>
-    <div class="actions">
-      {!siteConfig.comingSoon && <a class="button" href={appUrl('/signup')}>Create your account</a>}
-      <a class:list={['button', { 'button-secondary': !siteConfig.comingSoon }]} href="/guides/find-and-export-samsung-call-recordings">Find your recordings first</a>
-      {siteConfig.comingSoon && <a class="text-link" href="/phone-compatibility">Check phone compatibility</a>}
+      <p>Callery reads the caller and date from original Samsung filenames. Browse calls on your PC or Mac, search a transcript and listen to the exact words again.</p>
+      <div class="actions">
+        {!siteConfig.comingSoon && <a class="button" href={appUrl('/signup')}>Create account</a>}
+        <a class:list={['button', { 'button-secondary': !siteConfig.comingSoon }]} href="/guides/find-and-export-samsung-call-recordings">Find my recordings</a>
+        {siteConfig.comingSoon && <a class="text-link" href="/phone-compatibility">Check phone compatibility</a>}
+      </div>
     </div>
-    <h2>Copy the original files</h2>
-    <p class="folder-path">In Samsung My Files, open <strong>Internal storage → Recordings → Call</strong>.</p>
-    <p>On a supported Samsung Phone recording setup, copy the folder or select its files together, using USB file transfer or a file-manager copy. Preserve the original filenames and keep a separate backup. You do not need to share each recording through Phone or Voice Recorder.</p>
-    <p>MP3, WAV, M4A, MP4, and WebM uploads are supported. Callery runs in the browser; you do not need a native Windows or Mac installer.</p>
-    <h2>Keep the caller and date when the filename includes them</h2>
-    <p>Callery recognizes documented Samsung filename layouts containing a caller and local timestamp. It retains the original filename and uses validated details to organize your archive.</p>
-    <p>Test a few unchanged files before importing the full collection. An unfamiliar filename can upload but may produce an unknown caller and the upload time, which does not give you the intended organized call history.</p>
-    <h2>Find the conversation, then return to the audio</h2>
-    <p>Browse by contact and date, listen to the original recording, and optionally create a transcript and summary. Search by meaning is available when the instance has a compatible processing and search setup. Transcription is not required to organize or play your calls.</p>
-    <p><a href="/search-call-recordings#transcribe-call-recordings">Transcribe your Samsung call recordings</a> when you want to search what was said, then <a href="/search-call-recordings">check search coverage and return to the original audio</a>.</p>
-    <h2>Keep your way out</h2>
-    <p>Export original audio, available transcripts, metadata, and a browser viewer. Keep independent backups of important recordings alongside your Callery archive.</p>
-    <h2>Check the workflow for your phone</h2>
-    <p>Recording availability and folder locations depend on software and region. Start with the <a href="/guides/find-and-export-samsung-call-recordings">Samsung folder-copy guide</a> and <a href="/phone-compatibility">phone compatibility information</a>. Google Phone’s individual sharing workflow is unsupported for Callery’s bulk archive, even on a Galaxy phone.</p>
-    <p>Want to run the archive yourself? <a href="/self-host">Read about self-hosting Callery</a>.</p>
-  </article>
+    <FilenameChecker />
+  </header>
+
+  <section class="samsung-import">
+    <div class="container section-tight split">
+      <div>
+        <h2>Start in Samsung My Files</h2>
+        <p>On a supported Galaxy phone, look for recordings made by Samsung Phone in this folder.</p>
+        <p class="path">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 18.5V5.5A1.5 1.5 0 0 1 3.5 4H9l2.5 3h9A1.5 1.5 0 0 1 22 8.5v10a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 18.5Z"/>
+          </svg>
+          <strong>Internal storage → Recordings → Call</strong>
+        </p>
+        <p>Folder missing? Check which app made the recordings. Even on a Galaxy, <a class="text-link" href="/guides/export-google-phone-call-recordings">Google Phone’s private recordings</a> stay outside Callery’s reach for bulk import.</p>
+      </div>
+      <div>
+        {!siteConfig.comingSoon && (
+          <>
+            <h3>For new calls</h3>
+            <p>Choose the Call folder in Callery for Android and <a class="text-link" href="/phone-compatibility#android-backup">turn on automatic backup</a>. Samsung Phone makes the recording. Android may delay the upload.</p>
+          </>
+        )}
+        <h3>For recordings you already have</h3>
+        <p><a class="text-link" href="/guides/find-and-export-samsung-call-recordings">Copy the folder to your computer</a> without renaming the files. Keep a separate backup and import a few copies in your browser. You can use MP3, WAV, M4A, MP4 and WebM.</p>
+        <p>Compare the caller and date with your phone and play the audio. A name like <code>recording001.m4a</code> gives Callery an unknown caller and the upload time.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="container section split samsung-library">
+    <div>
+      <h2>Find the call you remember</h2>
+      <p>Browse by caller or date and listen to the original audio. If you remember a phrase, <a class="text-link" href="/search-call-recordings#transcribe-call-recordings">transcribe the calls you choose</a> and search for it. When timestamps are available, jump straight to the matching moment.</p>
+      <p>Try finding <a class="text-link" href="/use-cases/insurance-agents">an insurance client’s new callback date</a> or checking <a class="text-link" href="/use-cases/small-business">what a painter included in a $480 quote</a>.</p>
+      <a class="text-link" href="/search-call-recordings">Explore keyword and AI search</a>
+    </div>
+    <ProductScreenshot kind="library" />
+  </section>
+
+  <section class="closing">
+    <div class="container">
+      <div>
+        <h2>Keep your originals</h2>
+        <p>Export the original audio, available transcripts, recording details and a browser viewer. You can also <a class="text-link" href="/self-host">host Callery yourself</a>.</p>
+      </div>
+      <a class="button" href="/phone-compatibility">Check phone compatibility</a>
+    </div>
+  </section>
 </SiteLayout>
 <style>
-.page-heading h1 {
-  max-width: 20ch;
-  letter-spacing: -.04em;
-  text-wrap: balance;
-}
+  .samsung-intro {
+    padding-block: clamp(2.25rem, 5vw, 5rem);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: clamp(2rem, 5vw, 5rem);
+  }
 
-.page-heading p {
-  margin-bottom: 0;
-}
+  .samsung-intro h1 {
+    font-size: clamp(2.375rem, 5vw, 4.5rem);
+    line-height: 1.08;
+    letter-spacing: -.04em;
+    max-width: 17ch;
+    text-wrap: balance;
+    margin-bottom: 1rem;
+  }
 
-.samsung-page > h2 {
-  letter-spacing: -.035em;
-}
+  .samsung-intro p {
+    font-size: clamp(1rem, 1.45vw, 1.125rem);
+    max-width: 50ch;
+    margin-bottom: 1.5rem;
+  }
 
-.folder-path {
-  width: fit-content;
-  padding: .8rem 1rem;
-  border-radius: var(--radius);
-  background: var(--archive);
-  color: var(--ink);
-}
+  .samsung-import { background: var(--archive); }
+  .samsung-import h2, .samsung-library h2 { margin-bottom: 1rem; }
+  .samsung-import h3 { margin-bottom: .625rem; letter-spacing: -.025em; }
+  .samsung-import p + h3 { margin-top: 1.75rem; }
+  .samsung-import p:last-child { margin: 0; }
+  .samsung-import code { font-size: .9375rem; overflow-wrap: anywhere; }
+  .path { display: flex; gap: .75rem; align-items: center; color: var(--ink); }
+  .path svg { flex: none; color: var(--blue); }
+
+  @media (max-width: 54rem) {
+    .samsung-intro { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
+  }
 </style>

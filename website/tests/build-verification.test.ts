@@ -9,7 +9,7 @@ const origin = 'https://www.fixture-callery.com';
 const date = '2026-11-12T00:00:00.000Z';
 const paths = ['/', '/404', '/pricing', '/guides/test', ...Array.from({ length: 8 }, (_, index) => `/page-${index}`)];
 
-async function publication(indexable = true, launchStage: 'coming-soon' | 'open' = 'coming-soon') {
+async function publication(indexable: boolean, launchStage: 'coming-soon' | 'open') {
     const directory = await mkdtemp(path.join(tmpdir(), 'callery-verifier-'));
     await mkdir(path.join(directory, 'guides'));
     await writeFile(path.join(directory, 'social.png'), 'synthetic image fixture');
@@ -65,11 +65,11 @@ const corruptions: Array<[string, string, (html: string) => string, RegExp]> = [
 
 for (const [name, file, corrupt, message] of corruptions) {
     test(`verifier rejects ${name}`, async () => {
-        const directory = await publication();
+        const directory = await publication(true, 'open');
         try {
             const target = path.join(directory, file);
             await writeFile(target, corrupt(await readFile(target, 'utf8')));
-            await assert.rejects(verifyBuild(directory), message);
+            await assert.rejects(verifyBuild(directory, { launchStage: 'open' }), message);
         } finally { await rm(directory, { recursive: true, force: true }); }
     });
 }

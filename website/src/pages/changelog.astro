@@ -4,7 +4,14 @@ import { siteConfig } from '../lib/site';
 ---
 <SiteLayout title="Product updates" description="Read Callery release notes for recording archives, transcription, contacts, and search.">
   <article class="container reading-page updates-page">
-    <header class="page-heading"><h1>Product updates</h1><p>Release notes for your call archive.</p></header>
+    <header class="page-heading"><h1>Product updates</h1><p>What you can do with your saved calls, from the first recording to a searchable library.</p></header>
+    {!siteConfig.comingSoon && (
+      <section class="release-entry prose" aria-labelledby="android-update">
+        <h2 id="android-update">Callery for Android</h2>
+        <p>Keep up with calls as you make them. Choose a recording folder, turn on backup and check the last upload. Calls you add on the web and new Android recordings appear in the same library.</p>
+        <a class="text-link" href="/phone-compatibility#android-backup">Set up Android backup</a>
+      </section>
+    )}
     <section class="release-entry prose" aria-labelledby="release-v010">
       <header class="release-heading">
         <h2 id="release-v010">v0.1.0</h2>
@@ -23,6 +30,8 @@ import { siteConfig } from '../lib/site';
   .updates-page h1 { margin-bottom: .75rem; letter-spacing: -.035em; }
   .updates-page > .page-heading p { margin-bottom: 0; }
   .release-entry { border-block: 1px solid var(--line); padding-block: 1.75rem; }
+  .release-entry + .release-entry { border-top: 0; }
+  .release-entry > h2 { margin-top: 0; }
   .release-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem 1.5rem; margin-bottom: 1rem; }
   .release-heading h2 { margin: 0; font-size: 1.875rem; letter-spacing: -.025em; }
   .release-heading .release-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1rem; margin: 0; font-size: .9375rem; }

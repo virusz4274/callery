@@ -1,0 +1,153 @@
+---
+import SiteLayout from '../layouts/SiteLayout.astro';
+import { appUrl, siteConfig } from '../lib/site';
+
+interface Props {
+  slug: 'insurance-agents' | 'small-business';
+  title: string;
+  description: string;
+  socialAlt: string;
+  headline: string;
+  introduction: string;
+  guide: string;
+  questions: string;
+  faqs: { question: string; answer: string }[];
+}
+
+const { slug, title, description, socialAlt, headline, introduction, guide, questions, faqs } = Astro.props;
+const socialImage = `/social/${slug}.png`;
+const schema = {
+  '@type': 'WebPage',
+  hasPart: faqs.map(({ question, answer }) =>
+    ({ '@type': 'Question', name: question, acceptedAnswer: { '@type': 'Answer', text: answer } })),
+};
+---
+<SiteLayout {title} {description} {schema} {socialImage} {socialAlt}>
+  <div class="container intro">
+    <header>
+      <h1>{headline}</h1>
+      <p>{introduction}</p>
+      <a class="text-link" href="#guide">{guide}</a>
+    </header>
+    <slot name="example" />
+  </div>
+  <section id="guide" class="section-tight">
+    <div class="container columns">
+      <div>
+        <h2>{guide}</h2>
+        <slot name="context" />
+      </div>
+      <ol><slot name="steps" /></ol>
+    </div>
+  </section>
+  <section class="section-tight container columns">
+    <div>
+      <h2>{questions}</h2>
+      <slot name="resources" />
+    </div>
+    <div class="questions">
+      {faqs.map(({ question, answer }) => (
+        <details>
+          <summary>{question}</summary>
+          <p>{answer}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+  <section class="closing">
+    <div class="container">
+      <div>
+        <h2>Start with your own calls</h2>
+        <p>Check whether you can copy a recording from your phone. Keep a separate backup of the original file.</p>
+      </div>
+      <div class="actions">
+        {siteConfig.comingSoon
+          ? <a class="button" href={siteConfig.demoUrl}>Watch the demo</a>
+          : <a class="button" href={appUrl('/signup')}>Create account</a>}
+        <a class="button button-secondary" href="/phone-compatibility">Check my phone</a>
+      </div>
+    </div>
+  </section>
+</SiteLayout>
+<style>
+  .intro, .columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.75rem;
+  }
+  .intro {
+    align-items: center;
+    padding-block: clamp(2rem, 6vw, 6rem);
+  }
+  h1, h2 {
+    letter-spacing: -.04em;
+    text-wrap: balance;
+    margin-bottom: 1rem;
+  }
+  h1 {
+    font-size: clamp(2.1rem, 4.14vw, 3.8125rem);
+    line-height: 1.12;
+    font-weight: 670;
+  }
+  header p {
+    margin-bottom: .5rem;
+    max-width: 48ch;
+    font-size: clamp(1rem, 1.35vw, 1.125rem);
+  }
+  .text-link, .columns > div :global(a) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    font-size: .9375rem;
+  }
+  #guide { background: var(--archive); }
+  .columns > div :global(p) { max-width: 47ch; margin-bottom: .5rem; }
+  .columns :global(a) { color: var(--blue); font-weight: 650; }
+  .columns :global(a:hover), .text-link:hover, summary:hover { color: var(--blue-hover); }
+  ol {
+    margin: 0;
+    padding-inline-start: 1.5rem;
+    max-width: 68ch;
+    color: var(--muted);
+  }
+  ol :global(li) { padding-inline-start: .625rem; }
+  ol :global(li + li) { margin-top: 1.125rem; }
+  ol :global(li)::marker { color: var(--blue); font-weight: 750; }
+  ol :global(strong) { color: var(--ink); }
+  details { border-block-end: 1px solid var(--line); }
+  details:first-child { border-block-start: 1px solid var(--line); }
+  summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    list-style: none;
+    padding-block: 1.125rem;
+    font-size: 1.0625rem;
+    font-weight: 650;
+    line-height: 1.5;
+  }
+  summary::-webkit-details-marker { display: none; }
+  summary::after {
+    content: '';
+    flex: none;
+    width: .5rem;
+    height: .5rem;
+    border-right: 2px solid var(--blue);
+    border-bottom: 2px solid var(--blue);
+    transform: translateY(-.125rem) rotate(45deg);
+    margin-inline-end: .375rem;
+  }
+  details[open] summary::after { transform: rotate(225deg); }
+  .questions p { max-width: 66ch; margin: 0 0 1.25rem; }
+  @media (min-width: 55rem) {
+    .intro, .columns { gap: clamp(2.25rem, 4.5vw, 4rem); }
+    .intro { grid-template-columns: minmax(0, 1fr) minmax(0, 1.07fr); }
+    .columns { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); }
+    h2 { max-width: 18ch; }
+  }
+  @media (min-width: 35rem) and (max-width: 54.999rem) {
+    .intro, .columns { max-width: 41rem; }
+    h1 { font-size: 2.625rem; }
+  }
+</style>

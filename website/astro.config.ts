@@ -2,7 +2,8 @@ import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
 import { satteri } from '@astrojs/markdown-satteri';
 import { writeFile } from 'node:fs/promises';
-import { siteConfig } from './src/lib/site';
+import { documentationPages } from './src/lib/documentation';
+import { siteConfig, siteUrl } from './src/lib/site';
 import { documentationLinksPlugin } from './src/lib/documentation-links';
 import { guideLastmod } from './src/lib/sitemap-dates';
 
@@ -30,8 +31,11 @@ export default defineConfig({
             hooks: {
                 'astro:config:done': ({ config }) => { outputDirectory = config.outDir; },
                 'astro:build:done': async ({ dir }) => {
+                    const alternateHeaders = documentationPages.map(({ slug }) =>
+                        `/docs/${slug}.md\n  Content-Type: text/markdown; charset=utf-8\n  Link: <${siteUrl(`/docs/${slug}`)}>; rel="canonical"\n`,
+                    ).join('');
                     await writeFile(new URL('_headers', dir),
-                        `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n${siteConfig.indexable ? '' : '  X-Robots-Tag: noindex, nofollow\n'}\n/_astro/*\n  Cache-Control: public, max-age=31536000, immutable\n`);
+                        `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n${siteConfig.indexable ? '' : '  X-Robots-Tag: noindex, nofollow\n'}\n/_astro/*\n  Cache-Control: public, max-age=31536000, immutable\n${alternateHeaders}`);
                 },
             },
         },

@@ -24,10 +24,10 @@ import { appUrl, siteConfig } from '../lib/site';
     <p>Self-hosting the app does not automatically keep every processing operation on your server. Hosted transcription and AI providers receive the audio or text needed for their work. The setup guide includes a Whisper-compatible transcription server and Ollama configuration when you want to operate those services yourself.</p>
     <p>Search by meaning also requires a compatible MongoDB Search setup. The bundled basic MongoDB deployment supports the documented keyword fallback; it does not create a vector-search service.</p>
     <h2>Personal and company archives</h2>
-    <p>Self-hosting supports personal accounts and a separately configured company archive with employee invitations. {siteConfig.comingSoon ? 'Managed Callery is launching soon.' : 'Managed Callery plans are for individual accounts.'}</p>
+    <p>Run a personal library or configure a <a href="/docs/small-team-setup">company archive</a> for one organization. Invite employees to upload and manage their own recordings. Company administrators can retrieve company uploads and control transcription and retention. Employees cannot permanently delete company calls. Removing access keeps their recordings. {siteConfig.comingSoon ? 'Managed Callery is launching soon.' : 'Managed Callery plans are for individual accounts.'}</p>
     <h2>Keep a recovery plan</h2>
     <p>Back up the database and object storage together, keep secrets securely, and test restoration. Downloading an archive through Callery is useful for your recordings, but it does not replace a deployment backup.</p>
-    <p><a href="/docs/small-team-setup">Small team setup and recovery</a></p>
+    <p>Before inviting employees, decide how long to keep recordings and who needs administrator access. Switching an existing instance to company mode brings existing accounts and recordings into the company archive.</p>
     <p><a href="/docs/releases">Release and deployment boundaries</a></p>
     <aside class="callout">
       <h2>Prefer managed hosting?</h2>

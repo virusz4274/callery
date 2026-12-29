@@ -34,7 +34,7 @@ Main authenticated areas:
 - `/settings`
 - `/support`
 
-The web app works on desktop/mobile browsers and as a PWA. Native Android work is archived.
+The web app works in desktop and mobile browsers and as an installable PWA. In the browser, you choose which files to upload.
 
 ## Uploading Recordings
 
@@ -447,9 +447,9 @@ already accrued while the remaining amount is still reserved.
 
 ### Payments and storage
 
-The free trial lasts 30 days and includes 100 MiB of storage and 30 weighted
-transcription minutes in total. No credit card required. The allowance does
-not renew. At 2×, one 15-minute recording uses the full trial allowance.
+Check [plans and availability](https://getcallery.com/pricing) for current trial
+terms and paid rates. A trial allowance is a one-time total. For example, a
+15-minute recording at 2× uses 30 weighted minutes.
 
 On a paid plan, open **Billing & Plans** to choose extra transcription and extra storage separately. Both start off. Before saving, set a shared monthly limit in USD for additional usage. Early payments count toward that limit. Your plan and any prepaid storage pack are separate.
 
@@ -478,7 +478,9 @@ can still delete them. See [small team setup](small-team-setup.md).
 
 ## Android archive
 
-The native wrapper is archived. Upload recordings through the web app/PWA or a client using the integration API. Backend upload/sync APIs remain available; see [Android archive](android-app.md).
+Check [Android recording compatibility](https://getcallery.com/phone-compatibility)
+for supported folders and backup options. To import an older collection in your
+browser, follow [Uploading Recordings](#uploading-recordings).
 
 ## Support
 

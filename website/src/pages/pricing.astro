@@ -1,9 +1,11 @@
 ---
 import SiteLayout from '../layouts/SiteLayout.astro';
+import PricingEstimate from '../components/PricingEstimate.astro';
 import { appUrl, siteConfig, siteUrl } from '../lib/site';
 import { pricingSnapshot, formatPrice, formatStorage } from '../lib/pricing';
+import { launchEstimates, publishedEstimates, plannedProviders } from '../lib/pricing-estimate-plans';
 import { FOUNDER_STORAGE_MAX_MINOR, POSTPAID_MINIMUM_MINOR, USAGE_TERMS } from '../../../shared/postpaid-terms';
-import { MANAGED_LAUNCH_OFFERS as plannedPlans, MANAGED_LAUNCH_WEIGHTS, MANAGED_STORAGE_PACKS } from '../../../shared/managed-launch-pricing';
+import { MANAGED_LAUNCH_OFFERS as plannedPlans, MANAGED_STORAGE_PACKS } from '../../../shared/managed-launch-pricing';
 
 const pricing = siteConfig.comingSoon ? undefined : pricingSnapshot?.pricing;
 const plans = pricing?.plans ?? [];
@@ -11,11 +13,8 @@ const trial = pricing?.trial;
 type Plan = typeof plans[number];
 type PlanDetails = Pick<Plan, 'key' | 'name' | 'description' | 'price' | 'currency' | 'interval' | 'storageBytes' | 'weightedMinutes'>;
 
-const plannedProviders = [
-  { name: 'Soniox', weight: MANAGED_LAUNCH_WEIGHTS.soniox },
-  { name: 'ElevenLabs', weight: MANAGED_LAUNCH_WEIGHTS.elevenlabs },
-  { name: 'Gemini', weight: MANAGED_LAUNCH_WEIGHTS.gemini },
-];
+const preview = !siteConfig.indexable && !siteConfig.comingSoon && !pricingSnapshot;
+const estimatePlans = siteConfig.comingSoon || preview ? launchEstimates() : publishedEstimates(plans);
 const formatPlannedRate = new Intl.NumberFormat('en-US', {
   style: 'currency', currency: 'USD', maximumFractionDigits: 3,
 }).format;
@@ -61,6 +60,14 @@ const hasLifetime = siteConfig.comingSoon || plans.some(plan => plan.interval ==
 const hasSubscriptions = siteConfig.comingSoon || plans.some(plan => plan.interval !== 'lifetime');
 const faqs = [
   {
+    question: 'Can I keep recordings without transcribing them?',
+    answer: 'Yes. Keep new recordings from your phone and older files you upload on the web. They use storage. You can listen without using transcription minutes, then transcribe just the calls you want to search by what was said.',
+  },
+  {
+    question: 'What if I have years of calls to import?',
+    answer: 'Check the total size of your files before you upload. Count all the audio you’ll keep toward storage, then estimate minutes for the calls you want to transcribe this month. You can spread transcription over several months.',
+  },
+  {
     question: 'How do weighted minutes work?',
     answer: siteConfig.comingSoon
       ? 'On Standard and Pro, all providers draw from one pool of included minutes. One minute of audio with a provider weighted 2× uses two minutes from that pool.'
@@ -104,9 +111,9 @@ const offers = plans.filter(plan => plan.available).map(plan => ({
 }));
 const description = siteConfig.comingSoon
   ? 'Preview Callery’s planned launch pricing, included storage and transcription, and usage rates for Standard, Pro, and Founder Lifetime Access.'
-  : 'Compare managed Callery plans for your personal call archive, including storage, transcription allowances, and usage rates.';
+  : 'Compare Callery plans for Android and the web. Estimate the monthly cost of storing call recordings and transcribing the calls you choose.';
 const schema = {
-  '@type': 'SoftwareApplication', name: 'Callery', url: siteUrl('/'), operatingSystem: 'Web',
+  '@type': 'SoftwareApplication', name: 'Callery', url: siteUrl('/'), operatingSystem: siteConfig.comingSoon ? 'Web' : ['Web', 'Android'],
   applicationCategory: 'UtilitiesApplication', description, ...(offers.length > 0 ? { offers } : {}),
 };
 ---
@@ -115,13 +122,16 @@ const schema = {
   <div class="pricing-top">
     <section class="container pricing-heading" aria-labelledby="pricing-title">
       <div>
-        <h1 id="pricing-title">Plans for your<br class="desktop-break" /> call archive</h1>
+        <h1 id="pricing-title">Plans and pricing</h1>
         <p>
           {siteConfig.comingSoon
-            ? 'Compare monthly plans with included storage and transcription and one-time Founder Lifetime Access with usage billed separately.'
-            : 'Compare what’s included and how much it costs to store and transcribe your recordings with managed Callery.'}
+            ? 'Plan for the recordings you want to keep and the calls you want to transcribe. You can store and play audio without using transcription minutes.'
+            : 'Keep recordings from today and years past in one account on Android and the web. Only the calls you choose to transcribe use minutes.'}
         </p>
-        {(siteConfig.comingSoon || plansWithRates.length > 0) && <a class="text-link rates-link" href="#usage-rates">Compare transcription rates</a>}
+        <div class="pricing-links">
+          <a class="text-link rates-link" href="#plans">{cards.length ? 'Compare plans' : 'See current plans'}</a>
+          {(siteConfig.comingSoon || plansWithRates.length > 0) && <a class="text-link rates-link" href="#usage-rates">Compare transcription rates</a>}
+        </div>
       </div>
       {siteConfig.comingSoon && (
         <div class="launch-note">
@@ -131,7 +141,11 @@ const schema = {
       )}
     </section>
 
-    <section class="container" aria-label={siteConfig.comingSoon ? 'Planned Callery options' : 'Callery plans'}>
+    {estimatePlans.length > 0
+      ? <PricingEstimate plans={estimatePlans} preview={preview} comingSoon={siteConfig.comingSoon} />
+      : <p class="container" id="estimate">An estimate needs a plan with published USD usage rates. Check the available plans below for current pricing.</p>}
+
+    <section id="plans" class="container" aria-label={siteConfig.comingSoon ? 'Planned Callery options' : 'Callery plans'}>
       {cards.length > 0 ? (
         <div class="plan-grid" data-count={cards.length}>
           {cards.map(plan => (
@@ -287,8 +301,8 @@ const schema = {
   <section class="closing">
     <div class="container">
       <div>
-        <h2>{siteConfig.comingSoon ? 'Explore Callery today' : 'Start your call archive'}</h2>
-        <p>See how Callery organizes recordings by contact and date. If you prefer to run your own server, Callery is free to self-host.</p>
+        <h2>{siteConfig.comingSoon ? 'Explore Callery today' : 'Ready to bring your calls together?'}</h2>
+        <p>Run Callery on your own server for free. Your hosting, storage and transcription providers may charge separately.</p>
       </div>
       <div class="actions closing-actions">
         {siteConfig.comingSoon
@@ -328,6 +342,8 @@ const schema = {
     margin-bottom: 0;
     font-size: clamp(1rem, 1.4vw, 1.125rem);
   }
+
+  .pricing-links { display: flex; flex-wrap: wrap; column-gap: 1.5rem; }
 
   .rates-link {
     display: inline-flex;
@@ -628,7 +644,6 @@ const schema = {
     .pricing-split {
       grid-template-columns: minmax(0, 1fr);
     }
-    .desktop-break { display: none; }
     .plan-grid[data-count] { grid-template-columns: minmax(0, 1fr); }
     .plan + .plan {
       border-inline-start: 0;

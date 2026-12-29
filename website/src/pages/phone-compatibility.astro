@@ -1,37 +1,136 @@
 ---
 import SiteLayout from '../layouts/SiteLayout.astro';
-import { siteConfig, siteUrl } from '../lib/site';
-const schema = { '@type': 'WebPage', name: 'Phone recording compatibility with Callery', url: siteUrl('/phone-compatibility'), description: 'Callery needs original call recordings accessible in a file manager, with unchanged filenames for caller and date recognition. Google Phone sharing is not a supported bulk archive workflow.' };
+import FilenameChecker from '../components/FilenameChecker.astro';
+import { appUrl, siteConfig, siteUrl } from '../lib/site';
+const description = siteConfig.comingSoon
+  ? 'Check a recording filename in your browser. See which phone folders and audio formats work with Callery and when it can read the caller and date.'
+  : 'Check a recording filename without uploading audio. Find supported phone folders and formats, set up Android backup and import older calls.';
+const schema = { '@type': 'WebPage', name: 'Phone recording compatibility with Callery', url: siteUrl('/phone-compatibility'), description };
 const patterns = [
   { recorder: 'Samsung-style call files', pattern: 'Call <caller>_YYMMDD_HHMMSS', recognition: 'Caller and local call date/time', note: 'Also recognizes the “Call recording” prefix.' },
-  { recorder: 'Xiaomi dialer (MIUI / HyperOS)', pattern: '<call label>@<phone>_YYYYMMDDHHMMSS', recognition: 'Phone number and local call date/time', note: 'Recognized localized call labels are discarded. Evidence is from older MIUI; HyperOS files with this layout use the same parser. Verify the actual dialer and original files.' },
+  { recorder: 'Xiaomi dialer (MIUI / HyperOS)', pattern: '<call label>@<phone>_YYYYMMDDHHMMSS', recognition: 'Phone number and local call date/time', note: 'Callery ignores recognized call labels. Check your original file on HyperOS. The pattern comes from older MIUI releases.' },
   { recorder: 'Huawei-style call files', pattern: '<name>@<phone>_YYYYMMDDHHMMSS', recognition: 'Name, phone number, and local call date/time', note: 'Phone number takes priority for contact matching.' },
   { recorder: 'ColorOS call files', pattern: '<caller>-YYMMDDHHmm', recognition: 'Caller and local call date/time', note: 'Minute precision. This filename profile does not certify every OPPO, OnePlus, realme, or ODialer setup.' },
   { recorder: 'GrapheneOS call files', pattern: 'CallRecord_YYYYMMDD-HHMMSS_<phone>', recognition: 'Phone number and local call date/time', note: 'Recording availability depends on the installed system.' },
   { recorder: 'LineageOS call files', pattern: '<phone>_YYMMDD_HHMMSS[mmm]', recognition: 'Phone number and local call date/time', note: 'Optional milliseconds are recognized.' },
-  { recorder: 'BCR default filenames', pattern: 'YYYYMMDD_HHMMSS.mmm±HHMM…', recognition: 'Timestamp with offset; optional caller details', note: 'Custom filename templates need a separate check.' },
+  { recorder: 'BCR default filenames', pattern: 'YYYYMMDD_HHMMSS.mmm±HHMM…', recognition: 'Timestamp with offset and optional caller details', note: 'Custom filename templates need a separate check.' },
   { recorder: 'ASUS sequence exports', pattern: 'Call recording <sequence>', recognition: 'No caller or call date in the filename', note: 'Recognized as a recording name only.' },
   { recorder: 'Oppo voice recorder', pattern: 'RECYYYYMMDDHHMMSS', recognition: 'No inferred call start date', note: 'Its timestamp describes recording end, not call start.' },
 ];
 ---
-<SiteLayout title="Phone call recording compatibility" description="Callery requires original recordings accessible in your phone’s file manager. Check Samsung folder copying, conditional OEM dialer support, and Google Phone limitations." schema={schema}>
-  <section class="container page-heading compatibility-intro">
-    <h1>Check your phone’s recording compatibility</h1>
-    <p>Callery needs original recordings saved in shared storage so you can copy them together from your phone’s file manager. Keep the filenames intact.</p>
-    <nav class="actions compatibility-jumps" aria-label="On this page">
-      <a class="text-link" href="#dialer-support">Dialer support</a>
-      <a class="text-link" href="#accepted-formats">Accepted formats</a>
-      <a class="text-link" href="#filename-patterns">Filename patterns</a>
-    </nav>
-  </section>
+<SiteLayout title="Phone call recording compatibility" description={description} schema={schema}>
+  <header class="container split compatibility-intro">
+    <div>
+      <h1>Will my call recordings work?</h1>
+      <p>Open your phone’s file manager. If you can copy the original recordings together, check one filename to see what Callery can read.</p>
+      <nav class="actions compatibility-jumps" aria-label="On this page">
+        {!siteConfig.comingSoon && <a class="text-link" href="#android-backup">Android backup</a>}
+        <a class="text-link" href="#dialer-support">Find my phone</a>
+        <a class="text-link" href="#accepted-formats">Audio formats</a>
+        <a class="text-link" href="#filename-patterns">Filename patterns</a>
+      </nav>
+    </div>
+    <FilenameChecker />
+  </header>
   <ol class="container compatibility-checks" role="list" aria-label="Three compatibility checks">
-    <li><span aria-hidden="true">1</span><h2>Record with a compatible dialer</h2><p>Check the OEM dialer route for your exact model, region, full firmware build, and dialer version. Phones from the same brand can need different methods. Some routes use manufacturer settings; others are clearly scoped community reports. Installing another Phone app alone does not establish recording support.</p></li>
-    <li><span aria-hidden="true">2</span><h2>Find the originals in Files</h2><p>You must be able to select and copy recordings together from a normal storage folder. If recordings are only available inside the dialer, that setup does not meet Callery’s archive requirements.</p></li>
-    <li><span aria-hidden="true">3</span><h2>Keep names and check metadata</h2><p>Preserve original filenames: Callery reads recognized caller and call-date details from them. Test a few supported audio files before copying years of recordings.</p></li>
+    <li>
+      <span aria-hidden="true">1</span>
+      <h2>Check your calling app</h2>
+      <p>Your phone records the call. Recording options depend on the app, model, region and software version. <a class="text-link" href="/call-recording">Find setup instructions</a>.</p>
+    </li>
+    <li>
+      <span aria-hidden="true">2</span>
+      <h2>Look for a folder</h2>
+      <p>Can you select several recordings in Files? If you can only share one at a time from Google Phone, Callery can’t import the collection in bulk.</p>
+    </li>
+    <li>
+      <span aria-hidden="true">3</span>
+      <h2>Try a few originals</h2>
+      <p>Keep the original filenames. The checker reads text only. Import a few copies and check the caller, date and audio before bringing in the rest.</p>
+    </li>
   </ol>
-  <section id="dialer-support" class="container section access-section"><div class="section-intro"><h2>Dialer support by phone</h2><p>Check the current setup: <strong>original files accessible</strong> when the folder and metadata checks pass; <strong>OEM setup required</strong> when an applicable dialer route needs completing; or <strong>not established for this build</strong> when no working route is verified. A phone shipped with Google Phone may have an OEM setup path.</p></div><div class="access-list"><article><div><h3>Samsung Phone</h3><span class="pill">Original files accessible</span></div><p>On supported Galaxy recording setups, open My Files → Internal storage → Recordings → Call. Copy that folder or select its original files together, including over USB. Keep every filename unchanged.</p><a class="text-link" href="/guides/find-and-export-samsung-call-recordings">Copy Samsung’s recording folder</a></article><article><div><h3>Google Phone workflow</h3><span class="pill">Not established for this build</span></div><p>Google’s individual sharing route does not meet the original-folder requirements. This describes the current recording setup, not permanent hardware incompatibility. On phones with an applicable OEM dialer route, check that setup for future recordings. Existing private Google Phone recordings do not migrate automatically.</p><a class="text-link" href="/guides/export-google-phone-call-recordings">Why Google Phone does not fit</a></article><article><div><h3>Xiaomi / Redmi / POCO</h3><span class="pill">OEM setup required</span></div><p>Use Xiaomi’s existing OEM dialer or restore verified firmware system packages using the scoped ADB guide. Missing packages or failed restoration mean incompatible current firmware for this route. Keep Google apps installed; no external APKs, root, or firmware changes. Check calling, original-folder access, and filename recognition before importing.</p><a class="text-link" href="/guides/enable-call-recording-xiaomi-hyperos">Check Xiaomi’s dialer and storage</a></article><article><div><h3>OnePlus / OPPO / realme</h3><span class="pill">OEM setup required</span></div><p>Check the built-in OEM dialer first, official ODialer where offered, or a model/build-specific activation report. These are different routes; no brand-wide method or universal code is established. Confirm recording works, find the original folder in File Manager, and check unchanged filenames in Callery.</p><a class="text-link" href="/guides/enable-call-recording-oppo-odialer">Compare the three dialer routes</a></article><article><div><h3>Vivo / iQOO</h3><span class="pill">OEM setup required</span></div><p>Some firmware offers an OEM Phone &amp; Contacts app. Verify that its recordings appear as original files in storage. Opening audio only in Recorder is insufficient, and automatic Vivo/iQOO filename recognition has not been verified.</p><a class="text-link" href="/guides/enable-call-recording-vivo-iqoo">Check Vivo and iQOO requirements</a></article></div><p class="note sources-note">Sources reviewed November 12, 2026: <a href="https://www.samsungsvc.co.kr/solution/39738">Samsung’s recording folders</a>, <a href="https://www.samsungsvc.co.kr/solution/38168">Samsung’s USB copying instructions</a>, <a href="https://support.google.com/phoneapp/answer/9803950">Google’s individual-call sharing instructions</a>, and <a href={`${siteConfig.repositoryUrl}/blob/main/docs/recording-filenames.md`}>Callery’s filename reference</a>. The linked device guides give additional model and software limits. No hardware certification is implied.</p></section>
-  <section id="accepted-formats" class="formats-section"><div class="container split section-tight"><div><h2>Accepted audio formats</h2><p>Callery accepts these upload formats. Confirm the extension of your actual recording, then try a few files before transferring an entire archive.</p></div><div><div class="format-list"><span>MP3</span><span>WAV</span><span>M4A</span><span>MP4</span><span>WebM</span></div><p class="note">AMR, standalone AAC, and OGG/Opus are not currently accepted. A recognized filename does not add support for an unsupported audio format.</p></div></div></section>
-  <section id="filename-patterns" class="container section"><div class="section-intro"><h2>Recognized filename patterns</h2><p>These naming layouts describe files, not certified devices. The uploader can accept an unfamiliar filename, but the result has an unknown caller and upload time. That fallback does not provide the contact-and-date archive workflow described here.</p></div><div class="pattern-table">
+  {!siteConfig.comingSoon && (
+    <section id="android-backup" class="container split section-tight access-section" aria-labelledby="android-backup-title">
+      <div>
+        <h2 id="android-backup-title">Back up new calls on Android</h2>
+        <p>Pick one folder and turn on automatic backup. Callery uploads new recordings to the library you use on the web and leaves the originals on your phone. Files already there when you switch it on are skipped.</p>
+        <div class="actions">
+          {siteConfig.playStoreUrl && <a class="button" href={siteConfig.playStoreUrl}>Get Callery on Google Play</a>}
+          <a class="text-link" href="/guides/backup-and-organize-android-call-recordings">Import older recordings on the web</a>
+        </div>
+      </div>
+      <div>
+      <ol>
+        <li><a class="text-link" href={appUrl('/signup')}>Create an account</a> on the web or use your existing one. Sign in to Callery for Android with that account.</li>
+        <li>Grant read access to the folder where your phone saves recordings. Check your plan first. Uploads use storage and can trigger processing charges if you enable automatic transcription.</li>
+        <li>After your next recorded call, check the backup status. Android may delay background uploads. Tap <strong>Sync now</strong> to check the folder again.</li>
+      </ol>
+      <details>
+        <summary>Why hasn’t a new call appeared?</summary>
+        <p>Look directly in the selected folder. Callery skips subfolders and can’t read a dialer’s private files. Give the recording time to finish saving, then check your network settings and folder permission. If the app asks you to reconnect, use the same account.</p>
+        <a class="text-link" href="/support">Get help with a backup</a>
+      </details>
+      </div>
+    </section>
+  )}
+  <section id="dialer-support" class="container section access-section">
+    <div class="section-intro">
+      <h2>Where does my phone save calls?</h2>
+      <p>Start with the app that recorded the call. Two phones of the same model can use different dialers. Changing the dialer affects future calls and leaves existing recordings where they are.</p>
+    </div>
+    <div class="access-list">
+      <article>
+        <h3>Samsung Phone</h3>
+        <p>On supported Galaxy phones, open <strong>My Files → Internal storage → Recordings → Call</strong>. Copy the original files together or transfer the folder over USB.</p>
+        <a class="text-link" href="/guides/find-and-export-samsung-call-recordings">Copy Samsung’s recording folder</a>
+        <a class="text-link" href="/samsung-call-recording-organizer">Organize Samsung calls on a computer</a>
+      </article>
+      <article>
+        <h3>Google Phone</h3>
+        <p>Google Phone lets you share individual recordings. Callery can’t read its private call history or back it up in bulk. Some phones also have a manufacturer’s dialer that can save new calls to an accessible folder.</p>
+        <a class="text-link" href="/guides/export-google-phone-call-recordings">Check Google Phone’s export limits</a>
+      </article>
+      <article>
+        <h3>Xiaomi, Redmi and POCO</h3>
+        <p>For calls recorded with Xiaomi’s own dialer, look in <strong>MIUI → sound_recorder → call_rec</strong>. Some regional builds use Google Phone. Check your exact software version before trying another dialer.</p>
+        <a class="text-link" href="/guides/enable-call-recording-xiaomi-hyperos">Check the Xiaomi dialer and folder</a>
+      </article>
+      <article>
+        <h3>OnePlus, OPPO and realme</h3>
+        <p>Check the built-in dialer or official ODialer where available. Options vary by region and software version. Confirm that File Manager shows the unchanged original files.</p>
+        <a class="text-link" href="/guides/enable-call-recording-oppo-odialer">Compare recording options</a>
+      </article>
+      <article>
+        <h3>Vivo and iQOO</h3>
+        <p>Some versions include the manufacturer’s Phone &amp; Contacts app. Look for original files outside Recorder. Callery hasn’t verified automatic caller and date recognition for these phones.</p>
+        <a class="text-link" href="/guides/enable-call-recording-vivo-iqoo">Check Vivo and iQOO requirements</a>
+      </article>
+      <article>
+        <h3>Another phone or an older backup</h3>
+        <p>Already have copies on a computer? You can try them in your browser without the original phone. Check the file extension and compare a few call dates with the ones you remember.</p>
+        <a class="text-link" href="#check-filename">Check a filename</a>
+      </article>
+    </div>
+    <p class="note sources-note">See <a href="https://www.samsungsvc.co.kr/solution/39738">Samsung’s recording folders</a>, <a href="https://www.samsungsvc.co.kr/solution/38168">Samsung’s USB copying instructions</a>, <a href="https://support.google.com/phoneapp/answer/9803950">Google’s sharing instructions</a> and <a href={`${siteConfig.repositoryUrl}/blob/main/docs/recording-filenames.md`}>Callery’s filename reference</a>. Sources reviewed November 12, 2026.</p>
+  </section>
+  <section id="accepted-formats" class="formats-section">
+    <div class="container split section-tight">
+      <div>
+        <h2>Accepted audio formats</h2>
+        <p>Callery accepts recordings in these formats even when it can’t read a caller or date from the name.</p>
+      </div>
+      <div>
+        <div class="format-list"><span>MP3</span><span>WAV</span><span>M4A</span><span>MP4</span><span>WebM</span></div>
+        <p class="note">AMR, standalone AAC and OGG/Opus are unsupported. Changing the extension won’t convert the audio.</p>
+      </div>
+    </div>
+  </section>
+  <section id="filename-patterns" class="container section">
+    <div class="section-intro">
+      <h2>Recognized filename patterns</h2>
+      <p>Callery uses the actual filename. A file called <code>recording001.m4a</code> gets an unknown caller and the upload time. <a class="text-link" href="#check-filename">Try your own filename</a>.</p>
+    </div>
+    <div class="pattern-table">
       <table role="table" aria-label="Recognized recording filename patterns">
         <thead role="rowgroup">
           <tr role="row">
@@ -57,17 +156,28 @@ const patterns = [
           ))}
         </tbody>
       </table>
-    </div><p class="note pattern-note">Dates without a UTC offset do not identify the phone’s timezone. Review dates and contact matches after a small test import. Copying a file must preserve its original name; a changed filesystem modification date cannot restore missing call metadata.</p></section>
-  <section class="closing"><div class="container"><div><h2>Start with a copy.<br />Keep your originals.</h2><p>Our backup guide walks through a careful first import.</p></div><a href="/guides/backup-and-organize-android-call-recordings" class="button">Read the Android backup guide</a></div></section>
+    </div>
+    <p class="note pattern-note">Dates without a UTC offset don’t identify the phone’s time zone. Check dates and contacts after a small import. A file’s modification date can change when you copy it.</p>
+  </section>
+  <section class="closing">
+    <div class="container">
+      <div>
+        <h2>Start with a copy.<br />Keep your originals.</h2>
+        <p>Follow the backup guide to copy a few recordings and check the results before importing the rest.</p>
+      </div>
+      <a href="/guides/backup-and-organize-android-call-recordings" class="button">Read the Android backup guide</a>
+    </div>
+  </section>
 </SiteLayout>
 <style>
   .compatibility-intro {
-    max-width: none;
-    padding-block: clamp(2.5rem, 5.2vw, 5rem) clamp(1.5rem, 3vw, 2.75rem);
+    padding-block: clamp(2.25rem, 5vw, 5rem);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: clamp(2rem, 5vw, 5rem);
   }
 
   .compatibility-intro h1 {
-    max-width: 22ch;
+    max-width: 15ch;
     margin-bottom: 1rem;
     font-size: clamp(2.375rem, 5vw, 4.5rem);
     letter-spacing: -.04em;
@@ -76,6 +186,8 @@ const patterns = [
   }
 
   .compatibility-intro p {
+    font-size: clamp(1rem, 1.45vw, 1.125rem);
+    max-width: 50ch;
     margin-bottom: .625rem;
   }
 
@@ -89,6 +201,12 @@ const patterns = [
     align-items: center;
     min-height: 2.75rem;
     font-size: .9375rem;
+  }
+
+  @media (max-width: 54rem) {
+    .compatibility-intro { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+    .compatibility-intro h1 { max-width: 19ch; }
+    .compatibility-jumps { column-gap: 1rem; }
   }
 
   .compatibility-checks {
@@ -139,6 +257,14 @@ const patterns = [
     border-top: 1px solid var(--line);
   }
 
+  #android-backup details { margin-top: 1rem; border-top: 1px solid var(--line); }
+  #android-backup summary { padding-block: .75rem; color: var(--blue); font-weight: 700; }
+  #android-backup h2 { margin-bottom: 1rem; }
+  #android-backup ol { margin: 0; padding-left: 1.5rem; }
+  #android-backup li { padding-left: .5rem; }
+  #android-backup li + li { margin-top: .875rem; }
+  #android-backup li::marker { color: var(--blue); font-weight: 700; }
+
   .access-list {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -153,24 +279,10 @@ const patterns = [
     padding-top: 1.125rem;
   }
 
-  .access-list article > div {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: .5rem 1rem;
-    margin-bottom: .75rem;
-  }
-
   .access-list h3 {
-    margin: 0;
+    margin: 0 0 .625rem;
     font-size: 1.25rem;
     letter-spacing: -.025em;
-  }
-
-  .access-list .pill {
-    background: var(--archive);
-    font-size: .8125rem;
-    white-space: normal;
   }
 
   .access-list p {
@@ -181,10 +293,12 @@ const patterns = [
   .access-list .text-link {
     display: inline-flex;
     align-items: center;
-    margin-top: auto;
+    margin-top: 0;
     min-height: 2.75rem;
     font-size: .9375rem;
   }
+
+  .access-list strong { color: var(--ink); font-weight: 650; }
 
   .sources-note {
     margin: 2rem 0 0;

@@ -8,7 +8,7 @@ const directory = path.resolve(fileURLToPath(new URL('../dist/', import.meta.url
 const contentTypes: Record<string, string> = {
     '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript',
     '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml',
-    '.woff2': 'font/woff2', '.xml': 'application/xml', '.txt': 'text/plain',
+    '.woff2': 'font/woff2', '.xml': 'application/xml', '.txt': 'text/plain', '.md': 'text/markdown', '.mp3': 'audio/mpeg',
 };
 
 export const test = base.extend<{}, { staticOrigin: string }>({
