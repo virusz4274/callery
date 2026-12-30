@@ -5,6 +5,7 @@ import useSWR from 'swr';
 import { Button, Card, Chip, Spinner } from '@heroui/react';
 import { KeyRound, Plus } from 'lucide-react';
 import { INTEGRATION_SCOPES, SCOPE_LABELS } from '@/lib/integrations/shared';
+import { publicEnv } from '@/lib/public-env';
 import { useTeamPolicy } from '@/hooks/use-team-policy';
 import { documentationHref } from '@/lib/public-site-policy';
 import { ConnectedApps } from './connected-apps';
@@ -16,10 +17,10 @@ type Scope = typeof INTEGRATION_SCOPES[number];
 const tokensUrl = '/api/user/api-tokens';
 const defaultScopes: Scope[] = ['recordings:upload', 'recordings:read'];
 
-export function IntegrationSettings({ isAdmin }: { isAdmin: boolean }) {
+export function IntegrationSettings({ isAdmin, expectedSubject }: { isAdmin: boolean; expectedSubject?: string }) {
     const team = useTeamPolicy();
-    const { data: tokens = [], isLoading, error: loadError, mutate: load } = useSWR(tokensUrl, url => integrationRequest<SettingsToken[]>(url));
-    const webhooks = useRecordingWebhooks();
+    const { data: tokens = [], isLoading, error: loadError, mutate: load } = useSWR(tokensUrl, url => integrationRequest<SettingsToken[]>(url, 'GET', undefined, expectedSubject));
+    const webhooks = useRecordingWebhooks(expectedSubject);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [name, setName] = useState('');
@@ -28,6 +29,7 @@ export function IntegrationSettings({ isAdmin }: { isAdmin: boolean }) {
     const [date, setDate] = useState('');
     const [secret, setSecret] = useState<string | null>(null);
     const permissions = INTEGRATION_SCOPES.filter(scope =>
+        (scope !== 'account:usage' || publicEnv.NEXT_PUBLIC_ENABLE_BILLING) &&
         (!scope.startsWith('company:') || (isAdmin && team?.enabled)) &&
         (scope !== 'webhooks:manage' || webhooks.data?.supported));
 
@@ -35,7 +37,7 @@ export function IntegrationSettings({ isAdmin }: { isAdmin: boolean }) {
         setBusy(true);
         setError('');
         try {
-            const result = await integrationRequest<{ secret?: string }>(tokensUrl + path, method, body);
+            const result = await integrationRequest<{ secret?: string }>(tokensUrl + path, method, body, expectedSubject);
             if (result.secret) setSecret(result.secret);
             if (!path) {
                 setName('');
@@ -59,11 +61,11 @@ export function IntegrationSettings({ isAdmin }: { isAdmin: boolean }) {
                 <IntegrationUrl kind="API" />
                 <div className="space-y-2 text-sm leading-6">
                     <p>Send audio and your call ID with <code>POST /recordings</code>. Use the returned ID with <code>{'GET /recordings/{id}'}</code> to check progress and get the transcript and summary.</p>
-                    <div className="flex flex-wrap gap-x-5 gap-y-1 text-accent underline underline-offset-2">
+                    {!expectedSubject && <div className="flex flex-wrap gap-x-5 gap-y-1 text-accent underline underline-offset-2">
                         <a href={`${documentationHref('integration-api')}#quick-start`} target="_blank" rel="noreferrer">Upload and transcript examples</a>
                         <a href="/api/v1/openapi.json" target="_blank" rel="noreferrer">OpenAPI reference</a>
                         <a href="#connected-apps">Connect an AI app</a>
-                    </div>
+                    </div>}
                 </div>
                 {error && <p role="alert" className="text-sm text-danger">{error}</p>}
                 {secret ? <IntegrationSecret kind="API token" value={secret} onDismiss={() => setSecret(null)} /> :
@@ -104,7 +106,7 @@ export function IntegrationSettings({ isAdmin }: { isAdmin: boolean }) {
                     </form>}
             </Card.Content>
         </Card>
-        <RecordingWebhooks state={webhooks} tokens={tokens} tokensLoading={isLoading} tokenError={!!loadError} />
+        <RecordingWebhooks state={webhooks} tokens={tokens} tokensLoading={isLoading} tokenError={!!loadError} expectedSubject={expectedSubject} />
         <Card className="border border-border bg-surface shadow-none"><Card.Content className="space-y-4 p-4 sm:p-5">
             <div className="flex items-center gap-3"><KeyRound className="size-5" /><h3 className="text-lg font-semibold">Your API tokens</h3></div>
             {loadError && <p role="alert" className="text-sm text-danger">{loadError.message}</p>}
@@ -123,6 +125,6 @@ export function IntegrationSettings({ isAdmin }: { isAdmin: boolean }) {
             })}
             {!isLoading && loadError && <Button size="sm" variant="secondary" onPress={() => { void load(); }}>Retry loading</Button>}
         </Card.Content></Card>
-        <ConnectedApps />
+        <ConnectedApps expectedSubject={expectedSubject} />
     </div>;
 }

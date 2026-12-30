@@ -15,7 +15,7 @@ import { SettingsSection } from './settings-section';
 import { POSTPAID_MINIMUM_MINOR } from '../../../shared/postpaid-terms';
 
 /** Mount with an account-specific key so a confirmation never follows an account switch. */
-export function AccountClosureSettings({ user }: { user: AppUser }) {
+export function AccountClosureSettings({ user, mobileReturn }: { user: AppUser; mobileReturn?: string }) {
     const auth = useAuthActions();
     const policy = useTeamPolicyState();
     const [open, setOpen] = useState(false);
@@ -83,7 +83,7 @@ export function AccountClosureSettings({ user }: { user: AppUser }) {
         try {
             await auth.signOut();
             // Signing out may unmount Settings; this navigation must still run.
-            window.location.replace(buildLoginRedirectHref('/settings?tab=profile'));
+            window.location.replace(buildLoginRedirectHref(mobileReturn ?? '/settings?tab=profile'));
         } catch {
             if (mounted.current) setError('We could not sign you out. Try signing in again once your connection is restored.');
         } finally {
@@ -91,6 +91,10 @@ export function AccountClosureSettings({ user }: { user: AppUser }) {
             if (mounted.current) setPending(false);
         }
     };
+
+    const exportAdvice = mobileReturn
+        ? <p className="text-sm text-muted">To keep a copy of your recordings, export them from the app before deleting your account.</p>
+        : <Link href="/settings?tab=export" className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">Export your recordings first</Link>;
 
     return <SettingsSection title="Delete account">
         <Card className="gap-0 rounded-xl border border-danger/25 bg-surface p-0 shadow-none">
@@ -103,7 +107,7 @@ export function AccountClosureSettings({ user }: { user: AppUser }) {
                         : policy.team?.enabled ? <p className="text-sm leading-6 text-muted">Contact your administrator to remove your access. Company recordings are retained under the company policy.</p>
                             : <>
                                 <p className="text-sm leading-6 text-muted">Permanently delete your account, recordings, transcripts, contacts, and exports. This cannot be undone.</p>
-                                <Link href="/settings?tab=export" className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">Export your recordings first</Link>
+                                {exportAdvice}
                                 <div><Button variant="danger-soft" className="min-h-11" onPress={() => setOpen(true)}>Delete account</Button></div>
                             </>}
             </Card.Content>
@@ -115,7 +119,7 @@ export function AccountClosureSettings({ user }: { user: AppUser }) {
                 <Modal.Body className="space-y-4 px-5 py-4">
                     <p className="text-sm leading-6">Your account and library will be permanently deleted. Access stops immediately; storage cleanup may continue in the background. There is no recovery window.</p>
                     {publicEnv.NEXT_PUBLIC_ENABLE_BILLING && <p className="text-sm leading-6 text-muted">Outstanding charges remain payable. We waive final usage balances below ${POSTPAID_MINIMUM_MINOR / 100}. Subscription cancellation follows the existing billing period. Deleting your account does not issue a refund.</p>}
-                    <Link href="/settings?tab=export" className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">Export your recordings first</Link>
+                    {exportAdvice}
                     <TextField value={confirmationEmail} onChange={setConfirmationEmail} isDisabled={pending || reauthRequired}>
                         <Label>Type your email to confirm</Label>
                         <Input type="email" autoComplete="off" spellCheck={false} aria-describedby="closure-email-hint" className="min-h-11 text-base" />

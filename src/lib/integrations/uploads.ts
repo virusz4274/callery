@@ -41,6 +41,7 @@ export interface UploadSession {
 }
 export function uploadResponse(session: UploadSession, parts?: unknown[]) {
     return { id: session._id, state: session.state, fileSize: session.input.fileSize, partSize: PART_BYTES, partCount: Math.ceil(session.input.fileSize / PART_BYTES), expiresAt: session.expiresAt.toISOString(), recordingId: session.recordingId ?? null,
+        ...(session.bulkImportId && { bulkImportId: session.bulkImportId }),
         ...(parts ? { parts } : {}), ...(session.errorCode ? { errorCode: session.errorCode } : {}) };
 }
 /** Both preparation and completion use the original caller fields. Never infer
@@ -89,7 +90,8 @@ async function preparedContext(owner: string, input: UploadInput, db: Db) {
 type UploadPrincipal = { kind: 'integration'; owner: string; integrationId: string } | { kind: 'browser'; owner: string; integrationId: 'browser' };
 
 export async function createUpload(actor: ApiActor, input: UploadInput, requestKey: string, mode: 'direct' | 'simple' = 'direct'): Promise<UploadSession> {
-    return createPrincipalUpload({ kind: 'integration', owner: actor.principal.owner, integrationId: actor.principal.connectionId }, input, requestKey, mode);
+    const { bulkImportId, ...metadata } = input;
+    return createPrincipalUpload({ kind: 'integration', owner: actor.principal.owner, integrationId: actor.principal.connectionId }, metadata, requestKey, mode, bulkImportId);
 }
 
 /** Browser sessions authenticate with the current instance session, never an API credential. */
@@ -102,7 +104,7 @@ async function createPrincipalUpload(principal: UploadPrincipal, input: UploadIn
     const db = await integrationDb(); const uploads = db.collection<UploadSession>(IntegrationCollections.uploads);
     const existing = await uploads.findOne({ owner: principal.owner, integrationId: principal.integrationId, requestKey });
     const signature = fingerprint({ input, mode, ...(bulkImportId ? { bulkImportId } : {}) });
-    if (bulkImportId !== undefined && (principal.kind !== 'browser' || !await db.collection<{ _id: string; owner: string }>('transcription_imports').findOne({ _id: bulkImportId, owner: principal.owner }))) {
+    if (bulkImportId !== undefined && !await db.collection<{ _id: string; owner: string }>('transcription_imports').findOne({ _id: bulkImportId, owner: principal.owner })) {
         throw new ApiError(404, 'import_not_found', 'Bulk import not found for this account.');
     }
     if (existing) {
@@ -114,7 +116,7 @@ async function createPrincipalUpload(principal: UploadPrincipal, input: UploadIn
     if (input.externalId) {
         const duplicate = await db.collection<Recording>(Collections.RECORDINGS).findOne({ authSubject: principal.owner, 'integration.source': input.source, 'integration.externalId': input.externalId });
         if (duplicate) {
-            if (duplicate.integration?.fingerprint !== fingerprint(input)) throw new ApiError(409, 'external_id_conflict', 'The source/external ID already identifies a different recording.');
+            if (duplicate.integration?.fingerprint !== fingerprint(input) || (bulkImportId && duplicate.bulkImportId !== bulkImportId)) throw new ApiError(409, 'external_id_conflict', 'The source/external ID already identifies a different recording or import.');
             return duplicateReceipt(principal, input, requestKey, signature, duplicate, db, mode, bulkImportId);
         }
     }
@@ -257,7 +259,7 @@ export async function completeUpload(session: UploadSession, database?: Db) {
             catch (error) {
                 if (!(error instanceof MongoServerError) || error.code !== 11000) throw error;
                 recording = await db.collection<Recording>(Collections.RECORDINGS).findOne({ $or: [{ ingestionId: session._id }, ...(session.input.externalId ? [{ authSubject: session.owner, 'integration.source': session.input.source, 'integration.externalId': session.input.externalId }] : [])] });
-                if (!recording || recording.integration?.fingerprint !== fingerprint(session.input)) throw new ApiError(409, 'external_id_conflict', 'The source/external ID already identifies another recording.');
+                if (!recording || recording.integration?.fingerprint !== fingerprint(session.input) || (session.bulkImportId && recording.bulkImportId !== session.bulkImportId)) throw new ApiError(409, 'external_id_conflict', 'The source/external ID already identifies another recording or import.');
             }
         }
         if (recording.ingestionId === session._id) {

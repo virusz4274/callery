@@ -136,3 +136,48 @@ test('a duplicate insert after another simple receipt succeeds retains the origi
     await assert.rejects(createUpload(actor, { ...input, fileSize: 7 }, key, 'simple'),
         (error: unknown) => error instanceof ApiError && error.code === 'idempotency_conflict');
 });
+
+test('held history uploads require an owned import and cannot change to ordinary uploads on retry', async () => {
+    const db = shared[symbol] = new MemoryBillingDatabase();
+    const bulkImportId = '3aa3933c-d4ca-4fbf-bfcf-ff39cf6292bd';
+    const held = UploadSchema.parse({ ...input, bulkImportId });
+    const imported = { _id: bulkImportId, owner: 'someone-else' };
+    db.collection('transcription_imports').values.push(imported);
+    await assert.rejects(createUpload(actor, held, key, mode), { code: 'import_not_found' });
+    imported.owner = actor.principal.owner;
+    db.collection('integration_uploads').values.push({ _id: 'sample', owner: 'owner', integrationId: 'sample', requestKey: key,
+        state: 'uploading', fingerprint: fingerprint({ input, mode, bulkImportId }), bulkImportId });
+    assert.equal((await createUpload(actor, held, key, mode)).bulkImportId, bulkImportId);
+    await assert.rejects(createUpload(actor, input, key, mode), { code: 'idempotency_conflict' });
+    db.collection('recordings').values.push({ _id: new ObjectId(), authSubject: 'owner',
+        integration: { source: input.source, externalId: input.externalId, fingerprint: fingerprint(input) } });
+    await assert.rejects(createUpload(actor, held, 'new-key', mode), { code: 'external_id_conflict' });
+});
+
+test('retrying a held form after a lost finalization checkpoint recovers its receipt without restarting storage', async t => {
+    const db = shared[symbol] = new MemoryBillingDatabase();
+    const bulkImportId = '3aa3933c-d4ca-4fbf-bfcf-ff39cf6292bd';
+    const recordingId = new ObjectId();
+    db.collection('transcription_imports').values.push({ _id: bulkImportId, owner: 'owner' });
+    db.collection('users').values.push({ ...userFixture(), authSubject: 'owner', uploadReceipts: { sample: new Date() } });
+    db.collection('recordings').values.push({ _id: recordingId, authSubject: 'owner', ingestionId: 'sample', bulkImportId,
+        fileSize: input.fileSize, duration: 1, createdAt: new Date() });
+    db.collection('integration_uploads').values.push({
+        _id: 'sample', requestKey: key, owner: 'owner', integrationId: 'sample', mode, input, state: 'finalizing',
+        fingerprint: fingerprint({ input, mode, bulkImportId }), bulkImportId, finalKey: 'sample', stagingKey: 'stage',
+        leaseUntil: new Date(0), createdAt: new Date(), expiresAt: new Date(Date.now() + 60000),
+    });
+    t.mock.method(ingestionStorage, 'create', async () => assert.fail('The upload was already assembled.'));
+    t.mock.method(ingestionStorage, 'remove', async () => {});
+    const body = new FormData();
+    body.set('metadata', JSON.stringify({ ...input, bulkImportId }));
+    body.set('file', new Blob([new Uint8Array(input.fileSize)]), 'recording');
+    const encoded = new Response(body);
+    const request = new Request('https://example.test/upload', { method: 'POST', headers: encoded.headers, body: await encoded.arrayBuffer() });
+    const result = await simpleUpload(request, actor, key);
+    assert.equal(result.state, 'completed');
+    assert.equal(result.recordingId, recordingId.toHexString());
+    assert.equal(result.bulkImportId, bulkImportId);
+    assert.equal(db.collection('recordings').values.length, 1);
+    assert.equal(db.collection('integration_jobs').values.length, 0);
+});

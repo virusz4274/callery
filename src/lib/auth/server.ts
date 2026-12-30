@@ -19,7 +19,7 @@ import { sendAuthEmail, type SendEmailInput } from '@/lib/email';
 import { logger } from '@/lib/logger';
 import { checkAuthEmailConfiguration, checkSignupAvailability, signupUnavailable } from './email-policy';
 import type { SessionUser } from './types';
-import { createOAuthTokenClaims, OAUTH_SCOPES } from '@/lib/integrations/oauth-state';
+import { availableOAuthScopes, createOAuthTokenClaims } from '@/lib/integrations/oauth-state';
 
 function escapeHtml(value: string): string {
     return value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -43,6 +43,8 @@ export function createAuth(db: Db, sendEmail: typeof sendAuthEmail = sendAuthEma
     const secret = getAuthSecret();
     const google = getGoogleCredentials();
     const worker = isMongoRequestScoped();
+    const scopes = availableOAuthScopes();
+    const defaultScopes = ['openid', 'profile', 'email', 'offline_access', 'recordings:read'];
     // EMAIL_PROVIDER=none means no sender exists, so accounts verify
     // implicitly (dev mode). Any real provider requires verification.
     const emailsEnabled = getAuthCapabilities().emailVerificationRequired;
@@ -103,14 +105,20 @@ export function createAuth(db: Db, sendEmail: typeof sendAuthEmail = sendAuthEma
         plugins: [bearer(), jwt({ disableSettingJwtHeader: true }), oauthProvider({
             // Worker events have distinct adapters for the same database.
             resourceSeedScope: worker ? 'process' : 'adapter',
-            loginPage: '/oauth/login', consentPage: '/oauth/consent', scopes: [...OAUTH_SCOPES],
+            // An existing resource otherwise silently strips new permissions at token issuance.
+            // Merge only the app's scope policy, retaining stored TTLs and disabled flags.
+            resourceSeedMode: 'merge',
+            loginPage: '/oauth/login', consentPage: '/oauth/consent', scopes,
             grantTypes: ['authorization_code', 'refresh_token'], accessTokenExpiresIn: 15 * 60,
             refreshTokenExpiresIn: 30 * 86400, refreshTokenReuseInterval: 0,
             allowDynamicClientRegistration: true, allowUnauthenticatedClientRegistration: true,
-            clientRegistrationDefaultScopes: ['openid', 'profile', 'email', 'offline_access', 'recordings:read'],
-            clientRegistrationAllowedScopes: ['recordings:upload', 'recordings:download', 'recordings:transcribe'],
+            clientRegistrationDefaultScopes: defaultScopes,
+            clientRegistrationAllowedScopes: scopes.filter(scope => !defaultScopes.includes(scope)),
             clientRegistrationDefaultResources: [`${process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, '') || 'http://localhost:9000'}/mcp/v1`, `${process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, '') || 'http://localhost:9000'}/api/v1`],
-            resources: ['/mcp/v1', '/api/v1'].map(path => ({ identifier: `${process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, '') || 'http://localhost:9000'}${path}`, allowedScopes: [...OAUTH_SCOPES], accessTokenTtl: 900, refreshTokenTtl: 30 * 86400 })),
+            resources: ['/mcp/v1', '/api/v1'].map(path => ({
+                identifier: `${process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, '') || 'http://localhost:9000'}${path}`,
+                allowedScopes: path === '/api/v1' ? scopes : [...defaultScopes, 'recordings:transcribe'],
+            })),
             extensions: [{ claims: { accessToken: async input => {
                 try { return await createOAuthTokenClaims(db, input); }
                 catch { throw new APIError('UNAUTHORIZED', { error: 'invalid_grant', error_description: 'Authorize this connection again.' }); }

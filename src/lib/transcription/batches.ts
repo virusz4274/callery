@@ -388,7 +388,10 @@ export async function updateTranscriptionBatch(owner: string, id: string, body: 
         const batches = db.collection<TranscriptionBatch>(BATCHES);
         let batch = await batches.findOne({ _id: id, owner });
         if (!batch) throw new ApiError(404, 'not_found', 'Batch not found.');
-        if (input.action === 'start' && (batch.provider !== input.provider || batch.model !== input.model
+        if (input.action === 'retry' && input.provider && (input.provider !== batch.provider || input.model !== batch.model)) {
+            conflict('The batch provider changed. Review it again before retrying.');
+        }
+        if ((input.action === 'start' || (input.action === 'resume' && input.recordingIds)) && (batch.provider !== input.provider || batch.model !== input.model
             || batch.recordingIds.length !== input.recordingIds?.length
             || batch.recordingIds.some((member, index) => member !== input.recordingIds?.[index]))) {
             conflict('The batch selection or provider changed. Refresh and review it before starting.');
@@ -466,7 +469,7 @@ export async function updateTranscriptionBatch(owner: string, id: string, body: 
                 || !job.processingStatus && job.state === 'needs_review') && !input.acknowledgeProviderOutcome) {
                 invalid('Acknowledge the uncertain provider outcome before retrying.');
             }
-            await validateStart(db, batch);
+            await validateStart(db, batch, input.reviewedMultiplier);
             const retryUpdate: NonNullable<TranscriptionBatch['retryUpdate']> = {
                 token: randomUUID(), target: batch.pauseRequested ? 'paused' : 'running',
                 members: failures.map(({ recordingId, attemptId }) => ({ recordingId, ...(attemptId ? { attemptId } : {}) })),

@@ -11,11 +11,12 @@ interface Destination { id: string; url: string; tokenId: string }
 interface WebhookSettings { supported: boolean; webhooks: Destination[] }
 interface TestResult { delivered: boolean; httpStatus: number | null }
 
-export function useRecordingWebhooks() {
-    return useSWR(endpoint, url => integrationRequest<WebhookSettings>(url));
+export function useRecordingWebhooks(expectedSubject?: string) {
+    return useSWR(endpoint, url => integrationRequest<WebhookSettings>(url, 'GET', undefined, expectedSubject));
 }
 
-export function RecordingWebhooks({ state, tokens, tokensLoading, tokenError }: {
+export function RecordingWebhooks({ state, tokens, tokensLoading, tokenError, expectedSubject }: {
+    expectedSubject?: string;
     state: ReturnType<typeof useRecordingWebhooks>;
     tokens: SettingsToken[];
     tokensLoading: boolean;
@@ -40,17 +41,17 @@ export function RecordingWebhooks({ state, tokens, tokensLoading, tokenError }: 
         setTest(null);
         try {
             if (action === 'test') {
-                const result = await integrationRequest<TestResult>(`${endpoint}/${id}/test`, 'POST', {});
+                const result = await integrationRequest<TestResult>(`${endpoint}/${id}/test`, 'POST', {}, expectedSubject);
                 setTest({ ...result, id });
                 return;
             }
             if (action === 'create') {
-                const result = await integrationRequest<{ signingSecret: string }>(endpoint, 'POST', { url: url.trim(), tokenId });
+                const result = await integrationRequest<{ signingSecret: string }>(endpoint, 'POST', { url: url.trim(), tokenId }, expectedSubject);
                 setSecret(result.signingSecret);
                 setUrl('');
                 setSelection('');
             } else {
-                await integrationRequest(`${endpoint}/${id}`, 'DELETE');
+                await integrationRequest(`${endpoint}/${id}`, 'DELETE', undefined, expectedSubject);
             }
             await mutate();
         } catch (failure) {

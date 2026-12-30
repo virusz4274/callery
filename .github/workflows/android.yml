@@ -1,0 +1,33 @@
+name: Android
+on:
+  pull_request:
+    paths: ['mobile/**', '.github/workflows/android.yml']
+  push:
+    branches: [main]
+    paths: ['mobile/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select runner JDK and install Android SDK packages
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37' 'build-tools;36.0.0' 'build-tools;37.0.0'
+      - name: Run host tests and lint, then build debug and unsigned release artifacts
+        run: |
+          ./gradlew --no-daemon :shared:jvmTest :androidApp:testDebugUnitTest :androidApp:lintDebug \
+            :androidApp:assembleDebug :androidApp:assembleDebugAndroidTest \
+            :androidApp:lintRelease :androidApp:assembleRelease :androidApp:bundleRelease
+          test -z "$(git status --porcelain -- shared/schemas)"

@@ -35,7 +35,6 @@ async function claimOrdinaryDeletion<T>(db: Db, subject: string, write: () => Pr
 
 export async function requestRecordingDeletion(actor: ApiActor, id: string, database?: Db) {
     requireScope(actor, 'recordings:delete');
-    if (actor.principal.kind !== 'api-key') throw new ApiError(403, 'api_key_required', 'Use an API key to delete recordings.');
     if (!/^[a-f\d]{24}$/i.test(id)) throw new ApiError(404, 'not_found', 'Recording not found.');
     id = id.toLowerCase();
     const db = database ?? await integrationDb();
@@ -49,7 +48,7 @@ export async function requestRecordingDeletion(actor: ApiActor, id: string, data
     if (recording) await requireFinalized(db, recording);
     const now = new Date();
     if (recording) {
-        const tokenId = actor.principal.credentialId;
+        const tokenId = actor.principal.kind === 'oauth' ? actor.principal.connectionId : actor.principal.credentialId;
         const claim = await claimOrdinaryDeletion(db, owned.authSubject, () => recordings.updateOne({ ...owned, apiDeletion: { $exists: false } }, {
             $set: { apiDeletion: {
                 requestedAt: now, retryAt: now, auditId: new ObjectId(), actorId: actor.user._id.toHexString(),

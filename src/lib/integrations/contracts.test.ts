@@ -58,7 +58,24 @@ test('bounded JSON and typed errors provide actionable status without leaking in
 test('OpenAPI documents every implemented public operation and valid schema references', () => {
     const document = openApiDocument(); assert.equal(document.openapi, '3.1.0');
     for (const path of ['/capabilities', '/me', '/uploads', '/uploads/{id}', '/uploads/{id}/parts', '/uploads/{id}/complete', '/recordings', '/recordings/search', '/recordings/status', '/recordings/contacts/resolve', '/recordings/{id}', '/recordings/{id}/transcript', '/recordings/{id}/transcript/context', '/recordings/{id}/download', '/recordings/{id}/transcribe', '/webhooks', '/webhooks/{id}/deliveries', '/webhooks/{id}/deliveries/{deliveryId}/replay', '/openapi.json']) assert.ok(path in document.paths, path);
+    assert.ok('x-required-scope' in document.paths['/recordings/{id}'].delete);
     assert.equal(document.paths['/recordings/{id}'].delete['x-required-scope'], 'recordings:delete');
+    assert.deepEqual(document.paths['/recordings/{id}'].delete.security, [{ apiToken: [] }, { oauth2: ['recordings:delete'] }]);
+    for (const path of ['/recordings/{id}/organize', '/recordings/{id}/editor', '/recordings/{id}/transcript/refresh',
+        '/recordings/{id}/shares', '/recordings/{id}/shares/{shareId}', '/contacts', '/contacts/{id}', '/contacts/sync',
+        '/contacts/disconnect', '/files', '/preferences', '/providers', '/notifications', '/notifications/read',
+        '/notifications/clear', '/exports', '/transcription/workspace', '/transcription/imports', '/transcription/batches',
+        '/transcription/batches/{id}', '/transcription/progress', '/transcription/indexing']) assert.ok(path in document.paths, path);
+    for (const path of Object.values(document.paths)) {
+        for (const operation of Object.values(path)) {
+            if (!('security' in operation)) continue;
+            for (const requirement of operation.security) {
+                if ('oauth2' in requirement) for (const scope of requirement.oauth2 ?? []) {
+                    assert.ok(scope in document.components.securitySchemes.oauth2.flows.authorizationCode.scopes, scope);
+                }
+            }
+        }
+    }
     assert.equal(document.paths['/webhooks'].post['x-required-scope'], 'webhooks:manage');
     for (const path of ['/recordings/{id}/transcript/context', '/recordings/contacts/resolve'] as const) {
         const operation = document.paths[path].get;
@@ -79,11 +96,13 @@ test('OpenAPI describes CRM upload inputs and the resumable session returned to 
     const { UploadInput, UploadSession: sessionSchema } = openApiDocument().components.schemas;
     const input = UploadSchema.parse({ fileName: 'fixture.wav', fileSize: 16044, mimeType: 'audio/wav',
         recordedAt: '2026-10-09T12:00:00+05:30', contactId: null, contactName: 'Synthetic caller', phoneNumber: '+12025550123',
+        bulkImportId: '00000000-0000-4000-8000-000000000001',
         source: 'fixture-crm', externalId: 'call-42', metadata: { dealId: 'deal-42' }, tags: ['sales'] });
     assert.deepEqual(Object.keys(UploadInput.properties).sort(), Object.keys(input).sort());
     assert.deepEqual(UploadInput.dependentRequired.externalId, ['source']);
     const session = { _id: 'fixture', state: 'uploading', input, expiresAt: new Date(0) } as UploadSession;
     assert.deepEqual(sessionSchema.required.toSorted(), Object.keys(uploadResponse(session)).sort());
+    assert.equal(uploadResponse({ ...session, bulkImportId: input.bulkImportId }).bulkImportId, input.bulkImportId);
     const part = { partNumber: 1, etag: 'fixture-etag', size: input.fileSize };
     const result = uploadResponse(session, [part]);
     assert.equal(result.recordingId, null);

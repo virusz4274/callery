@@ -1,8 +1,8 @@
 # Recording integration API
 
 Follow the [quick start](#quick-start) to connect a CRM, sync client or other trusted
-tool using the API URL and a named token from **Settings → Integrations**. No Android
-client is included. The machine-readable contract is `GET /api/v1/openapi.json`.
+tool using the API URL and a named token from **Settings → Integrations**.
+The machine-readable contract is `GET /api/v1/openapi.json`.
 
 The public website publishes this guide and [AI assistant setup](mcp-platforms.md).
 Each app instance exposes its live OpenAPI contract at `/api/v1/openapi.json`;
@@ -39,7 +39,15 @@ the key owns its uploads; there is no arbitrary upload-on-behalf-of-user field.
 | `recordings:read` | List/read the owner's recordings, summaries, and transcripts |
 | `recordings:download` | Get short-lived audio playback/download URLs |
 | `recordings:transcribe` | Explicitly request transcription of an owned recording |
+| `recordings:edit` | Organize recordings, read correction sources and edit text and speakers |
+| `recordings:share` | Issue, list and revoke public links |
 | `recordings:delete` | Request permanent deletion of an owned recording |
+| `contacts:read` | Read personal contacts and connection status |
+| `contacts:sync` | Sync or disconnect an existing Google Contacts connection |
+| `account:settings` | Read and update profile and preferences |
+| `notifications:manage` | Read, mark or clear notifications |
+| `archive:export` | Request and access full personal archive exports |
+| `account:usage` | Read the owner's plan and usage on instances with billing enabled |
 | `webhooks:manage` | Manage outbound events for this account on supported runtimes |
 | `company:recordings:read` | Read the company archive, for current company administrators |
 | `company:recordings:download` | Download company audio, for current company administrators |
@@ -53,6 +61,23 @@ completion tokens. Token management endpoints require an instance-native session
 upload-only tokens. The transcription permission controls explicit API requests.
 Transcription eligibility, quotas, configured providers, and company overrides
 still apply. Recording retention also follows account/company settings.
+
+### Plan and usage
+
+On instances with billing enabled, an API key or OAuth grant with the explicit
+`account:usage` permission receives a read-only `plan` object from `GET /api/v1/me`.
+Other callers receive the usual account information without `plan`. This scope
+doesn't authorize purchases or billing changes. Check server discovery for
+support before requesting it.
+
+`plan.name` and `plan.status` describe the current plan. Status is `trial`,
+`active`, `ending` for scheduled cancellation, `expired`, or `attention` when
+the account needs review. If present, `accessUntil` gives the current trial
+or paid period end in UTC. `transcriptionUsed`, `transcriptionReserved` and
+`transcriptionAllocation` measure included usage in weighted seconds.
+`storageAllowance` includes active storage packs in bytes. Use the top-level
+`storageUsed` and `storageUnlimited` fields alongside it. The server rechecks
+access and quotas when each operation starts.
 
 For automatic uploads, an owner using Gemini 3.5 Transcribe may opt into
 ElevenLabs or Soniox for recordings longer than 30 minutes. Otherwise the
@@ -104,7 +129,33 @@ management operations are not authorized by a recording API key. Clients that
 omit the initial scope receive the read/offline-access default rather than
 implicit write access.
 
+HTTP API clients request the precise permissions at registration and authorization.
+Use the server's advertised scopes and check `GET /api/v1/me` after consent.
+New permissions require explicit approval. An existing access or refresh token
+cannot acquire them automatically. Webhook management via the integration API
+and company-wide permissions remain API-key only.
+
 For interactive ChatGPT/Claude/Gemini connections, see [MCP setup](mcp-platforms.md).
+
+### Browser approval from a mobile app
+
+Use the system browser on the same HTTPS Callery origin. The following pages
+require a signed-in browser session matching the profile ID from `GET /api/v1/me`
+(`data.user.id`). The ID selects the expected account and cannot authorize a request.
+Use a URL builder and do not include bearer credentials or a return URL.
+
+| Page outside the API prefix | Action |
+| --- | --- |
+| `/oauth/google-contacts?account=ID` | Review contact access, then continue to Google's read-only consent screen |
+| `/oauth/account?account=ID&section=password` | Change a password with the current password for credential accounts |
+| `/oauth/account?account=ID&section=close` | Review account deletion and confirm the email, with fresh sign-in when required |
+| `/oauth/account?account=ID&section=integrations` | Manage named API tokens, webhooks on supported servers, and connected apps |
+
+These pages never issue API credentials to the launching app. Google returns to
+the instance's existing Contacts callback. The browser verifies the original
+account and a ten-minute state before exchanging the code. Refresh account or
+sync status when the app resumes. A changed password or revoked session can
+require signing in again.
 
 ## Quick start
 
@@ -327,6 +378,34 @@ Replace the sample byte count with the actual file length. Retain the metadata
 for retries. IDs inside arbitrary metadata do not grant access to another
 Callery account or implicitly create contacts.
 
+## Import history without starting automatic transcription
+
+Use `POST /api/v1/transcription/imports` with `{}` and `recordings:upload`.
+The response contains `importId` and `mode: "held"`. Include that UUID as
+`bulkImportId` in the metadata of **every** historical upload, for either
+multipart form or direct upload. Check the echoed ID on the receipt. Preserve
+it alongside the idempotency key for retries. If the server lacks held imports,
+stop the import and let the owner decide how to proceed. Ordinary uploads can
+trigger paid processing immediately. Held recordings still consume storage.
+
+All paths in the following table are relative to `/api/v1/transcription`.
+Reads require `recordings:read`. Batch and indexing writes also require
+`recordings:transcribe`.
+
+| Request | Behavior |
+| --- | --- |
+| `GET /workspace` | Read waiting calls, batches, providers, counts and independent cursors. Pass `waitingAfter` and `batchesAfter` from the previous response, or `end` for a finished list. Where present, `providerWeights` estimates weighted seconds by compatible provider. |
+| `GET /progress?id=ID&id=ID` | Poll up to ten batches in one request. |
+| `POST /batches` | Save a draft with `recordingIds` (1–1000 unique IDs), `name`, `provider`, and `reviewedMultiplier`. |
+| `POST /batches/{id}` | Send `action` with `edit`, `remove`, `pause`, `exclude_deleted`, `adopt_policy`, `start`, `resume` or `retry`. Use the draft fields when editing. |
+| `POST /indexing` | Send `{"scope":{}}` for search indexing status. Scope accepts archive, star, tag, contact and date filters. To queue work, add `approvedMaximum` (1–100) and `approveProcessing: true`. |
+
+Starting, resuming or retrying a batch requires explicit review. Send the
+ordered `recordingIds`, `provider`, `model`, `reviewedMultiplier` and
+`approveProcessing: true` together. For retries send only failed members
+and acknowledge an uncertain provider outcome only after review. Reload
+changed selections and prices before asking for approval again.
+
 ## Read, download, and process recordings
 
 ```sh
@@ -341,8 +420,9 @@ List results support `page` (default 1), `limit` (default 20, max 100), `search`
 `source`, `externalId`, `contactId`, `startDate`, `endDate`, `archiveState=active|archived|all`,
 `isStarred=true|false`, and repeated `tags` parameters. Every requested tag must
 match, ignoring case and surrounding whitespace. Use at most 50 tags of 64
-characters. Recording lists are newest first and use literal case-insensitive
-keyword matching. The default `archiveState` is `active`. `page` is capped
+characters. Set `sort=newest|oldest|longest|shortest` (default `newest`) or
+`needsTranscription=true` to narrow the list. Keyword matching is literal and
+case-insensitive. The default `archiveState` is `active`. `page` is capped
 at 100000 and `search` at 200 characters. Date-only end bounds include the whole UTC
 day. Company read scope makes the list cover the company archive. Otherwise,
 results belong to the token creator. Download URLs expire after five minutes.
@@ -355,15 +435,45 @@ fails or enters `needs_review`, check `data.processingStatus` before retrying.
 
 | Result | Client action |
 | --- | --- |
-| `retryAction: "resume_enrichment"` | Request transcription again to resume unfinished AI work from the saved transcript. Callery skips the audio step and its charge. |
+| `retryAction: "resume_enrichment"` | When `transcriptRefreshPending` is true, use the correction refresh endpoint with `mode: "resume"`. Otherwise request transcription again. Both resume from the saved transcript. |
 | `409 transcription_review_required` | Ask the owner to check the previous provider outcome. Only after explicit approval, repeat the request with `"acknowledgeProviderOutcome": true`. The provider may charge again. |
 | `409 processing_review_required` | Contact the administrator. Acknowledgment cannot release a held reservation. Wait for the review to finish before requesting a retry. |
 | `409 batch_approval_required` | Ask the owner to start or retry the batch in **Transcription**. |
 
 For `empty_transcript` or `transcript_envelope_exceeded`, a previous transcript
 can remain available while the new attempt needs review. Check the status
-before treating text as a new result. Replacing saved corrections or speaker
-names requires confirmation in the Callery app.
+before treating text as a new result. To replace a completed transcript, first
+confirm the cost and loss of edits with the owner. Include `reprocess: true` and
+`replaceTranscriptEdits: {expectedRevision, expectedVersion}` in the transcription
+request. This requires read and edit permissions in addition to transcription.
+
+### Recording organization, corrections and sharing
+
+The following paths are relative to `/api/v1/recordings/{id}`. All require
+`recordings:read` and operate only on recordings owned by the signed-in user.
+Organization and transcript editing also require `recordings:edit`.
+
+- `POST /organize` accepts `isStarred`, `isArchived` or a replacement `tags`
+  array paired with the original `expectedTags`. On conflict, preserve the draft
+  and reload. A successful write returns the updated recording.
+- `GET /editor` returns `revision`, `version` and `originalTexts` keyed by
+  segment index. The first two fields also appear on recording detail as
+  `transcriptRevision` and `transcriptVersion`. Use those values for editing.
+  Search and transcript page cursors have a separate reader revision.
+- `POST /transcript` takes `expectedRevision`, `expectedVersion`, optional
+  `speakerNames` keyed by speaker ID (empty name removes an alias), and
+  up to 100 `changes` within a 64 KiB JSON request. Each change uses a zero-based
+  `index` and either `text` or `reset: true`. The response is the updated
+  recording. Saving text marks affected AI output stale without queuing work.
+- `POST /transcript/refresh` takes `expectedRevision` and `mode` set to
+  `search`, `all` or `resume`. This may incur processing charges and requires
+  `recordings:transcribe`.
+- `POST /shares` takes a future ISO timestamp with timezone in `expiresAt`.
+  `GET /shares` returns `shares` with IDs, URLs, expiration and status. Both
+  require `recordings:share` and `recordings:download`. Anyone with an active
+  link can access the shared recording. Treat URLs as secrets.
+  `DELETE /shares/{shareId}` requires read and share permission and revokes
+  that link. Public sharing is disabled in company mode.
 
 ### Reconcile processing status in batches
 
@@ -382,16 +492,41 @@ The key needs `recordings:read` or a current administrator's
 
 ### Delete a completed recording
 
-`DELETE /api/v1/recordings/{id}` requires a named API key with
-`recordings:delete`. The recording must belong to the account owning the key.
+`DELETE /api/v1/recordings/{id}` requires an explicit `recordings:delete` grant on
+a named API key or OAuth connection. The caller must own the recording.
 Company archive mode also requires that account to be a current company
 administrator. The server returns `202` and `state: "pending"` when permanent
 deletion is queued. Callery's scheduler retries interrupted removal.
 Reissue the same request to check progress. `200` with `state: "deleted"` means
-there is no recording under that ID for the API key's owner. While deletion is
+there is no recording under that ID for the authenticated owner. While deletion is
 pending the API blocks new audio download URLs and explicit transcription.
 Previously generated Callery export archives can contain the recording until
 their seven-day expiry. Remove the integration's own copies separately.
+
+### Personal library and account endpoints
+
+Paths below are relative to `/api/v1`. `GET /me` includes `company` to identify
+company-managed settings. Account password changes, account closure and
+credential management use the session-only browser pages above.
+
+| Request | Permission and result |
+| --- | --- |
+| `GET /dashboard` | `recordings:read` returns `totalRecordings`, `newThisMonth`, `unknownCallers` and `avgDuration`. |
+| `GET /files` | `recordings:read` browses active calls. Repeat `folder` for caller, year and month, in order. Pass `cursor` to continue. |
+| `GET /providers` | `recordings:read` lists currently available providers, multipliers and limits. |
+| `GET /contacts`, `GET /contacts/{id}` | `contacts:read` reads a personal contact or lists contacts with `search`, `skip` and `limit` (1–100). The list includes total count and sync status. |
+| `POST /contacts/sync`, `POST /contacts/disconnect` | `contacts:sync` updates or disconnects a previously authorized Google Contacts connection. |
+| `GET /preferences`, `POST /preferences` | `account:settings` reads effective settings or updates `firstName`, `lastName`, `phoneNumber`, `timezone` and nested preferences. |
+| `GET /notifications` | `notifications:manage` lists messages, unread count and next cursor. Pass `cursor` for the next page. |
+| `POST /notifications/read`, `POST /notifications/clear` | `notifications:manage` marks a message with `{id}` or all with `{"all":true}`. Clearing requires `{"confirm":true}`. |
+| `GET /exports`, `POST /exports` | `archive:export`, `recordings:read` and `recordings:download` are all required. Send `{}` to start or `{jobId}` to retry. Poll GET for the current job and keep temporary archive links private. |
+
+Preference writes use `notificationSettings.activityDigest` (`off`, `weekly`, `monthly`),
+`storageSettings.deletionPolicy` (`never`, `3m`, `6m`, `1y`), and
+`transcriptionSettings` (`autoTranscribe`, `defaultProvider`, `defaultModel`,
+`longRecordingProvider`). Storage changes also require `recordings:delete`.
+Processing changes require `recordings:transcribe`. Confirm the effect on
+existing recordings and future charges before applying these changes.
 
 ### Receive signed recording events
 
@@ -469,8 +604,10 @@ curl -X POST "$BASE_URL/api/v1/recordings/search" \
 ```
 
 The JSON body accepts `query` (1–2000 characters), `page` (1–100000, default 1),
-`pageSize` (1–50, default 10), optional owned `contactId`, and optional date-only
-`startDate`/`endDate` (`YYYY-MM-DD`). It also accepts `archiveState`, boolean
+`pageSize` (1–50, default 10), optional owned `contactId`, and optional
+`startDate`/`endDate` as UTC dates (`YYYY-MM-DD`) or ISO UTC timestamps ending in
+`Z`. A date-only end includes the entire UTC day. For a local calendar day,
+convert the start and inclusive end to UTC timestamps. It also accepts `archiveState`, boolean
 `isStarred`, and a `tags` array with the same all-tag matching rules as listing.
 The start cannot be after the end. It returns
 `recordings`, `page`, `pageSize`, `totalCount`, `hasMore`, `mode`, `coverage`, and

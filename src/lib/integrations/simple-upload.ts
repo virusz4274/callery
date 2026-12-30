@@ -37,7 +37,10 @@ export async function simpleUpload(request: Request, actor: ApiActor, key: strin
         task = (async () => {
             const currentSession = await createUpload(actor, metadata!, key, 'simple');
             session = currentSession;
-            if (currentSession.state === 'completed') { stream.resume(); return; }
+            // A retry after an interrupted completion already has all its bytes.
+            // Drain this form and let completeUpload reclaim the finalization lease.
+            // Recreating parts here would race the original attempt or maintenance.
+            if (currentSession.state === 'completed' || currentSession.state === 'finalizing') { stream.resume(); return; }
             ensureUploading(currentSession);
             const db = await integrationDb(); const uploads = db.collection<UploadSession>(IntegrationCollections.uploads); const lease = randomUUID();
             const claimed = await uploads.findOneAndUpdate({ _id: currentSession._id, state: 'uploading', leaseUntil: { $lte: new Date() } }, { $set: { leaseOwner: lease, leaseUntil: new Date(Date.now() + 5 * 60_000) } });

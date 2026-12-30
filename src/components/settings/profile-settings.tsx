@@ -51,11 +51,6 @@ export function ProfileSettings({
         profileForm.handleSubmit(onUpdateProfile)(e);
     };
 
-    const handlePasswordSubmit = (e: React.FormEvent) => {
-        e.preventDefault();
-        passwordForm.handleSubmit(onChangePassword)(e);
-    };
-
     return (
         <div className="space-y-6">
             <SettingsSection title="Personal information">
@@ -101,43 +96,53 @@ export function ProfileSettings({
                 </Card>
             </SettingsSection>
 
-            {user.canChangePassword && (
-                <SettingsSection title="Password" description="Change your account password. You will be logged out after a successful change.">
-                    <Card className="gap-0 rounded-xl border border-border bg-surface p-0 shadow-none">
-                        <form onSubmit={handlePasswordSubmit}>
-                            <Card.Content className="space-y-5 p-5 sm:p-6">
-
-                                <TextField
-                                    isInvalid={!!passwordForm.formState.errors.currentPassword}
-                                >
-                                    <Label>Current Password</Label>
-                                    <Controller name="currentPassword" control={passwordForm.control} render={({ field }) => <Input type="password" placeholder="Your current password" autoComplete="current-password" {...field} />} />
-                                    <FieldError>{passwordForm.formState.errors.currentPassword?.message as string}</FieldError>
-                                </TextField>
-                                <TextField
-                                    isInvalid={!!passwordForm.formState.errors.newPassword}
-                                >
-                                    <Label>New Password</Label>
-                                    <Controller name="newPassword" control={passwordForm.control} render={({ field }) => <Input type="password" placeholder="Enter a new password" autoComplete="new-password" {...field} />} />
-                                    <FieldError>{passwordForm.formState.errors.newPassword?.message as string}</FieldError>
-                                </TextField>
-                                <TextField
-                                    isInvalid={!!passwordForm.formState.errors.confirmPassword}
-                                >
-                                    <Label>Confirm New Password</Label>
-                                    <Controller name="confirmPassword" control={passwordForm.control} render={({ field }) => <Input type="password" placeholder="Confirm your new password" autoComplete="new-password" {...field} />} />
-                                    <FieldError>{passwordForm.formState.errors.confirmPassword?.message as string}</FieldError>
-                                </TextField>
-                            </Card.Content>
-                            <Card.Footer className="justify-end border-t border-default-100/80 px-5 py-4 md:px-6">
-                                <Button type="submit" variant="primary" className="rounded-lg px-5 font-medium" isPending={isPasswordSaving}>
-                                    {isPasswordSaving ? <Spinner color="current" size="sm" /> : "Change Password"}
-                                </Button>
-                            </Card.Footer>
-                        </form>
-                    </Card>
-                </SettingsSection>
-            )}
+            {user.canChangePassword && <PasswordSettings passwordForm={passwordForm} onChangePassword={onChangePassword} isPasswordSaving={isPasswordSaving} />}
         </div>
+    );
+}
+
+export function PasswordSettings({ passwordForm, onChangePassword, isPasswordSaving }:
+    Pick<ProfileSettingsProps, 'passwordForm' | 'onChangePassword' | 'isPasswordSaving'>) {
+    const handlePasswordSubmit = (e: React.FormEvent) => {
+        e.preventDefault();
+        passwordForm.handleSubmit(onChangePassword)(e);
+    };
+
+    return (
+        <SettingsSection title="Password" description="Change your account password. You will be logged out after a successful change.">
+            <Card className="gap-0 rounded-xl border border-border bg-surface p-0 shadow-none">
+                <form onSubmit={handlePasswordSubmit}>
+                    <Card.Content className="space-y-5 p-5 sm:p-6">
+
+                        <TextField
+                            isInvalid={!!passwordForm.formState.errors.currentPassword}
+                        >
+                            <Label>Current Password</Label>
+                            <Controller name="currentPassword" control={passwordForm.control} render={({ field }) => <Input type="password" placeholder="Your current password" autoComplete="current-password" {...field} />} />
+                            <FieldError>{passwordForm.formState.errors.currentPassword?.message as string}</FieldError>
+                        </TextField>
+                        <TextField
+                            isInvalid={!!passwordForm.formState.errors.newPassword}
+                        >
+                            <Label>New Password</Label>
+                            <Controller name="newPassword" control={passwordForm.control} render={({ field }) => <Input type="password" placeholder="Enter a new password" autoComplete="new-password" {...field} />} />
+                            <FieldError>{passwordForm.formState.errors.newPassword?.message as string}</FieldError>
+                        </TextField>
+                        <TextField
+                            isInvalid={!!passwordForm.formState.errors.confirmPassword}
+                        >
+                            <Label>Confirm New Password</Label>
+                            <Controller name="confirmPassword" control={passwordForm.control} render={({ field }) => <Input type="password" placeholder="Confirm your new password" autoComplete="new-password" {...field} />} />
+                            <FieldError>{passwordForm.formState.errors.confirmPassword?.message as string}</FieldError>
+                        </TextField>
+                    </Card.Content>
+                    <Card.Footer className="justify-end border-t border-default-100/80 px-5 py-4 md:px-6">
+                        <Button type="submit" variant="primary" className="rounded-lg px-5 font-medium" isPending={isPasswordSaving}>
+                            {isPasswordSaving ? <Spinner color="current" size="sm" /> : "Change Password"}
+                        </Button>
+                    </Card.Footer>
+                </form>
+            </Card>
+        </SettingsSection>
     );
 }

@@ -39,6 +39,7 @@ const metadata = z.custom<Record<string, unknown>>(value => {
     try { return Object.keys(value).every(key => key.length <= 100) && Buffer.byteLength(JSON.stringify(value)) <= 16 * 1024; } catch { return false; }
 }, 'Metadata must be a JSON object within 16 KiB and five nesting levels.');
 export const UploadSchema = z.object({
+    bulkImportId: z.uuid().optional(),
     fileName: z.string().trim().min(1).max(255),
     fileSize: z.number().int().positive().max(MAX_FILE_BYTES),
     mimeType: z.string().trim().min(1).max(127).optional(),

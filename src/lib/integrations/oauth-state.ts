@@ -1,10 +1,18 @@
 import { createHash } from 'node:crypto';
 import { ObjectId, type Db } from 'mongodb';
 import type { User } from '@/lib/db/types';
+import { publicEnv } from '@/lib/public-env';
 import { ApiError, type Scope } from './contracts';
+import { PERSONAL_API_SCOPES } from './shared';
 
 export const OAUTH_CONNECTIONS = 'integration_oauth_connections';
-export const OAUTH_SCOPES = ['openid', 'profile', 'email', 'offline_access', 'recordings:read', 'recordings:upload', 'recordings:download', 'recordings:transcribe'] as const;
+const PERSONAL_SCOPES = [
+    'recordings:read', 'recordings:upload', 'recordings:download', 'recordings:transcribe', ...PERSONAL_API_SCOPES, 'account:usage',
+] as const satisfies readonly Scope[];
+export function availableOAuthScopes() {
+    const permissions = PERSONAL_SCOPES.filter(scope => scope !== 'account:usage' || publicEnv.NEXT_PUBLIC_ENABLE_BILLING);
+    return ['openid', 'profile', 'email', 'offline_access', ...permissions];
+}
 export interface OAuthConnection {
     _id: string; owner: string; clientId: string; consentId: string; name: string;
     scopes: string[]; resources: string[]; sessionId: string; createdAt: Date; lastUsedAt?: Date; revokedAt?: Date;
@@ -53,4 +61,6 @@ export async function revokeOwnerOAuth(db: Db, owner: string) {
     await db.collection('oauthConsent').deleteMany({ userId: { $in: authUserIds(owner) } });
 }
 
-export function personalOAuthScopes(scopes: string[]): Scope[] { return scopes.filter((scope): scope is Scope => scope.startsWith('recordings:') && OAUTH_SCOPES.includes(scope as typeof OAUTH_SCOPES[number])); }
+export function personalOAuthScopes(scopes: string[]): Scope[] {
+    return PERSONAL_SCOPES.filter(scope => scopes.includes(scope) && (scope !== 'account:usage' || publicEnv.NEXT_PUBLIC_ENABLE_BILLING));
+}

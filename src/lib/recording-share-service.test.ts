@@ -35,8 +35,9 @@ test('owner creates, lists and reconstructs a full share; revocation immediately
     const created = await f.service.create('owner', f.id, '2030-01-02T00:00:00Z');
     assert.equal(created.status, 'active');
     assert.deepEqual(await f.service.list('owner', f.id), [created]);
+    await assert.rejects(f.service.revoke('owner', created.id, new ObjectId().toHexString()), /Share link not found/);
     assert.equal((await f.service.resolve(f.token(created.url)))?.recording.authSubject, 'owner');
-    await f.service.revoke('owner', created.id);
+    await f.service.revoke('owner', created.id, f.id);
     await f.service.revoke('owner', created.id);
     assert.equal(await f.service.resolve(f.token(created.url)), null);
     assert.equal((await f.service.list('owner', f.id))[0].status, 'revoked');

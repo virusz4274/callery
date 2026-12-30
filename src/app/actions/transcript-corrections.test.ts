@@ -15,7 +15,7 @@ const key = Symbol.for('callery.test.correction-actions');
 const world = globalThis as typeof globalThis & { [key]: Fixture };
 const ref = "globalThis[Symbol.for('callery.test.correction-actions')]";
 const hook = registerHooks({ resolve(specifier, context, next) {
-    if (!context.parentURL?.endsWith('/app/actions/transcript-corrections.ts')) return next(specifier, context);
+    if (!context.parentURL?.endsWith('/app/actions/transcript-corrections.ts') && !context.parentURL?.endsWith('/lib/transcript-edit-service.ts')) return next(specifier, context);
     const sources: Record<string, string> = {
         '@/lib/integrations/dispatch-wake': `export function wakeRecordingJobs(){${ref}.wakes.push(async()=>{${ref}.queued.push('wake')})}`,
         'next/cache': 'export function revalidatePath(){}',

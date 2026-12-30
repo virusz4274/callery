@@ -35,6 +35,9 @@ const actor = { principal: { owner: 'owner', scopes: ['recordings:read', 'compan
 
 test('semantic search validates bounds and filters without accepting an owner override', () => {
     assert.ok(RecordingSearchSchema.safeParse({ query: 'delivery', startDate: '2026-11-01', endDate: '2026-11-11' }).success);
+    // The device's local calendar day may cross UTC midnight or a DST transition.
+    assert.ok(RecordingSearchSchema.safeParse({ query: 'delivery', startDate: '2026-11-01T04:00:00Z', endDate: '2026-11-02T04:59:59.999Z' }).success);
+    assert.equal(RecordingSearchSchema.safeParse({ query: 'x', startDate: '2026-11-01T00:00:00.001Z', endDate: '2026-11-01T00:00:00Z' }).success, false);
     for (const input of [{ query: '' }, { query: 'x'.repeat(2001) }, { query: 'x', pageSize: 51 }, { query: 'x', owner: 'other' },
         { query: 'x', startDate: '2026-11-12', endDate: '2026-11-11' }]) assert.equal(RecordingSearchSchema.safeParse(input).success, false);
     assert.equal(TranscriptPageSchema.safeParse({ limit: 101 }).success, false);

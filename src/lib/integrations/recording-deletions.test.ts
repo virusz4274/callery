@@ -8,6 +8,23 @@ import { deleteSelectedRecording, processRecordingDeletions, requestRecordingDel
 import { ingestionStorage } from './storage';
 import type { ApiActor } from './tokens';
 
+test('OAuth deletion requires explicit scope, checks ownership and records the stable connection', async () => {
+    const memory = new MemoryBillingDatabase();
+    const db = memory.asDb(), user = userFixture();
+    const actor: ApiActor = { user, principal: { kind: 'oauth', owner: user.authSubject, connectionId: 'oauth:fixture',
+        credentialId: 'temporary-id', scopes: ['recordings:edit'], issuedAt: new Date(), expiresAt: null } };
+    memory.collection(Collections.USERS).values.push({ ...user });
+    const recordings = memory.collection(Collections.RECORDINGS);
+    const id = new ObjectId(), other = new ObjectId();
+    recordings.values.push({ _id: id, authSubject: user.authSubject }, { _id: other, authSubject: 'other-owner' });
+    await assert.rejects(requestRecordingDeletion(actor, id.toHexString(), db), { code: 'insufficient_scope' });
+    actor.principal.scopes.push('recordings:delete');
+    assert.equal((await requestRecordingDeletion(actor, other.toHexString(), db)).state, 'deleted');
+    assert.equal(recordings.values[1].apiDeletion, undefined);
+    assert.equal((await requestRecordingDeletion(actor, id.toHexString(), db)).state, 'pending');
+    assert.equal((recordings.values[0].apiDeletion as { tokenId: string }).tokenId, actor.principal.connectionId);
+});
+
 test('recording deletion resumes after a lost checkpoint without recounting or auditing twice', async t => {
     const memory = new MemoryBillingDatabase();
     const db = memory.asDb();

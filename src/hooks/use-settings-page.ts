@@ -1,7 +1,5 @@
-import { zodResolver } from '@hookform/resolvers/zod';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { z } from 'zod';
+import { useEffect, useMemo } from 'react';
 import { useToast } from '@/components/toast-provider';
 import { useUserProfile } from '@/hooks/use-user-profile';
 import { useGoogleSync } from '@/hooks/settings/use-google-sync';
@@ -9,11 +7,11 @@ import { useNotificationSettings } from '@/hooks/settings/use-notification-setti
 import { usePreferenceSettings } from '@/hooks/settings/use-preference-settings';
 import { useProfileSettings } from '@/hooks/settings/use-profile-settings';
 import { useExportJob } from '@/hooks/settings/use-export-job';
-import { buildSettingsPath, buildSettingsTabs, passwordFormSchema, type SettingsTab } from '@/hooks/settings/use-settings-page-utils';
+import { buildSettingsPath, buildSettingsTabs, type SettingsTab } from '@/hooks/settings/use-settings-page-utils';
 import { buildCurrentPath, buildLoginRedirectHref } from '@/lib/auth-redirect';
-import { useAuthActions, useUser } from '@/lib/auth/client';
+import { useUser } from '@/lib/auth/client';
 import { publicEnv } from '@/lib/public-env';
-import { useSettingsForm } from '@/hooks/settings/use-settings-form';
+import { usePasswordSettings } from '@/hooks/settings/use-password-settings';
 import { useBillingStatus } from '@/components/settings/billing/use-billing-status';
 
 export type { SettingsTab } from '@/hooks/settings/use-settings-page-utils';
@@ -22,7 +20,6 @@ export function useSettingsPage() {
     const { toast } = useToast();
     const router = useRouter();
     const searchParams = useSearchParams();
-    const auth = useAuthActions();
 
     const showBilling = publicEnv.NEXT_PUBLIC_ENABLE_BILLING;
     const requestedTab = searchParams.get('tab') || 'profile';
@@ -51,14 +48,7 @@ export function useSettingsPage() {
         handleSaveData,
     } = usePreferenceSettings(user, userProfile);
 
-    const [isSavingPassword, setSavingPassword] = useState(false);
-    const { form: passwordForm } = useSettingsForm<z.infer<typeof passwordFormSchema>>(user?.id, {
-        currentPassword: '', newPassword: '', confirmPassword: '',
-    }, {
-        resolver: zodResolver(passwordFormSchema),
-    });
-    const passwordSubject = useRef(user?.id);
-    useEffect(() => { passwordSubject.current = user?.id; }, [user?.id]);
+    const { passwordForm, isSavingPassword, handleChangePassword } = usePasswordSettings(user);
 
     const activeTab = defaultTab;
     const billing = useBillingStatus(showBilling && activeTab === 'billing' ? user?.id : undefined, refetchUserProfile);
@@ -81,27 +71,6 @@ export function useSettingsPage() {
             router.replace(buildLoginRedirectHref(buildCurrentPath('/settings', searchParams.toString())));
         }
     }, [isUserLoading, router, searchParams, user]);
-
-    const handleChangePassword = async (values: z.infer<typeof passwordFormSchema>) => {
-        if (!user || !user.email || isSavingPassword) {
-            return;
-        }
-        const subject = user.id;
-        setSavingPassword(true);
-        try {
-            await auth.changePassword(values.currentPassword, values.newPassword);
-            if (passwordSubject.current !== subject) return;
-            toast({ title: 'Password Changed', description: 'Please log in again.', status: 'success' });
-            setTimeout(() => { if (passwordSubject.current === subject) void auth.signOut(); }, 3000);
-        } catch (error: unknown) {
-            if (passwordSubject.current !== subject) return;
-            const message = error instanceof Error ? error.message : 'Password change failed.';
-            toast({ title: 'Password Change Failed', description: message, status: 'danger' });
-        } finally {
-            setSavingPassword(false);
-            if (passwordSubject.current === subject) passwordForm.reset(undefined, { keepDirtyValues: false });
-        }
-    };
 
     const handleTabSelect = (tabId: string) => {
         const params = new URLSearchParams(searchParams.toString());

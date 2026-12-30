@@ -17,8 +17,10 @@ export const RecordingSearchSchema = OrganizationFilterSchema.extend({
     page: z.number().int().min(1).max(100_000).default(1),
     pageSize: z.number().int().min(1).max(50).default(10),
     contactId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
-    startDate: z.iso.date().optional(), endDate: z.iso.date().optional(),
-}).strict().refine(input => !input.startDate || !input.endDate || input.startDate <= input.endDate,
+    startDate: z.union([z.iso.date(), z.iso.datetime()]).optional(),
+    endDate: z.union([z.iso.date(), z.iso.datetime()]).optional(),
+}).strict().refine(input => !input.startDate || !input.endDate || Date.parse(input.startDate) <=
+    Date.parse(input.endDate.length === 10 ? input.endDate + 'T23:59:59.999Z' : input.endDate),
     { message: 'The start date must precede the end date.', path: ['startDate'] });
 
 export const TranscriptPageSchema = z.object({

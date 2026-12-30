@@ -1,5 +1,5 @@
 import { RECORDING_LIST_PROJECTION } from '@/lib/db/recordings/list-projection';
-import { recordingPhonePattern } from '@/lib/db/recordings/query-utils';
+import { buildRecordingsSort, recordingPhonePattern } from '@/lib/db/recordings/query-utils';
 import { processingProgress } from '@/lib/transcription/progress';
 import { ObjectId, type Filter } from 'mongodb';
 import { Collections } from '@/lib/mongodb';
@@ -11,6 +11,7 @@ import { recordingAppUrl } from './recording-links';
 import { currentSummary, readerTranscript } from '@/lib/transcript-content';
 import { OrganizationFilterSchema, organizationFilter } from '@/lib/recording-metadata';
 import { z } from 'zod';
+import { transcriptRevision } from '@/lib/transcription/ai-work-plan';
 
 function publicProcessing(recording: Pick<Recording, 'transcriptionQueuedJobId' | 'transcriptionStatus' | 'processingStatus' | 'transcriptionEnrichmentPending'> & {
     hasTranscript?: boolean; fullTranscript?: unknown[];
@@ -59,7 +60,11 @@ export async function readRecordingStatusBatch(actor: ApiActor, input: z.infer<t
 }
 
 export function recordingResponse(recording: Recording, detail = false) {
-    return { id: recording._id.toString(), url: recordingAppUrl(recording._id.toString()), contactId: recording.contactId?.toString() ?? null, contactName: recording.contactName, phoneNumber: recording.phoneNumber, fileName: recording.fileName, displayName: recording.standardizedDisplayName, fileSize: recording.fileSize, mimeType: recording.mimeType, duration: recording.duration, recordedAt: recording.recordedAt.toISOString(), createdAt: recording.createdAt.toISOString(), updatedAt: recording.updatedAt.toISOString(), ...publicProcessing(recording), tags: recording.tags, isArchived: recording.isArchived, isStarred: recording.isStarred, speakerNames: recording.speakerNames ?? {}, derivedContentStale: recording.derivedContentStale ?? {}, source: recording.integration?.source ?? null, externalId: recording.integration?.externalId ?? null, metadata: recording.integration?.metadata ?? {}, ...(detail ? { summary: currentSummary(recording) ?? null, transcript: readerTranscript(recording.fullTranscript) ?? null, languageCode: recording.languageCode ?? null, transcriptionProvider: recording.transcriptionProvider ?? null, transcriptionModel: recording.transcriptionModel ?? null } : {}) };
+    return { id: recording._id.toString(), url: recordingAppUrl(recording._id.toString()), contactId: recording.contactId?.toString() ?? null, contactName: recording.contactName, phoneNumber: recording.phoneNumber, fileName: recording.fileName, displayName: recording.standardizedDisplayName, fileSize: recording.fileSize, mimeType: recording.mimeType, duration: recording.duration, recordedAt: recording.recordedAt.toISOString(), createdAt: recording.createdAt.toISOString(), updatedAt: recording.updatedAt.toISOString(), ...publicProcessing(recording), tags: recording.tags, isArchived: recording.isArchived, isStarred: recording.isStarred, speakerNames: recording.speakerNames ?? {}, derivedContentStale: recording.derivedContentStale ?? {}, source: recording.integration?.source ?? null, externalId: recording.integration?.externalId ?? null, metadata: recording.integration?.metadata ?? {}, ...(detail ? {
+        transcriptRevision: recording.fullTranscript?.length ? transcriptRevision(recording.fullTranscript) : null,
+        transcriptVersion: recording.transcriptEdit?.version ?? 0,
+        transcriptRefreshPending: !!recording.transcriptRefresh && !!recording.transcriptionEnrichmentPending,
+        summary: currentSummary(recording) ?? null, transcript: readerTranscript(recording.fullTranscript) ?? null, languageCode: recording.languageCode ?? null, transcriptionProvider: recording.transcriptionProvider ?? null, transcriptionModel: recording.transcriptionModel ?? null } : {}) };
 }
 export async function apiRecording(actor: ApiActor, id: string, purpose: 'read' | 'download' | 'transcribe') {
     if (!/^[a-f\d]{24}$/i.test(id)) throw new ApiError(404, 'not_found', 'Recording not found.');
@@ -79,8 +84,18 @@ export async function listRecordings(actor: ApiActor, params: URLSearchParams) {
     const organization = OrganizationFilterSchema.safeParse({ archiveState: params.get('archiveState') ?? undefined,
         isStarred: starred === 'true' ? true : starred === 'false' ? false : starred ?? undefined,
         tags: params.has('tags') ? params.getAll('tags') : undefined });
-    if (!organization.success) throw new ApiError(400, 'invalid_query', 'Use active, archived or all, a boolean star filter, and at most 20 nonempty tags of 64 characters.');
+    if (!organization.success) throw new ApiError(400, 'invalid_query', 'Use active, archived or all, a boolean star filter, and at most 50 nonempty tags of 64 characters.');
     const filter: Filter<Recording> = { ...(!company ? { authSubject: actor.principal.owner } : {}), ...organizationFilter(organization.data) };
+    const order = params.get('sort') ?? 'newest';
+    const needs = params.get('needsTranscription') ?? 'false';
+    if (!['newest', 'oldest', 'longest', 'shortest'].includes(order) || !['true', 'false'].includes(needs)) {
+        throw new ApiError(400, 'invalid_query', 'Invalid recording order or transcription filter.');
+    }
+    if (needs === 'true') filter.transcriptionStatus = { $ne: 'completed' };
+    const sort = buildRecordingsSort({
+        sortBy: order === 'longest' || order === 'shortest' ? 'duration' : 'date',
+        sortOrder: order === 'oldest' || order === 'shortest' ? 'asc' : 'desc',
+    });
     const contactId = params.get('contactId');
     if (contactId !== null) {
         if (!/^[a-f\d]{24}$/i.test(contactId)) throw new ApiError(400, 'invalid_query', 'Use a valid recording contact ID.');
@@ -105,6 +120,6 @@ export async function listRecordings(actor: ApiActor, params: URLSearchParams) {
             { $and: [{ 'derivedContentStale.summary': { $ne: true } }, { summary: { $regex: expression, $options: 'i' } }] }];
     }
     const collection = (await integrationDb()).collection<Recording>(Collections.RECORDINGS);
-    const [recordings, totalCount] = await Promise.all([collection.find(filter, { projection: { ...RECORDING_LIST_PROJECTION, integration: 1 } }).sort({ recordedAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).toArray(), collection.countDocuments(filter)]);
+    const [recordings, totalCount] = await Promise.all([collection.find(filter, { projection: { ...RECORDING_LIST_PROJECTION, integration: 1 } }).sort({ ...sort, _id: -1 }).skip((page - 1) * limit).limit(limit).toArray(), collection.countDocuments(filter)]);
     return { recordings: recordings.map(recording => recordingResponse(recording)), page, limit, totalCount, totalPages: Math.ceil(totalCount / limit) };
 }

@@ -10,10 +10,14 @@ import type { tokenResponse } from '@/lib/integrations/tokens';
 
 export type SettingsToken = ReturnType<typeof tokenResponse>;
 
-export async function integrationRequest<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
+export async function integrationRequest<T>(url: string, method = 'GET', body?: unknown, expectedSubject?: string): Promise<T> {
     const response = await authFetch(url, {
         method,
-        ...(body !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+        headers: {
+            ...(expectedSubject && { 'X-Callery-Expected-Subject': expectedSubject }),
+            ...(body !== undefined && { 'Content-Type': 'application/json' }),
+        },
+        ...(body !== undefined && { body: JSON.stringify(body) }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error?.message || 'Unable to update integration settings.');

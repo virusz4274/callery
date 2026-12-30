@@ -14,7 +14,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
     const parent = context.parentURL || '';
     let source: string | undefined;
     if (specifier === '@/lib/mongodb' || parent.endsWith('/lib/team-policy.ts') && specifier === './mongodb') source = databaseModule;
-    if (parent.endsWith('/actions/export.ts')) {
+    if (parent.endsWith('/actions/export.ts') || parent.endsWith('/export-processor/requests.ts')) {
         if (specifier === '@/lib/auth-utils') source = `export async function getAuthSubjectFromSession(){return ${s}.actor;}`;
         if (specifier === 'next/server') source = `export function after(work){${s}.after.push(work);}`;
         if (specifier === '@/lib/export-processor') source = `export async function processExport(jobId){${s}.processed.push(jobId);}`;

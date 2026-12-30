@@ -3,8 +3,9 @@ import { isBillingEnabled } from '@/lib/access-control-common';
 import { wakeRecordingJobs } from '@/lib/integrations/dispatch-wake';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { ApiError, MAX_FILE_BYTES, PART_BYTES, SESSION_MS, TranscribeSchema, UploadSchema, URL_SECONDS, idempotencyKey, simpleUploadLimit } from '@/lib/integrations/contracts';
+import { ApiError, MAX_FILE_BYTES, PART_BYTES, SESSION_MS, UploadSchema, URL_SECONDS, idempotencyKey, simpleUploadLimit } from '@/lib/integrations/contracts';
 import { authenticateApi, requireScope } from '@/lib/integrations/tokens';
+import { accountUsage } from '@/lib/integrations/account-usage';
 import { apiHandler, apiRateLimit, apiResponse, corsHeaders, jsonBody } from '@/lib/integrations/http';
 import { cancelUpload, completeUpload, createUpload, ensureUploading, ownedUpload, uploadResponse } from '@/lib/integrations/uploads';
 import { ingestionStorage } from '@/lib/integrations/storage';
@@ -18,6 +19,9 @@ import { directUploadLengthsVerified, expectedPartLength } from '@/lib/integrati
 import { readAccessibleTranscript, readAccessibleTranscriptContext, RecordingSearchSchema, searchAccessibleRecordings } from '@/lib/integrations/recording-access';
 import { resolveRecordingContact } from '@/lib/integrations/recording-contacts';
 import { requestRecordingDeletion } from '@/lib/integrations/recording-deletions';
+import { handleRecordingAction, transcriptionRequest } from '@/lib/integrations/recording-actions';
+import { handlePersonal } from '@/lib/integrations/personal';
+import { handleTranscription } from '@/lib/integrations/transcription';
 import { createRecordingWebhook, deleteRecordingWebhook, listRecordingWebhookDeliveries, listRecordingWebhooks, replayRecordingWebhookDelivery, webhookEndpointSchema } from '@/lib/integrations/recording-webhooks';
 import { recordingWebhooksSupported } from '@/lib/integrations/recording-webhook-events';
 import { recordCompanyArchiveAccess } from '@/lib/company-archive-audit';
@@ -35,7 +39,21 @@ async function dispatch(request: NextRequest, context: Context) {
         const respond = (data: unknown, status = 200) => apiResponse(data, status, requestId);
         if (path.join('/') === 'me' && method === 'GET') {
             const team = await getTeamSettings();
-            return respond({ user: { id: actor.user._id.toString(), name: actor.user.name, role: actor.user.role }, scopes: actor.principal.scopes, expiresAt: actor.principal.expiresAt?.toISOString() ?? null, storageUsed: actor.user.storageUsed, storageAllocation: actor.user.storageAllocation, storageUnlimited: hasUnlimitedInternalAccess(actor.user, isBillingEnabled()), processing: team.enabled ? { mode: team.transcriptionMode, provider: team.transcriptionProvider } : { mode: actor.user.transcriptionSettings.autoTranscribe ? 'automatic' : 'manual', provider: actor.user.transcriptionSettings.defaultProvider }, retention: team.enabled ? team.retentionPolicy : actor.user.storageSettings.deletionPolicy });
+            return respond({
+                user: { id: actor.user._id.toString(), name: actor.user.name, role: actor.user.role },
+                company: team.enabled,
+                scopes: actor.principal.scopes, expiresAt: actor.principal.expiresAt?.toISOString() ?? null,
+                storageUsed: actor.user.storageUsed, storageAllocation: actor.user.storageAllocation,
+                storageUnlimited: hasUnlimitedInternalAccess(actor.user, isBillingEnabled()),
+                processing: team.enabled ? { mode: team.transcriptionMode, provider: team.transcriptionProvider }
+                    : { mode: actor.user.transcriptionSettings.autoTranscribe ? 'automatic' : 'manual', provider: actor.user.transcriptionSettings.defaultProvider },
+                retention: team.enabled ? team.retentionPolicy : actor.user.storageSettings.deletionPolicy,
+                plan: accountUsage(actor),
+            });
+        }
+        if (path[0] === 'transcription') return respond(await handleTranscription(actor, path.slice(1), request));
+        if (['dashboard', 'contacts', 'files', 'preferences', 'providers', 'notifications', 'exports'].includes(path[0])) {
+            return respond(await handlePersonal(actor, path, request));
         }
         if (path[0] === 'webhooks') {
             requireScope(actor, 'webhooks:manage');
@@ -115,10 +133,12 @@ async function dispatch(request: NextRequest, context: Context) {
             }
             if (path.length === 3 && path[2] === 'transcribe' && method === 'POST') {
                 const recording = await apiRecording(actor, path[1], 'transcribe');
-                const result = await requestTranscription(actor.principal.owner, recording, await jsonBody(request, TranscribeSchema));
+                const { reprocess, options } = await transcriptionRequest(actor, recording, request);
+                const result = await requestTranscription(actor.principal.owner, recording, options, reprocess);
                 wakeRecordingJobs();
                 return respond(result, 202);
             }
+            if (path.length >= 3) return respond(await handleRecordingAction(actor, path.slice(1), request));
         }
         throw new ApiError(404, 'not_found', 'API endpoint not found.');
     });

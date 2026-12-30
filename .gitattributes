@@ -1,2 +1,5 @@
 /private-business export-ignore
 /private-business/** export-ignore
+
+/mobile/gradlew text eol=lf
+/mobile/gradlew.bat text eol=crlf

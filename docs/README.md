@@ -28,7 +28,7 @@ Use these guides to install, maintain, and develop Callery. The public website p
 - [Recording Filenames](recording-filenames.md): supported recorder patterns and validated contact/date metadata
 - [Data Model](data-model.md): MongoDB collections, important document fields, and index/TTL notes
 - [Cron Jobs](cron-jobs.md): background job schedule, authorization, and operational notes
-- [Android App](android-app.md): archived native work and retained upload/sync APIs
+- [Android developer preview](android-app.md) covers the native recording library, contacts, automatic backup, transcription, account settings and [building from source](../mobile/README.md).
 
 ## Product Snapshot
 
@@ -39,5 +39,5 @@ Use these guides to install, maintain, and develop Callery. The public website p
 - Export jobs with downloadable archive parts and an offline viewer
 - Better Auth authentication backed by MongoDB in every deployment
 - Optional browser push, SMTP or Resend delivery, and transcription providers
-- Archived Android wrapper; reusable upload/sync APIs remain for a future client
+- Native Android developer preview using Kotlin Multiplatform and the versioned recording API
 - Admin health pings MongoDB and checks the S3 bucket with `HeadBucket`; AI and transcription checks inspect configuration without paid provider calls

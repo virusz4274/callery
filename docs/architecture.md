@@ -15,7 +15,7 @@ Each Next.js installation keeps authentication, recordings, APIs, and PWA behavi
 - Transcription: Soniox, ElevenLabs, Gemini, or a compatible Whisper API server
 - Billing: Dodo hosted checkout and on-demand charges, a local postpaid usage ledger, and one-time Lifetime checkout
 - Notifications: MongoDB-backed in-app notifications plus optional browser push
-- Mobile: archived native wrapper; retained authenticated upload/sync APIs
+- Native Android developer preview built with Kotlin Multiplatform, Compose, Room and WorkManager
 
 ## High-Level Flow
 
@@ -33,12 +33,14 @@ graph TD
 
     API --> Webhooks["Webhook handlers"]
     API --> Cron["Cron routes"]
-    API --> Mobile["Mobile sync routes"]
+    Android["Android app"] --> V1["Recording API /api/v1"]
+    V1 --> Mongo
 
     R2PUT --> R2["S3-compatible storage"]
     Webhooks --> Mongo
     Cron --> Mongo
-    Mobile --> R2
+    V1 --> R2
+    Android -->|Signed multipart uploads| R2
 ```
 
 ## Core Application Flows
@@ -181,9 +183,13 @@ batch. Erased accounts follow a separate financial closeout path.
 - failed exports require an explicit eligible retry
 - billing delivery and reconciliation retain persisted state and scheduled recovery
 
-### Future mobile clients
+### Native Android developer preview
 
-The native wrapper is archived. The existing sync-token and direct-upload APIs accept the deployment's own authentication mechanism and remain reusable. See [Android archive](android-app.md).
+The [Android app](android-app.md) uses the same [recording API](integration-api.md)
+as other authorized clients. Android handles browser sign-in, scoped file access,
+WorkManager scheduling and playback. Shared Kotlin code manages the API, local
+Room queue, transfer recovery and portable Compose components. The server owns
+file validation, caller matching, storage policy and transcription.
 
 ## Repository Layout
 
@@ -207,6 +213,7 @@ src/
     ai/                 Gemini and compatible text AI integration
     google/             Google Contacts sync and OAuth helpers
     transcription/      Provider abstraction and adapters
+mobile/                 Independent Gradle build with shared and androidApp modules
 docs/                   Maintained docs
 scripts/                Operational helper scripts
 ```
@@ -215,7 +222,7 @@ scripts/                Operational helper scripts
 
 - Upload completion is protected with signed upload session tokens.
 - The versioned integration API uses named, scoped API tokens; token management requires an instance session. Company archive scopes also require current company administrator access.
-- Future sync clients use separately signed, limited sync tokens after instance-native login.
+- Android uses scoped OAuth or a named API token. Separately signed sync tokens apply to the retained `/api/mobile` endpoints.
 - Public share pages use signed, time-limited tokens.
 - Checkout return URLs use the configured app origin.
 - Provider webhooks require secrets or signature validation.

@@ -22,6 +22,11 @@ test('Worker auth reuses completed setup while queries use each event’s own Mo
                         reads.push(name);
                         return { toArray: async () => name === 'oauthResource' ? [{ _id: new ObjectId() }] : [] };
                     },
+                    async findOneAndUpdate(_filter: unknown, update: { $set: { allowedScopes: string[] } }) {
+                        assert.equal(name, 'oauthResource');
+                        assert.ok(update.$set.allowedScopes.includes('recordings:read'));
+                        return { _id: new ObjectId(), ...update.$set };
+                    },
                 };
             },
         } as unknown as Db;

@@ -23,6 +23,7 @@ This is beta software. The supported first release is built from source with nat
 *   [**Self-hosting Setup Guide**](docs/setup-guide.md): Fresh installation with Node.js or Docker Compose, service configuration, and first-run checks.
 *   [**Small Team Setup and Recovery**](docs/small-team-setup.md): Invitations, company archives, retained employee access and deployment backups.
 *   [**User Guide**](docs/user-guide.md): Recording retrieval, sharing, settings, exports, and company archive behavior.
+*   [**Android developer preview**](docs/android-app.md) covers automatic backup, search, contacts, transcription, sharing, settings and [building from source](mobile/README.md).
 *   [**Transcription Batches**](docs/transcription-batches.md): Bulk imports, saved batches, explicit starts, and failure recovery.
 *   [**Integration API**](docs/integration-api.md): Scoped client tokens, resumable uploads, downloads, and transcription requests.
 *   [**AI Assistant Connections**](docs/mcp-platforms.md): MCP and OAuth setup for ChatGPT, Claude, Gemini, and compatible clients. The public website renders these guides under `/docs`; each app instance provides its live OpenAPI contract at `/api/v1/openapi.json` and credentials in **Settings → Integrations**.

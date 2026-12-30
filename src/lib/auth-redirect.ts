@@ -11,6 +11,8 @@ const GENERIC_AUTH_COPY: AuthRedirectCopy = {
 };
 
 const REDIRECT_COPY: Record<string, AuthRedirectCopy> = {
+  '/oauth/google-contacts': { loginDescription: 'Sign in with the Callery account on your phone to connect Google Contacts.', signupDescription: 'Use your existing Callery account to connect Google Contacts.' },
+  '/oauth/account': { loginDescription: 'Sign in with the Callery account on your phone to continue.', signupDescription: 'Use your existing Callery account to continue.' },
   '/recordings': { loginDescription: 'Sign in to view your recordings.', signupDescription: 'Create an account to save and transcribe recordings.' },
   '/contacts': { loginDescription: 'Sign in to view your contacts.', signupDescription: 'Create an account to link contacts and recordings.' },
   '/files': { loginDescription: 'Sign in to browse your files.', signupDescription: 'Create an account to organize your recordings.' },

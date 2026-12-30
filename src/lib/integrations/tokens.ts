@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import type { Db } from 'mongodb';
 import { getMongoDb, Collections } from '@/lib/mongodb';
 import type { User } from '@/lib/db/types';
+import { publicEnv } from '@/lib/public-env';
 import { getTeamSettings } from '@/lib/team-settings';
 import { API_TOKEN_PREFIX, ApiError, TokenSchema, type Scope } from './contracts';
 import { IntegrationCollections, integrationDb } from './database';
@@ -58,6 +59,9 @@ export async function companyScope(actor: ApiActor, scope: 'company:recordings:r
 export async function createApiToken(owner: string, raw: unknown, database?: Db) {
     const parsed = TokenSchema.safeParse(raw);
     if (!parsed.success) throw new ApiError(400, 'invalid_request', 'Invalid token name, permissions, or expiration.');
+    if (parsed.data.scopes.includes('account:usage') && !publicEnv.NEXT_PUBLIC_ENABLE_BILLING) {
+        throw new ApiError(400, 'invalid_request', 'Plan usage is unavailable on this instance.');
+    }
     const db = database || await integrationDb();
     const user = await db.collection<User>(Collections.USERS).findOne({ authSubject: owner });
     if (!user || user.disabled || user.softDelete?.isDeleted || user.teamInvitationPending) throw new ApiError(401, 'unauthorized', 'Account unavailable.');

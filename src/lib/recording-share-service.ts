@@ -62,10 +62,10 @@ export function createRecordingShareService(deps: RecordingShareDependencies) {
             await ownerRecording(owner, recordingId);
             return Promise.all((await deps.list(owner, recordingId)).map(response));
         },
-        async revoke(owner: string, shareId: string): Promise<void> {
+        async revoke(owner: string, shareId: string, recordingId?: string): Promise<void> {
             if (!ObjectId.isValid(shareId)) throw new Error('Share link not found.');
             const grant = await deps.grant(shareId);
-            if (!grant || grant.owner !== owner) throw new Error('Share link not found.');
+            if (!grant || grant.owner !== owner || (recordingId !== undefined && !grant.recordingId.equals(recordingId))) throw new Error('Share link not found.');
             await ownerRecording(owner, grant.recordingId.toString());
             if (!grant.revokedAt) await deps.revoke(shareId, owner, deps.now());
         },

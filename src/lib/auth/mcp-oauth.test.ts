@@ -206,3 +206,86 @@ for (const mode of ['DCR', 'CIMD']) test(`MCP OAuth via ${mode} reads transcript
     await revokeOAuthConnection(userId.toString(), connections[0].id);
     await call(approved.access_token, 'get_transcript', 401);
 });
+
+for (const managed of [false, true]) test(`native API OAuth with PKCE, rotation and revocation (${managed ? 'managed' : 'self-hosted'})`, async t => {
+    const previous = { EMAIL_PROVIDER: process.env.EMAIL_PROVIDER, NEXT_PUBLIC_ENABLE_BILLING: process.env.NEXT_PUBLIC_ENABLE_BILLING };
+    t.after(() => {
+        for (const [key, value] of Object.entries(previous)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+    });
+    process.env.NEXT_PUBLIC_ENABLE_BILLING = String(managed);
+    process.env.EMAIL_PROVIDER = 'smtp';
+    const { createAuth } = await import('./server');
+    const { authenticateOAuth } = await import('@/lib/integrations/oauth');
+    const { accountUsage } = await import('@/lib/integrations/account-usage');
+    const { oauthProviderAuthServerMetadata } = await import('@better-auth/oauth-provider');
+    const database = db as unknown as import('mongodb').Db;
+    const provider = createAuth(database);
+    const origin = new URL(process.env.NEXT_PUBLIC_APP_URL!).origin;
+    const discoveryRequest = new Request(origin + '/.well-known/oauth-authorization-server/api/auth');
+    const metadata = await (await oauthProviderAuthServerMetadata(provider)(discoveryRequest)).json();
+    assert.ok(metadata.code_challenge_methods_supported.includes('S256'));
+    assert.equal(metadata.scopes_supported.includes('account:usage'), managed);
+    const optional = ['recordings:edit', 'recordings:delete', 'recordings:share', 'contacts:read', 'contacts:sync',
+        'account:settings', 'notifications:manage', 'archive:export', ...(managed ? ['account:usage'] : [])];
+    for (const permission of optional) assert.ok(metadata.scopes_supported.includes(permission), permission);
+    const scope = ['recordings:read', 'recordings:upload', 'recordings:download', 'recordings:transcribe', 'offline_access', ...optional].join(' ');
+    const callback = `com.getcallery.mobile${managed ? '' : '.debug'}://oauth/callback`;
+    const resource = origin + '/api/v1';
+    const registered = await provider.handler(new Request(metadata.registration_endpoint, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...client, client_name: 'Synthetic mobile client', application_type: 'native',
+            token_endpoint_auth_method: 'none', redirect_uris: [callback], scope }),
+    }));
+    assert.equal(registered.status, 201);
+    const clientId = (await registered.json()).client_id;
+    const userId = new ObjectId(), now = new Date();
+    const session = randomBytes(32).toString('base64url');
+    await db.collection('user').insertOne({ _id: userId, name: 'Test', email: 'mobile@test.invalid', emailVerified: true, createdAt: now, updatedAt: now });
+    await db.collection('session').insertOne({ userId, token: session, expiresAt: new Date(+now + 3600000), createdAt: now, updatedAt: now });
+    await db.collection('users').insertOne({ ...userFixture({ authSubject: userId.toString() }) });
+    const verifier = randomBytes(32).toString('base64url');
+    const query = new URLSearchParams({ client_id: clientId, redirect_uri: callback, response_type: 'code', resource,
+        state: 'test-state', scope, code_challenge_method: 'S256', prompt: 'consent',
+        code_challenge: createHash('sha256').update(verifier).digest('base64url') });
+    const headers = { authorization: 'Bearer ' + session };
+    const authorization = await provider.handler(new Request(metadata.authorization_endpoint + '?' + query, { headers }));
+    const prompt = new URL(authorization.headers.get('location')!, origin);
+    assert.equal(prompt.pathname, '/oauth/consent');
+    const consent = await provider.handler(new Request(metadata.issuer + '/oauth2/consent', {
+        method: 'POST', headers: { ...headers, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ accept: true, oauth_query: prompt.search.slice(1) }),
+    }));
+    assert.equal(consent.status, 200);
+    const result = new URL((await consent.json()).url);
+    assert.equal(result.href.split('?')[0], callback);
+    assert.equal(result.searchParams.get('iss'), metadata.issuer);
+    const body = new URLSearchParams({ grant_type: 'authorization_code', client_id: clientId, resource,
+        redirect_uri: callback, code_verifier: verifier, code: result.searchParams.get('code')! });
+    const issued = await provider.handler(new Request(metadata.token_endpoint, { method: 'POST', body }));
+    assert.equal(issued.status, 200);
+    const tokens = await issued.json();
+    assert.ok(tokens.refresh_token);
+    assert.ok(tokens.expires_in > 0);
+    const actor = await authenticateOAuth(tokens.access_token, database, 'api');
+    for (const permission of optional) assert.ok(actor.principal.scopes.some(value => value === permission), permission);
+    assert.equal(accountUsage(actor)?.name, managed ? 'Free Trial' : undefined);
+    await assert.rejects(authenticateOAuth(tokens.access_token, database, 'mcp'), /expired, revoked, or invalid/);
+    const refresh = (token: string) => provider.handler(new Request(metadata.token_endpoint, {
+        method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token', client_id: clientId, resource, refresh_token: token }),
+    }));
+    const rotated = await refresh(tokens.refresh_token);
+    assert.equal(rotated.status, 200);
+    const next = await rotated.json();
+    assert.ok(next.refresh_token && next.refresh_token !== tokens.refresh_token && next.expires_in > 0);
+    const renewed = await authenticateOAuth(next.access_token, database, 'api');
+    assert.deepEqual(renewed.principal.scopes, actor.principal.scopes);
+    assert.equal(renewed.user.authSubject, actor.user.authSubject);
+    const revoked = await provider.handler(new Request(metadata.issuer + '/oauth2/revoke', {
+        method: 'POST', body: new URLSearchParams({ client_id: clientId, token: next.refresh_token, token_type_hint: 'refresh_token' }),
+    }));
+    assert.ok(revoked.ok);
+    assert.equal((await refresh(next.refresh_token)).status, 400);
+});

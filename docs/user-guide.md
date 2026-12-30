@@ -476,11 +476,18 @@ employee recordings through `/admin/recordings`, including former employees'
 archives. Removing access keeps those recordings; a timed company retention policy
 can still delete them. See [small team setup](small-team-setup.md).
 
-## Android archive
+## Android recordings
 
 Check [Android recording compatibility](https://getcallery.com/phone-compatibility)
 for supported folders and backup options. To import an older collection in your
 browser, follow [Uploading Recordings](#uploading-recordings).
+
+The [native Android app](android-app.md) supports recording management,
+contacts, transcription, exports and account preferences. Automatic backup skips
+files already in the folder when you connect it. Use **Transcribe → Import older
+recordings** to upload a collection for later review.
+The [retired Android wrapper](android-app.md#archived-capacitor-wrapper-and-retained-apis)
+has separate historical documentation.
 
 ## Support
 

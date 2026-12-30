@@ -20,7 +20,10 @@ export async function getRequestIdentity(request: NextRequest): Promise<SessionU
 }
 
 export async function getUserFromRequest(request: NextRequest): Promise<string | null> {
-    return (await getRequestIdentity(request))?.subject ?? null;
+    const subject = (await getRequestIdentity(request))?.subject ?? null;
+    // Optional account-switch guard. This header can only reject a session.
+    const expected = request.headers.get('x-callery-expected-subject');
+    return expected === null || expected === subject ? subject : null;
 }
 
 export async function getAuthSubjectFromSession(): Promise<string | null> {

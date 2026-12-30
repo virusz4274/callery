@@ -5,10 +5,9 @@ import { documentationHref } from '@/lib/public-site-policy';
 import useSWR from 'swr';
 import { Button, Card, Chip, Spinner } from '@heroui/react';
 import { Link2 } from 'lucide-react';
-import { authFetch } from '@/lib/api-client';
 import { oauthScopeLabel } from '@/lib/oauth-scope-labels';
 import { checkMcpSetup } from '@/lib/mcp/check-setup';
-import { IntegrationUrl, integrationOrigin } from './integration-controls';
+import { IntegrationUrl, integrationOrigin, integrationRequest } from './integration-controls';
 
 interface Connection {
     id: string;
@@ -51,13 +50,9 @@ function McpSetup() {
     </>;
 }
 
-export function ConnectedApps() {
-    const { data: connections = [], isLoading, error: loadError, mutate } = useSWR<Connection[]>('/api/integrations/connections', async (url: string) => {
-        const response = await authFetch(url);
-        const body = await response.json();
-        if (!response.ok) throw new Error(body.error?.message || 'Unable to load connected apps.');
-        return body.data;
-    });
+export function ConnectedApps({ expectedSubject }: { expectedSubject?: string }) {
+    const { data: connections = [], isLoading, error: loadError, mutate } = useSWR<Connection[]>('/api/integrations/connections',
+        (url: string) => integrationRequest<Connection[]>(url, 'GET', undefined, expectedSubject));
     const [busy, setBusy] = useState<string | null>(null);
     const [error, setError] = useState('');
     const [message, setMessage] = useState('');
@@ -65,9 +60,7 @@ export function ConnectedApps() {
         if (!window.confirm(`Disconnect ${connection.name}? This app will lose access to your Callery account.`)) return;
         setBusy(connection.id); setError(''); setMessage('');
         try {
-            const response = await authFetch(`/api/integrations/connections/${encodeURIComponent(connection.id)}`, { method: 'DELETE' });
-            const body = await response.json();
-            if (!response.ok) throw new Error(body.error?.message || 'Unable to disconnect this app.');
+            await integrationRequest(`/api/integrations/connections/${encodeURIComponent(connection.id)}`, 'DELETE', undefined, expectedSubject);
             setMessage(`${connection.name} disconnected.`);
             await mutate();
         } catch (failure) { setError(failure instanceof Error ? failure.message : 'Unable to disconnect this app.'); }
@@ -75,7 +68,7 @@ export function ConnectedApps() {
     }
     return <Card id="connected-apps" className="scroll-mt-24 border border-border bg-surface shadow-none"><Card.Content className="space-y-4 p-4 sm:p-5">
         <div className="flex items-center gap-3"><Link2 className="size-5" /><h3 className="text-lg font-semibold">Connected apps</h3></div>
-        <McpSetup />
+        {!expectedSubject && <McpSetup />}
         {(error || loadError) && <p role="alert" className="text-sm text-danger">{error || loadError.message}</p>}
         {message && <p role="status" className="text-sm text-muted">{message}</p>}
         {isLoading ? <Spinner aria-label="Loading connected apps" /> : !connections.length ? !loadError && <p className="text-sm text-muted">Once connected, apps appear here. You can disconnect each one separately.</p> : connections.map(connection => <div key={connection.id} className="space-y-3 rounded-xl border border-border p-4">

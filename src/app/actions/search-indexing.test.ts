@@ -84,7 +84,7 @@ const shared = globalThis as typeof globalThis & { [key]: State };
 const ref = `globalThis[Symbol.for('vosift.test.search-indexing-actions')]`;
 const hook = registerHooks({ resolve(specifier, context, next) {
     let source: string | undefined;
-    if (context.parentURL?.endsWith('/actions/search-indexing.ts')) {
+    if (context.parentURL?.endsWith('/search-indexing.ts')) {
         if (specifier === '@/lib/integrations/dispatch-wake') source = `export function wakeRecordingJobs(){${ref}.after.push(async()=>{${ref}.wakes++;});}`;
         if (specifier === '@/lib/auth-utils') source = `export async function getAuthSubjectFromSession(){return ${ref}.owner;}`;
         if (specifier === '@/lib/mongodb') source = `export const Collections={RECORDINGS:'recordings'}; export async function getMongoDb(){${ref}.dbReads++;return ${ref}.db.asDb();}`;

@@ -35,7 +35,7 @@ export async function updateRecording(
     const affectsSearch = ['contactId', 'recordedAt', 'isArchived', 'isStarred', 'tags'].some(key => Object.hasOwn(data, key));
     if (affectsSearch) updateData.searchMetadataPending = new ObjectId();
     const updated = await db.collection<Recording>(Collections.RECORDINGS).findOneAndUpdate(
-        { _id: new ObjectId(recordingId), authSubject, ...(expectedTags && { tags: expectedTags }) },
+        { _id: new ObjectId(recordingId), authSubject, apiDeletion: { $exists: false }, ...(expectedTags && { tags: expectedTags }) },
         {
             $set: updateData,
         },
