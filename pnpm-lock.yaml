@@ -4566,8 +4566,8 @@ packages:
     resolution: {integrity: sha512-XxwI8EOhVQgWp6iDL+3b0r86f4d6AX6zSU55HfB4ydCEuXLXc5FcYeOu+nnGftS4TEju/11rt4KJPTMgbfmv4A==}
     engines: {node: '>=10.13.0'}
 
-  glob@14.0.8:
-    resolution: {integrity: sha512-w68coPgTFGTQL94gtdcEn5pStLRCySYfa4ixIAjvGPBt5mAsLGc4idY61sWUiy8SO3EfZ10UPzAgcnSikzYh7g==}
+  glob@14.0.9:
+    resolution: {integrity: sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw==}
     engines: {node: 18 || 20 || >=22}
 
   globals@16.4.0:
@@ -8487,7 +8487,7 @@ snapshots:
   '@sentry/bundler-plugins@11.24.0(rollup@4.70.0)(webpack@5.113.0(csso@5.0.5)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.34)(sharp@0.35.5(@types/node@24.19.4))(svgo@4.1.0))':
     dependencies:
       '@sentry/core': 11.24.0
-      glob: 14.0.8
+      glob: 14.0.9
       magic-string: 1.4.5
       oxc-parser: 0.152.0
       sentry: 0.50.0
@@ -8604,7 +8604,7 @@ snapshots:
     dependencies:
       '@serwist/utils': 9.6.0(browserslist@4.29.6)
       common-tags: 1.8.2
-      glob: 14.0.8
+      glob: 14.0.9
       pretty-bytes: 6.1.1
       source-map: 0.8.0
       type-fest: 5.10.0
@@ -8621,7 +8621,7 @@ snapshots:
       '@serwist/webpack-plugin': 9.6.0(@typescript/typescript6@6.0.2)(browserslist@4.29.6)(webpack@5.113.0(csso@5.0.5)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.34)(sharp@0.35.5(@types/node@24.19.4))(svgo@4.1.0))
       '@serwist/window': 9.6.0(@typescript/typescript6@6.0.2)(browserslist@4.29.6)
       browserslist: 4.29.6
-      glob: 14.0.8
+      glob: 14.0.9
       kolorist: 1.8.0
       next: 16.5.3(@babel/core@7.29.17(supports-color@10.2.2))(@opentelemetry/api@1.10.0)(@playwright/test@1.65.2)(@types/node@24.19.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react: 19.3.1
@@ -10646,7 +10646,7 @@ snapshots:
     dependencies:
       is-glob: 4.0.3
 
-  glob@14.0.8:
+  glob@14.0.9:
     dependencies:
       minimatch: 11.0.11
       minipass: 7.1.3
