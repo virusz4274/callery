@@ -73,8 +73,6 @@ internal fun UploadPicker(model: AccountState, held: Boolean) {
     }
     val allowed = preview.orEmpty().filter { it.reason == null && it.uri !in excluded }
     val bytes = allowed.sumOf { it.size }
-    val free = ((model.me.plan?.storageAllowance ?: model.me.storageAllocation) - model.me.storageUsed).coerceAtLeast(0L)
-    val fits = model.me.storageUnlimited || bytes <= free
     AlertDialog(
         onDismissRequest = ::close,
         title = { Text(if (held) "Review import" else "Review upload") },
@@ -83,13 +81,15 @@ internal fun UploadPicker(model: AccountState, held: Boolean) {
                 Text("${model.me.user.name}  ·  ${model.session.origin}")
                 if (preview != null) {
                     Text("${allowed.size} recordings  ·  ${sizeLabel(bytes)}")
-                    Caption(if (held) "Recordings stay in Waiting until you approve a batch. The original files stay on this device."
+                    Caption(if (held) "Recordings stay in Waiting until you approve a batch. Storage charges may apply. The original files stay on this device."
                         else "Transcription is ${model.me.processing.mode}. Storage and processing may incur charges. Only upload calls you have permission to share.")
                     if (backup.paused) Caption("Backup is paused. Resume in Backup to begin uploading.")
                     model.me.retention?.let { Caption("Server retention · ${retentionLabel(it)}") }
-                    if (!model.me.storageUnlimited) Caption("${sizeLabel(free)} storage available at last check.")
+                    if (!model.me.storageUnlimited) model.me.plan?.let { plan ->
+                        val includedRemaining = (plan.storageAllowance - model.me.storageUsed).toLong().coerceAtLeast(0L)
+                        Caption("${sizeLabel(includedRemaining)} of included storage remained at the last check. Callery verifies storage access during upload.")
+                    }
                     if (picked.size != allowed.size) Text("${picked.size - allowed.size} files will be skipped.", color = colors.error)
-                    if (!fits) Text("Free storage or choose fewer files before importing.", color = colors.error)
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 160.dp)) {
                         items(preview.orEmpty()) {
                             val checked = it.uri !in excluded && it.reason == null
@@ -120,6 +120,7 @@ internal fun UploadPicker(model: AccountState, held: Boolean) {
                         close()
                     } catch (failure: Exception) {
                         error = when (failure) {
+                            is BackupPermissionLimit -> "Android can’t keep access to all these files. Choose fewer files or finish pending uploads first."
                             is IllegalArgumentException -> "A file is already in backup or could not be read. Choose other files."
                             is SecurityException -> "Android could not keep access to these files. Try fewer files from local storage."
                             else -> "Upload could not be confirmed. Check Backup before trying again."
@@ -127,7 +128,7 @@ internal fun UploadPicker(model: AccountState, held: Boolean) {
                         if (failure is ApiException && failure.status == 401) model.report(failure)
                     } finally { saving = false }
                 }
-            }, enabled = !saving && allowed.isNotEmpty() && fits && error == null) { Text(if (held) "Queue import" else "Queue upload") }
+            }, enabled = !saving && allowed.isNotEmpty() && error == null) { Text(if (held) "Queue import" else "Queue upload") }
         },
     )
 }

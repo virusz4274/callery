@@ -74,13 +74,15 @@ export async function startExportFor(actorSubject: string | null, targetUserId?:
     });
 }
 
-export async function getExportStatusFor(actorSubject: string | null, targetUserId?: string) {
+export async function getExportStatusFor(actorSubject: string | null, targetUserId?: string, exportId?: string) {
     const authSubject = actorSubject ? await resolveExportSubject(actorSubject, targetUserId) : null;
-    if (!actorSubject || !authSubject) return null;
+    if (!actorSubject || !authSubject || (exportId !== undefined && !ObjectId.isValid(exportId))) return null;
 
     const db = await getMongoDb();
     const recoveryId = await getRecoveryExport(authSubject, db);
-    const job = recoveryId ? await getExportJob(recoveryId, authSubject, db) : await getLatestExportJob(authSubject, db);
+    if (recoveryId && exportId && recoveryId !== exportId) return null;
+    const selectedId = recoveryId ?? exportId;
+    const job = selectedId ? await getExportJob(selectedId, authSubject, db) : await getLatestExportJob(authSubject, db);
     if (!job) return null;
 
     const current = await refreshExportDownloadLinks(job);
@@ -88,7 +90,7 @@ export async function getExportStatusFor(actorSubject: string | null, targetUser
     if (actorSubject !== authSubject && response.parts.some(part => part.url)) {
         await recordCompanyArchiveAccessForSubject(actorSubject, authSubject, 'COMPANY_EXPORT_LINK', response.id, { partCount: response.parts.length });
     }
-    if (!recoveryId && (current.status !== 'completed' || response.missingAudio)) {
+    if (!selectedId && (current.status !== 'completed' || response.missingAudio)) {
         const previous = await getLatestExportJob(authSubject, db, true, current._id);
         if (previous?.parts.length && previous.status === 'completed' && !previous.parts.some(part => part.missingAudio)) {
             const { id, createdAt, parts } = toExportJobResponse(await refreshExportDownloadLinks(previous));

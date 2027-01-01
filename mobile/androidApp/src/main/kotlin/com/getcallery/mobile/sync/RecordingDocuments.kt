@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
+import android.os.Build
 import androidx.core.net.toUri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
@@ -23,8 +24,40 @@ internal fun documentKey(uri: Uri): String = try {
     "${uri.authority}/${DocumentsContract.getDocumentId(uri)}"
 } catch (_: IllegalArgumentException) { uri.toString() }
 
+internal class BackupPermissionLimit : Exception()
+
+internal data class PersistedRecordingGrant(val uri: String, val persistedAt: Long, val read: Boolean, val write: Boolean)
+
+/** Keep grants for completed recordings until room is needed for a new selection. */
+internal fun reclaimableGrants(
+    persisted: List<PersistedRecordingGrant>, requested: Set<String>, protected: Set<String>, limit: Int,
+): List<String>? {
+    val held = persisted.filter { it.read }.mapTo(mutableSetOf()) { it.uri }
+    val additional = requested.count { it !in held }
+    if (additional == 0) return emptyList()
+    val overflow = persisted.size + additional - limit
+    if (overflow <= 0) return emptyList()
+    val candidates = persisted.filter { it.read && !it.write && it.uri !in protected && it.uri !in requested }
+        .sortedBy { it.persistedAt }
+    return candidates.take(overflow).map { it.uri }.takeIf { it.size == overflow }
+}
+
 /** Only inspect the folder selected in the picker. Never follow links into other folders. */
 internal class RecordingDocuments(private val resolver: ContentResolver) {
+    fun makeRoom(uris: Collection<Uri>, protected: Set<String>, reserveFolderSlot: Boolean = false) {
+        val requested = uris.mapTo(mutableSetOf()) { it.toString() }
+        // AOSP ranged from 128 grants on Android 8 to 512 by Android 11.
+        val platformLimit = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) 512 else 128
+        val limit = if (reserveFolderSlot) platformLimit - 1 else platformLimit
+        fun plan() = reclaimableGrants(resolver.persistedUriPermissions.map {
+            PersistedRecordingGrant(it.uri.toString(), it.persistedTime, it.isReadPermission, it.isWritePermission)
+        }, requested, protected, limit)
+        val staleGrants = plan() ?: throw BackupPermissionLimit()
+        if (staleGrants.isEmpty()) return
+        staleGrants.forEach(::release)
+        if (plan()?.isEmpty() != true) throw BackupPermissionLimit()
+    }
+
     fun retain(uri: Uri) {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT)
         resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)

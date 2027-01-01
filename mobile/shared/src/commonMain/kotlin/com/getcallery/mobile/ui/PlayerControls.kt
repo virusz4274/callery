@@ -42,7 +42,11 @@ fun PlayerControls(position: Long, duration: Long, playing: Boolean, loading: Bo
         Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
             val progress = drag ?: (position.toFloat() / duration.coerceAtLeast(1L)).coerceIn(0f, 1f)
             Slider(progress, { drag = it }, enabled = duration > 0,
-                onValueChangeFinished = { seek((progress * duration).toLong()); drag = null })
+                onValueChangeFinished = {
+                    val target = drag
+                    drag = null
+                    if (target != null) seek((target * duration).toLong())
+                })
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Caption(clockLabel((progress * duration).toLong() / 1000))
                 Caption(clockLabel(duration / 1000))

@@ -13,13 +13,17 @@ API version. If you connected an earlier preview, choose **Settings → Review
 permissions** to grant additional access. Select the same account to keep
 queued files. Signing out clears that queue.
 
+On Android 17 or later, choose **Allow local network access** during self-hosted
+setup if the server or its storage is on your local network. After connecting,
+the permission is available under **Settings → Account access**.
+
 | Where | What you can do |
 | --- | --- |
 | **Home** | Resume playback, check usage and backup status, open recent calls and read notifications. |
 | **Recordings** | Search text or meaning, filter dates, contacts, stars, archive state and tags, sort by date or length, browse folders and save views. |
 | **Contacts** | Connect Google, run a sync, review shared numbers, disconnect and open a person’s call history. |
 | **Transcribe** | Import older recordings, select compatible calls, review provider estimates and manage batches. |
-| **Settings** | Edit your profile, manage backup, processing, retention, device alerts and email digests, download exports and check your plan. |
+| **Settings** | Edit your profile, manage backup, processing, retention, device alerts and email digests, request a data export and check your plan. |
 
 Open a recording to listen, jump to matching transcript passages, compare
 original and transliterated text, correct text or speaker names and refresh
@@ -35,6 +39,12 @@ cost before choosing **Index saved transcripts**.
 **Settings → Notifications & email** can enable periodic checks for new
 notifications. Android can delay delivery. Device alerts hide the call and
 message details. The full inbox stays available inside the app.
+
+Choose **Settings → Request data export** to prepare your full library in the
+background. When the archive is ready, Callery emails a link to the instance’s
+web export page if email is configured. Use **Open export page in browser** to
+check progress and download the archive, including on self-hosted instances
+without email. Sign in on the same instance and account for fresh download links.
 
 Sign-in and Google authorization use the system browser. Password changes,
 account closure and integrations open focused pages that verify the same

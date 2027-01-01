@@ -102,7 +102,9 @@ internal class RecordingDetail(val model: AccountState, val initial: Recording) 
 }
 
 @Composable
-internal fun RecordingScreen(model: AccountState, initial: Recording) {
+internal fun RecordingScreen(
+    model: AccountState, initial: Recording, savingRecording: Boolean, saveRecording: (RecordingFileRequest) -> Unit,
+) {
     val detail = remember(model, initial.id) { RecordingDetail(model, initial) }
     val call = detail.recording
     val player = model.player
@@ -153,7 +155,8 @@ internal fun RecordingScreen(model: AccountState, initial: Recording) {
                     detail.submit { detail.save(model.api.organize(call, isStarred = !call.isStarred)) }
                 }, detail.ready)
             if (detail.canShare) Action(Icons.Rounded.Share, "Share links", { share = true })
-            if (!detail.local) RecordingMenu(detail, parts, { find = true }, { scope.launch { detail.reload() } })
+            if (!detail.local) RecordingMenu(detail, parts, latin, savingRecording, saveRecording,
+                { find = true }, { scope.launch { detail.reload() } })
         }
         if (detail.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (find) TranscriptFind(parts, list, { selectedPassage = it }) { find = false }

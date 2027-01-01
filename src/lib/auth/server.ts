@@ -20,6 +20,7 @@ import { logger } from '@/lib/logger';
 import { checkAuthEmailConfiguration, checkSignupAvailability, signupUnavailable } from './email-policy';
 import type { SessionUser } from './types';
 import { availableOAuthScopes, createOAuthTokenClaims } from '@/lib/integrations/oauth-state';
+import { ApiError } from '@/lib/integrations/contracts';
 
 function escapeHtml(value: string): string {
     return value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -121,7 +122,13 @@ export function createAuth(db: Db, sendEmail: typeof sendAuthEmail = sendAuthEma
             })),
             extensions: [{ claims: { accessToken: async input => {
                 try { return await createOAuthTokenClaims(db, input); }
-                catch { throw new APIError('UNAUTHORIZED', { error: 'invalid_grant', error_description: 'Authorize this connection again.' }); }
+                catch (error) {
+                    if (error instanceof ApiError && error.status === 401) {
+                        throw new APIError('UNAUTHORIZED', { error: 'invalid_grant', error_description: 'Authorize this connection again.' });
+                    }
+                    logger.error('[auth] OAuth authorization state is temporarily unavailable.');
+                    throw new APIError('SERVICE_UNAVAILABLE', { error: 'temporarily_unavailable', error_description: 'Try again later.' });
+                }
             } } }],
         }), cimd({ fetchClientMetadataResource }), nextCookies()],
         databaseHooks: {

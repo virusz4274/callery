@@ -276,6 +276,20 @@ for (const managed of [false, true]) test(`native API OAuth with PKCE, rotation 
     const refresh = (token: string) => provider.handler(new Request(metadata.token_endpoint, {
         method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token', client_id: clientId, resource, refresh_token: token }),
     }));
+    if (!managed) {
+        const collection = db.collection.bind(db);
+        const missingProfileStore = t.mock.method(db, 'collection', (name: string) => {
+            const rows = collection(name);
+            return name === 'users' ? { ...rows, async findOne() { throw new Error('Synthetic profile store failure'); } } : rows;
+        });
+        try {
+            const unavailable = await refresh(tokens.refresh_token);
+            assert.equal(unavailable.status, 503);
+            assert.equal((await unavailable.json()).error, 'temporarily_unavailable');
+        } finally {
+            missingProfileStore.mock.restore();
+        }
+    }
     const rotated = await refresh(tokens.refresh_token);
     assert.equal(rotated.status, 200);
     const next = await rotated.json();

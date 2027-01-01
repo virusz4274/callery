@@ -37,7 +37,7 @@ class CredentialVaultTest {
     private val file = File(context.noBackupFilesDir, alias)
     private val origin = "https://callery.example.invalid"
     private val client = RegisteredClient("synthetic-client", usageSupported = true)
-    private val me = Me(User("fixture"), listOf("recordings:read"), 0, 100, Processing("manual"))
+    private val me = Me(User("fixture"), listOf("recordings:read"), 0.0, 100.0, Processing("manual"))
 
     private fun vault() = CredentialVault(context, alias)
     private fun manager() = SessionManager(context, vault())

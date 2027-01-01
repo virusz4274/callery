@@ -5,6 +5,7 @@ import { findUserByAuthSubject } from '@/lib/db/users';
 import { sendNotificationEmail } from '@/lib/email';
 import { logger } from '@/lib/logger';
 import { createNotification } from '@/lib/notifications';
+import { getConfiguredPublicAppOrigin } from '@/lib/public-url';
 import { getSignedR2Url } from '@/lib/r2';
 import { ARCHIVE_TTL_MS, DOWNLOAD_LINK_TTL_SECONDS } from './constants';
 import { toStorageParts } from './part-metadata';
@@ -47,7 +48,6 @@ export async function finalizeJob(
     jobId: string,
     authSubject: string,
     parts: ExportPartMeta[],
-    email?: string,
     workerToken?: string,
 ) {
     await assertExportActive(authSubject, jobId, undefined, workerToken);
@@ -100,40 +100,35 @@ export async function finalizeJob(
         cacheEligible: !missingAudio && Boolean(job.sourceRevision && currentRevision === job.sourceRevision),
     }, undefined, workerToken);
 
-    if (email && signedParts.length > 0) {
-        // The archive is already durable. Delivery failures must not turn a
-        // successful export into a failed generation or consume its recovery.
-        try {
-            await assertExportActive(authSubject, jobId);
-            await resolveExportSubject(requester.authSubject, requester.authSubject === authSubject ? undefined : user._id.toString());
-            const linksHtml = signedParts
-                .map(
-                    (part, index) =>
-                        `<li><a href="${part.url}">Download Part ${index + 1}</a> (${(part.size / 1024 / 1024).toFixed(1)} MB)</li>`
-                )
-                .join('');
+    // The archive is durable. Delivery failures must not change its status.
+    try {
+        await assertExportActive(authSubject, jobId);
+        const employeeId = requester.authSubject === authSubject ? undefined : user._id.toString();
+        await resolveExportSubject(requester.authSubject, employeeId);
+        const path = employeeId
+            ? `/admin/recordings?${new URLSearchParams({ employeeId, exportId: jobId })}#employee-export`
+            : `/settings?${new URLSearchParams({ tab: 'export', exportId: jobId })}`;
+        const title = missingAudio ? 'Incomplete Export' : 'Export Ready';
+        const message = missingAudio
+            ? `Audio is missing for ${missingAudio} recording(s). Metadata and transcripts are included. Check storage before retrying.`
+            : 'Your Callery data export is ready for download.';
 
-            await sendNotificationEmail({
-                to: email,
-                subject: missingAudio ? 'Your Callery export has missing audio' : 'Your Callery export is ready',
-                html: `
-                <h2>${missingAudio ? 'Incomplete export' : 'Export completed'}</h2>
-                <p>${missingAudio ? `Audio missing for ${missingAudio} recording(s). Metadata and transcript files are included. Check storage before retrying.` : `Your data has been successfully exported into ${signedParts.length} archive(s).`}</p>
-                <p>These links expire in 15 minutes. Open ${requester.authSubject === authSubject ? 'Export in settings' : 'the employee archive in company recordings'} to obtain fresh links. The archive is deleted after 7 days.</p>
-                <ul>${linksHtml}</ul>
-                <p>Each archive contains a viewer that allows you to browse that specific part. Extract all parts to the same folder to merge them.</p>
-            `,
-            }).catch(error => logger.warn('[Export] Email notification failed', toExportFailure(error, 'finalize')));
-
-            await createNotification(
-                new ObjectId(requester._id),
-                missingAudio ? 'warning' : 'success',
-                missingAudio ? 'Incomplete Export' : 'Export Ready',
-                missingAudio ? `Audio is missing for ${missingAudio} recording(s). Check storage before retrying.` : `Your data export (${signedParts.length} parts) is ready for download.`,
-                requester.authSubject === authSubject ? '/settings?tab=export' : `/admin/recordings?employeeId=${user._id.toString()}`
-            );
-        } catch (error) {
-            logger.warn('[Export] Completion notification failed', toExportFailure(error, 'finalize'));
+        if (requester.email) {
+            try {
+                const url = new URL(path, getConfiguredPublicAppOrigin()).href.replaceAll('&', '&amp;');
+                await sendNotificationEmail({
+                    to: requester.email,
+                    subject: missingAudio ? 'Your Callery export has missing audio' : 'Your Callery export is ready',
+                    html: `<h2>${title}</h2><p>${message}</p>
+                        <p><a href="${url}">Open export in Callery</a></p>
+                        <p>Sign in to download the archive. The archive is available for seven days and the export page provides fresh download links.</p>`,
+                });
+            } catch (error) {
+                logger.warn('[Export] Email notification failed', toExportFailure(error, 'finalize'));
+            }
         }
+        await createNotification(new ObjectId(requester._id), missingAudio ? 'warning' : 'success', title, message, path);
+    } catch (error) {
+        logger.warn('[Export] Completion notification failed', toExportFailure(error, 'finalize'));
     }
 }

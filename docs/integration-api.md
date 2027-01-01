@@ -519,7 +519,7 @@ credential management use the session-only browser pages above.
 | `GET /preferences`, `POST /preferences` | `account:settings` reads effective settings or updates `firstName`, `lastName`, `phoneNumber`, `timezone` and nested preferences. |
 | `GET /notifications` | `notifications:manage` lists messages, unread count and next cursor. Pass `cursor` for the next page. |
 | `POST /notifications/read`, `POST /notifications/clear` | `notifications:manage` marks a message with `{id}` or all with `{"all":true}`. Clearing requires `{"confirm":true}`. |
-| `GET /exports`, `POST /exports` | `archive:export`, `recordings:read` and `recordings:download` are all required. Send `{}` to start or `{jobId}` to retry. Poll GET for the current job and keep temporary archive links private. |
+| `GET /exports`, `POST /exports` | `archive:export`, `recordings:read` and `recordings:download` are all required. Send `{}` to start or `{jobId}` to retry. The receipt includes `success`, `jobId`, `emailAvailable` and optional `cached`. Poll GET for the current job and keep temporary archive links private. |
 
 Preference writes use `notificationSettings.activityDigest` (`off`, `weekly`, `monthly`),
 `storageSettings.deletionPolicy` (`never`, `3m`, `6m`, `1y`), and

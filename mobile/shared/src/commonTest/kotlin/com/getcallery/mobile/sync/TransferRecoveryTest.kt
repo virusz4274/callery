@@ -5,7 +5,9 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteWriteChannel
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -104,6 +106,35 @@ class TransferRecoveryTest {
             assertNull(retry.sessionId)
             assertEquals(held.bulkImportId, retry.bulkImportId)
             assertEquals("already-held", attempt(http, retry, source).recordingId)
+        }
+    }
+
+    @Test
+    fun failedReceiptLookupDefersOnlyTheExpiredTransfer() = runTest {
+        val source = Source(null)
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/v1/capabilities" -> respond(capabilities)
+                "/api/v1/uploads/session" -> respond("""{"error":{"code":"not_found"}}""", HttpStatusCode.NotFound)
+                "/api/v1/recordings" -> respond(
+                    """{"error":{"code":"rate_limited"}}""", HttpStatusCode.TooManyRequests,
+                    headersOf(HttpHeaders.RetryAfter, "90"),
+                )
+                "/api/v1/uploads/next" -> respond(
+                    """{"data":{"id":"next","state":"completed","fileSize":6,"recordingId":"next-receipt"}}""",
+                )
+                else -> error("Unexpected transfer")
+            }
+        }
+        HttpClient(engine) { followRedirects = false }.use { http ->
+            val retry = attempt(http, row, source)
+            assertEquals("Retrying", retry.state)
+            assertEquals(90_100L, retry.retryAt)
+            assertEquals(row.sessionId, retry.sessionId)
+            assertEquals(row.requestKey, retry.requestKey)
+            assertEquals(row.externalId, retry.externalId)
+            assertEquals("next-receipt", attempt(http, row.copy(sessionId = "next"), source).recordingId)
+            assertEquals(0, source.reads)
         }
     }
 }

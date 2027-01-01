@@ -67,22 +67,27 @@ class BackupManager(context: Context, val account: String) {
         val tree = uri.toString()
         scanning.value = account
         try {
-            documents.retain(uri)
             val label = documents.folderName(uri)
             val next = old.copy(tree = tree, folder = label, paused = false, unmetered = unmetered, error = null)
+            // A provider error or a partial cursor must never become an empty baseline.
+            val now = System.currentTimeMillis()
+            val inventory = if (old.tree == tree) emptyList() else documents.inventory(uri).map {
+                it.entry(account, tree, now, "Baseline")
+            }
+            currentCoroutineContext().ensureActive()
+            check(active())
+            documents.makeRoom(listOf(uri), dao.protectedPermissions().toSet())
+            documents.retain(uri)
             if (old.tree == tree) {
                 dao.save(next)
             } else {
-                // A provider error or a partial cursor must never become an empty baseline.
-                val now = System.currentTimeMillis()
-                val inventory = documents.inventory(uri).map { it.entry(account, tree, now, "Baseline") }
-                currentCoroutineContext().ensureActive()
-                check(active())
                 dao.select(next.copy(lastScan = now), inventory)
                 releaseUnused(listOfNotNull(old.tree))
             }
         } catch (e: CancellationException) {
             if (tree != old.tree) releaseUnused(listOf(tree))
+            throw e
+        } catch (e: BackupPermissionLimit) {
             throw e
         } catch (_: Exception) {
             if (tree != old.tree) releaseUnused(listOf(tree))
@@ -100,14 +105,17 @@ class BackupManager(context: Context, val account: String) {
         val acquired = mutableListOf<String>()
         try {
             val now = System.currentTimeMillis()
-            val entries = files.distinct().map { uri ->
-                val existing = dao.get(account, uri.toString())
+            val selection = files.distinct()
+            val entries = selection.map { uri ->
                 require(known.add(documentKey(uri))) { "File already in backup" }
-                documents.retain(uri)
-                if (existing == null || existing.tree != null) acquired += uri.toString()
                 val file = documents.inspect(uri)
                 require(file.size > 0)
                 file.entry(account, null, now, "Queued").copy(bulkImportId = importId)
+            }
+            documents.makeRoom(selection, dao.protectedPermissions().toSet(), reserveFolderSlot = true)
+            for (uri in selection) {
+                documents.retain(uri)
+                acquired += uri.toString()
             }
             dao.save(settings())
             dao.save(entries)
@@ -156,6 +164,7 @@ class BackupManager(context: Context, val account: String) {
             if (row.recordingId != null) return@editing null
             dao.update(row.copy(state = "Cancelled", error = null))
             if (row.state == "Uploading") jobs.cancelTransfers()
+            if (row.tree == null) releaseUnused(listOf(uri))
             if (!settings().paused) jobs.scan()
             row.sessionId
         } ?: return

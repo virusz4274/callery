@@ -32,14 +32,21 @@ data class LocalFile(val uri: String, val name: String, val size: Long, val modi
     fun sameVersion(row: QueueEntry): Boolean =
         uri == row.uri && name == row.name && size == row.size && modified == row.modified
 
-    /** null means leave this row alone, including skipped and previously backed-up recordings. */
+    /** A replacement under the same document URI starts with a fresh stability check. */
     fun discover(account: String, tree: String, now: Long, previous: QueueEntry?): QueueEntry? {
-        // Some recorders expose an empty placeholder until a long call ends.
-        // Restart the stability window when its first usable size appears.
-        val becameReadable = previous?.state == "Needs attention" && previous.size <= 0 &&
-            previous.externalId == null && size > 0
-        if (previous == null || becameReadable || previous.state == "Checking" && !sameVersion(previous)) {
-            return entry(account, tree, now, "Checking")
+        if (previous == null) return entry(account, tree, now, "Checking")
+        if (!sameVersion(previous)) {
+            // A provider can temporarily omit size or modification time. Require evidence
+            // of a replacement before dropping an earlier receipt or cancellation.
+            val replacement = size > 0 && (name != previous.name || previous.size > 0 && size != previous.size ||
+                modified != null && previous.modified != null && modified != previous.modified)
+            val restart = when (previous.state) {
+                "Checking" -> true
+                "Baseline", "Cancelled", "Backed up" -> replacement
+                "Needs attention" -> replacement || size > 0 && previous.size <= 0 && previous.externalId == null
+                else -> false
+            }
+            return if (restart) entry(account, tree, now, "Checking") else null
         }
         if (previous.state != "Checking" || now - previous.observed < STABILITY_DELAY_MS) return null
         return if (size <= 0) previous.blocked("Cannot read the file size. Wait for recording to finish, then retry.")

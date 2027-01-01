@@ -35,7 +35,7 @@ private val roots = listOf(
 )
 
 @Composable
-internal fun AccountScreen(model: AccountState) {
+internal fun AccountScreen(model: AccountState, savingRecording: Boolean, saveRecording: (RecordingFileRequest) -> Unit) {
     val status by model.status.collectAsStateWithLifecycle()
     val snack = remember { SnackbarHostState() }
     val scroll = rememberLazyListState()
@@ -86,7 +86,7 @@ internal fun AccountScreen(model: AccountState) {
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).imePadding(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
-                if (detail != null) key(detail.id) { RecordingScreen(model, detail) }
+                if (detail != null) key(detail.id) { RecordingScreen(model, detail, savingRecording, saveRecording) }
                 else saved.SaveableStateProvider(tab.name) {
                     if (!parent) BackTitle(tab.label, model::back)
                     when (tab) {
@@ -99,7 +99,7 @@ internal fun AccountScreen(model: AccountState) {
                         Tab.Inbox -> InboxScreen(model)
                         Tab.Files -> FilesScreen(model)
                         Tab.Plan -> UsageScreen(model)
-                        Tab.Export -> Access(model, "archive:export", "recordings:download") { ExportScreen(model) }
+                        Tab.Export -> Access(model, "archive:export", "recordings:read", "recordings:download") { ExportScreen(model) }
                         else -> Access(model, "account:settings") { PreferencesScreen(model, tab) }
                     }
                 }

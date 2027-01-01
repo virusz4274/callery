@@ -48,11 +48,12 @@ class ProductWorkflowTest {
     private val profile = Me(
         User("synthetic-account", "Alex Morgan"),
         listOf("recordings:read", "recordings:edit", "recordings:transcribe", "recordings:upload",
-            "recordings:download", "recordings:delete", "contacts:read", "contacts:sync", "account:settings", "notifications:manage"),
-        storageUsed = 856_430_592, storageAllocation = 5_368_709_120,
+            "recordings:download", "recordings:delete", "contacts:read", "contacts:sync", "account:settings", "notifications:manage",
+            "archive:export"),
+        storageUsed = 856_430_592.0, storageAllocation = 5_368_709_120.0,
         processing = Processing("manual", "gemini"), retention = "never",
-        plan = Plan("Personal", "active", transcriptionUsed = 1824, transcriptionReserved = 0,
-            transcriptionAllocation = 7200, storageAllowance = 5_368_709_120),
+        plan = Plan("Personal", "active", transcriptionUsed = 1824.0, transcriptionReserved = 0.0,
+            transcriptionAllocation = 7200.0, storageAllowance = 5_368_709_120.0),
     )
     private val provider = Provider("gemini", "Gemini", 2.0, maximumAudioSeconds = 1800)
     private val preferences = Preferences("alex@example.invalid", "Alex", "Morgan", company = false,
@@ -74,6 +75,7 @@ class ProductWorkflowTest {
     private val starred = AtomicBoolean()
     private val filtered = AtomicBoolean()
     private val saved = AtomicBoolean()
+    private val exportRequested = AtomicBoolean()
     private val unexpectedWrite = AtomicBoolean()
     private val workspace = TranscriptionWorkspace(
         listOf(BatchCall("import-1", "Maya Chen", "call-1.wav", 95.0, "2026-12-17"),
@@ -86,7 +88,7 @@ class ProductWorkflowTest {
         val engine = MockEngine { request ->
             assertEquals("example.invalid", request.url.host)
             val path = request.url.encodedPath.removePrefix("/api/v1/")
-            if (request.method != HttpMethod.Get && path !in listOf("recordings/call-0/organize", "preferences")) {
+            if (request.method != HttpMethod.Get && path !in listOf("recordings/call-0/organize", "preferences", "exports")) {
                 unexpectedWrite.set(true)
                 return@MockEngine respond("{}", HttpStatusCode.Forbidden)
             }
@@ -110,6 +112,12 @@ class ProductWorkflowTest {
                 } else listOf(FileNode("caller", names.first(), "folder", lastModified = date))))
                 "contacts" -> envelope(Directory(people, people.size, ContactSync(true, "connected", date, people.size)))
                 "transcription/workspace" -> envelope(workspace)
+                "exports" -> {
+                    assertEquals(HttpMethod.Post, request.method)
+                    assertEquals("{}", request.body.toByteArray().decodeToString())
+                    assertTrue("Expected one confirmed export request", exportRequested.compareAndSet(false, true))
+                    envelope(ExportReceipt(true, "0123456789abcdef01234567", emailAvailable = false))
+                }
                 "recordings/call-0/organize" -> {
                     assertEquals(HttpMethod.Post, request.method)
                     assertTrue("\"isStarred\":true" in request.body.toByteArray().decodeToString())
@@ -208,7 +216,7 @@ class ProductWorkflowTest {
                 val model = AccountState(context, session, sessions)
                 state = model
                 screen.setContent {
-                    CalleryTheme { Surface(Modifier.fillMaxSize()) { AccountScreen(model) } }
+                    CalleryTheme { Surface(Modifier.fillMaxSize()) { AccountScreen(model, false) {} } }
                 }
             }
 
@@ -260,6 +268,7 @@ class ProductWorkflowTest {
             await("Choose calls")
             checkContacts()
             checkSettings()
+            checkExport()
             assertTrue("Reviewing a draft must never request processing", !unexpectedWrite.get())
         } finally {
             instrumentation.runOnMainSync {
@@ -324,5 +333,17 @@ class ProductWorkflowTest {
         tap("Go back")
         tap("Back")
         await("Transcription settings")
+    }
+
+    private fun checkExport() {
+        tap("Request data export")
+        tap("Request export")
+        await("Request data export?")
+        assertTrue("Export should wait for confirmation", !exportRequested.get())
+        tap("Request export")
+        await("Export request accepted")
+        await("Email is unavailable on this instance. Check the export page in your browser for status and downloads.")
+        await("Open export page in browser")
+        assertTrue(exportRequested.get())
     }
 }

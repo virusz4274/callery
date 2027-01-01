@@ -6,6 +6,7 @@ import type { ExportJob, Recording } from '@/lib/db/types';
 import { MemoryBillingDatabase, userFixture } from '@/test/billing-fixtures';
 import { ExportProcessingError } from './errors';
 import type { ExportPartMeta } from './types';
+import type { SendEmailInput } from '@/lib/email';
 import type { WorkerMediaBucket } from '@/lib/worker-bindings';
 import { PART_SIZE_LIMIT } from './constants';
 
@@ -15,6 +16,7 @@ type State = {
     upload: Upload; uploadCalls: number; uploadTokens: (string | undefined)[];
     stored: Map<string, number>; headError?: Error; logs: unknown[][];
     emails: number; notifications: number; emailError?: Error; notificationError?: Error;
+    emailDisabled?: boolean; email?: SendEmailInput; notificationLink?: string;
     settlements: boolean[];
 };
 const symbol = Symbol.for('vosift.test.export-processor');
@@ -30,8 +32,9 @@ const hook = registerHooks({ resolve(specifier, context, next) {
             : specifier === '@/lib/export-processor/archive' ? `export async function ensurePartUploaded(...args){const state=${stateRef};state.uploadCalls++;state.uploadTokens.push(args[5]);return state.upload(...args);}`
             : specifier === '@/lib/r2' ? `export function storageBucket(){return 'synthetic';}export function getStorageClient(){throw new Error('Unexpected live storage call');}export async function getSignedR2Url(key){return 'https://download.example.test/'+encodeURIComponent(key);}`
             : specifier === './storage-client' ? `export function getExportStorageClient(){return {async send(command){const state=${stateRef};if(command.constructor.name!=='HeadObjectCommand')throw new Error('Unexpected fixture command');if(state.headError)throw state.headError;return {ContentLength:state.stored.get(command.input.Key)};}};}`
-            : specifier === '@/lib/email' ? `export async function sendNotificationEmail(){const state=${stateRef};state.emails++;if(state.emailError)throw state.emailError;}`
-            : specifier === '@/lib/notifications' ? `export async function createNotification(){const state=${stateRef};state.notifications++;if(state.notificationError)throw state.notificationError;}`
+            : specifier === '@/lib/email' ? `export async function sendNotificationEmail(input){const state=${stateRef};if(state.emailDisabled)return false;state.email=input;state.emails++;if(state.emailError)throw state.emailError;return true;}`
+            : specifier === '@/lib/notifications' ? `export async function createNotification(_id,_type,_title,_message,link){const state=${stateRef};state.notifications++;state.notificationLink=link;if(state.notificationError)throw state.notificationError;}`
+            : specifier === '@/lib/public-url' ? `export function getConfiguredPublicAppOrigin(){return 'https://callery.example.test:9443';}`
             : specifier === '@/lib/logger' ? `const log=(...args)=>${stateRef}.logs.push(args);export const logger={info:log,warn:log,error:log};`
             : specifier === '@/lib/config' ? `export const serverEnv={EXPORT_JOB_STALE_MINUTES:90};`
             : specifier === '@/lib/billing-runtime/account-ledger' ? `export const ledgerKey=value=>value;`
@@ -116,7 +119,32 @@ test('the real processor claims, checkpoints and completes one archive before re
     assert.equal(state.uploadCalls, 1);
     assert.equal(state.emails, 1);
     assert.equal(state.notifications, 1);
+    const exportPath = `/settings?tab=export&exportId=${state.job._id}`;
+    const html = state.email?.html ?? '';
+    assert.ok(html.includes(`href="https://callery.example.test:9443${exportPath.replace('&', '&amp;')}"`));
+    assert.doesNotMatch(html, /download\.example\.test|part_1\.zip/);
+    assert.equal(state.notificationLink, exportPath);
     assertTerminalLeaseReleased(state.job);
+});
+
+test('an instance without email still publishes the archive and creates a web export notification', async () => {
+    const state = fixture();
+    state.emailDisabled = true;
+    await processExport(state.job._id.toString(), 'owner');
+    assert.equal(state.job.status, 'completed');
+    assert.equal(state.emails, 0);
+    assert.equal(state.notificationLink, `/settings?tab=export&exportId=${state.job._id}`);
+});
+
+test('an employee archive email sends the requester to the company page', async () => {
+    const state = fixture({ requestedByAuthSubject: 'admin' });
+    const requester = userFixture({ _id: new ObjectId(), authSubject: 'admin', role: 'admin', email: 'admin@example.test' });
+    state.memory.collection('users').values.push(requester as unknown as Record<string, unknown>);
+    const employeeId = state.memory.user()._id.toString();
+    await processExport(state.job._id.toString(), 'owner');
+    assert.equal(state.job.status, 'completed');
+    assert.equal(state.email?.to, requester.email);
+    assert.ok(state.email?.html.includes(`href="https://callery.example.test:9443/admin/recordings?employeeId=${employeeId}&amp;exportId=${state.job._id}#employee-export"`));
 });
 
 test('duplicate processor entry points cannot generate the same pending archive twice', async () => {

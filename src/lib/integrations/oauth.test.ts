@@ -4,6 +4,7 @@ import { registerHooks } from 'node:module';
 import { ObjectId, type Db } from 'mongodb';
 import { exportJWK, generateKeyPair, SignJWT, type JWTPayload } from 'jose';
 import { createOAuthTokenClaims, OAUTH_CONNECTIONS, revokeOwnerOAuth } from './oauth-state';
+import { apiHandler } from './http';
 
 type Row = Record<string, unknown>;
 function copy<T>(value: T): T {
@@ -65,12 +66,12 @@ const audience = 'https://app.example.com/mcp/v1';
 const { privateKey, publicKey } = await generateKeyPair('ES256');
 const publicJwk = { ...await exportJWK(publicKey), kid: 'oauth-test-key', alg: 'ES256' };
 const stateKey = Symbol.for('vosift.test.oauth');
-const state = { db: new MemoryDb(), jwks: { keys: [publicJwk] } };
+const state = { db: new MemoryDb(), async getJwks() { return { keys: [publicJwk] }; } };
 Object.assign(globalThis, { [stateKey]: state });
 registerHooks({ resolve(specifier, context, nextResolve) {
     if (context.parentURL?.endsWith('/integrations/oauth.ts')) {
         const global = "globalThis[Symbol.for('vosift.test.oauth')]";
-        const code = specifier === '@/lib/auth/server' ? `export async function getAuth(){return {api:{getJwks:async()=>${global}.jwks}};}`
+        const code = specifier === '@/lib/auth/server' ? `export async function getAuth(){return {api:{getJwks:()=>${global}.getJwks()}};}`
             : specifier === '@/lib/mongodb' ? `export async function getMongoDb(){return ${global}.db.asDb();}`
                 : specifier === '@/lib/public-url' ? "export function getConfiguredPublicAppOrigin(){return 'https://app.example.com';}" : undefined;
         if (code) return { url: `data:text/javascript,${encodeURIComponent(code)}`, shortCircuit: true };
@@ -121,6 +122,30 @@ test('OAuth rejects wrong issuer, token type, client, subject, scope, session, e
         { scope: 'recordings:read recordings:upload' }, { sid: new ObjectId().toString() }, { exp: 1 }, { cnf: { jkt: 'proof-required' } },
         { callery_connection: 'another-connection' }, { exp: undefined }, { iat: undefined }, { jti: undefined }]) await assert.rejects(authenticateOAuth(await accessToken(values, patch), state.db.asDb(), 'mcp'), /expired, revoked, or invalid/);
     await assert.rejects(authenticateOAuth(await accessToken(values, {}, 'JWT'), state.db.asDb(), 'mcp'), /expired, revoked, or invalid/);
+});
+
+test('OAuth authentication infrastructure failures are returned as server errors and can recover', async t => {
+    const values = await grant();
+    const token = await accessToken(values);
+    const call = (secret = token) => apiHandler(async () => {
+        const actor = await authenticateOAuth(secret, state.db.asDb(), 'mcp');
+        return Response.json({ owner: actor.principal.owner });
+    });
+    const fail = async () => { throw new Error('Synthetic infrastructure failure'); };
+    t.mock.method(state, 'getJwks', fail, { times: 1 });
+    t.mock.method(state.db.collection('users'), 'findOne', fail, { times: 1 });
+    t.mock.method(state.db.collection(OAUTH_CONNECTIONS), 'updateOne', fail, { times: 1 });
+    for (let attempt = 0; attempt < 3; attempt++) {
+        const response = await call();
+        assert.equal(response.status, 500);
+        assert.equal(response.headers.get('WWW-Authenticate'), null);
+        assert.equal((await response.json()).error.code, 'internal_error');
+    }
+    assert.deepEqual(await (await call()).json(), { owner: values.owner });
+
+    const denied = await call(await accessToken(values, { sid: 'invalid-session-id' }));
+    assert.equal(denied.status, 401);
+    assert.equal((await denied.json()).error.code, 'unauthorized');
 });
 
 test('current account and consent state fence previously issued OAuth access tokens', async () => {

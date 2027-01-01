@@ -89,8 +89,12 @@ abstract class BackupDao {
     // Android grants persist per application, including while an account is
     // waiting to reconnect. Release a URI only after its last queue lets go.
     @Query("""SELECT tree AS uri FROM BackupSettings WHERE tree IS NOT NULL
-        UNION SELECT uri FROM QueueEntry WHERE tree IS NULL""")
+        UNION SELECT uri FROM QueueEntry WHERE tree IS NULL AND state != 'Cancelled'""")
     abstract suspend fun retainedPermissions(): List<String>
+
+    @Query("""SELECT tree AS uri FROM BackupSettings WHERE tree IS NOT NULL
+        UNION SELECT uri FROM QueueEntry WHERE tree IS NULL AND state != 'Cancelled' AND recordingId IS NULL""")
+    abstract suspend fun protectedPermissions(): List<String>
 
     @Upsert abstract suspend fun save(settings: BackupSettings)
     @Upsert abstract suspend fun save(entries: List<QueueEntry>)

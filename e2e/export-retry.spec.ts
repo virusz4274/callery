@@ -11,6 +11,24 @@ function failedJob(overrides: Partial<ExportJobResponse> = {}): ExportJobRespons
         error: 'The archive could not be uploaded to storage.', createdAt: '2026-11-02T08:04:59.000Z', retryAvailable: true, ...overrides };
 }
 
+for (const type of ['personal', 'employee'] as const) {
+    test(`linked ${type} export loads the selected archive instead of the latest export`, async ({ page }) => {
+        const employeeId = type === 'employee' ? adminUsers[2].id : null;
+        const job = failedJob({ status: 'completed', progress: 100, error: undefined,
+            parts: [{ url: '/__linked-archive', expiresAt: new Date(Date.now() + 900_000).toISOString() }] });
+        const path = employeeId ? `/admin/recordings?team=1&employeeId=${employeeId}&exportId=${job.id}` : `/admin/export-personal-fixture?exportId=${job.id}`;
+        const fixture = await mockAdmin(page, path, (name, args) => {
+            if (name === 'getExportStatus') return args[1] === job.id && args[0] === employeeId ? job : null;
+            return [];
+        });
+        await expect(page.getByRole('link', { name: 'Download part 1' })).toHaveAttribute('href', '/__linked-archive');
+        await expect(page.getByText('Requested export')).toBeVisible();
+        await expect(page.getByRole('link', { name: 'View latest export' })).toBeVisible();
+        expect(fixture.calls.some(call => call.name === 'startExport')).toBe(false);
+        expect(fixture.unexpected).toEqual([]);
+    });
+}
+
 test('a refused personal retry stays failed and refreshes the server explanation', async ({ page }) => {
     let job = failedJob();
     const reason = 'Recordings changed after this export was created. Request a new export when the next fresh export window opens.';

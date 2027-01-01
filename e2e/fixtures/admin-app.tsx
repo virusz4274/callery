@@ -33,8 +33,10 @@ import { USAGE_TERMS } from '../../shared/postpaid-terms';
 
 function PersonalExportFixture() {
     const { toast } = useToast();
-    const state = useExportJob(toast);
-    return <ExportDataCard exportJob={state.exportJob} isExportStarting={state.isExportStarting}
+    const exportId = useSearchParams().get('exportId') ?? undefined;
+    const state = useExportJob(toast, undefined, exportId);
+    return <ExportDataCard exportJob={state.exportJob} exportLoaded={state.exportLoaded}
+        latestArchiveHref={exportId ? '/admin/export-personal-fixture' : undefined} isExportStarting={state.isExportStarting}
         onStartExport={state.handleStartExport} onRetryExport={state.handleRetryExport} />;
 }
 

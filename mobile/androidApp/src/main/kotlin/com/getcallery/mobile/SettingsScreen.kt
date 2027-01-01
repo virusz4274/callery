@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.sp
 import com.getcallery.mobile.api.*
 import com.getcallery.mobile.sync.*
 import com.getcallery.mobile.ui.*
+import kotlin.math.ceil
 
 @Composable
 internal fun SettingsScreen(model: AccountState, status: BackupStatus) {
@@ -28,7 +29,7 @@ internal fun SettingsScreen(model: AccountState, status: BackupStatus) {
         LineItem(Icons.Rounded.AccountCircle, me.user.name.ifBlank { "My account" }, "Profile  ·  ${model.session.origin}",
             { model.navigate(Tab.Profile, true) })
         LineItem(Icons.Rounded.PieChart, if (me.plan != null) "Plan & usage" else "Storage & usage",
-            listOfNotNull(me.plan?.name, "${sizeLabel(me.storageUsed)} used").joinToString("  ·  "),
+            listOfNotNull(me.plan?.name, "${sizeLabel(me.storageUsed.toLong())} used").joinToString("  ·  "),
             { model.navigate(Tab.Plan, true) })
         HorizontalDivider(color = colors.outlineVariant)
         Label("Recordings")
@@ -39,7 +40,7 @@ internal fun SettingsScreen(model: AccountState, status: BackupStatus) {
             { model.navigate(Tab.Processing, true) })
         LineItem(Icons.Rounded.History, "Retention", me.retention?.let(::retentionLabel), { model.navigate(Tab.Retention, true) })
         LineItem(Icons.Rounded.Contacts, "Google Contacts", "Connect, sync or disconnect", { model.navigate(Tab.Contacts) })
-        LineItem(Icons.Rounded.FolderZip, "Export data", "Recordings and offline viewer", { model.navigate(Tab.Export, true) })
+        LineItem(Icons.Rounded.FolderZip, "Request data export", "Prepare your full library for download in a browser", { model.navigate(Tab.Export, true) })
         HorizontalDivider(color = colors.outlineVariant)
         Label("Activity")
         LineItem(Icons.Rounded.Notifications, "Notifications", "${model.unread} unread", { model.navigate(Tab.Inbox, true) })
@@ -47,6 +48,7 @@ internal fun SettingsScreen(model: AccountState, status: BackupStatus) {
         LineItem(Icons.Rounded.Schedule, "Time zone", "Dates use your device’s time zone, ${java.time.ZoneId.systemDefault().id}.")
         HorizontalDivider(color = colors.outlineVariant)
         Label("Account access")
+        if (model.session.origin != CLOUD_ORIGIN) LocalNetworkAccess()
         LineItem(Icons.Rounded.VerifiedUser, "Review permissions", "Keep your backup queue when granting new access.",
             { model.reviewPermissions(context) })
         LineItem(Icons.Rounded.Extension, "Integrations", "API tokens, connected apps and webhooks", { model.openApproval(context, "integrations") })
@@ -75,6 +77,8 @@ internal fun UsageScreen(model: AccountState) {
     val me = model.me
     val plan = me.plan
     val storage = plan?.storageAllowance ?: me.storageAllocation
+    val storageUsed = sizeLabel(me.storageUsed.toLong())
+    val storageLimit = sizeLabel(ceil(storage).toLong())
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) {
         Surface(Modifier.fillMaxWidth().padding(horizontal = 18.dp), shape = cardShape, color = colors.surfaceVariant) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -91,13 +95,12 @@ internal fun UsageScreen(model: AccountState) {
                 }
                 Text("Storage", fontWeight = FontWeight.Medium)
                 if (!me.storageUnlimited && storage > 0) LinearProgressIndicator(
-                    progress = { (me.storageUsed.toFloat() / storage).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                Caption(if (me.storageUnlimited) "${sizeLabel(me.storageUsed)} used  ·  Unlimited"
-                    else "${sizeLabel(me.storageUsed)} of ${sizeLabel(storage)} used")
+                    progress = { (me.storageUsed / storage).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                Caption(if (me.storageUnlimited) "$storageUsed used  ·  Unlimited" else "$storageUsed of $storageLimit used")
                 if (plan != null) {
                     Text("Weighted transcription time", fontWeight = FontWeight.Medium)
-                    Caption("${clockLabel(plan.transcriptionUsed)} of ${clockLabel(plan.transcriptionAllocation)} used" +
-                        if (plan.transcriptionReserved > 0) "  ·  ${clockLabel(plan.transcriptionReserved)} reserved" else "")
+                    Caption("${clockLabel(plan.transcriptionUsed.toLong())} of ${clockLabel(plan.transcriptionAllocation.toLong())} used" +
+                        if (plan.transcriptionReserved > 0) "  ·  ${clockLabel(plan.transcriptionReserved.toLong())} reserved" else "")
                     Caption("Subscription changes are managed on the Callery website.")
                 }
                 if (model.accountError) Text("Couldn’t update usage. Showing saved information.", color = colors.error)

@@ -57,7 +57,7 @@ class AuthorizationTest {
 
     @Test
     fun sessionSeparatesServerAndAccountWhilePreservingIdentityAcrossReconnection() {
-        val me = Me(User("fixture"), listOf("recordings:read"), 0, 100, Processing("manual"))
+        val me = Me(User("fixture"), listOf("recordings:read"), 0.0, 100.0, Processing("manual"))
         val first = Session(origin, me)
         val renewed = Session(origin, me.copy(user = me.user.copy(name = "Changed")))
         assertEquals(first.key, renewed.key)

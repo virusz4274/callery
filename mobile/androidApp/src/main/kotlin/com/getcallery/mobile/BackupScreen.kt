@@ -33,6 +33,8 @@ internal fun BackupScreen(model: AccountState, status: BackupStatus) {
             try {
                 backup.selectFolder(uri, status.unmetered)
                 model.messages.tryEmit("Folder connected. Watching for new recordings.")
+            } catch (_: BackupPermissionLimit) {
+                model.messages.tryEmit("Android file access is full. Finish or cancel pending uploads and try again.")
             } catch (e: IllegalArgumentException) {
                 model.messages.tryEmit("Can’t read that folder. Choose an accessible recordings folder.")
             }

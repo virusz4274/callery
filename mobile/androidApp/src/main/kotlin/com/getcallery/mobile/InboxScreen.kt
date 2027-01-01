@@ -19,7 +19,7 @@ import androidx.core.net.toUri
 import androidx.compose.ui.platform.LocalContext
 
 // Notification links may come from external integrations. Only open known native destinations.
-private fun AccountState.openNotice(link: String?) {
+private fun AccountState.openNotice(context: android.content.Context, link: String?) {
     if (link == null || !link.startsWith("/") || link.startsWith("//")) return
     val uri = link.toUri()
     when (uri.path) {
@@ -37,7 +37,7 @@ private fun AccountState.openNotice(link: String?) {
         "/upload" -> navigate(Tab.Backup, true)
         "/settings" -> when (uri.getQueryParameter("tab")) {
             "billing" -> navigate(Tab.Plan, true)
-            "export" -> navigate(Tab.Export, true)
+            "export" -> openWebExport(context, uri.getQueryParameter("exportId"))
             "notifications" -> navigate(Tab.Alerts, true)
             "processing" -> navigate(Tab.Processing, true)
             "sources" -> navigate(Tab.Contacts)
@@ -48,7 +48,7 @@ private fun AccountState.openNotice(link: String?) {
 
 @Composable
 internal fun InboxScreen(model: AccountState) = Access(model, "notifications:manage") {
-    val context = LocalContext.current.applicationContext
+    val context = LocalContext.current
     var inbox by remember { mutableStateOf<Inbox?>(null) }
     var cursor by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
@@ -73,7 +73,7 @@ internal fun InboxScreen(model: AccountState) = Access(model, "notifications:man
     fun read(notice: Notice? = null) {
         val current = inbox ?: return
         if (busy) return
-        if (notice?.isRead == true) { model.openNotice(notice.link); return }
+        if (notice?.isRead == true) { model.openNotice(context, notice.link); return }
         busy = true
         model.run {
             try {
@@ -82,7 +82,7 @@ internal fun InboxScreen(model: AccountState) = Access(model, "notifications:man
                     notifications = current.notifications.map {
                         if (notice == null || it.id == notice.id) it.copy(isRead = true) else it
                     }))
-                model.openNotice(notice?.link)
+                model.openNotice(context, notice?.link)
             } finally { busy = false }
         }
     }

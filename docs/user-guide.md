@@ -353,8 +353,11 @@ Only one pending or processing export job is allowed per user at a time.
 
 One fresh full archive is available per 24 hours. If a storage transfer fails, **Retry export** resumes the same job once without starting a new quota window. Saved archive parts are reused only after verification. Retry is unavailable if the recordings changed, the archive expired, access was removed, or both generation attempts were used; the export panel explains the reason. Individual recording downloads remain available.
 
-Archive parts are retained for seven days after completion. Download links last
-15 minutes. Reopen the export panel for fresh links. If audio is missing, the
+Callery emails a link to the instance’s signed-in export page when the archive is
+ready and email is configured. You can also reach the page from **Settings → Export**
+on the web or **Settings → Request data export** in Android. Archive parts are
+retained for seven days after completion. Download links last 15 minutes. Reopen
+the export panel for fresh links. If audio is missing, the
 incomplete archive stays available until its original expiry while you rebuild
 it or if the rebuild fails. Outside billing recovery, the panel also offers the
 previous complete archive if it is still available.

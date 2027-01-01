@@ -85,6 +85,28 @@ test('Start export still applies the fresh window rather than automatically retr
     assert.equal((await getExportStatus())?.id, job._id.toString());
 });
 
+test('a linked archive renews only its owner’s selected part URLs, even when a newer export exists', async () => {
+    const expiresAt = new Date(Date.now() + 86_400_000);
+    const { memory, job, state } = await setup({ status: 'completed', progress: 100,
+        parts: [{ key: 'linked-archive', size: 123, url: 'expired-link', expiresAt: new Date(0) }] });
+    const latestId = new ObjectId();
+    memory.collection('export_jobs').values.unshift({ ...job, _id: latestId, createdAt: new Date(),
+        parts: [{ key: 'latest-archive', url: 'expired-link', expiresAt: new Date(0) }] });
+    assert.equal((await getExportStatus())?.id, latestId.toHexString());
+    const selected = await getExportStatus(undefined, job._id.toHexString());
+    assert.equal(selected?.id, job._id.toHexString());
+    assert.equal(selected.parts[0].url, 'renewed-linked-archive');
+    assert.ok(Date.parse(selected.parts[0].expiresAt) > Date.now());
+    state.actor = null;
+    assert.equal(await getExportStatus(undefined, job._id.toHexString()), null);
+    state.actor = 'unrelated';
+    memory.collection('users').values.push(userFixture({ _id: new ObjectId(), authSubject: state.actor }) as unknown as Record<string, unknown>);
+    assert.equal(await getExportStatus(undefined, job._id.toHexString()), null);
+    state.actor = 'owner';
+    memory.user().billingRecovery = { startedAt: new Date(), purgeAt: expiresAt, warnings: [], exportJobId: latestId.toHexString() };
+    assert.equal(await getExportStatus(undefined, job._id.toHexString()), null);
+});
+
 test('concurrent manual retry requests enqueue at most one generation', async () => {
     const { job, row, state } = await setup();
     const results = await Promise.all([retryExport(job._id.toString()), retryExport(job._id.toString())]);

@@ -25,11 +25,27 @@ class BackupPolicyTest {
     }
 
     @Test
-    fun historicalAndCancelledFilesStayExcluded() {
+    fun unchangedHistoricalAndCancelledFilesStayExcluded() {
         for (state in listOf("Baseline", "Cancelled", "Backed up", "Needs attention")) {
             val existing = row.copy(state = state)
             assertNull(file.discover("a", "tree", STABILITY_DELAY_MS, existing))
-            assertNull(file.copy(modified = 20).discover("a", "tree", STABILITY_DELAY_MS, existing))
+            assertNull(file.copy(size = -1, modified = null).discover("a", "tree", STABILITY_DELAY_MS, existing))
+            assertNull(file.copy(modified = null).discover("a", "tree", STABILITY_DELAY_MS, existing))
+        }
+    }
+
+    @Test
+    fun replacementsAtTheSameUriGetFreshStabilityChecksAndTransferIdentity() {
+        for (state in listOf("Baseline", "Cancelled", "Backed up", "Needs attention")) {
+            val existing = row.copy(state = state, externalId = "original", sessionId = "session", requestKey = "key")
+            for (replacement in listOf(file.copy(size = 2048), file.copy(modified = 20))) {
+                val first = scanChanges("a", "tree", 60_000, listOf(replacement), mapOf(file.uri to existing))
+                val checking = first.changes.single()
+                assertEquals(replacement.entry("a", "tree", 60_000, "Checking"), checking)
+                assertEquals(true, first.checkAgain)
+                assertNull(replacement.discover("a", "tree", 60_001, checking))
+                assertEquals("Queued", replacement.discover("a", "tree", 60_000 + STABILITY_DELAY_MS, checking)?.state)
+            }
         }
     }
 

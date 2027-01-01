@@ -117,7 +117,9 @@ export function openApiDocument() {
             '/notifications/clear': { post: operation('Clear notification history', 'notifications:manage', ok, input({ confirm: { const: true } }, ['confirm'])) },
             '/exports': {
                 get: operation('Inspect the current export and temporary archive download links', exportScopes, fields({ job: { type: ['object', 'null'] } })),
-                post: operation('Request a personal export or retry the supplied job', exportScopes, ok, input({ jobId: contactId })),
+                post: operation('Request a personal export or retry the supplied job', exportScopes,
+                    fields({ success: { const: true }, jobId: contactId, cached: { type: 'boolean' }, emailAvailable: { type: 'boolean' } },
+                        ['success', 'jobId', 'emailAvailable']), input({ jobId: contactId })),
             },
             '/transcription/imports': { post: operation('Create a held import without automatic processing', 'recordings:upload',
                 fields({ importId: bulkImportId, mode: { const: 'held' } }, ['importId', 'mode']), input({})) },

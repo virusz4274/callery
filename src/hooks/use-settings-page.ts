@@ -64,7 +64,8 @@ export function useSettingsPage() {
         onDialogConfirm,
     } = useGoogleSync({ googleSync: userProfile?.googleSync, refetchProfile: refetchUserProfile, searchParams, router, toast });
 
-    const { exportJob, isExportStarting, handleStartExport, handleRetryExport } = useExportJob(toast);
+    const linkedExportId = activeTab === 'export' ? searchParams.get('exportId') ?? undefined : undefined;
+    const { exportJob, exportLoaded, isExportStarting, handleStartExport, handleRetryExport } = useExportJob(toast, undefined, linkedExportId);
 
     useEffect(() => {
         if (!isUserLoading && !user) {
@@ -124,6 +125,8 @@ export function useSettingsPage() {
             window.history.replaceState(null, '', buildSettingsPath(params));
         },
         exportJob,
+        exportLoaded,
+        linkedExportId,
         isExportStarting,
         handleStartExport,
         handleRetryExport,

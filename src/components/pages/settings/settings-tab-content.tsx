@@ -77,6 +77,8 @@ export function SettingsTabContent({ isMobileDetailView, state }: SettingsTabCon
                                 onDialogConfirm={state.onDialogConfirm}
                                 onOpenChangeDialog={state.setShowConnectDialog}
                                 exportJob={state.exportJob}
+                                exportLoaded={state.exportLoaded}
+                                linkedExport={state.linkedExportId !== undefined}
                                 isExportStarting={state.isExportStarting}
                                 onStartExport={state.handleStartExport}
                                 onRetryExport={state.handleRetryExport}

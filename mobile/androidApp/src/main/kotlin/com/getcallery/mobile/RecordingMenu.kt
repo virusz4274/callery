@@ -5,8 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -18,8 +16,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.getcallery.mobile.api.*
 import com.getcallery.mobile.ui.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 internal fun copyPrivate(context: Context, model: AccountState, text: String) {
     // Android's binder transaction budget is shared with other pending app messages.
@@ -37,41 +33,31 @@ internal fun copyPrivate(context: Context, model: AccountState, text: String) {
     } catch (_: RuntimeException) { model.messages.tryEmit("Couldn’t copy to the clipboard.") }
 }
 
-private fun plainText(parts: List<TranscriptSegment>) = parts.joinToString("\n\n") {
+internal fun plainText(parts: List<TranscriptSegment>) = parts.joinToString("\n\n") {
     val time = it.start?.let { seconds -> "[${clockLabel(seconds.toLong())}] " }.orEmpty()
     "$time${it.speakerLabel}\n${it.text}"
 }
 
+internal data class RecordingFileRequest(
+    val recording: Recording,
+    val transcript: List<TranscriptSegment>? = null,
+    val transliterated: Boolean = false,
+) {
+    val mimeType get() = if (transcript != null) "text/plain" else recording.mimeType ?: "audio/*"
+    val name get() = if (transcript != null) recording.fileName.substringBeforeLast('.') + ".txt" else recording.fileName
+}
+
 @Composable
-internal fun RecordingMenu(detail: RecordingDetail, parts: List<TranscriptSegment>, find: () -> Unit, reload: () -> Unit) {
+internal fun RecordingMenu(
+    detail: RecordingDetail, parts: List<TranscriptSegment>, transliterated: Boolean, saving: Boolean,
+    save: (RecordingFileRequest) -> Unit, find: () -> Unit, reload: () -> Unit,
+) {
     val model = detail.model
     val call = detail.recording
     val context = LocalContext.current.applicationContext
     var menu by remember { mutableStateOf(false) }
     var tags by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
-    var downloading by remember { mutableStateOf(false) }
-    val saveTranscript = rememberLauncherForActivityResult(CreateDocument("text/plain")) { uri ->
-        if (uri != null) model.run {
-            val content = parts.ifEmpty { model.api.recording(call.id).passages(false) }
-            withContext(Dispatchers.IO) {
-                require(content.isNotEmpty())
-                checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use {
-                    it.write(plainText(content))
-                }
-            }
-            model.messages.tryEmit("Transcript saved.")
-        }
-    }
-    val saveAudio = rememberLauncherForActivityResult(CreateDocument(call.mimeType ?: "audio/*")) { uri ->
-        if (uri != null) model.run {
-            downloading = true
-            try {
-                saveDownload(context, model.api.download(call.id).url, uri)
-                model.messages.tryEmit("Audio saved.")
-            } finally { downloading = false }
-        }
-    }
     Box {
         Action(Icons.Rounded.MoreVert, "Recording options", { menu = true })
         DropdownMenu(menu, { menu = false }) {
@@ -89,13 +75,13 @@ internal fun RecordingMenu(detail: RecordingDetail, parts: List<TranscriptSegmen
                 HorizontalDivider()
                 choice("Find in transcript", action = find)
                 choice("Copy transcript") { copyPrivate(context, model, plainText(parts)) }
-                choice("Save transcript as TXT") {
-                    saveTranscript.launch(call.fileName.substringBeforeLast('.') + ".txt")
+                choice("Save transcript as TXT", !saving) {
+                    save(RecordingFileRequest(call, parts, transliterated))
                 }
             }
             if ("recordings:download" in model.me.scopes) {
-                choice(if (downloading) "Saving audio…" else "Save audio", !downloading) {
-                    saveAudio.launch(call.fileName)
+                choice("Save audio", !saving) {
+                    save(RecordingFileRequest(call))
                 }
             }
             if ("recordings:delete" in model.me.scopes && (!model.me.company || model.me.user.role == "admin")) {

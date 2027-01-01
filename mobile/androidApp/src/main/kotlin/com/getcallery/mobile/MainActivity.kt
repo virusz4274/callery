@@ -1,12 +1,15 @@
 package com.getcallery.mobile
 
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -14,16 +17,24 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.getcallery.mobile.api.ApiException
+import com.getcallery.mobile.api.TranscriptSegment
+import com.getcallery.mobile.api.passages
 import com.getcallery.mobile.auth.SessionManager
 import com.getcallery.mobile.ui.CalleryTheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<ConnectionModel>()
+    private val recordingPicker = registerForActivityResult(StartActivityForResult()) { result ->
+        model.recordingPickerResult(result.data?.data?.takeIf { result.resultCode == RESULT_OK })
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,7 +55,18 @@ class MainActivity : ComponentActivity() {
                                 } else model.sessions.signInWithToken(origin, token)
                             }
                         }
-                        else -> key(user) { AccountScreen(user) }
+                        else -> key(user) {
+                            AccountScreen(user, model.savingRecording) { request ->
+                                if (model.beginRecordingSave(user, request)) {
+                                    try {
+                                        recordingPicker.launch(CreateDocument(request.mimeType).createIntent(this, request.name))
+                                    } catch (_: ActivityNotFoundException) {
+                                        model.recordingPickerResult(null)
+                                        user.messages.tryEmit("Install a file manager to save this recording.")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -65,7 +87,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-class ConnectionModel(app: Application) : AndroidViewModel(app) {
+class ConnectionModel(app: Application, private val savedState: SavedStateHandle) : AndroidViewModel(app) {
     val sessions = SessionManager.get(app)
     var ready by mutableStateOf(false)
         private set
@@ -75,7 +97,11 @@ class ConnectionModel(app: Application) : AndroidViewModel(app) {
         private set
     internal var active by mutableStateOf<AccountState?>(null)
         private set
+    internal var savingRecording by mutableStateOf(savedState.contains(RECORDING_SAVE))
+        private set
     private var pendingInbox = false
+    private var transcriptToSave: List<TranscriptSegment>? = null
+    private var saveDestination: Uri? = null
 
     fun openInbox() {
         active?.navigate(Tab.Inbox, true) ?: run { pendingInbox = !ready }
@@ -97,6 +123,7 @@ class ConnectionModel(app: Application) : AndroidViewModel(app) {
                 if (pendingInbox) active?.navigate(Tab.Inbox, true)
                 pendingInbox = false
                 ready = true
+                deliverRecordingSave()
             }
         }
     }
@@ -104,6 +131,76 @@ class ConnectionModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() { active?.close(detach = true) }
 
     fun callback(uri: Uri) = login { sessions.completeSignIn(uri) }
+
+    internal fun beginRecordingSave(account: AccountState, request: RecordingFileRequest): Boolean {
+        if (active !== account || account.signingOut || savingRecording) return false
+        // The picker can outlive this process. Keep only the account and selection in saved state.
+        savedState[RECORDING_SAVE] = Bundle().apply {
+            putString("account", account.session.key)
+            putString("recording", request.recording.id)
+            putBoolean("transcript", request.transcript != null)
+            putBoolean("latin", request.transliterated)
+            putString("revision", request.recording.transcriptRevision)
+            putInt("version", request.recording.transcriptVersion)
+        }
+        transcriptToSave = request.transcript
+        savingRecording = true
+        return true
+    }
+
+    internal fun recordingPickerResult(destination: Uri?) {
+        if (destination == null) {
+            savedState.remove<Bundle>(RECORDING_SAVE)
+            transcriptToSave = null
+            savingRecording = false
+        } else {
+            saveDestination = destination
+            deliverRecordingSave()
+        }
+    }
+
+    private fun deliverRecordingSave() {
+        if (!ready) return
+        val destination = saveDestination ?: return
+        saveDestination = null
+        val selection = savedState.remove<Bundle>(RECORDING_SAVE)
+        val transcript = transcriptToSave
+        transcriptToSave = null
+        val account = active
+        val id = selection?.getString("recording")
+        if (selection == null || id == null || account == null || account.signingOut ||
+            selection.getString("account") != account.session.key) {
+            val message = "Open the recording and choose a save location again."
+            if (account == null) error = message else account.messages.tryEmit(message)
+            savingRecording = false
+            return
+        }
+        val app = getApplication<Application>()
+        account.run {
+            try {
+                if (selection.getBoolean("transcript")) {
+                    val content = transcript ?: account.api.recording(id).let { current ->
+                        if (current.transcriptRevision != selection.getString("revision") ||
+                            current.transcriptVersion != selection.getInt("version")) {
+                            account.messages.tryEmit("The transcript changed. Open the recording and save it again.")
+                            return@run
+                        }
+                        current.passages(selection.getBoolean("latin"))
+                    }
+                    withContext(Dispatchers.IO) {
+                        require(content.isNotEmpty())
+                        checkNotNull(app.contentResolver.openOutputStream(destination, "wt")).bufferedWriter().use {
+                            it.write(plainText(content))
+                        }
+                    }
+                    account.messages.tryEmit("Transcript saved.")
+                } else {
+                    saveDownload(app, account.api.download(id).url, destination)
+                    account.messages.tryEmit("Audio saved.")
+                }
+            } finally { savingRecording = false }
+        }
+    }
 
     fun login(block: suspend () -> Unit) {
         if (busy) return
@@ -117,7 +214,7 @@ class ConnectionModel(app: Application) : AndroidViewModel(app) {
             } catch (failure: Exception) {
                 error = when (failure) {
                     is IllegalArgumentException -> "Enter a valid HTTPS server address without a path."
-                    is android.content.ActivityNotFoundException -> "Install a browser to sign in."
+                    is ActivityNotFoundException -> "Install a browser to sign in."
                     is ApiException -> when (failure.code) {
                         "missing_read_scope" -> "Choose a token with permission to read recordings."
                         "invalid_api_token" -> "Enter a Callery API token from this server."
@@ -131,5 +228,9 @@ class ConnectionModel(app: Application) : AndroidViewModel(app) {
                 error?.let { active?.messages?.tryEmit(it) }
             } finally { busy = false }
         }
+    }
+
+    private companion object {
+        const val RECORDING_SAVE = "recordingSave"
     }
 }

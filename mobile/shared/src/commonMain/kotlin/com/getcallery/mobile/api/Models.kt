@@ -52,18 +52,18 @@ data class Plan(
     val name: String,
     val status: String,
     val accessUntil: String? = null,
-    val transcriptionUsed: Long,
-    val transcriptionReserved: Long,
-    val transcriptionAllocation: Long,
-    val storageAllowance: Long,
+    val transcriptionUsed: Double,
+    val transcriptionReserved: Double,
+    val transcriptionAllocation: Double,
+    val storageAllowance: Double,
 )
 
 @Serializable
 data class Me(
     val user: User,
     val scopes: List<String>,
-    val storageUsed: Long,
-    val storageAllocation: Long,
+    val storageUsed: Double,
+    val storageAllocation: Double,
     val processing: Processing,
     val storageUnlimited: Boolean = false,
     val expiresAt: String? = null,

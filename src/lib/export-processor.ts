@@ -62,7 +62,6 @@ export async function processExport(jobId: string, authSubject: string, claimedW
         }
         const requesterSubject = existingJob.requestedByAuthSubject || authSubject;
         await resolveExportSubject(requesterSubject, requesterSubject === authSubject ? undefined : user._id.toString());
-        const requester = await findUserByAuthSubject(requesterSubject);
         // Recheck persisted parts after queue delay, before any new generation.
         stage = 'checkpoint';
         if (options.verifySavedParts !== false) await verifyCheckpointParts(existingJob);
@@ -190,7 +189,7 @@ export async function processExport(jobId: string, authSubject: string, claimedW
         }
 
         stage = 'finalize';
-        await finalizeJob(jobId, authSubject, parts, requester?.email, workerToken);
+        await finalizeJob(jobId, authSubject, parts, workerToken);
     } catch (error) {
         const failure = { ...toExportFailure(error, stage), occurredAt: new Date(),
             generationAttempt: claimed.generationAttempts, ...(partNumber === undefined ? {} : { partNumber }) };

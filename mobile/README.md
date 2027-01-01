@@ -55,7 +55,7 @@ With an isolated emulator or test phone connected, run
 | `contacts:read`, `contacts:sync` | Read the directory, sync or disconnect Google Contacts |
 | `account:settings` | Read and edit personal preferences. Processing and retention writes require the matching recording permission as well. |
 | `notifications:manage` | Read and clear notifications and enable device alerts |
-| `archive:export` | Request and download an archive with read and download access |
+| `archive:export` | Request an archive with recording read and download access. Download the archive from the web export page. |
 | `offline_access` | Refresh OAuth access while the sign-in session remains valid |
 | `account:usage` | Request usage information when the server advertises the scope |
 

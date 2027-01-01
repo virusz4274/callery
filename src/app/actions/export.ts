@@ -7,8 +7,8 @@ export async function startExport(targetUserId?: string) {
     return startExportFor(await getAuthSubjectFromSession(), targetUserId);
 }
 
-export async function getExportStatus(targetUserId?: string) {
-    return getExportStatusFor(await getAuthSubjectFromSession(), targetUserId);
+export async function getExportStatus(targetUserId?: string, exportId?: string) {
+    return getExportStatusFor(await getAuthSubjectFromSession(), targetUserId, exportId);
 }
 
 export async function retryExport(jobId: string, targetUserId?: string) {

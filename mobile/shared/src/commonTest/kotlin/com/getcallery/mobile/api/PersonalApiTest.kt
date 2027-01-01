@@ -11,7 +11,6 @@ import kotlinx.serialization.json.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNull
 
 class PersonalApiTest {
     @Test
@@ -61,14 +60,14 @@ class PersonalApiTest {
             api.markRead()
             api.clearInbox()
             api.syncContacts(true)
-            api.requestExport("abc")
+            assertEquals(ExportReceipt(success = true), api.requestExport())
             assertEquals(listOf(
                 "preferences" to patch,
                 "notifications/read" to buildJsonObject { put("id", "abc") },
                 "notifications/read" to buildJsonObject { put("all", true) },
                 "notifications/clear" to buildJsonObject { put("confirm", true) },
                 "contacts/disconnect" to buildJsonObject {},
-                "exports" to buildJsonObject { put("jobId", "abc") },
+                "exports" to buildJsonObject {},
             ), writes)
         }
     }
@@ -87,37 +86,27 @@ class PersonalApiTest {
     }
 
     @Test
-    fun archivePartsRemainBoundToTheSelectedJobWhenAnExportIsReplaced() = runTest {
+    fun exportReceiptIdentifiesExistingJobsAndEmailAvailability() = runTest {
         val engine = MockEngine { request ->
             assertEquals("/api/v1/exports", request.url.encodedPath)
-            respond("""{"data":{"job":{"id":"current","status":"completed","missingAudio":2,"retryAvailable":true,
-                "createdAt":"2026-07-02T00:00:00Z","progress":100,
-                "parts":[{"url":"https://example.invalid/current","expiresAt":"2026-07-04T00:00:00Z"}],
-                "previousArchive":{"id":"previous","createdAt":"2026-07-01T00:00:00Z",
-                "parts":[{"url":"https://example.invalid/previous","expiresAt":"2026-07-04T00:00:00Z"}]}}}}""")
+            assertEquals(HttpMethod.Post, request.method)
+            respond("""{"data":{"success":true,"jobId":"0123456789abcdef01234567","cached":true,"emailAvailable":false}}""")
         }
         HttpClient(engine) { followRedirects = false }.use { http ->
-            val job = requireNotNull(CalleryApi(http, "https://example.invalid") { "example" }.exportStatus())
-            assertEquals(2, job.missingAudio)
-            assertEquals(true, job.retryAvailable)
-            assertEquals("https://example.invalid/current", job.partUrl("current", 0))
-            assertEquals("https://example.invalid/previous", job.partUrl("previous", 0))
-            assertNull(job.partUrl("disappeared", 0))
-            assertNull(job.partUrl("previous", 1))
+            assertEquals(ExportReceipt(true, "0123456789abcdef01234567", cached = true, emailAvailable = false),
+                CalleryApi(http, "https://example.invalid") { "example" }.requestExport())
         }
     }
 
     @Test
-    fun archiveValidatesPreviousDownloadLinksBeforeDisplayingThem() = runTest {
+    fun failedExportReceiptIsNotTreatedAsAccepted() = runTest {
         val engine = MockEngine {
-            respond("""{"data":{"job":{"id":"new","status":"pending","createdAt":"2026-07-02T00:00:00Z",
-                "progress":0,"parts":[],"previousArchive":{"id":"old","createdAt":"2026-07-01T00:00:00Z",
-                "parts":[{"url":"http://example.invalid/archive","expiresAt":"2026-07-04T00:00:00Z"}]}}}}""")
+            respond("""{"data":{"success":false}}""")
         }
         HttpClient(engine) { followRedirects = false }.use { http ->
             val api = CalleryApi(http, "https://example.invalid") { "example" }
-            val error = assertFailsWith<ApiException> { api.exportStatus() }
-            assertEquals("invalid_storage_url", error.code)
+            val error = assertFailsWith<ApiException> { api.requestExport() }
+            assertEquals("export_unavailable", error.code)
         }
     }
 }

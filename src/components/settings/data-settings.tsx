@@ -36,6 +36,8 @@ interface DataSettingsProps {
     onDialogConfirm: () => void;
     onOpenChangeDialog: (open: boolean) => void;
     exportJob: ExportJobResponse | null;
+    exportLoaded: boolean;
+    linkedExport: boolean;
     isExportStarting: boolean;
     onStartExport: () => void;
     onRetryExport: () => void;
@@ -56,6 +58,8 @@ export function DataSettings({
     onDialogConfirm,
     onOpenChangeDialog,
     exportJob,
+    exportLoaded,
+    linkedExport,
     isExportStarting,
     onStartExport,
     onRetryExport,
@@ -142,6 +146,8 @@ export function DataSettings({
                 <SettingsSection title="Export">
                     <ExportDataCard
                         exportJob={exportJob}
+                        exportLoaded={exportLoaded}
+                        latestArchiveHref={linkedExport ? '/settings?tab=export' : undefined}
                         isExportStarting={isExportStarting}
                         onStartExport={onStartExport}
                         onRetryExport={onRetryExport}

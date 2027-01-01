@@ -6,6 +6,8 @@ import type { ExportJobResponse } from '@/lib/db/types';
 interface ExportDataProps {
     archiveOwnerName?: string;
     exportJob: ExportJobResponse | null;
+    exportLoaded: boolean;
+    latestArchiveHref?: string;
     isExportStarting: boolean;
     onStartExport: () => void;
     onRetryExport: () => void;
@@ -14,6 +16,8 @@ interface ExportDataProps {
 export function ExportDataCard({
     archiveOwnerName,
     exportJob,
+    exportLoaded,
+    latestArchiveHref,
     isExportStarting,
     onStartExport,
     onRetryExport,
@@ -39,7 +43,7 @@ export function ExportDataCard({
                         </div>
                     </div>
 
-                    <Button
+                    {latestArchiveHref ? <ActionLink href={latestArchiveHref} variant="secondary">View latest export</ActionLink> : <Button
                         onPress={onStartExport}
                         isDisabled={isBusy}
                         variant="primary"
@@ -57,15 +61,18 @@ export function ExportDataCard({
                         ) : (
                             'Start export'
                         )}
-                    </Button>
+                    </Button>}
                 </div>
                 <p className="text-sm text-muted">Large exports may take a while. Archives expire after 7 days. Download links refresh automatically.</p>
+                {latestArchiveHref && !exportJob && <p role="status" className="text-sm text-muted">
+                    {exportLoaded ? 'This archive is unavailable. Check that you are signed in to the account that requested it.' : 'Checking archive availability…'}
+                </p>}
 
                 {exportJob && (
                     <div className="rounded-xl border border-default-200/80 bg-background p-4 sm:p-5">
                         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                             <div>
-                                <p className="text-sm font-semibold text-foreground">Latest export job</p>
+                                <p className="text-sm font-semibold text-foreground">{latestArchiveHref ? 'Requested export' : 'Latest export job'}</p>
                                 <p className="text-sm text-default-500">Created {new Date(exportJob.createdAt).toLocaleString()}</p>
                             </div>
                             <Chip

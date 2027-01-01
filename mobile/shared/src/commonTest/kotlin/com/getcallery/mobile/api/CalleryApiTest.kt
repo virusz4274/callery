@@ -100,8 +100,29 @@ class CalleryApiTest {
             managed = true
             val plan = requireNotNull(api.me().plan)
             assertEquals("ending", plan.status)
-            assertEquals(5_368_709_120L, plan.storageAllowance)
-            assertEquals(15L, plan.transcriptionReserved)
+            assertEquals(5_368_709_120.0, plan.storageAllowance)
+            assertEquals(15.0, plan.transcriptionReserved)
+        }
+    }
+
+    @Test
+    fun accountAndPlanAcceptFractionalQuotas() = runTest {
+        val engine = MockEngine { request ->
+            assertEquals("/api/v1/me", request.url.encodedPath)
+            respond("""{"data":{"user":{"id":"owner"},"scopes":["recordings:read"],
+                "storageUsed":123.5,"storageAllocation":1181116006.4,"processing":{"mode":"manual"},
+                "plan":{"name":"Standard","status":"active","transcriptionUsed":106.25,
+                "transcriptionReserved":15.5,"transcriptionAllocation":600.5,"storageAllowance":1181116006.4}}}""")
+        }
+        HttpClient(engine) { followRedirects = false }.use { http ->
+            val account = CalleryApi(http, server) { "fixture" }.me()
+            assertEquals(123.5, account.storageUsed)
+            assertEquals(1_181_116_006.4, account.storageAllocation)
+            val plan = requireNotNull(account.plan)
+            assertEquals(106.25, plan.transcriptionUsed)
+            assertEquals(15.5, plan.transcriptionReserved)
+            assertEquals(600.5, plan.transcriptionAllocation)
+            assertEquals(1_181_116_006.4, plan.storageAllowance)
         }
     }
 

@@ -79,11 +79,19 @@ class Transfer(
                 // Recording lists don't establish which import owns a recording.
                 // A held retry must let the server check the hold with a fresh
                 // request key and the same source, external ID and import ID.
-                val existing = if (row.bulkImportId != null) null else api.recordings(
-                    archiveState = "all",
-                    source = MOBILE_SOURCE,
-                    externalId = row.externalId,
-                ).recordings.firstOrNull { it.source == MOBILE_SOURCE && it.externalId == row.externalId }
+                val existing = try {
+                    if (row.bulkImportId != null) null else api.recordings(
+                        archiveState = "all",
+                        source = MOBILE_SOURCE,
+                        externalId = row.externalId,
+                    ).recordings.firstOrNull { it.source == MOBILE_SOURCE && it.externalId == row.externalId }
+                } catch (lookup: Exception) {
+                    if (lookup is CancellationException || lookup is ApiException && lookup.status == 401) throw lookup
+                    return save(row.retryLater(
+                        clock(), "Could not check the upload receipt. Will retry automatically.",
+                        (lookup as? ApiException)?.retryAfterSeconds,
+                    ))
+                }
                 return save(when {
                     existing == null -> row.copy(
                         mode = null, requestKey = null, sessionId = null, progress = 0,

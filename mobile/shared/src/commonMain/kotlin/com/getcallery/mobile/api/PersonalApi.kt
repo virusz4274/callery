@@ -72,31 +72,11 @@ data class Preferences(
 )
 
 @Serializable
-class ArchivePart(val url: String? = null, val expiresAt: String)
-
-@Serializable
-class PreviousArchive(val id: String, val createdAt: String, val parts: List<ArchivePart>)
-
-@Serializable
-class ArchiveJob(
-    val id: String, val status: String, val progress: Double, val missingAudio: Int = 0,
-    val parts: List<ArchivePart>, val createdAt: String, val retryAvailable: Boolean = false,
-    val previousArchive: PreviousArchive? = null, val retryUnavailableReason: String? = null,
-    val error: String? = null,
+data class ExportReceipt(
+    val success: Boolean, val jobId: String? = null, val cached: Boolean = false, val emailAvailable: Boolean? = null,
 )
 
-/** Resolve only the requested archive after a system picker outlives a short-lived URL. */
-fun ArchiveJob.partUrl(archiveId: String, index: Int): String? {
-    val selected = when (archiveId) {
-        id -> parts
-        previousArchive?.id -> previousArchive.parts
-        else -> return null
-    }
-    return selected.getOrNull(index)?.url?.takeIf(String::isNotBlank)
-}
-
 @Serializable private class Providers(val providers: List<Provider>)
-@Serializable private class ArchiveResponse(val job: ArchiveJob? = null)
 @Serializable private class Done(val success: Boolean)
 
 @Serializable
@@ -134,12 +114,6 @@ suspend fun CalleryApi.clearInbox() {
     post<Done>("notifications/clear") { jsonBody(buildJsonObject { put("confirm", true) }) }
 }
 
-suspend fun CalleryApi.exportStatus(): ArchiveJob? = get<ArchiveResponse>("exports").job?.also { job ->
-    (job.parts + job.previousArchive?.parts.orEmpty()).forEach { part ->
-        part.url?.takeIf(String::isNotBlank)?.let(::checkStorageUrl)
-    }
-}
-
-suspend fun CalleryApi.requestExport(retryId: String? = null) {
-    post<Done>("exports") { jsonBody(buildJsonObject { if (retryId != null) put("jobId", retryId) }) }
-}
+suspend fun CalleryApi.requestExport(): ExportReceipt = post<ExportReceipt>("exports") {
+    jsonBody(buildJsonObject {})
+}.also { if (!it.success) throw ApiException(409, "export_unavailable") }

@@ -22,15 +22,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.getcallery.mobile.ui.*
 
-private const val CLOUD = "https://app.getcallery.com"
+internal const val CLOUD_ORIGIN = "https://app.getcallery.com"
 
 @Composable
 internal fun Connect(reconnect: String?, busy: Boolean, error: String?, login: (String, String?) -> Unit) {
-    var custom by rememberSaveable(reconnect) { mutableStateOf(reconnect != null && reconnect != CLOUD) }
+    var custom by rememberSaveable(reconnect) { mutableStateOf(reconnect != null && reconnect != CLOUD_ORIGIN) }
     var address by rememberSaveable(reconnect) { mutableStateOf(reconnect ?: "") }
     var useToken by rememberSaveable { mutableStateOf(false) }
     var token by remember { mutableStateOf("") }
-    val origin = if (custom) address.trim() else CLOUD
+    val origin = if (custom) address.trim() else CLOUD_ORIGIN
     val shape = RoundedCornerShape(16.dp)
     Column(Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState())
         .padding(horizontal = 26.dp, vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -54,17 +54,20 @@ internal fun Connect(reconnect: String?, busy: Boolean, error: String?, login: (
                     Icon(if (custom) Icons.Rounded.Dns else Icons.Rounded.CloudQueue, null, tint = colors.primary)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(if (custom) "Self-hosted" else "Callery Cloud", fontWeight = FontWeight.SemiBold)
-                        if (!custom) Caption(CLOUD.removePrefix("https://"))
+                        if (!custom) Caption(CLOUD_ORIGIN.removePrefix("https://"))
                     }
                     TextButton({ custom = !custom; token = "" }, enabled = !busy) {
                         Text(if (custom) "Use cloud" else "Change")
                     }
                 }
             }
-            if (custom) OutlinedTextField(address, { address = it; token = "" },
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp), singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                label = { Text("Server address") }, placeholder = { Text("https://callery.example.com") }, shape = shape)
+            if (custom) {
+                OutlinedTextField(address, { address = it; token = "" },
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp), singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    label = { Text("Server address") }, placeholder = { Text("https://callery.example.com") }, shape = shape)
+                LocalNetworkAccess()
+            }
             if (useToken) OutlinedTextField(token, { token = it }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                 visualTransformation = PasswordVisualTransformation(),

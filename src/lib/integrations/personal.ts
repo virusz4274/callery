@@ -17,6 +17,7 @@ import { disconnectGoogleContacts, isGoogleSyncStale, markGoogleContactsSyncFail
 import { deleteAllNotifications, getNotifications, markAllAsRead, markAsRead } from '@/lib/notifications';
 import { availableProvidersFor } from '@/lib/transcription/available-providers';
 import { getExportStatusFor, retryExportFor, startExportFor } from '@/lib/export-processor/requests';
+import { emailProvider } from '@/lib/config';
 
 const id = z.string().regex(/^[a-f0-9]{24}$/i);
 const invalid = () => new ApiError(400, 'invalid_query', 'Check the supplied filters or cursor.');
@@ -143,7 +144,7 @@ export async function handlePersonal(actor: ApiActor, path: string[], request: R
         const { jobId } = await jsonBody(request, z.object({ jobId: id.optional() }).strict());
         const result = jobId ? await retryExportFor(owner, jobId) : await startExportFor(owner);
         if (!result.success) throw new ApiError(409, 'export_unavailable', 'An export cannot be started at this time.');
-        return { success: true };
+        return { ...result, emailAvailable: Boolean(user.email) && emailProvider() !== 'none' };
     }
     throw missing();
 }
